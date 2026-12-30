@@ -656,6 +656,18 @@ pub fn responses_chat_response(response: ResponsesResponse) -> ChatResponse {
     }
 }
 
+
+/// Normalize Anthropic base URLs to the versioned API root used by this
+/// implementation. Users may write either the upstream-style bare host or an
+/// already-versioned endpoint; OpenAI-compatible URLs are left untouched.
+pub fn versioned_base_url(base_url: str, provider_type: str) -> str {
+    if provider_type != "anthropic" { return base_url.clone() }
+    let trimmed = if base_url.ends_with("/") { base_url[..base_url.len() - 1].clone() } else { base_url.clone() }
+    if trimmed.ends_with("/v1") { return trimmed }
+    trimmed.push("/v1")
+    trimmed
+}
+
 /// Concrete provider endpoint selected for one run.
 @derive(std.Eq, std.Show)
 pub struct Selection {
@@ -781,7 +793,7 @@ priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.
     if !p.api_key.is_empty() && api_key.is_empty() { return .None }
     let model = configured_model(cfg, key, p, role)
     if model.is_empty() && p.discover_models {
-        let discovered = discover_model_ids(p.base_url, api_key, normalized_type, p.extra_headers)
+        let discovered = discover_model_ids(versioned_base_url(p.base_url, normalized_type), api_key, normalized_type, p.extra_headers)
         if discovered.len() > 0 { model = discovered[0].clone() }
     }
     if model.is_empty() { return .None }
@@ -794,7 +806,7 @@ priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.
     let selection = Selection {
         provider: key.clone(),
         provider_type: normalized_type,
-        base_url: p.base_url.clone(),
+        base_url: versioned_base_url(p.base_url, normalized_type),
         api_key,
         model,
         system_prompt_prefix: p.system_prompt_prefix.clone(),
@@ -878,7 +890,7 @@ pub fn resolve(cfg: config.CrushConfig) -> Option<Selection> needs { std.sys.Env
         return .Some(Selection {
             provider: "anthropic",
             provider_type: "anthropic",
-            base_url: std.sys.Env.var("ANTHROPIC_BASE_URL") ?? "https://api.anthropic.com/v1",
+            base_url: versioned_base_url(std.sys.Env.var("ANTHROPIC_BASE_URL") ?? "https://api.anthropic.com", "anthropic"),
             api_key: key,
             model: std.sys.Env.var("ANTHROPIC_MODEL") ?? "claude-sonnet-4-5",
         })
@@ -2222,6 +2234,13 @@ test "anthropic response adapts text tools and usage" {
     } else {
         assert false
     }
+}
+
+test "anthropic base urls normalize to v1 once" {
+    assert versioned_base_url("http://127.0.0.1:1", "anthropic") == "http://127.0.0.1:1/v1"
+    assert versioned_base_url("http://127.0.0.1:1/", "anthropic") == "http://127.0.0.1:1/v1"
+    assert versioned_base_url("http://127.0.0.1:1/v1", "anthropic") == "http://127.0.0.1:1/v1"
+    assert versioned_base_url("http://127.0.0.1:1", "openai-compat") == "http://127.0.0.1:1"
 }
 
 test "endpoint joins exactly one slash" {
