@@ -34,11 +34,12 @@ pub fn tool_specs() -> Vec<provider.ChatTool> {
         spec("bash", "Run a shell command in the project and return captured stdout and stderr.", r#"{"type":"object","properties":{"description":{"type":"string"},"command":{"type":"string"},"working_dir":{"type":"string"},"timeout_ms":{"type":"integer","minimum":1}},"required":["description","command"],"additionalProperties":false}"#),
         spec("fetch", "Retrieve an HTTP or HTTPS URL as UTF-8 text. Large responses are truncated.", r#"{"type":"object","properties":{"url":{"type":"string"},"file_path":{"type":"string"},"timeout":{"type":"integer","minimum":1},"max_bytes":{"type":"integer","minimum":1}},"required":["url"],"additionalProperties":false}"#),
         spec("download", "Download an HTTP or HTTPS URL into a project-relative file.", r#"{"type":"object","properties":{"url":{"type":"string"},"file_path":{"type":"string"}},"required":["url","file_path"],"additionalProperties":false}"#),
+        spec("crush_info", "Get Crush runtime state for diagnostics: active model/provider, permissions, hooks, custom tools, skills, and optionally recent logs.", r#"{"type":"object","properties":{"models":{"type":"boolean"},"logs":{"type":"integer","minimum":0,"maximum":100}},"additionalProperties":false}"#),
     ]
 }
 
 priv fn read_only(name: str) -> bool {
-    name == "view" || name == "ls" || name == "grep" || name == "glob" || name == "fetch"
+    name == "view" || name == "ls" || name == "grep" || name == "glob" || name == "fetch" || name == "crush_info"
 }
 
 priv fn protected_path(path: str) -> bool {
@@ -795,7 +796,7 @@ test "json field extraction reads scalars" {
 
 test "tool schemas are valid JSON objects" {
     let specs = tool_specs()
-    assert specs.len() == 10
+    assert specs.len() == 11
     assert specs[0].function.parameters.is_object()
     let encoded = std.json.encode(specs[0])
     assert encoded.contains("\"name\":\"view\"")

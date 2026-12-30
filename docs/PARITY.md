@@ -103,7 +103,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | `references` | planned | Context reference insertion |
 | `sourcegraph` | planned | Remote code search integration |
 | `terminal` | planned | Terminal/session interaction support |
-| `crush_info` | planned | Runtime/environment info tool |
+| `crush_info` | partial | Reports active model/provider, small model, permission mode, hooks, custom tools, skill count, optional logs/models sections; MCP/LSP health, config staleness, exact upstream formatting, and subagent catalog pending |
 | `crush_logs` | planned | Log retrieval tool |
 | `job_output`, `job_kill` | planned | Background process inspection and termination |
 | custom configured tools | partial | Shell-backed custom_tools decode, expose dynamic schemas to the model, pass params as shell variables and JSON stdin, honor required/timeout/env/skip_permission basics; actions, templates, full schema merging, and exact permission prompts pending |
