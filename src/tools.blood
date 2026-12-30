@@ -31,7 +31,7 @@ pub fn tool_specs() -> Vec<provider.ChatTool> {
         spec("ls", "List a project directory. Directory names end with a slash.", r#"{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}"#),
         spec("grep", "Find regex matches in a project file or recursively in a directory. Non-UTF-8 files are skipped.", r#"{"type":"object","properties":{"path":{"type":"string"},"pattern":{"type":"string"},"max_results":{"type":"integer","minimum":1}},"required":["pattern"],"additionalProperties":false}"#),
         spec("glob", "Find project files by relative-path glob. Supports *, **, and ?.", r#"{"type":"object","properties":{"pattern":{"type":"string"}},"required":["pattern"],"additionalProperties":false}"#),
-        spec("bash", "Run a shell command in the project and return captured stdout and stderr.", r#"{"type":"object","properties":{"command":{"type":"string"},"timeout_ms":{"type":"integer","minimum":1}},"required":["command"],"additionalProperties":false}"#),
+        spec("bash", "Run a shell command in the project and return captured stdout and stderr.", r#"{"type":"object","properties":{"description":{"type":"string"},"command":{"type":"string"},"working_dir":{"type":"string"},"timeout_ms":{"type":"integer","minimum":1}},"required":["description","command"],"additionalProperties":false}"#),
         spec("fetch", "Retrieve an HTTP or HTTPS URL as UTF-8 text. Large responses are truncated.", r#"{"type":"object","properties":{"url":{"type":"string"},"max_bytes":{"type":"integer","minimum":1}},"required":["url"],"additionalProperties":false}"#),
         spec("download", "Download an HTTP or HTTPS URL into a project-relative file.", r#"{"type":"object","properties":{"url":{"type":"string"},"file_path":{"type":"string"}},"required":["url","file_path"],"additionalProperties":false}"#),
     ]
@@ -710,7 +710,13 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
                     return err("$reason is a dangerous command and is blocked in yolo mode; rerun with --sysadmin only when intended")
                 }
             }
-            run_shell(root, command, u64_field(args, "timeout_ms") ?? 120_000)
+            let working_root = root.clone()
+            if string_field(args, "working_dir") is .Some(working_dir) {
+                working_root = try { project_path(root, working_dir)? } catch {
+                    std.Malformed { .. } => return err("unsafe working_dir: $working_dir"),
+                }
+            }
+            run_shell(working_root, command, u64_field(args, "timeout_ms") ?? 120_000)
         },
         "fetch" => {
             let .Some(url) = string_field(args, "url") else { return err("fetch requires url") }
