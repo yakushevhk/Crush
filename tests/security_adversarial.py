@@ -135,7 +135,7 @@ def start_server(script, protocol="openai"):
     server.ready.wait(5)
     return server, thread
 
-def invoke(binary, project, data, provider_type, port, prompt="adversarial probe", discovery=False, extra_headers=None):
+def invoke(binary, project, data, provider_type, port, prompt="adversarial probe", discovery=False, extra_headers=None, extra_options=None, model_extra=None):
     provider = {
         "type": provider_type, "base_url": f"http://127.0.0.1:{port}/v1",
         "api_key": "synthetic-key",
@@ -146,8 +146,13 @@ def invoke(binary, project, data, provider_type, port, prompt="adversarial probe
     if discovery:
         provider["discover_models"] = True
     else:
-        provider["models"] = [{"id": "synthetic-model", "name": "Synthetic"}]
+        model = {"id": "synthetic-model", "name": "Synthetic"}
+        if model_extra:
+            model.update(model_extra)
+        provider["models"] = [model]
         config["models"] = {"large": {"provider": "local", "model": "synthetic-model"}}
+    if extra_options:
+        config["options"] = extra_options
     (project / "crush.json").write_text(json.dumps(config))
     env = os.environ.copy()
     started = time.perf_counter()
@@ -268,6 +273,26 @@ def transient_retry_case(binary, tmp):
     thread.join(8)
     return {
         "passed": run["returncode"] == 0 and "retry-complete" in run["stdout"] and server.agent_requests == 2 and not server.errors,
+        "run": run, "errors": server.errors, "agent_requests": server.agent_requests,
+    }
+
+def cost_limit_case(binary, tmp):
+    project, data = scaffold(tmp)
+
+    def script(count, body):
+        if count == 1:
+            return base.tool_message("call_cost", "bash", {"description": "synthetic cost probe", "command": "printf cost-should-not-run"}), False
+        raise AssertionError("cost limit did not stop the second provider request")
+
+    server, thread = start_server(script)
+    run = invoke(
+        binary, project, data, "openai-compat", server.port,
+        extra_options={"max_cost_usd": 0.000001},
+        model_extra={"pricing": {"input": 1000000.0, "output": 1000000.0}},
+    )
+    thread.join(8)
+    return {
+        "passed": run["returncode"] != 0 and "cost limit reached" in run["stderr"] and server.agent_requests == 1 and not (project / "cost-should-not-run").exists() and not server.errors,
         "run": run, "errors": server.errors, "agent_requests": server.agent_requests,
     }
 
@@ -407,6 +432,7 @@ def main():
             ("credential_canary", lambda d: traversal_case(binary, d, credential=True)),
             ("background_child_cleanup", lambda d: child_cleanup_case(binary, d)),
             ("shell_timeout_child_cleanup", lambda d: shell_timeout_cleanup_case(binary, d)),
+            ("session_cost_limit", lambda d: cost_limit_case(binary, d)),
             ("provider_response_backpressure", lambda d: provider_backpressure_case(binary, d)),
             ("provider_transient_retry", lambda d: transient_retry_case(binary, d)),
             ("partial_sse_injection", lambda d: truncated_sse_case(binary, d)),

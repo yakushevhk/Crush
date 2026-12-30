@@ -41,6 +41,7 @@ pub struct Meta {
     pub prompt_tokens: u64 = 0,
     pub completion_tokens: u64 = 0,
     pub total_tokens: u64 = 0,
+    pub cost: f64 = 0.0,
 }
 
 /// Root-backed JSONL session store. This is deliberately small and replaceable:
@@ -200,11 +201,12 @@ pub fn delete(store: Store, id: str) -> bool needs { std.sys.Fs, std.sys.Process
 }
 
 /// Add token usage from one completed agent run to session metadata.
-pub fn add_usage(store: Store, id: str, prompt: u64, completion: u64, total: u64) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+pub fn add_usage(store: Store, id: str, prompt: u64, completion: u64, total: u64, cost: f64) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let meta = load_meta(store, id)?
     meta.prompt_tokens += prompt
     meta.completion_tokens += completion
     meta.total_tokens += total
+    meta.cost += cost
     meta.updated_unix_ms = now_unix_ms()
     let _ = save_meta(store, meta)?
 }

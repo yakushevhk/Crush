@@ -70,7 +70,7 @@ def main():
         project = root / "project"; project.mkdir()
         data = root / "data"; data.mkdir()
         (project / "crush.json").write_text(json.dumps({
-            "providers": {"local": {"type": "openai-compat", "base_url": f"http://127.0.0.1:{server.server_port}/v1", "api_key": "synthetic", "models": [{"id": "synthetic-model"}]}},
+            "providers": {"local": {"type": "openai-compat", "base_url": f"http://127.0.0.1:{server.server_port}/v1", "api_key": "synthetic", "models": [{"id": "synthetic-model", "pricing": {"input": 1.0, "output": 2.0}}]}},
             "models": {"large": {"provider": "local", "model": "synthetic-model"}, "small": {"provider": "local", "model": "synthetic-model"}},
         }))
         env = os.environ.copy()
@@ -85,14 +85,18 @@ def main():
         if session_dirs:
             journal_entries = [json.loads(line) for line in (session_dirs[0] / "messages.jsonl").read_text().splitlines() if line.strip()]
         checkpoints = [m for m in journal_entries if "crush_compaction_checkpoint" in m.get("metadata_json", "")]
+        meta_cost = 0.0
+        if session_dirs:
+            meta_cost = json.loads((session_dirs[0] / "session.json").read_text()).get("cost", 0.0)
         checks = {
             "exit_zero": proc.returncode == 0,
             "compact_printed": "messages summarized" in proc.stdout,
             "post_compact_answer": "post-compaction-complete" in proc.stdout,
             "checkpoint_written": len(checkpoints) == 1 and "blood compaction summary" in checkpoints[0].get("content", ""),
+            "cost_accounted": meta_cost > 0.0,
             "no_provider_errors": not errors,
         }
-        report = {"suite": "compaction_interactive", "passed": all(checks.values()), "checks": checks, "run": {"returncode": proc.returncode, "stdout": proc.stdout, "stderr": proc.stderr}, "provider_errors": errors, "request_count": len(requests), "journal_messages": len(journal_entries)}
+        report = {"suite": "compaction_interactive", "passed": all(checks.values()), "checks": checks, "run": {"returncode": proc.returncode, "stdout": proc.stdout, "stderr": proc.stderr}, "provider_errors": errors, "request_count": len(requests), "journal_messages": len(journal_entries), "cost": meta_cost}
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0 if report["passed"] else 1
     finally:

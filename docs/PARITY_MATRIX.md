@@ -40,7 +40,7 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 | `crush session rename` | partial | metadata rewrite | server notifications |
 | `crush session delete/rm` | partial | validated deletion | JSON result/server behavior |
 | `crush session vacuum` | missing | — | SQLite-only semantics |
-| `crush stats` | partial | HTML dashboard, `--all`, `--crawl-dir` | upstream visual analytics/cost/browser/SQLite |
+| `crush stats` | partial | HTML dashboard, `--all`, `--crawl-dir`, estimated cost aggregation | upstream visual analytics/cache-cost/browser/SQLite |
 | `crush logs` | partial | tail/follow bounded log | exact rotation/format/source |
 | `crush dirs` | partial | prints paths | exact platform layout |
 | `crush schema` | missing | placeholder path only | generated JSON schema |
@@ -88,7 +88,7 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 | `/models` discovery | partial | live mock discovery test | provider-specific enrichment/catalog programs/caching |
 | provider key/session pairing | partial | bearer/x-api-key plus session affinity headers | adversarial matrix for cross-provider leakage/proxy behavior |
 | retry/rate-limit/backoff | partial | scripted mock-provider 500-then-success case passes in `tests/security_adversarial.py`; bounded shared retry wrapper uses 4 attempts/10s deadline | exact upstream provider-specific policy, Retry-After matrix, cancellation tests |
-| cost limits | missing | token accounting plus configured per-model pricing metadata decode only | budget enforcement, cost calculation, cache pricing use |
+| cost limits | partial | upstream input/output cost formula persists per response/session; bootstrap `options.max_cost_usd` hard-stops later provider requests; loopback proof passes in `docs/security/adversarial-blood-2026-12-30.json` | cache-token/provider-reported costs, exact config/UX parity, preflight estimates, utility-request accounting |
 | other providers | missing | — | Gemini/Bedrock/Copilot/Hyper/MiniMax/Vercel/etc. |
 
 ## Security adversarial matrix
@@ -96,6 +96,7 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 | Threat | Required oracle test | Status | Evidence / honest gap |
 |---|---|---|---|
 | tool argument path traversal | `../`, absolute, home paths rejected in every file-capable tool | partial | scripted adversarial parent-traversal case passes; centralized rejection exists | matrix not exhaustive across custom/MCP paths |
+| session cost runaway | configured budget must stop later provider requests | partial | synthetic high-price model and tiny budget prove one request then hard failure without executing follow-up work | utility requests, preflight estimates, exact upstream configuration/UX |
 | symlink escape | symlinked dirs/files cannot escape project | pass for direct file tools | `project paths reject symlink escapes...` Blood test; race/hardlink coverage pending |
 | protected credential paths | `.env`, SSH keys, credentials blocked | partial | scripted `.env` canary case passes and exact protected-path wording is asserted | symlink/encoding bypass review pending |
 | shell timeout | command terminates within timeout and child processes cleaned | partial | `timeout_ms` hard timeout terminates the process group; synthetic Python child cleanup passes end-to-end; upstream auto-background semantics remain default | exact upstream timeout surface and broader nested-process matrix pending |

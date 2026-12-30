@@ -95,6 +95,15 @@ pub struct ChatUsage {
     pub total_tokens: u64 = 0,
 }
 
+/// Calculate the upstream-shaped dollar cost for the token buckets currently
+/// decoded by this implementation. Cache token buckets are still absent from
+/// the wire decoder, so they cost zero here until cache_read/cache_create
+/// usage lands; the input/output formula matches upstream usageCost exactly.
+pub fn usage_cost(selection: Selection, usage: ChatUsage) -> f64 {
+    selection.input_cost_per_million / 1_000_000.0 * usage.prompt_tokens.to_f64()
+        + selection.output_cost_per_million / 1_000_000.0 * usage.completion_tokens.to_f64()
+}
+
 @derive(std.Eq, std.Show, std.Json)
 pub struct ChatResponse {
     pub id: str = "",
@@ -1580,6 +1589,14 @@ test "provider headers reject silent auth and session identity overrides" {
         if pair.0.lower() == "x-session-id" && pair.1 == "real-session" { session_headers += 1 }
     }
     assert session_headers == 1
+}
+
+test "usage cost uses upstream input and output pricing formula" {
+    let selected = Selection { input_cost_per_million: 3.0, output_cost_per_million: 15.0 }
+    let cost = usage_cost(selected, ChatUsage { prompt_tokens: 1_000_000, completion_tokens: 100_000, total_tokens: 1_100_000 })
+    assert cost == 4.5
+    let zero = usage_cost(Selection {}, ChatUsage { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 })
+    assert zero == 0.0
 }
 
 test "responses sse parser accumulates output text tool arguments and usage" {

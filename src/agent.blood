@@ -11,6 +11,7 @@ pub struct AssistantMetadata {
     pub prompt_tokens: u64 = 0,
     pub completion_tokens: u64 = 0,
     pub total_tokens: u64 = 0,
+    pub cost: f64 = 0.0,
 }
 
 /// One model-visible transcript event suitable for session persistence.
@@ -197,6 +198,8 @@ pub struct RunInput {
     pub interactive: bool = false,
     pub prune_tool_results: bool = true,
     pub compaction_tail_tokens: u64 = 0,
+    pub max_cost_usd: f64 = 0.0,
+    pub starting_cost_usd: f64 = 0.0,
 }
 
 
@@ -1373,12 +1376,18 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
     let prompt_tokens: u64 = 0
     let completion_tokens: u64 = 0
     let total_tokens: u64 = 0
+    let cost: f64 = 0.0
     let turn_hook_base = PreToolHookInput { session_id: input.session_id.clone(), root: root.clone() }
     if input.depth == 0 {
         fire_turn_hooks(turn_hook_input(turn_hook_base, "TurnStart", input.turn_start_hooks, ""))
     }
     while steps < MAX_STEPS {
         steps += 1
+        if input.max_cost_usd > 0.0 && input.starting_cost_usd + cost >= input.max_cost_usd {
+            let error = "session cost limit reached: $${input.starting_cost_usd + cost} of $${input.max_cost_usd}"
+            if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, error)) }
+            return failure(error, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+        }
         let request_messages = if input.prune_tool_results {
             prune_tool_result_view(messages, selection.context_window, input.compaction_tail_tokens)
         } else {
@@ -1415,10 +1424,13 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
         let response_prompt_tokens: u64 = 0
         let response_completion_tokens: u64 = 0
         let response_total_tokens: u64 = 0
+        let response_cost: f64 = 0.0
         if response.usage is .Some(usage) {
             response_prompt_tokens = usage.prompt_tokens
             response_completion_tokens = usage.completion_tokens
             response_total_tokens = usage.total_tokens
+            response_cost = provider.usage_cost(selection, usage)
+            cost += response_cost
             prompt_tokens += usage.prompt_tokens
             completion_tokens += usage.completion_tokens
             total_tokens += usage.total_tokens
@@ -1439,6 +1451,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
                 prompt_tokens: response_prompt_tokens,
                 completion_tokens: response_completion_tokens,
                 total_tokens: response_total_tokens,
+                cost: response_cost,
             }),
         })
         if message.tool_calls.len() == 0 {
