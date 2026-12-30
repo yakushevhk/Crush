@@ -556,7 +556,8 @@ def extra_header_override_case(binary, tmp):
     }
 
 def retry_status_matrix_case(binary, tmp):
-    statuses = [408, 425, 429, 500, 502, 503, 504]
+    statuses = [400, 401, 408, 425, 429, 500, 502, 503, 504]
+    retryable = {408, 429, 500, 502, 503, 504}
     details = {}
     for status in statuses:
         case_dir = tmp / f"status-{status}"
@@ -572,8 +573,13 @@ def retry_status_matrix_case(binary, tmp):
         server, thread = start_server(script)
         run = invoke(binary, project, data, "openai-compat", server.port)
         thread.join(8)
+        if status in retryable:
+            passed = run["returncode"] == 0 and f"retry-{status}-complete" in run["stdout"] and server.agent_requests == 2 and not server.errors
+        else:
+            passed = run["returncode"] != 0 and f"HTTP {status}" in run["stderr"] and server.agent_requests == 1 and not server.errors
         details[str(status)] = {
-            "passed": run["returncode"] == 0 and f"retry-{status}-complete" in run["stdout"] and server.agent_requests == 2 and not server.errors,
+            "passed": passed,
+            "expected_retry": status in retryable,
             "run": {"returncode": run["returncode"], "stdout": run["stdout"][-200:], "stderr": run["stderr"][-300:], "wall_ms": run["wall_ms"]},
             "agent_requests": server.agent_requests,
             "errors": server.errors,
