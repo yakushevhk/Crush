@@ -111,11 +111,23 @@ priv fn unsafe_path(path: str) -> bool {
 
 /// Resolve a model-supplied project-relative path. The bootstrap policy is
 /// intentionally strict: no absolute paths, home expansion, or parent traversal.
-pub fn project_path(root: str, path: str) -> str fails { std.Malformed } {
+/// Existing path prefixes are resolved through symlinks and must remain inside
+/// the canonical project root, so a repository symlink cannot redirect reads or
+/// writes outside the workspace. Missing leaf components remain creatable.
+pub fn project_path(root: str, path: str) -> str needs { std.sys.Fs } fails { std.Malformed } {
     if unsafe_path(path) {
         fail Malformed { at: 0 }
     }
-    std.path.join(root, path)
+    let candidate = std.path.join(root, path)
+    let maybe_root: Option<str> = try { std.sys.Fs.resolve(root)? }
+    let maybe_candidate: Option<str> = try { std.sys.Fs.resolve(candidate)? }
+    if maybe_root is .Some(canonical_root) && maybe_candidate is .Some(canonical_candidate) {
+        let root_prefix = "$canonical_root/"
+        if canonical_candidate == canonical_root || canonical_candidate.starts_with(root_prefix) {
+            return candidate
+        }
+    }
+    fail Malformed { at: 0 }
 }
 
 priv fn io_error_text(action: str, path: str) -> ToolResult {
@@ -1428,4 +1440,28 @@ test "shell output truncation keeps both ends and spills complete plain output" 
 test "ansi stripping removes csi and osc sequences" {
     assert strip_ansi("a\x1b[31mred\x1b[0mb") == "aredb"
     assert strip_ansi("x\x1b]8;;https://example.test\x07linky\x1b]8;;\x07z") == "xlinkyz"
+}
+
+test "project paths reject symlink escapes but keep normal files usable" {
+    provide { std.sys.Host } {
+        let base = "/tmp/crush-symlink-security-test"
+        let root = std.path.join(base, "project")
+        let outside = std.path.join(base, "outside")
+        assert remove_tree_if_present(base)
+        std.sys.Fs.make_dir_all(root)?
+        std.sys.Fs.make_dir_all(outside)?
+        std.sys.write_text(std.path.join(outside, "secret.txt"), "secret")?
+        std.sys.write_text(std.path.join(root, "normal.txt"), "normal")?
+        std.sys.Fs.symlink(outside, std.path.join(root, "link"))?
+        let escaped = view_file(root, "link/secret.txt", 1, 0)
+        assert escaped.is_error
+        assert escaped.content.contains("unsafe path")
+        let write_escaped = write_file(root, "link/new.txt", "bad")
+        assert write_escaped.is_error
+        let normal = view_file(root, "normal.txt", 1, 0)
+        assert !normal.is_error && normal.content.contains("normal")
+        let created = write_file(root, "created.txt", "ok")
+        assert !created.is_error
+        assert std.sys.Fs.read_text(std.path.join(root, "created.txt"))? == "ok"
+    }
 }

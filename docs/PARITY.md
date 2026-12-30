@@ -22,7 +22,7 @@ Statuses:
 | Non-interactive run | partial | Executes a bounded tool-using streaming-wire coder loop, persists intermediate transcript events, and can resume by explicit or latest session; incremental output rendering, exact upstream continuation semantics, and full permissions missing |
 | Session persistence | partial | JSONL bootstrap persists user, assistant tool-call, tool-result, and final-assistant messages with resumable metadata; assistant metadata now records per-response prompt/completion/total token usage while legacy raw tool-call arrays still decode; list/show exist; SQLite parity pending |
 | Built-in tools | partial | Ten core local/network tools exist; file-mutating and view/download schemas now use upstream file_path names, and fetch can save file_path bodies with legacy path input accepted internally; registry coverage, upstream edge semantics, grep include/literal_text implemented, comprehensive capping, file tracking, and remaining tool families pending |
-| Permissions | partial | Read-only tools are allowed in normal mode; safe shell subset, configured command/write/tool allowlists, credential-path protection, yolo dangerous-command blocking, sysadmin override, interactive once/session prompts for bash/write/network/custom tools, and exact per-session grant persistence exist; full upstream command analysis, rich dialogs, program-level/persistent approvals, cancellation, and audit state pending |
+| Permissions | partial | Read-only tools are allowed in normal mode; safe shell subset, configured command/write/tool allowlists, credential-path protection, canonical project-root confinement against symlink escapes, yolo dangerous-command blocking, sysadmin override, interactive once/session prompts for bash/write/network/custom tools, and exact per-session grant persistence exist; full upstream command analysis, rich dialogs, program-level/persistent approvals, cancellation, and audit state pending |
 | MCP | partial | Stdio MCP servers connect through Blood `mcp.process`, and Streamable HTTP MCP servers connect through Blood `mcp.http` with dual-era negotiation, static headers, retries, discovery, and calls; both project tools as namespaced model tools and flatten text/resource-link results. Persistent lifecycle, deprecated HTTP+SSE, prompts, OAuth, approvals, health, channels, and resource spill semantics pending |
 | LSP | planned | Client, discovery, lifecycle, tools pending |
 | Server/client mode | planned | HTTP API and workspace sharing pending |
@@ -78,7 +78,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | Tool/family | Status | Required behavior |
 | --- | --- | --- |
 | `bash` | partial | Shell commands now start through the background-job machinery, finish synchronously when fast, and migrate automatically after `auto_background_after` (default 60 seconds), with a one-second fast-failure wait for explicit background jobs; synchronous and `job_output` results use upstream-shaped 50 KiB/2000-line middle-preserving truncation, ANSI stripping, omitted-line notes, and complete plain-output spill files under `<data>/shell-output`; live completion reports, separate stderr/exit metadata, pruning/retention, exact no-output wording, cancellation semantics, and exact job lifecycle pending |
-| `view` | partial | UTF-8 line-numbered reads with offset/limit and strict project-path validation; binary/image handling pending |
+| `view` | partial | UTF-8 line-numbered reads with offset/limit and strict project-path validation including canonical symlink-escape rejection; binary/image handling pending |
 | `write` | partial | Create/overwrite UTF-8 files with parent creation, project confinement, and first permission checks; file tracking pending |
 | `edit` / `edit_batch` | partial | Exact replacement and atomic `multiedit` batch exist; whitespace-insensitive matching and line-ending preservation pending |
 | `ls` | partial | Sorted recursive-independent directory listing with directory markers; ignore handling and metadata formatting pending |
@@ -86,7 +86,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | `grep` / ripgrep integration | partial | Recursive regex search using Blood regex with result limits and non-UTF-8 skipping; context, binary behavior, ignore files, and rg parity pending |
 | `fetch` / `web_fetch` | partial | `fetch` retrieves HTTP(S) as UTF-8 with byte-capped output through the agent loop; redirects/content extraction/caching/security depth and separate `web_fetch` behavior pending |
 | `web_search` | planned | Search provider integration and result formatting |
-| `download` | partial | Downloads HTTP(S) bytes into a confined project path with parent creation and write-permission gating; progress, resume, size limits, and richer safety pending |
+| `download` | partial | Downloads HTTP(S) bytes into a canonical-confined project path with symlink-escape rejection, parent creation, and write-permission gating; progress, resume, size limits, and richer safety pending |
 | `diagnostics` | planned | LSP diagnostic aggregation |
 | `lsp_definition` | planned | Go-to-definition through active language servers |
 | `lsp_symbols` | planned | Workspace/document symbols |
