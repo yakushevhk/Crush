@@ -405,10 +405,19 @@ priv fn shell_insert_pairs(mut target: Map<str, str>, args: Vec<str>, flag: str)
     }
 }
 
-priv fn shell_provider_type(value: str) -> str {
-    if value == "anthropic" || value == "messages" { return "anthropic" }
-    if value == "openai" || value == "openai-compat" || value == "completions" || value == "responses" || value == "ollama" || value == "lmstudio" || value == "llamacpp" { return "openai" }
+/// Map upstream legacy provider type names onto the endpoint protocol family.
+/// `openai` is intentionally Responses in upstream v3, while openai-compat,
+/// OpenRouter, Vercel, Google compatibility endpoints, and local servers use
+/// chat completions.
+pub fn normalize_provider_type(value: str) -> str {
+    if value == "anthropic" || value == "messages" || value == "bedrock" { return "anthropic" }
+    if value == "responses" || value == "azure" || value == "openai" { return "responses" }
+    if value.is_empty() || value == "openai-compat" || value == "completions" || value == "openrouter" || value == "vercel" || value == "google" || value == "google-vertex" || value == "ollama" || value == "lmstudio" || value == "llamacpp" { return "openai" }
     value.clone()
+}
+
+priv fn shell_provider_type(value: str) -> str {
+    normalize_provider_type(value)
 }
 
 priv fn apply_shell_provider(mut cfg: CrushConfig, args: Vec<str>) {
@@ -1039,6 +1048,17 @@ test "plugin discovery orders root and one-level scripts and skips hidden or dee
     }
 }
 
+
+
+test "provider type normalization follows upstream legacy mappings" {
+    assert normalize_provider_type("openai") == "responses"
+    assert normalize_provider_type("azure") == "responses"
+    assert normalize_provider_type("openai-compat") == "openai"
+    assert normalize_provider_type("openrouter") == "openai"
+    assert normalize_provider_type("google") == "openai"
+    assert normalize_provider_type("anthropic") == "anthropic"
+    assert normalize_provider_type("bedrock") == "anthropic"
+}
 
 test "hook event lookup accepts upstream spelling variants" {
     let hooks: Map<str, Vec<HookConfig>> = Map.new()

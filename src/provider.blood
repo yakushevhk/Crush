@@ -410,6 +410,219 @@ pub fn anthropic_chat_response(response: AnthropicResponse) -> ChatResponse {
     }
 }
 
+
+/// Sparse input item for OpenAI's Responses API. One representation covers
+/// messages, prior function calls, and function call outputs.
+@derive(std.Eq, std.Show, std.Json)
+pub struct ResponsesInputItem {
+    @std.Json(omit_empty: true)
+    pub type: str = "",
+    @std.Json(omit_empty: true)
+    pub role: str = "",
+    @std.Json(omit_empty: true)
+    pub content: Vec<ResponsesContent> = [],
+    @std.Json(omit_empty: true)
+    pub call_id: str = "",
+    @std.Json(omit_empty: true)
+    pub name: str = "",
+    @std.Json(omit_empty: true)
+    pub arguments: str = "",
+    @std.Json(omit_empty: true)
+    pub output: str = "",
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct ResponsesContent {
+    pub type: str = "",
+    pub text: str = "",
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct ResponsesTool {
+    pub type: str = "function",
+    pub name: str = "",
+    pub description: str = "",
+    pub parameters: std.json.Value = .Null,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct ResponsesReasoning {
+    pub effort: str = "",
+}
+
+/// Non-streaming OpenAI Responses request.
+@derive(std.Eq, std.Show, std.Json)
+pub struct ResponsesRequest {
+    pub model: str = "",
+    @std.Json(omit_empty: true)
+    pub instructions: str = "",
+    pub input: Vec<ResponsesInputItem> = [],
+    @std.Json(omit_empty: true)
+    pub tools: Vec<ResponsesTool> = [],
+    @std.Json(omit_empty: true)
+    pub temperature: Option<f64>,
+    @std.Json(omit_empty: true)
+    pub top_p: Option<f64>,
+    @std.Json(omit_empty: true)
+    pub max_output_tokens: Option<u64>,
+    @std.Json(omit_empty: true)
+    pub reasoning: Option<ResponsesReasoning>,
+}
+
+@derive(Copy, std.Eq, std.Show, std.Json, std.Default)
+pub struct ResponsesUsage {
+    pub input_tokens: u64 = 0,
+    pub output_tokens: u64 = 0,
+    pub total_tokens: u64 = 0,
+}
+
+/// Sparse output item returned by the Responses API.
+@derive(std.Eq, std.Show, std.Json)
+pub struct ResponsesOutputItem {
+    pub type: str = "",
+    @std.Json(default: true)
+    pub role: str,
+    @std.Json(default: true)
+    pub content: Vec<ResponsesContent>,
+    @std.Json(default: true)
+    pub call_id: str,
+    @std.Json(default: true)
+    pub id: str,
+    @std.Json(default: true)
+    pub name: str,
+    @std.Json(default: true)
+    pub arguments: str,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct ResponsesResponse {
+    pub id: str = "",
+    pub object: str = "",
+    pub created_at: u64 = 0,
+    pub model: str = "",
+    @std.Json(default: true)
+    pub output: Vec<ResponsesOutputItem>,
+    @std.Json(default: true)
+    pub usage: ResponsesUsage,
+}
+
+
+/// Convert the internal transcript to Responses instructions plus typed input
+/// items. System messages are concatenated because Responses carries them in
+/// the top-level instructions field.
+pub fn responses_input(messages: Vec<ChatMessage>) -> (str, Vec<ResponsesInputItem>) {
+    let instructions = ""
+    let out: Vec<ResponsesInputItem> = []
+    for message in messages {
+        if message.role == "system" {
+            if message.content is .Some(content) {
+                if !instructions.is_empty() { instructions.push("\n\n") }
+                instructions.push(content)
+            }
+        } else if message.role == "tool" {
+            out.push(ResponsesInputItem {
+                type: "function_call_output",
+                call_id: message.tool_call_id.clone(),
+                output: if message.content is .Some(content) { content.clone() } else { "" },
+            })
+        } else if message.role == "assistant" {
+            if message.content is .Some(content) {
+                if !content.is_empty() {
+                    out.push(ResponsesInputItem {
+                        type: "message",
+                        role: "assistant",
+                        content: [ResponsesContent { type: "output_text", text: content.clone() }],
+                    })
+                }
+            }
+            for call in message.tool_calls {
+                out.push(ResponsesInputItem {
+                    type: "function_call",
+                    call_id: call.id.clone(),
+                    name: call.function.name.clone(),
+                    arguments: call.function.arguments.clone(),
+                })
+            }
+        } else if message.role == "user" {
+            let text = if message.content is .Some(content) { content.clone() } else { "" }
+            out.push(ResponsesInputItem {
+                type: "message",
+                role: "user",
+                content: [ResponsesContent { type: "input_text", text }],
+            })
+        }
+    }
+    (instructions, out)
+}
+
+/// Convert OpenAI-shaped tool metadata to flat Responses function tools.
+pub fn responses_tools(tools: Vec<ChatTool>) -> Vec<ResponsesTool> {
+    let out: Vec<ResponsesTool> = []
+    for tool in tools {
+        out.push(ResponsesTool {
+            type: "function",
+            name: tool.function.name.clone(),
+            description: tool.function.description.clone(),
+            parameters: tool.function.parameters.clone(),
+        })
+    }
+    out
+}
+
+/// Build a non-streaming Responses request from the internal chat shape.
+pub fn responses_request(selection: Selection, request: ChatRequest) -> ResponsesRequest {
+    let (instructions, input) = responses_input(request.messages)
+    ResponsesRequest {
+        model: request.model.clone(),
+        instructions,
+        input,
+        tools: responses_tools(request.tools),
+        temperature: request.temperature,
+        top_p: request.top_p,
+        max_output_tokens: request.max_tokens,
+        reasoning: if request.reasoning_effort is .Some(effort) { .Some(ResponsesReasoning { effort: effort.clone() }) } else { .None },
+    }
+}
+
+/// Convert a Responses API response into the internal chat completion shape.
+pub fn responses_chat_response(response: ResponsesResponse) -> ChatResponse {
+    let text = ""
+    let calls: Vec<ChatToolCall> = []
+    for item in response.output {
+        if item.type == "message" {
+            for part in item.content {
+                if part.type == "output_text" || part.type == "text" { text.push(part.text) }
+            }
+        } else if item.type == "function_call" {
+            calls.push(ChatToolCall {
+                id: if item.call_id.is_empty() { item.id.clone() } else { item.call_id.clone() },
+                type: "function",
+                function: ToolCallFunction { name: item.name.clone(), arguments: if item.arguments.is_empty() { "{}" } else { item.arguments.clone() } },
+            })
+        }
+    }
+    ChatResponse {
+        id: response.id.clone(),
+        object: "chat.completion",
+        created: response.created_at,
+        model: response.model.clone(),
+        choices: [ChatChoice {
+            index: 0,
+            message: ChatChoiceMessage {
+                role: "assistant",
+                content: if text.is_empty() { .None } else { .Some(text) },
+                tool_calls: calls.clone(),
+            },
+            finish_reason: if calls.len() > 0 { "tool_calls" } else { "stop" },
+        }],
+        usage: .Some(ChatUsage {
+            prompt_tokens: response.usage.input_tokens,
+            completion_tokens: response.usage.output_tokens,
+            total_tokens: if response.usage.total_tokens > 0 { response.usage.total_tokens } else { response.usage.input_tokens + response.usage.output_tokens },
+        }),
+    }
+}
+
 /// Concrete provider endpoint selected for one run.
 @derive(std.Eq, std.Show)
 pub struct Selection {
@@ -447,14 +660,15 @@ priv fn configured_model(cfg: config.CrushConfig, key: str, provider: config.Pro
 
 priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.ProviderConfig) -> Option<Selection> needs { std.sys.Env } {
     if p.disable || p.base_url.is_empty() { return .None }
-    if !(p.type.is_empty() || p.type == "openai" || p.type == "anthropic") { return .None }
+    let normalized_type = config.normalize_provider_type(p.type)
+    if !(normalized_type == "openai" || normalized_type == "anthropic" || normalized_type == "responses") { return .None }
     let api_key = config.resolve_credential(p.api_key)
     if !p.api_key.is_empty() && api_key.is_empty() { return .None }
     let model = configured_model(cfg, key, p)
     if model.is_empty() { return .None }
     let selection = Selection {
         provider: key.clone(),
-        provider_type: if p.type.is_empty() { "openai" } else { p.type.clone() },
+        provider_type: normalized_type,
         base_url: p.base_url.clone(),
         api_key,
         model,
@@ -533,6 +747,7 @@ pub fn resolve(cfg: config.CrushConfig) -> Option<Selection> needs { std.sys.Env
         if key.is_empty() { return .None }
         return .Some(Selection {
             provider: "openai",
+            provider_type: "responses",
             base_url: std.sys.Env.var("OPENAI_BASE_URL") ?? "https://api.openai.com/v1",
             api_key: key,
             model: std.sys.Env.var("OPENAI_MODEL") ?? "gpt-4o-mini",
@@ -635,6 +850,41 @@ priv fn process_stream_chunk(chunk: StreamChunk, mut content: str, mut builders:
 }
 
 
+priv fn post_responses(selection: Selection, payload: str) -> str
+    needs { http.Client }
+    fails { ProviderError, http.ClientError }
+{
+    if selection.base_url.is_empty() {
+        fail ProviderError { message: "provider base_url is empty" }
+    }
+    let headers = provider_headers(selection)
+    let options = http.RequestOptions {
+        bearer: if selection.api_key.is_empty() { .None } else { .Some(selection.api_key.clone()) },
+        headers,
+        timeout: .Some(http.ClientTimeout.streaming()),
+    }
+    let response = http.Client.post(endpoint(selection.base_url, "/responses"), http.ClientBody.Json { data: payload.clone() }, options)?
+    let text = response.text()?
+    if response.status < 200 || response.status >= 300 {
+        fail ProviderError { message: text, status: response.status }
+    }
+    text
+}
+
+/// Execute one non-streaming OpenAI Responses request. Incremental Responses
+/// SSE events remain a later transport milestone; tool use and usage are real.
+pub fn complete_responses(selection: Selection, request: ChatRequest) -> ChatResponse
+    needs { http.Client }
+    fails { ProviderError, http.ClientError, std.json.Bad }
+{
+    if selection.model.is_empty() || request.model.is_empty() {
+        fail ProviderError { message: "model is empty" }
+    }
+    let payload = merge_extra_body(selection, std.json.encode(responses_request(selection, request)))?
+    let text = post_responses(selection, payload)?
+    responses_chat_response(std.json.decode<ResponsesResponse>(text)?)
+}
+
 priv fn post_anthropic(selection: Selection, payload: str) -> str
     needs { http.Client }
     fails { ProviderError, http.ClientError }
@@ -684,6 +934,8 @@ pub fn complete_chat_streaming(selection: Selection, move request: ChatRequest) 
 {
     if selection.provider_type == "anthropic" {
         complete_anthropic(selection, request)?
+    } else if selection.provider_type == "responses" {
+        complete_responses(selection, request)?
     } else {
         complete_openai_streaming(selection, move request)?
     }
@@ -813,6 +1065,52 @@ pub fn complete_openai_streaming(selection: Selection, move request: ChatRequest
     }
 }
 
+
+
+test "responses conversion maps instructions tools and tool results" {
+    let assistant = ChatChoiceMessage {
+        role: "assistant",
+        content: .Some("checking"),
+        tool_calls: [ChatToolCall { id: "call_1", function: ToolCallFunction { name: "ls", arguments: "{}" } }],
+    }
+    let (instructions, input) = responses_input([
+        system_message("sys"),
+        user_message("hi"),
+        assistant_message(move assistant),
+        tool_message("call_1", "files"),
+    ])
+    assert instructions == "sys"
+    assert input.len() == 4
+    assert input[0].role == "user" && input[0].content[0].type == "input_text"
+    assert input[1].role == "assistant" && input[1].content[0].type == "output_text"
+    assert input[2].type == "function_call" && input[2].call_id == "call_1"
+    assert input[3].type == "function_call_output" && input[3].output == "files"
+}
+
+test "responses response adapts text function calls and usage" {
+    let response = std.json.decode<ResponsesResponse>(r#"{"id":"resp","object":"response","created_at":1,"model":"gpt","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}]},{"type":"function_call","id":"fc","call_id":"call_1","name":"ls","arguments":"{}"}],"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}"#)?
+    let adapted = responses_chat_response(response)
+    assert adapted.choices[0].message.content == .Some("hi")
+    assert adapted.choices[0].message.tool_calls.len() == 1
+    assert adapted.choices[0].message.tool_calls[0].id == "call_1"
+    assert adapted.choices[0].finish_reason == "tool_calls"
+    if adapted.usage is .Some(usage) {
+        assert usage.total_tokens == 5
+    } else {
+        assert false
+    }
+}
+
+test "responses request encodes flat tools and reasoning" {
+    let selection = Selection { model: "gpt" }
+    let request = chat_request("gpt", [user_message("hi")], [])
+    request.reasoning_effort = .Some("high")
+    request.max_tokens = .Some(123)
+    let encoded = std.json.encode(responses_request(selection, request))
+    assert encoded.contains("\"max_output_tokens\":123")
+    assert encoded.contains("\"effort\":\"high\"")
+    assert encoded.contains("\"input_text\"")
+}
 
 test "anthropic conversion extracts system and groups tool results" {
     let assistant = ChatChoiceMessage {

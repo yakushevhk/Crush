@@ -17,7 +17,7 @@ Statuses:
 | CLI surface | partial | Persistent global flag parser, mutual-exclusion validation, `help`, `version`, `dirs`, `models`, `schema`, placeholder `run`, and initial `session list/show`; many subcommands still missing |
 | Directory resolution | partial | XDG/data/config/cache resolution without full upstream compatibility or `--data-dir` merging |
 | Agent runtime | partial | Bounded streaming-wire coder loop exists with OpenAI-compatible function calling and the growing local/network/job/task tool surface plus synchronous subagents; no incremental rendering, retries, compaction, cancellation, detached subagents, or full multi-agent orchestration |
-| Provider runtime | partial | HTTP/TLS dependencies locked; OpenAI-compatible non-streaming/streaming plus buffered Anthropic messages wire protocols, SSE accumulation for OpenAI-compatible providers, env/config provider selection, configured extra HTTP headers, large-model max_tokens/reasoning/sampling defaults, provider system_prompt_prefix, bootstrap session-affinity headers, provider extra_body merging, response decoding, and usage model bootstrap implemented; incremental streaming callbacks pending |
+| Provider runtime | partial | HTTP/TLS dependencies locked; OpenAI-compatible chat-completions streaming, non-streaming OpenAI Responses, and buffered Anthropic messages wire protocols, SSE accumulation for OpenAI-compatible providers, env/config provider selection, configured extra HTTP headers, large-model max_tokens/reasoning/sampling defaults, provider system_prompt_prefix, bootstrap session-affinity headers, provider extra_body merging, response decoding, and usage model bootstrap implemented; incremental streaming callbacks pending |
 | Interactive TUI | partial | Line-oriented interactive loop drives the real agent and session continuation; full Bubble Tea-style layout, rendering, editor, pickers, dialogs, mouse, and cancellation pending |
 | Non-interactive run | partial | Executes a bounded tool-using streaming-wire coder loop, persists intermediate transcript events, and can resume by explicit or latest session; incremental output rendering, exact upstream continuation semantics, and full permissions missing |
 | Session persistence | partial | JSONL bootstrap persists user, assistant tool-call, tool-result, and final-assistant messages with resumable metadata; list/show exist; SQLite parity pending |
@@ -56,7 +56,7 @@ Statuses:
 | `crush run --verbose` | partial | Tool call start/completion diagnostics stream to stderr; full provider/event/log streaming pending |
 | `crush run --model/-m` | partial | Bare and provider-qualified overrides affect the outbound model; catalog disambiguation, validation, and small-model coupling pending |
 | `crush run --small-model` | partial | Flag parses, overrides session metadata, and falls back to models.small metadata, but no secondary-model runtime consumer exists yet |
-| `crush run --reasoning-effort` | partial | Value is sent as OpenAI-compatible `reasoning_effort`; provider/model capability validation pending |
+| `crush run --reasoning-effort` | partial | Value is sent as OpenAI-compatible `reasoning_effort` or Responses reasoning effort; provider/model capability validation pending |
 | `crush acp` | planned | Agent Client Protocol endpoint missing |
 | `crush dirs` | partial | Prints data/config/cache paths; upstream exact layout still needs verification |
 | `crush projects` | planned | Project list/prune operations missing |
@@ -117,7 +117,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | `.crush` project config | partial | `.crush.json` participates in upward project merging and overrides `crush.json` in the same directory; `.crushrc` is also executed and takes precedence over JSON; `.crush` plugin shell loading/install scope implemented, skills directories pending |
 | user config directory | partial | crush.json discovery implemented; XDG/CRUSH_CONFIG_DIR layering is partial |
 | environment variable expansion | partial | `$VAR` and `${VAR}` expansion implemented for credential templates; command substitution and full shell semantics pending |
-| provider definitions | planned | Full provider/model schema pending |
+| provider definitions | partial | Legacy/v3 type normalization maps openai/azure to Responses, openai-compat/OpenRouter/Vercel/Google/local types to completions, and anthropic/bedrock to messages; OAuth, discovery, usage meters, gateways, and full schema pending |
 | model selection aliases | planned | models.large provider precedence implemented; small/default runtime resolution pending |
 | permissions config | partial | default_mode selects normal/yolo/sysadmin when no explicit mode flag is present, allowed_commands exact/prefix rules allow otherwise-denied bash commands in normal mode, and allowed_write_paths exact/directory-boundary rules allow otherwise-denied write/edit/multiedit/download paths in normal mode, allowed_tools preapproves named builtin/custom tools and custom tool:action pairs in normal mode, and options.disabled_tools removes tools from the schema plus defensively rejects direct calls; full rule language, persistent/session prompt approvals, rich prompt UI, and audit state pending |
 | MCP server config | partial | `mcp` maps decode and merge command/args/type/disabled/enabled_tools/disabled_tools/timeout/tool_timeout/url/env shapes; stdio command/args/filtering/timeouts are used, while env expansion, HTTP/SSE, headers, and OAuth remain pending |
@@ -132,24 +132,24 @@ Each row corresponds to a tool implementation or closely related tool family in 
 
 | Provider area | Status | Notes |
 | --- | --- | --- |
-| OpenAI-compatible chat completions | partial | Non-streaming `/chat/completions` plus streaming SSE with function-call accumulation work against mock servers; incremental rendering, vision, reasoning, provider extensions, and exact provider normalization missing |
+| OpenAI-compatible chat completions | partial | Non-streaming `/chat/completions` plus streaming SSE with function-call accumulation work against mock servers; incremental rendering, vision, provider extensions, and exact per-provider quirks missing |
 | Anthropic messages | partial | Config/env provider selection, `/messages` requests, x-api-key/version headers, system extraction, alternating block transcript conversion, grouped tool results, tool_use adaptation, sampling/max_tokens, usage adaptation, and extra_body merge work; Anthropic SSE streaming, thinking blocks, images/files, cache control, betas, OAuth, and exact model capabilities pending |
 | Hyper | planned | Auth and catalog behavior required |
-| OpenAI first-party | planned | API-key and model metadata |
+| OpenAI first-party | partial | Non-streaming Responses API requests, instructions extraction, typed input history, flat function tools, function_call/function_call_output adaptation, reasoning effort, max_output_tokens, sampling, usage adaptation, legacy openai type mapping, and env selection implemented; Responses SSE, store/conversation state, images/files, built-in tools, service tiers, and exact model metadata pending |
 | Gemini | planned | Wire format and OAuth/API-key variants |
 | OpenRouter | planned | OpenAI-compatible plus catalog details |
 | AWS Bedrock | planned | SigV4/auth refresh/model specifics |
 | Vertex AI | planned | Google auth and endpoint construction |
 | GitHub Copilot | planned | OAuth/device flow and headers |
 | local Ollama/LM Studio compatible servers | planned | Discovery and OpenAI-compatible paths |
-| custom providers | partial | User-configured base URLs, openai/anthropic types, headers, body, affinity, and model defaults work for configured providers; full catalog provider types and rewrite programs pending |
+| custom providers | partial | User-configured base URLs, completions/responses/messages type normalization, headers, body, affinity, and model defaults work for configured providers; full catalog provider types, OAuth, discovery, gateways, and rewrite programs pending |
 | model discovery `/v1/models` | planned | Merge/override semantics missing |
 | Catwalk catalog update | planned | `update-providers` missing |
 | streaming responses | planned | SSE parsing and event normalization |
 | tool calling | planned | Provider-specific schema/result conversion |
 | vision/audio/file inputs | planned | Multimodal content normalization |
 | reasoning/thinking controls | planned | Effort validation and redaction |
-| cost/token accounting | planned | Usage extraction per provider |
+| cost/token accounting | partial | Chat-completions, Anthropic, and Responses usage counts feed session totals; cost/model metadata and per-message accounting pending |
 
 ## Agent runtime parity
 
