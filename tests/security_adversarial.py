@@ -53,11 +53,15 @@ class ScriptedServer:
                     if is_agent:
                         outer.agent_requests += 1
                         scripted = outer.script(outer.agent_requests, body)
-                        if len(scripted) == 3:
+                        if len(scripted) == 4:
+                            msg, done, status_override, extra_headers = scripted
+                        elif len(scripted) == 3:
                             msg, done, status_override = scripted
+                            extra_headers = []
                         else:
                             msg, done = scripted
                             status_override = None
+                            extra_headers = []
                     else:
                         msg, done = {"role": "assistant", "content": "synthetic-title"}, False
                         status_override = None
@@ -65,6 +69,8 @@ class ScriptedServer:
                         raw = json.dumps({"error": {"message": "synthetic transient failure"}}).encode()
                         self.send_response(status_override)
                         self.send_header("content-type", "application/json")
+                        for header_name, header_value in extra_headers:
+                            self.send_header(header_name, header_value)
                         self.send_header("content-length", str(len(raw)))
                         self.end_headers()
                         self.wfile.write(raw)
@@ -263,6 +269,34 @@ def transient_retry_case(binary, tmp):
         "run": run, "errors": server.errors, "agent_requests": server.agent_requests,
     }
 
+def retry_status_matrix_case(binary, tmp):
+    statuses = [408, 425, 429, 500, 502, 503, 504]
+    details = {}
+    for status in statuses:
+        case_dir = tmp / f"status-{status}"
+        case_dir.mkdir()
+        project, data = scaffold(case_dir)
+
+        def script(count, body, status=status):
+            if count == 1:
+                headers = [("Retry-After", "0")] if status == 429 else []
+                return {"role": "assistant", "content": "unused"}, False, status, headers
+            return {"role": "assistant", "content": f"retry-{status}-complete"}, True
+
+        server, thread = start_server(script)
+        run = invoke(binary, project, data, "openai-compat", server.port)
+        thread.join(8)
+        details[str(status)] = {
+            "passed": run["returncode"] == 0 and f"retry-{status}-complete" in run["stdout"] and server.agent_requests == 2 and not server.errors,
+            "run": {"returncode": run["returncode"], "stdout": run["stdout"][-200:], "stderr": run["stderr"][-300:], "wall_ms": run["wall_ms"]},
+            "agent_requests": server.agent_requests,
+            "errors": server.errors,
+        }
+    return {
+        "passed": all(item["passed"] for item in details.values()),
+        "statuses": details,
+    }
+
 def truncated_sse_case(binary, tmp):
     project, data = scaffold(tmp)
 
@@ -310,6 +344,7 @@ def main():
             ("provider_response_backpressure", lambda d: provider_backpressure_case(binary, d)),
             ("provider_transient_retry", lambda d: transient_retry_case(binary, d)),
             ("partial_sse_injection", lambda d: truncated_sse_case(binary, d)),
+            ("retry_status_matrix", lambda d: retry_status_matrix_case(binary, d)),
         ]:
             case_dir = root / name; case_dir.mkdir()
             cases[name] = fn(case_dir)
