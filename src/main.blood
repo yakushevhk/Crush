@@ -428,15 +428,22 @@ priv fn interactive_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.
                 }
                 continue
             }
+            if prompt == "/sessions" {
+                let _ = session_list_cmd(options.custom_data_dir, false)
+                continue
+            }
             if prompt.starts_with("/session ") {
                 let requested_session = prompt[9..].trim()
                 if requested_session.is_empty() {
                     print_err("usage: /session id-or-prefix")
                     continue
                 }
-                active_session = requested_session.clone()
-                active_continue = false
-                print_out("active session: $active_session\n")?
+                let store = session.Store.at(sessions_root(options.custom_data_dir))
+                if resolve_session_input(store, requested_session) is .Some(resolved_session) {
+                    active_session = resolved_session.clone()
+                    active_continue = false
+                    print_out("active session: $active_session\n")?
+                }
                 continue
             }
             let run_options = RunOptions {
