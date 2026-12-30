@@ -341,6 +341,7 @@ $arg_prompt" }
             return 1
         },
     }
+    append_log(data_dir(custom_data_dir), "INFO", "run start session=$session_id cwd=$root mode=$mode")
     if provider.resolve(cfg) is .Some(resolved) {
         let model_result = provider.apply_model_override(resolved, model_override)
         if model_result.is_err() {
@@ -361,7 +362,12 @@ $arg_prompt" }
         }
         let answer = outcome.text.clone()
         try {
-            for event in outcome.events {
+            if outcome.failed {
+            append_log(data_dir(custom_data_dir), "ERROR", "run failed session=$session_id error=${outcome.error}")
+        } else {
+            append_log(data_dir(custom_data_dir), "INFO", "run finished session=$session_id steps=${outcome.steps} tokens=${outcome.total_tokens}")
+        }
+        for event in outcome.events {
                 let message = session.make_message(session_id, event.role, event.content)?
                 message.provider = selection.provider.clone()
                 message.model = selection.model.clone()
@@ -461,6 +467,63 @@ priv fn session_show_cmd(custom_data_dir: str, id: str) -> u8 needs { std.sys.En
 }
 
 
+
+
+priv fn parse_u64_text(text: str, fallback: u64) -> u64 {
+    if text.is_empty() { return fallback }
+    let value: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b < '0' || b > '9' { return fallback }
+        value = value * 10 + (b - '0').to_u64()
+        i += 1
+    }
+    value
+}
+
+priv fn append_log(root: str, level: str, message: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    try { logging.append(root, level, message)? } catch {
+        std.sys.IoError { .. } => print_err("crush: warning: could not write log"),
+        std.Malformed { .. } => print_err("crush: warning: log encoding failed"),
+    }
+}
+
+priv fn logs_cmd(custom_data_dir: str, follow: bool, tail_text: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if follow {
+        print_err("crush: log following is not implemented yet in the Blood port")
+        return 1
+    }
+    let root = data_dir(custom_data_dir)
+    try {
+        let text = logging.read(root)?
+        if text.is_empty() {
+            print_out("no logs found
+")?
+            return 0
+        }
+        let limit = parse_u64_text(tail_text, 1000)
+        let lines = text.lines()
+        let start = if lines.len() > limit { lines.len() - limit } else { 0 }
+        let out = ""
+        for i in start..lines.len() {
+            out.push(lines[i])
+            out.push("
+")
+        }
+        print_out(out)?
+        0
+    } catch {
+        std.sys.IoError { .. } => {
+            print_err("crush: could not read logs")
+            1
+        },
+        std.Malformed { .. } => {
+            print_err("crush: logs are not valid UTF-8")
+            1
+        },
+    }
+}
 
 priv fn projects_cmd(custom_data_dir: str, json_output: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let root = data_dir(custom_data_dir)
@@ -694,7 +757,8 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
         "session" | "sessions" | "s" => session_cmd(parsed.args, parsed.data_dir),
         "stats" => stats_cmd(parsed.data_dir),
         "projects" => projects_cmd(parsed.data_dir, parsed.json),
-        "acp" | "login" | "logout" | "logs" | "server" | "usage" | "update-providers" | "plugin" => unimplemented_cmd(parsed.command),
+        "logs" => logs_cmd(parsed.data_dir, parsed.follow, parsed.tail),
+        "acp" | "login" | "logout" | "server" | "usage" | "update-providers" | "plugin" => unimplemented_cmd(parsed.command),
         _ => usage_error("unknown command: ${parsed.command}"),
     }
 }

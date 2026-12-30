@@ -1,0 +1,28 @@
+namespace logging
+
+priv fn log_path(root: str) -> str {
+    std.path.join(std.path.join(root, "logs"), "crush.log")
+}
+
+/// Append one line to the bootstrap crush.log. This intentionally uses
+/// read-plus-write because the Blood filesystem surface does not yet expose an
+/// append-only typed operation; atomic rotation and concurrent writer safety
+/// are parity work.
+pub fn append(root: str, level: str, message: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let path = log_path(root)
+    std.sys.Fs.make_dir_all(std.path.join(root, "logs"))?
+    let text = if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" }
+    text.push("${session.now_unix_ms()} ")
+    text.push(level)
+    text.push(" ")
+    text.push(message)
+    text.push("
+")
+    std.sys.write_text(path, text)?
+}
+
+pub fn read(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let path = log_path(root)
+    if !(std.sys.Fs.exists(path)?) { return "" }
+    std.sys.Fs.read_text(path)?
+}

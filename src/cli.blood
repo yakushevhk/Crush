@@ -16,6 +16,8 @@ pub struct ParsedCli {
     pub normal: bool = false,
     pub clean: bool = false,
     pub json: bool = false,
+    pub follow: bool = false,
+    pub tail: str = "",
     pub session: str = "",
     pub continue_recent: bool = false,
     pub prompt: str = "",
@@ -118,6 +120,22 @@ pub fn parse(args: Vec<str>) -> ParsedCli fails { CliError } {
         }
         if word == "--json" {
             parsed.json = true
+            i += 1
+            continue
+        }
+        if word == "-f" || word == "--follow" {
+            parsed.follow = true
+            i += 1
+            continue
+        }
+        if word == "-t" || word == "--tail" {
+            let (value, next) = take_value(args, i, word)?
+            parsed.tail = value
+            i = next
+            continue
+        }
+        if inline_value(word, "--tail") is .Some(value) {
+            parsed.tail = value
             i += 1
             continue
         }
