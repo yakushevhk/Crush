@@ -21,14 +21,17 @@ pub struct AgentOutcome {
     pub tool_calls: u64 = 0,
     pub failed: bool = false,
     pub events: Vec<TranscriptEvent> = [],
+    pub prompt_tokens: u64 = 0,
+    pub completion_tokens: u64 = 0,
+    pub total_tokens: u64 = 0,
 }
 
-priv fn failure(message: str, steps: u64, tool_calls: u64, move events: Vec<TranscriptEvent>) -> AgentOutcome {
-    AgentOutcome { error: message.clone(), steps, tool_calls, failed: true, events }
+priv fn failure(message: str, steps: u64, tool_calls: u64, move events: Vec<TranscriptEvent>, prompt_tokens: u64, completion_tokens: u64, total_tokens: u64) -> AgentOutcome {
+    AgentOutcome { error: message.clone(), steps, tool_calls, failed: true, events, prompt_tokens, completion_tokens, total_tokens }
 }
 
-priv fn success(message: str, steps: u64, tool_calls: u64, move events: Vec<TranscriptEvent>) -> AgentOutcome {
-    AgentOutcome { text: message.clone(), steps, tool_calls, events }
+priv fn success(message: str, steps: u64, tool_calls: u64, move events: Vec<TranscriptEvent>, prompt_tokens: u64, completion_tokens: u64, total_tokens: u64) -> AgentOutcome {
+    AgentOutcome { text: message.clone(), steps, tool_calls, events, prompt_tokens, completion_tokens, total_tokens }
 }
 
 pub fn system_prompt(root: str, mode: str) -> str {
@@ -97,18 +100,26 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
     let steps: u64 = 0
     let tool_calls: u64 = 0
     let events: Vec<TranscriptEvent> = []
+    let prompt_tokens: u64 = 0
+    let completion_tokens: u64 = 0
+    let total_tokens: u64 = 0
     while steps < MAX_STEPS {
         steps += 1
         let request = provider.chat_request(selection.model, messages.clone(), tools.tool_specs())
         if !reasoning_effort.is_empty() { request.reasoning_effort = .Some(reasoning_effort.clone()) }
         let response = try { provider.complete_openai_streaming(selection, request)? } catch {
-            provider.ProviderError { message, status } => return failure("provider returned HTTP $status: $message", steps, tool_calls, move events),
-            http.ClientError.Request { .. } => return failure("provider request failed", steps, tool_calls, move events),
-            http.ClientError.Response { .. } => return failure("provider response failed", steps, tool_calls, move events),
-            std.json.Bad { .. } => return failure("provider returned invalid chat completion JSON", steps, tool_calls, move events),
+            provider.ProviderError { message, status } => return failure("provider returned HTTP $status: $message", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens),
+            http.ClientError.Request { .. } => return failure("provider request failed", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens),
+            http.ClientError.Response { .. } => return failure("provider response failed", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens),
+            std.json.Bad { .. } => return failure("provider returned invalid chat completion JSON", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens),
+        }
+        if response.usage is .Some(usage) {
+            prompt_tokens += usage.prompt_tokens
+            completion_tokens += usage.completion_tokens
+            total_tokens += usage.total_tokens
         }
         if response.choices.len() == 0 {
-            return failure("provider returned no choices", steps, tool_calls, move events)
+            return failure("provider returned no choices", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
         }
         let message = response.choices[0].message.clone()
         let request_message = message.clone()
@@ -120,7 +131,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
             metadata_json: if message.tool_calls.len() == 0 { "" } else { std.json.encode(message.tool_calls) },
         })
         if message.tool_calls.len() == 0 {
-            return success(assistant_text, steps, tool_calls, move events)
+            return success(assistant_text, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
         }
         for call in message.tool_calls {
             tool_calls += 1
@@ -138,7 +149,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
             messages.push(provider.tool_message(call.id, result.content))
         }
     }
-    failure("agent reached the maximum of 12 steps", steps, tool_calls, move events)
+    failure("agent reached the maximum of 12 steps", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
 }
 
 test "system prompt names project and permission mode" {
@@ -148,7 +159,7 @@ test "system prompt names project and permission mode" {
 }
 
 test "outcome constructors preserve counters" {
-    let bad = failure("x", 2, 3, [])
+    let bad = failure("x", 2, 3, [], 4, 5, 6)
     assert bad.failed
     assert bad.steps == 2
     assert bad.tool_calls == 3

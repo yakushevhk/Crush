@@ -344,6 +344,7 @@ priv fn run_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.
                 session.append_message(store, message)?
             }
             session.sync_meta(store, session_id)?
+            session.add_usage(store, session_id, outcome.prompt_tokens, outcome.completion_tokens, outcome.total_tokens)?
         } catch {
             std.sys.IoError { .. } => {
                 print_err("crush: response received, but writing the assistant transcript failed")
@@ -432,6 +433,44 @@ priv fn session_show_cmd(custom_data_dir: str, id: str) -> u8 needs { std.sys.En
     }
 }
 
+
+priv fn stats_cmd(custom_data_dir: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let store = session.Store.at(sessions_root(custom_data_dir))
+    try {
+        let ids = session.list_ids(store)?
+        let total_sessions: u64 = 0
+        let total_messages: u64 = 0
+        let prompt_tokens: u64 = 0
+        let completion_tokens: u64 = 0
+        let total_tokens: u64 = 0
+        for id in ids {
+            let meta = session.load_meta(store, id)?
+            total_sessions += 1
+            total_messages += meta.message_count
+            prompt_tokens += meta.prompt_tokens
+            completion_tokens += meta.completion_tokens
+            total_tokens += meta.total_tokens
+        }
+        let avg_tokens = if total_sessions == 0 { 0 } else { total_tokens / total_sessions }
+        let avg_messages = if total_sessions == 0 { 0 } else { total_messages / total_sessions }
+        print_out("Crush usage statistics\n\nsessions:          $total_sessions\nmessages:          $total_messages\nprompt tokens:     $prompt_tokens\ncompletion tokens: $completion_tokens\ntotal tokens:      $total_tokens\navg tokens/session:   $avg_tokens\navg messages/session: $avg_messages\n\nCost, per-day, per-hour, per-model, response-time, and tool-use analytics are pending upstream-parity implementation.\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => {
+            print_err("crush: could not read session statistics")
+            1
+        },
+        std.Malformed { .. } => {
+            print_err("crush: session statistics are malformed")
+            1
+        },
+        std.json.Bad { .. } => {
+            print_err("crush: session statistics contain invalid JSON")
+            1
+        },
+    }
+}
+
 priv fn session_cmd(args: Vec<str>, custom_data_dir: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     if args.len() == 0 || args[0] == "list" {
         return session_list_cmd(custom_data_dir)
@@ -490,7 +529,8 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
         "schema" => schema_cmd(),
         "run" => run_cmd(RunOptions { words: parsed.args.clone(), custom_data_dir: parsed.data_dir.clone(), flag_cwd: parsed.cwd.clone(), mode: cli_parse.permission_mode(parsed), requested_session: parsed.session.clone(), continue_recent: parsed.continue_recent, model: parsed.model.clone(), small_model: parsed.small_model.clone(), reasoning_effort: parsed.reasoning_effort.clone() }),
         "session" => session_cmd(parsed.args, parsed.data_dir),
-        "acp" | "login" | "logout" | "logs" | "projects" | "server" | "stats" | "usage" | "update-providers" | "plugin" => unimplemented_cmd(parsed.command),
+        "stats" => stats_cmd(parsed.data_dir),
+        "acp" | "login" | "logout" | "logs" | "projects" | "server" | "usage" | "update-providers" | "plugin" => unimplemented_cmd(parsed.command),
         _ => usage_error("unknown command: ${parsed.command}"),
     }
 }
