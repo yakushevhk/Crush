@@ -17,6 +17,7 @@ crush - a terminal-first AI assistant for software development
 Usage:
   crush [flags]                 Start the interactive terminal interface
   crush run [flags] PROMPT...   Run one prompt non-interactively
+                               (-m/--model, --small-model, --reasoning-effort)
   crush models                  List configured and built-in models
   crush dirs                    Print Crush data, cache, and config directories
   crush schema                  Print the configuration JSON schema
@@ -195,6 +196,9 @@ priv struct RunOptions {
     mode: str = "",
     requested_session: str = "",
     continue_recent: bool = false,
+    model: str = "",
+    small_model: str = "",
+    reasoning_effort: str = "",
 }
 
 priv fn run_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, http.Client } {
@@ -204,6 +208,8 @@ priv fn run_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.
     let mode = options.mode
     let requested_session = options.requested_session
     let continue_recent = options.continue_recent
+    let model_override = options.model
+    let reasoning_effort = options.reasoning_effort.clone()
     if words.len() == 0 {
         return usage_error("run requires a prompt")
     }
@@ -309,13 +315,19 @@ priv fn run_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.
             return 1
         },
     }
-    if provider.resolve(cfg) is .Some(selection) {
+    if provider.resolve(cfg) is .Some(resolved) {
+        let model_result = provider.apply_model_override(resolved, model_override)
+        if model_result.is_err() {
+            print_err("crush: invalid --model override")
+            return 1
+        }
+        let selection = model_result.unwrap_or(resolved)
         let effective_prompt = if context.len() > 0 {
             "Use this project context when answering.\n$context\n\nUser request:\n$prompt"
         } else {
             prompt.clone()
         }
-        let outcome = agent.run_coder(selection, effective_prompt, root, mode, move agent.transcript_history(prior))
+        let outcome = agent.run_coder(agent.RunInput { selection: selection.clone(), prompt: effective_prompt, root: root.clone(), mode: mode.clone(), reasoning_effort }, move agent.transcript_history(prior))
         if outcome.failed {
             print_err("crush: ${outcome.error}")
             return 1
@@ -476,7 +488,7 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
         "dirs" => dirs_cmd(parsed.data_dir),
         "models" => models_cmd(effective_root(parsed.cwd)),
         "schema" => schema_cmd(),
-        "run" => run_cmd(RunOptions { words: parsed.args.clone(), custom_data_dir: parsed.data_dir.clone(), flag_cwd: parsed.cwd.clone(), mode: cli_parse.permission_mode(parsed), requested_session: parsed.session.clone(), continue_recent: parsed.continue_recent }),
+        "run" => run_cmd(RunOptions { words: parsed.args.clone(), custom_data_dir: parsed.data_dir.clone(), flag_cwd: parsed.cwd.clone(), mode: cli_parse.permission_mode(parsed), requested_session: parsed.session.clone(), continue_recent: parsed.continue_recent, model: parsed.model.clone(), small_model: parsed.small_model.clone(), reasoning_effort: parsed.reasoning_effort.clone() }),
         "session" => session_cmd(parsed.args, parsed.data_dir),
         "acp" | "login" | "logout" | "logs" | "projects" | "server" | "stats" | "usage" | "update-providers" | "plugin" => unimplemented_cmd(parsed.command),
         _ => usage_error("unknown command: ${parsed.command}"),

@@ -68,12 +68,27 @@ pub fn transcript_history(messages: Vec<session.Message>) -> Vec<provider.ChatMe
     out
 }
 
+
+@derive(std.Eq, std.Show)
+pub struct RunInput {
+    pub selection: provider.Selection,
+    pub prompt: str = "",
+    pub root: str = "",
+    pub mode: str = "",
+    pub reasoning_effort: str = "",
+}
+
 /// Execute the first bounded coder-agent loop. It is intentionally small: one
 /// agent, one model, non-streaming requests, and a fixed step ceiling. It is
 /// nevertheless a real tool-use loop rather than a provider-only completion.
-pub fn run_coder(selection: provider.Selection, prompt: str, root: str, mode: str, move history: Vec<provider.ChatMessage>) -> AgentOutcome
+pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> AgentOutcome
     needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
+    let selection = input.selection
+    let prompt = input.prompt
+    let root = input.root
+    let mode = input.mode
+    let reasoning_effort = input.reasoning_effort
     let messages: Vec<provider.ChatMessage> = [provider.system_message(system_prompt(root, mode))]
     for message in history {
         messages.push(message.clone())
@@ -85,6 +100,7 @@ pub fn run_coder(selection: provider.Selection, prompt: str, root: str, mode: st
     while steps < MAX_STEPS {
         steps += 1
         let request = provider.chat_request(selection.model, messages.clone(), tools.tool_specs())
+        if !reasoning_effort.is_empty() { request.reasoning_effort = .Some(reasoning_effort.clone()) }
         let response = try { provider.complete_openai_streaming(selection, request)? } catch {
             provider.ProviderError { message, status } => return failure("provider returned HTTP $status: $message", steps, tool_calls, move events),
             http.ClientError.Request { .. } => return failure("provider request failed", steps, tool_calls, move events),

@@ -18,6 +18,9 @@ pub struct ParsedCli {
     pub session: str = "",
     pub continue_recent: bool = false,
     pub prompt: str = "",
+    pub model: str = "",
+    pub small_model: str = "",
+    pub reasoning_effort: str = "",
     pub help: bool = false,
     pub version: bool = false,
 }
@@ -172,6 +175,39 @@ pub fn parse(args: Vec<str>) -> ParsedCli fails { CliError } {
             i += 1
             continue
         }
+        if word == "-m" || word == "--model" {
+            let (value, next) = take_value(args, i, word)?
+            parsed.model = value
+            i = next
+            continue
+        }
+        if inline_value(word, "--model") is .Some(value) {
+            parsed.model = value
+            i += 1
+            continue
+        }
+        if word == "--small-model" {
+            let (value, next) = take_value(args, i, word)?
+            parsed.small_model = value
+            i = next
+            continue
+        }
+        if inline_value(word, "--small-model") is .Some(value) {
+            parsed.small_model = value
+            i += 1
+            continue
+        }
+        if word == "--reasoning-effort" {
+            let (value, next) = take_value(args, i, word)?
+            parsed.reasoning_effort = value
+            i = next
+            continue
+        }
+        if inline_value(word, "--reasoning-effort") is .Some(value) {
+            parsed.reasoning_effort = value
+            i += 1
+            continue
+        }
         if word.starts_with("-") && word != "-" {
             fail CliError { message: "unknown global flag: $word" }
         }
@@ -225,6 +261,14 @@ test "persistent flags are recognized after the command" {
     assert parsed.args == ["hello"]
     assert parsed.cwd == "/tmp/work"
     assert parsed.yolo == 1
+}
+
+test "run model flags parse after the command" {
+    let parsed = parse(["run", "--model", "openai/gpt-test", "--small-model", "small", "--reasoning-effort", "high", "hello"])?
+    assert parsed.model == "openai/gpt-test"
+    assert parsed.small_model == "small"
+    assert parsed.reasoning_effort == "high"
+    assert parsed.args == ["hello"]
 }
 
 test "sysadmin is equivalent to double yolo" {

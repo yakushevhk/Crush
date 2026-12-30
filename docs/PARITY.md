@@ -54,9 +54,9 @@ Statuses:
 | `crush --continue/-C` | partial | Parsed and implemented for transcript reconstruction in `run` |
 | `crush run --quiet` | planned | Spinner/output mode missing |
 | `crush run --verbose` | planned | Log streaming missing |
-| `crush run --model/-m` | planned | Model selection missing |
-| `crush run --small-model` | planned | Secondary model selection missing |
-| `crush run --reasoning-effort` | planned | Provider option validation missing |
+| `crush run --model/-m` | partial | Bare and provider-qualified overrides affect the outbound model; catalog disambiguation, validation, and small-model coupling pending |
+| `crush run --small-model` | partial | Flag parses and is carried through CLI options, but no secondary-model runtime consumer exists yet |
+| `crush run --reasoning-effort` | partial | Value is sent as OpenAI-compatible `reasoning_effort`; provider/model capability validation pending |
 | `crush acp` | planned | Agent Client Protocol endpoint missing |
 | `crush dirs` | partial | Prints data/config/cache paths; upstream exact layout still needs verification |
 | `crush projects` | planned | Project list/prune operations missing |

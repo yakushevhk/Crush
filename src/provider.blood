@@ -54,6 +54,8 @@ pub struct ChatRequest {
     pub temperature: Option<f64>,
     @std.Json(omit_empty: true)
     pub max_tokens: Option<u64>,
+    @std.Json(omit_empty: true)
+    pub reasoning_effort: Option<str>,
 }
 
 @derive(std.Eq, std.Show, std.Json)
@@ -186,6 +188,7 @@ pub fn chat_request(model: str, move messages: Vec<ChatMessage>, move tools: Vec
         stream: false,
         temperature: .None,
         max_tokens: .None,
+        reasoning_effort: .None,
     }
 }
 
@@ -308,6 +311,29 @@ priv fn process_stream_chunk(chunk: StreamChunk, mut content: str, mut builders:
     }
     usage
 }
+
+/// Apply the `run --model` override. `provider/model` pins both fields; a bare
+/// model overrides only the model id. Exact multi-provider disambiguation and
+/// catalog validation are later milestones.
+pub fn apply_model_override(selection: Selection, override: str) -> Result<Selection, str> {
+    if override.is_empty() { return Result<Selection, str>.Ok(selection.clone()) }
+    let provider_part = ""
+    let model_part = override.clone()
+    if (try override.find("/")) is .Ok(at) {
+        provider_part = override[..at].clone()
+        model_part = override[at + 1..override.len()].clone()
+    }
+    if model_part.is_empty() {
+        return Result<Selection, str>.Err("model override has an empty model id")
+    }
+    if !provider_part.is_empty() && provider_part != selection.provider {
+        return Result<Selection, str>.Err("model provider $provider_part does not match selected provider ${selection.provider}")
+    }
+    let out = selection.clone()
+    out.model = model_part
+    Result<Selection, str>.Ok(out)
+}
+
 /// Execute one non-streaming OpenAI-compatible chat completion. This covers
 /// the first provider-runtime milestone and is the shared base for OpenAI,
 /// OpenRouter, local OpenAI-compatible servers, and custom compatible endpoints.
@@ -472,4 +498,19 @@ test "environment fallback selects test provider first" {
             assert selection.model == "local-test"
         }
     }
+}
+
+test "model override accepts bare and provider-qualified forms" {
+    let base = Selection { provider: "openai", base_url: "https://example.test", api_key: "", model: "old" }
+    if apply_model_override(base, "new") is .Ok(changed) {
+        assert changed.model == "new"
+    } else {
+        assert false
+    }
+    if apply_model_override(base, "openai/new") is .Ok(changed) {
+        assert changed.model == "new"
+    } else {
+        assert false
+    }
+    assert apply_model_override(base, "other/new").is_err()
 }
