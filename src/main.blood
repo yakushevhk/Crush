@@ -1,0 +1,197 @@
+namespace crush
+
+pub const VERSION: str = "0.1.0-blood.1"
+
+priv fn print_out(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(text)?
+}
+
+priv fn print_err(text: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(text)
+}
+
+pub fn help_text() -> str {
+    """
+crush - a terminal-first AI assistant for software development
+
+Usage:
+  crush [flags]                 Start the interactive terminal interface
+  crush run [flags] PROMPT...   Run one prompt non-interactively
+  crush models                  List configured and built-in models
+  crush dirs                    Print Crush data, cache, and config directories
+  crush schema                  Print the configuration JSON schema
+  crush version                 Print version information
+
+Global flags:
+  -c, --cwd DIR                 Working directory
+  -D, --data-dir DIR            Custom Crush data directory
+  -d, --debug                   Enable debug logging
+  -y, --yolo                    Skip permission prompts; block dangerous commands
+      --sysadmin                Skip prompts and allow dangerous commands
+      --normal                  Ask before privileged actions
+      --clean                   Start without saved state, config, or plugins
+  -h, --help                    Show help
+  -V, --version                 Show version
+
+This Blood implementation is being built incrementally. Interactive mode,
+agent execution, providers, sessions, MCP, LSP, permissions, and server mode
+are represented in the architecture and parity ledger while their runtime
+support is implemented.
+"""
+}
+
+priv fn usage_error(message: str) -> u8 needs { std.sys.Stdio } {
+    print_err("crush: $message")
+    print_err("try 'crush --help'")
+    2
+}
+
+priv fn data_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("CRUSH_DATA_DIR") is .Some(custom) {
+        custom
+    } else if std.sys.Env.var("XDG_DATA_HOME") is .Some(xdg) {
+        "$xdg/crush"
+    } else {
+        let home = std.sys.Env.var("HOME") ?? "."
+        "$home/.local/share/crush"
+    }
+}
+
+priv fn config_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("CRUSH_CONFIG_DIR") is .Some(custom) {
+        custom
+    } else if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(xdg) {
+        "$xdg/crush"
+    } else {
+        let home = std.sys.Env.var("HOME") ?? "."
+        "$home/.config/crush"
+    }
+}
+
+priv fn cache_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("CRUSH_CACHE_DIR") is .Some(custom) {
+        custom
+    } else if std.sys.Env.var("XDG_CACHE_HOME") is .Some(xdg) {
+        "$xdg/crush"
+    } else {
+        let home = std.sys.Env.var("HOME") ?? "."
+        "$home/.cache/crush"
+    }
+}
+
+priv fn dirs_cmd() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    try {
+        print_out("data:   ${data_dir()}\nconfig: ${config_dir()}\ncache:  ${cache_dir()}\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}
+
+priv fn models_cmd() -> u8 needs { std.sys.Stdio } {
+    try {
+        print_out("""
+Built-in provider catalog bootstrap (parity implementation in progress):
+
+hyper                   Hyper managed models
+anthropic               Anthropic Claude models
+openai                  OpenAI GPT and reasoning models
+gemini                  Google Gemini models
+openrouter              OpenRouter model catalog
+bedrock                 AWS Bedrock models
+vertexai                Google Vertex AI models
+copilot                 GitHub Copilot models
+ollama                  Local Ollama models
+lmstudio                Local LM Studio models
+""")?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}
+
+priv fn schema_cmd() -> u8 needs { std.sys.Stdio } {
+    try {
+        print_out("""
+{
+  "$$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Crush configuration (Blood implementation bootstrap)",
+  "type": "object",
+  "properties": {
+    "providers": {"type": "object"},
+    "models": {"type": "object"},
+    "permissions": {"type": "object"},
+    "mcp": {"type": "object"},
+    "lsp": {"type": "object"},
+    "hooks": {"type": "object"},
+    "options": {"type": "object"}
+  },
+  "additionalProperties": false
+}
+""")?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}
+
+priv fn interactive_cmd() -> u8 needs { std.sys.Stdio } {
+    print_err("crush interactive TUI is not implemented yet in the Blood port")
+    print_err("use 'crush run PROMPT' once the agent runtime lands; see docs/PARITY.md")
+    1
+}
+
+priv fn run_cmd(words: Vec<str>) -> u8 needs { std.sys.Stdio } {
+    if words.len() == 0 {
+        return usage_error("run requires a prompt")
+    }
+    let prompt = std.text.join(words, " ")
+    try {
+        print_out("Blood Crush agent runtime is not implemented yet.\nReceived prompt: $prompt\n")?
+        1
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}
+
+priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    if args.len() == 0 {
+        return interactive_cmd()
+    }
+    let command = args[0]
+    match command {
+        "--help" | "-h" | "help" => {
+            try {
+                print_out(help_text())?
+                0
+            } catch {
+                std.sys.IoError { .. } => 1,
+            }
+        },
+        "--version" | "-V" | "version" => {
+            try {
+                print_out("crush $VERSION (blood rewrite)\n")?
+                0
+            } catch {
+                std.sys.IoError { .. } => 1,
+            }
+        },
+        "dirs" => dirs_cmd(),
+        "models" => models_cmd(),
+        "schema" => schema_cmd(),
+        "run" => run_cmd(args.slice(1, args.len())),
+        _ => usage_error("unknown command or unsupported flag: $command"),
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    dispatch(args)
+}
+
+test "help names the major modes" {
+    let text = help_text()
+    assert text.contains("crush run")
+    assert text.contains("interactive")
+    assert text.contains("--sysadmin")
+}

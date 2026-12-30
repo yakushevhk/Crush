@@ -1,0 +1,231 @@
+# Crush parity ledger
+
+Reference: `charmbracelet/crush` at `b97e2cce1646ced0bcce9429ddc1ac8035cd56e9` (2026-12-29).
+
+Statuses:
+
+- **done** — implemented and covered by tests in this repository
+- **partial** — useful subset implemented; known gaps listed
+- **planned** — not yet implemented
+- **blocked** — waiting on a Blood toolchain/package/platform capability
+
+## Scoreboard
+
+| Area | Status | Notes |
+| --- | --- | --- |
+| Blood package scaffold | partial | Package, CLI entry, smoke test, initial command dispatch |
+| CLI surface | partial | `help`, `version`, `dirs`, `models`, `schema`, placeholder `run`; most flags/subcommands missing |
+| Directory resolution | partial | XDG/data/config/cache resolution without full upstream compatibility or `--data-dir` merging |
+| Agent runtime | planned | No LLM loop yet |
+| Provider runtime | planned | Static bootstrap model catalog only |
+| Interactive TUI | planned | Placeholder exits with explanation |
+| Non-interactive run | planned | CLI accepts prompt but does not execute an agent |
+| Session persistence | planned | Design selected; implementation pending |
+| Built-in tools | planned | Registry and implementations pending |
+| Permissions | planned | Modes and shell/write safety rules pending |
+| MCP | planned | Blood `mcp` packages exist; integration pending |
+| LSP | planned | Client, discovery, lifecycle, tools pending |
+| Server/client mode | planned | HTTP API and workspace sharing pending |
+| ACP | planned | Editor protocol pending |
+| Hooks | planned | Execution engine and decision protocol pending |
+| Plugins | planned | Install/update/lock/digest behavior pending |
+| Skills/custom commands | planned | Discovery and prompt injection pending |
+| OAuth/login | planned | Provider-specific flows pending |
+| Stats/logs/history | planned | Storage and commands pending |
+| Cross-platform packaging | planned | Native Linux/macOS/Windows builds and installers pending |
+
+## CLI command parity
+
+| Upstream command/flag | Status | Blood implementation notes |
+| --- | --- | --- |
+| `crush` interactive root | planned | Placeholder currently returns a clear error |
+| `crush run PROMPT` | partial | Parses positional prompt; no agent/provider execution |
+| `crush --cwd/-c` | planned | Accepted neither globally nor per-command yet |
+| `crush --data-dir/-D` | planned | Environment-based directory resolution exists only |
+| `crush --debug/-d` | planned | Debug logging pipeline missing |
+| `crush --host/-H` | planned | Client/server connection missing |
+| `crush --yolo/-y`, `-yy` | planned | Permission system missing |
+| `crush --sysadmin` | planned | Permission system missing |
+| `crush --normal` | planned | Permission system missing |
+| `crush --clean` | planned | Clean-state isolation missing |
+| `crush --channels` | planned | MCP channels missing |
+| `crush --prompt` | planned | Prompt flag injection missing |
+| `crush --session/-s` | planned | Session resume missing |
+| `crush --continue/-C` | planned | Latest-session lookup missing |
+| `crush run --quiet` | planned | Spinner/output mode missing |
+| `crush run --verbose` | planned | Log streaming missing |
+| `crush run --model/-m` | planned | Model selection missing |
+| `crush run --small-model` | planned | Secondary model selection missing |
+| `crush run --reasoning-effort` | planned | Provider option validation missing |
+| `crush acp` | planned | Agent Client Protocol endpoint missing |
+| `crush dirs` | partial | Prints data/config/cache paths; upstream exact layout still needs verification |
+| `crush projects` | planned | Project list/prune operations missing |
+| `crush update-providers` | planned | Catwalk/provider catalog refresh missing |
+| `crush logs` | planned | Log inspection missing |
+| `crush login` | planned | OAuth/API key flow missing |
+| `crush logout` | planned | Credential removal missing |
+| `crush schema` | partial | Bootstrap schema only; complete generated schema missing |
+| `crush stats` | planned | Usage/cost aggregation missing |
+| `crush session` subcommands | planned | List/show/delete/export/resume behavior missing |
+| `crush server` | planned | Daemon/socket/HTTP lifecycle missing |
+| `crush plugin` subcommands | planned | Install/list/update/remove missing |
+| shell completion/manpages | planned | Not yet scoped |
+
+## Built-in tool parity
+
+Each row corresponds to a tool implementation or closely related tool family in upstream `internal/agent/tools`.
+
+| Tool/family | Status | Required behavior |
+| --- | --- | --- |
+| `bash` | planned | Safe shell execution, timeout, output truncation, background jobs, approval integration |
+| `view` | planned | Read files with line numbers/ranges, binary/image handling, path validation |
+| `write` | planned | Create/overwrite files, permission checks, mkdir behavior, file tracking |
+| `edit` / `edit_batch` | planned | Exact replacement, whitespace-insensitive matching, line-ending preservation, batch edits |
+| `ls` | planned | Directory listing, ignore handling, metadata formatting |
+| `glob` | planned | Pattern matching and deterministic ordering |
+| `grep` / ripgrep integration | planned | Regex search, context, pagination, binary behavior, external rg fallback/parity |
+| `fetch` / `web_fetch` | planned | HTTP retrieval, redirects, content extraction, caching/security rules |
+| `web_search` | planned | Search provider integration and result formatting |
+| `download` | planned | Download URL to file with safety and progress |
+| `diagnostics` | planned | LSP diagnostic aggregation |
+| `lsp_definition` | planned | Go-to-definition through active language servers |
+| `lsp_symbols` | planned | Workspace/document symbols |
+| `lsp_rename` | planned | Workspace edits and preview/apply behavior |
+| `lsp_replace_symbol` | planned | Symbol-scoped textual replacement |
+| `lsp_call_hierarchy` | planned | Incoming/outgoing calls |
+| `lsp_restart` | planned | Server lifecycle management |
+| `list_mcp_resources` | planned | Resource listing across connected MCP servers |
+| `read_mcp_resource` | planned | Resource content retrieval |
+| MCP dynamic tools | planned | Schema conversion, namespacing, approvals, channel events |
+| `todos` | planned | Structured task list for agent progress |
+| `question` | planned | User clarification flow in interactive/ACP modes |
+| `recall` | planned | Prior-session/context recall |
+| `references` | planned | Context reference insertion |
+| `sourcegraph` | planned | Remote code search integration |
+| `terminal` | planned | Terminal/session interaction support |
+| `crush_info` | planned | Runtime/environment info tool |
+| `crush_logs` | planned | Log retrieval tool |
+| `job_output`, `job_kill` | planned | Background process inspection and termination |
+| custom configured tools | planned | User-defined shell/MCP-like custom commands |
+
+## Configuration parity
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| `crush.json` loading | planned | JSON decode, validation, merging pending |
+| `crushrc` Bash config | planned | Major upstream feature; requires shellconfig-compatible evaluator |
+| `.crush` project config | planned | Discovery/merge order pending |
+| user config directory | partial | Path resolution only |
+| environment variable expansion | planned | API keys, URLs, headers, MCP config |
+| provider definitions | planned | Full provider/model schema pending |
+| model selection aliases | planned | Large/small/default resolution pending |
+| permissions config | planned | Rules, allowed commands, default mode |
+| MCP server config | planned | stdio/http/sse definitions and headers |
+| LSP server config | planned | Command, filetypes, initialization options |
+| hooks config | planned | Event/matcher/command schema |
+| keybindings/themes/options | planned | TUI integration dependent |
+| plugins as trusted shell config | planned | Install/lock model pending |
+| schema generation | partial | Placeholder schema output only |
+| context files (`AGENTS.md`, `CRUSH.md`, etc.) | planned | Discovery and prompt concatenation pending |
+
+## Provider/model parity
+
+| Provider area | Status | Notes |
+| --- | --- | --- |
+| OpenAI-compatible chat completions | planned | First wire protocol milestone |
+| Anthropic messages | planned | Includes thinking/tool use/streaming |
+| Hyper | planned | Auth and catalog behavior required |
+| OpenAI first-party | planned | API-key and model metadata |
+| Gemini | planned | Wire format and OAuth/API-key variants |
+| OpenRouter | planned | OpenAI-compatible plus catalog details |
+| AWS Bedrock | planned | SigV4/auth refresh/model specifics |
+| Vertex AI | planned | Google auth and endpoint construction |
+| GitHub Copilot | planned | OAuth/device flow and headers |
+| local Ollama/LM Studio compatible servers | planned | Discovery and OpenAI-compatible paths |
+| custom providers | planned | User-configured base URL/type/headers/body |
+| model discovery `/v1/models` | planned | Merge/override semantics missing |
+| Catwalk catalog update | planned | `update-providers` missing |
+| streaming responses | planned | SSE parsing and event normalization |
+| tool calling | planned | Provider-specific schema/result conversion |
+| vision/audio/file inputs | planned | Multimodal content normalization |
+| reasoning/thinking controls | planned | Effort validation and redaction |
+| cost/token accounting | planned | Usage extraction per provider |
+
+## Agent runtime parity
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| main coder agent | planned | Core conversational coding loop |
+| plan agent/mode | planned | Read-only planning behavior and handoff |
+| task subagent | planned | Isolated delegated tasks |
+| system prompt templates | planned | Context, environment, tools, instructions injection |
+| project context files | planned | AGENTS/CRUSH/CLAUDE/GEMINI variants |
+| message compaction | planned | Token-aware summaries and continuation |
+| cancellation/interruption | planned | Ctrl-C/ACP/server cancellation semantics |
+| parallel tool execution | planned | Upstream semantics need mirror tests |
+| permission prompts | planned | Interactive and ACP forms |
+| hook pre-tool decisions | planned | Allow/deny/modify/ask behavior |
+| file tracking | planned | Files touched per session |
+| usage tracking | planned | Token/cost aggregation |
+| queued user messages | planned | Interactive steering while running |
+| structured output/streaming events | planned | UI/server/ACP event bus |
+
+## Persistence parity
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| SQLite schema/migrations | planned | Upstream uses SQLite + sqlc |
+| sessions CRUD | planned | Required for resume/list/show/delete |
+| messages/tool results persistence | planned | Large content and binary metadata |
+| prompt history | planned | Shell-like history behavior |
+| background job records | planned | Reattach/output lifecycle |
+| file tracker records | planned | Session diff/file list |
+| usage ledger | planned | Costs and tokens by model/session |
+| logs | planned | Structured ring/file logging |
+| data-directory migration | planned | Compatibility/upgrade behavior |
+
+## Integration parity
+
+| Integration | Status | Notes |
+| --- | --- | --- |
+| MCP stdio | planned | Process lifecycle, JSON-RPC, stderr/log handling |
+| MCP HTTP/SSE | planned | Streaming transports and reconnects |
+| MCP OAuth | planned | Remote server sign-in |
+| MCP channels | planned | Server-initiated events into sessions |
+| LSP auto-discovery | planned | Per-language server detection |
+| LSP document synchronization | planned | Open/change/save and workspace state |
+| hooks | planned | Parallel execution, stdin payloads, env vars, decision parsing |
+| skills | planned | Discovery and context injection |
+| custom commands | planned | Markdown/command definitions and execution |
+| plugins | planned | GitHub fetch, commit pinning, digest locks, updates |
+| clipboard/terminal hyperlinks | planned | Platform terminal integration |
+| pinentry/ssh-askpass | planned | Native credential prompts and security key notices |
+
+## Interface parity
+
+| Interface | Status | Notes |
+| --- | --- | --- |
+| interactive chat TUI | planned | Chat/editor/status/model picker/permission dialogs |
+| markdown/syntax rendering | planned | Blood `md`/`syntax`/terminal packages under evaluation |
+| diff rendering | planned | Edit previews and file diffs |
+| spinner/progress/elapsed time | planned | Agent/tool progress |
+| mouse/keyboard bindings | planned | Terminal input decoder |
+| model picker/login flow | planned | Provider authentication in TUI |
+| server HTTP API | planned | Shared project backend |
+| ACP stdio protocol | planned | Zed/JetBrains editor integration |
+| machine-readable logs/events | planned | Client and debugging support |
+
+## Immediate milestone sequence
+
+1. Establish repo scaffold, parity ledger, architecture, and testable CLI skeleton. **(this commit)**
+2. Implement config model/discovery/merge for `crush.json`, context-file discovery, and global flag parsing.
+3. Implement session/message domain types and JSONL journal persistence behind a storage trait/layer.
+4. Implement local file tools (`view`, `write`, `edit`, `ls`, `glob`, `grep`) with permission hooks.
+5. Implement shell execution and background jobs.
+6. Add HTTP/TLS dependencies and implement OpenAI-compatible non-streaming then streaming calls.
+7. Implement a minimal coder agent loop using tool schemas and OpenAI-compatible providers.
+8. Implement `run` end-to-end.
+9. Implement session resume/list/show and usage accounting.
+10. Implement the first interactive terminal shell.
+
+This sequence is dependency-driven rather than claim-driven: a row is only marked **done** when its behavior is implemented in Blood and covered by tests or golden fixtures.
