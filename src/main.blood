@@ -224,6 +224,21 @@ priv fn effective_root(flag_cwd: str) -> str needs { std.sys.Env } {
 }
 
 
+
+priv fn most_recent_session_id(store: session.Store) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let ids = session.list_ids(store)?
+    let best_id = ""
+    let best_time: i64 = -1
+    for id in ids {
+        let meta = session.load_meta(store, id)?
+        if meta.updated_unix_ms > best_time {
+            best_time = meta.updated_unix_ms
+            best_id = id.clone()
+        }
+    }
+    best_id
+}
+
 @derive(std.Eq, std.Show)
 priv struct RunOptions {
     words: Vec<str> = [],
@@ -325,13 +340,28 @@ $arg_prompt" }
             },
         }
         if ids.len() > 0 {
-            let id = ids[ids.len() - 1].clone()
-            let maybe_opened: Option<session.Opened> = try { session.open(store, id)? }
-            if maybe_opened is .Some(opened) {
-                session_id = id.clone()
-                meta = opened.meta
-                prior = opened.messages
-                resumed = true
+            let id = try { most_recent_session_id(store)? } catch {
+                std.sys.IoError { .. } => {
+                    print_err("crush: could not inspect sessions")
+                    return 1
+                },
+                std.Malformed { .. } => {
+                    print_err("crush: a session is malformed")
+                    return 1
+                },
+                std.json.Bad { .. } => {
+                    print_err("crush: a session contains invalid JSON")
+                    return 1
+                },
+            }
+            if !id.is_empty() {
+                let maybe_opened: Option<session.Opened> = try { session.open(store, id)? }
+                if maybe_opened is .Some(opened) {
+                    session_id = id.clone()
+                    meta = opened.meta
+                    prior = opened.messages
+                    resumed = true
+                }
             }
         }
     }
