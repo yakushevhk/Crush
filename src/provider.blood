@@ -200,6 +200,7 @@ pub struct Selection {
     pub base_url: str = "",
     pub api_key: str = "",
     pub model: str = "",
+    pub extra_headers: Map<str, str> = Map.new(),
 }
 
 priv fn configured_model(cfg: config.CrushConfig, key: str, provider: config.ProviderConfig) -> str {
@@ -232,6 +233,7 @@ pub fn resolve_configured(cfg: config.CrushConfig) -> Option<Selection> needs { 
                 base_url: p.base_url.clone(),
                 api_key,
                 model,
+                extra_headers: p.extra_headers.clone(),
             })
         }
     }
@@ -272,8 +274,15 @@ priv fn post_chat(selection: Selection, payload: str) -> str
     if selection.base_url.is_empty() {
         fail ProviderError { message: "provider base_url is empty" }
     }
+    let headers: Vec<(str, str)> = []
+    for name in selection.extra_headers.keys_view() {
+        if selection.extra_headers.lookup(name) is .Some(value) {
+            headers.push((name.clone(), value.clone()))
+        }
+    }
     let options = http.RequestOptions {
         bearer: if selection.api_key.is_empty() { .None } else { .Some(selection.api_key.clone()) },
+        headers,
         timeout: .Some(http.ClientTimeout.streaming()),
     }
     let response = http.Client.post(endpoint(selection.base_url, "/chat/completions"), http.ClientBody.Json { data: payload.clone() }, options)?
