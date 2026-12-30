@@ -163,9 +163,10 @@ priv fn global_config_candidates() -> Vec<str> needs { std.sys.Env } {
     [std.path.join(std.path.join(std.path.join(home, ".config"), "crush"), "crush.json")]
 }
 
-/// Load the first existing project config, or the empty config when none is
-/// present. Parse and I/O failures are intentionally fatal at this layer; the
-/// CLI decides how to present them.
+/// Load user config plus project config files found while walking upward
+/// from root to the git-worktree boundary. Within each directory crush.json is
+/// lower priority than .crush.json; deeper directories override parents. The
+/// shell crushrc formats and exact upstream plugin layering remain pending.
 pub fn load_project_config(root: str) -> CrushConfig needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let merged = CrushConfig.empty()
     for path in global_config_candidates() {
@@ -173,10 +174,23 @@ pub fn load_project_config(root: str) -> CrushConfig needs { std.sys.Env, std.sy
             merged = merge_config(merged, read_json(path)?)
         }
     }
-    for path in project_config_candidates(root) {
-        if std.sys.Fs.exists(path)? {
-            merged = merge_config(merged, read_json(path)?)
-            return merged
+    let upward: Vec<str> = []
+    let dir = root.clone()
+    while true {
+        upward.push(dir.clone())
+        if std.sys.Fs.exists(std.path.join(dir, ".git"))? { break }
+        let parent = std.path.parent(dir) ?? ""
+        if parent.is_empty() || parent == dir { break }
+        dir = parent
+    }
+    let index = upward.len()
+    while index > 0 {
+        index -= 1
+        for name in ["crush.json", ".crush.json"] {
+            let path = std.path.join(upward[index], name)
+            if std.sys.Fs.exists(path)? {
+                merged = merge_config(merged, read_json(path)?)
+            }
         }
     }
     merged
