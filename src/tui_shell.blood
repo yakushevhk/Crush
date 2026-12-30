@@ -1,0 +1,108 @@
+/// Native retained-frame terminal shell used to bootstrap the full-screen UI.
+/// This module is deliberately small: it owns interactive terminal state and
+/// rendering, while the line-oriented command loop remains the production
+/// fallback until agent execution is moved onto a worker task.
+namespace crush
+
+priv struct TuiShellState {
+    input: tui.TextInputState,
+    lines: Vec<str> = [],
+    status: str = "ready",
+}
+
+priv fn tui_push_line(mut state: TuiShellState, move line: str) {
+    state.lines.push(line)
+    if state.lines.len() > 200 {
+        let _ = state.lines.remove(0) ?? ""
+    }
+}
+
+priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<u8>) {
+    let theme = v.theme()
+    v.col_keyed("root", width: .Fill, height: .Fill, gap: 1, padding: .all(1)) { mut v =>
+        v.row_keyed("header", width: .Fill) { mut v =>
+            v.text("Crush", bold: true, foreground: theme.accent.foreground)
+            v.spacer(.Fill, .fixed(1))
+            v.text(state.status, foreground: theme.quiet.foreground)
+        }
+        v.divider()
+        v.scroll("transcript", width: .Fill, height: .Fill, focusable: false) { mut v =>
+            if state.lines.len() == 0 {
+                v.text("No messages yet. Type a prompt below.", foreground: theme.quiet.foreground)
+            } else {
+                for line in state.lines {
+                    v.text_untrusted(line)
+                }
+            }
+        }
+        v.divider()
+        tui.text_input_themed(mut v, "prompt", mut state.input, "Ask Crush...", border: .Single, height: .fixed(3))
+        v.text("Enter submits · Ctrl-C exits", foreground: theme.quiet.foreground)
+    }
+}
+
+priv fn tui_shell_message(mut state: TuiShellState, _msg: u8) -> tui.Action {
+    .Redraw
+}
+
+priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8]) -> tui.Action {
+    if ev is .Key { code, mods, kind, .. } {
+        let action = state.input.handle_key(tui.KeyEvent { code, mods, kind })
+        if action is .Submit {
+            let prompt = state.input.text().trim()
+            if prompt.is_empty() { return .Redraw }
+            state.input.clear()
+            tui_push_line(mut state, "> $prompt")
+            if prompt == "/exit" || prompt == "/quit" {
+                return .Quit
+            }
+            tui_push_line(mut state, "full-screen agent execution is still being wired; use line interactive mode for live prompts")
+            state.status = "agent worker pending"
+        }
+        if action is .Cancel { return .Quit }
+        return .Redraw
+    }
+    .None
+}
+
+/// Run the bootstrapped full-screen shell. It currently proves native
+/// terminal rendering, resize handling, keyboard editing, scroll layout, and
+/// submission state without replacing the proven line-oriented agent path.
+pub fn run_tui_shell() -> u8 needs { std.sys.Env, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+    let config = tui.RunConfig { title: "Crush" }
+    let rt = tui.Runtime.new<u8>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+    let wake = terminal.WakeChannel.open()
+    defer terminal.WakeChannel.close(move wake)
+    let inbox = std.sync.Channel.new<u8>(16)
+    defer std.sync.Channel.release(inbox)
+    let state = TuiShellState { input: tui.TextInputState.single_line() }
+    let status = tui.run(
+        mut rt,
+        mut state,
+        config,
+        wake,
+        inbox,
+        { mut s, mut v => tui_shell_draw(mut s, mut v) },
+        { mut s, move msg => tui_shell_message(mut s, msg) },
+        { mut s, ev, rx => tui_shell_event(mut s, ev, rx) },
+    )
+    if status == 0 { 0 } else { 1 }
+}
+
+test "tui shell draws bootstrapped transcript and prompt" {
+    let app = tui.TestApp.new<u8>(80, 24)
+    let state = TuiShellState { input: tui.TextInputState.single_line() }
+    app.draw { mut v => tui_shell_draw(mut state, mut v) }
+    assert app.contains("Crush")
+    assert app.contains("No messages yet")
+    assert app.contains("Enter submits")
+}
+
+test "tui shell enter records a submission" {
+    let state = TuiShellState { input: tui.TextInputState.single_line().with_text("hello") }
+    let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "")
+    assert action is .Redraw
+    assert state.input.is_empty()
+    assert state.lines.len() == 2
+    assert state.lines[0] == "> hello"
+}

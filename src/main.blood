@@ -1810,7 +1810,7 @@ priv fn plugin_cmd(args: Vec<str>, cwd: str, project_scope: bool, global_scope: 
     usage_error("unknown plugin command: $subcommand")
 }
 
-priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, http.Client } {
+priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, http.Client } {
     let parsed = try { cli_parse.parse(args)? } catch {
         e => {
             print_err("crush: ${e.message}")
@@ -1823,6 +1823,9 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
     }
     if parsed.version {
         return version_cmd()
+    }
+    if parsed.command == "interactive" && std.sys.Env.var("CRUSH_TUI") is .Some(flag) && flag == "1" {
+        return run_tui_shell()
     }
     match parsed.command {
         "interactive" => interactive_cmd(RunOptions { words: parsed.args.clone(), custom_data_dir: parsed.data_dir.clone(), flag_cwd: parsed.cwd.clone(), mode: cli_parse.permission_mode(parsed), requested_session: parsed.session.clone(), continue_recent: parsed.continue_recent, model: parsed.model.clone(), small_model: parsed.small_model.clone(), reasoning_effort: parsed.reasoning_effort.clone(), verbose: parsed.verbose, explicit_normal: parsed.normal }),
@@ -1850,7 +1853,9 @@ pub fn main() -> u8 needs { std.sys.Host } {
             .with_allow_http(true)
             .with_allow_private_ips(true)
         provide { http.Client.Reactor(client_config) } {
-            dispatch(args)
+            provide { std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+                dispatch(args)
+            }
         }
     }
 }

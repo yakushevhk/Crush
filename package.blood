@@ -3,11 +3,15 @@ Package {
     version: "0.1.0"
     src: "src"
     entry: "crush.main"
+    ffi: Ffi {}
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "regex", source: .Blood }
         Dep { name: "fuzzy", source: .Blood }
+        Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
         Dep { name: "mcp.process", source: .Blood, caps: [.Clock, .Process] }
         Dep { name: "mcp", source: .Blood }
         Dep { name: "mcp.client", source: .Blood }
