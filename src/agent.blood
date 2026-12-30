@@ -154,6 +154,7 @@ pub struct RunInput {
 priv struct HookDecision {
     deny: bool = false,
     reason: str = "",
+    updated_input: str = "",
 }
 
 priv struct HookExecution {
@@ -190,6 +191,7 @@ priv fn run_hook(exec: HookExecution) -> HookDecision needs { std.sys.Env, std.s
         }
         let output = child.close()?
         let deny = false
+        let updated_input = ""
         let reason = output.stderr.trim().clone()
         let exit_code: u64 = 0
         if output.status is .Code { code } {
@@ -203,6 +205,9 @@ priv fn run_hook(exec: HookExecution) -> HookDecision needs { std.sys.Env, std.s
                 let lower = decision.lower()
                 if lower == "deny" || lower == "block" { deny = true }
             }
+            if (try value.get("updated_input")) is .Ok(patch) {
+                updated_input = std.json.encode(patch)
+            }
         }
         if exit_code == 2 || exit_code == 49 {
             deny = true
@@ -210,9 +215,9 @@ priv fn run_hook(exec: HookExecution) -> HookDecision needs { std.sys.Env, std.s
                 reason = if exit_code == 2 { "blocked by hook" } else { "turn halted by hook" }
             }
         }
-        if deny { return HookDecision { deny: true, reason } }
+        if deny { return HookDecision { deny: true, reason, updated_input } }
         if exit_code != 0 { return hook_failure(exec) }
-        HookDecision {}
+        HookDecision { updated_input }
     } catch {
         std.sys.IoError { .. } => hook_failure(exec),
     }
@@ -227,11 +232,52 @@ priv struct PreToolHookInput {
     arguments_json: str = "{}",
 }
 
-/// Run matching PreToolUse hooks sequentially. The result is empty when no
-/// hook denies the call. Parallel execution, input rewriting, halt semantics,
-/// output rewriting, hook environment variables, and post-tool events are
-/// remaining parity work.
-priv fn pre_tool_deny_reason(input: PreToolHookInput) -> str needs { std.sys.Env, std.sys.Process } {
+priv struct PreToolHookOutcome {
+    deny_reason: str = "",
+    updated_input: str = "",
+}
+
+/// Shallow-merge a hook updated_input object into the current tool input.
+/// Keys in the patch replace same-named original keys; unknown keys append.
+priv fn merge_tool_input(base_json: str, patch_json: str) -> str {
+    if !(patch_json.trim().starts_with("{")) { return base_json.clone() }
+    let base_parsed: Option<std.json.Value> = try { std.json.Value.parse(base_json)? }
+    let patch_parsed: Option<std.json.Value> = try { std.json.Value.parse(patch_json)? }
+    if base_parsed is .Some(base_value) {
+        if patch_parsed is .Some(patch_value) {
+            if base_value is .Object { keys: base_keys, values: base_values } {
+                if patch_value is .Object { keys: patch_keys, values: patch_values } {
+                    for patch_index in 0..patch_keys.len() {
+                        let key = patch_keys[patch_index]
+                        let existing_index: Option<u64> = .None
+                        for base_index in 0..base_keys.len() {
+                            if base_keys[base_index] == key {
+                                existing_index = .Some(base_index)
+                                break
+                            }
+                        }
+                        if existing_index is .Some(base_index) {
+                            base_values[base_index] = patch_values[patch_index].clone()
+                        } else {
+                            base_keys.push(key.clone())
+                            base_values.push(patch_values[patch_index].clone())
+                        }
+                    }
+                    let merged: std.json.Value = .Object { keys: base_keys, values: base_values }
+                    return std.json.encode(merged)
+                }
+            }
+        }
+    }
+    base_json.clone()
+}
+
+/// Run matching PreToolUse hooks sequentially. Input rewrite patches shallow
+/// merge in hook order. Parallel execution, halt propagation, output rewriting,
+/// hook environment variables, and post-tool events are remaining parity work.
+priv fn run_pre_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { std.sys.Env, std.sys.Process } {
+    let current_input = input.arguments_json.clone()
+    let outcome = PreToolHookOutcome {}
     for hook in input.hooks {
         if hook.command.trim().is_empty() { continue }
         let matched = hook.matcher.is_empty()
@@ -241,14 +287,19 @@ priv fn pre_tool_deny_reason(input: PreToolHookInput) -> str needs { std.sys.Env
             }
         }
         if !matched { continue }
-        let payload = "{\"event\":\"PreToolUse\",\"hook_event_name\":\"PreToolUse\",\"session_id\":${std.json.encode(input.session_id)},\"cwd\":${std.json.encode(input.root)},\"tool_name\":${std.json.encode(input.tool_name)},\"tool_use_id\":${std.json.encode(input.tool_call_id)},\"tool_input\":${input.arguments_json}}"
+        let payload = "{\"event\":\"PreToolUse\",\"hook_event_name\":\"PreToolUse\",\"session_id\":${std.json.encode(input.session_id)},\"cwd\":${std.json.encode(input.root)},\"tool_name\":${std.json.encode(input.tool_name)},\"tool_use_id\":${std.json.encode(input.tool_call_id)},\"tool_input\":$current_input}"
         let decision = run_hook(HookExecution { command: hook.command.clone(), root: input.root.clone(), payload, timeout_seconds: hook.timeout, on_error: hook.on_error.clone() })
+        if !decision.updated_input.is_empty() {
+            current_input = merge_tool_input(current_input, decision.updated_input)
+        }
         if decision.deny {
-            if decision.reason.is_empty() { return "blocked by hook" }
-            return decision.reason
+            outcome.deny_reason = if decision.reason.is_empty() { "blocked by hook" } else { decision.reason }
+            outcome.updated_input = current_input
+            return outcome
         }
     }
-    ""
+    outcome.updated_input = current_input
+    outcome
 }
 
 /// Execute the first bounded coder-agent loop. It is intentionally small: one
@@ -319,11 +370,12 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
                 std.sys.Stdio.eprintln("[crush] tool ${call.id}: ${call.function.name} ${call.function.arguments}")
             }
             let result = if (try std.json.Value.parse(call.function.arguments)) is .Ok(arguments) {
-                let hook_reason = pre_tool_deny_reason(PreToolHookInput { hooks: input.pre_tool_hooks.clone(), session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: std.json.encode(arguments) })
-                if hook_reason.is_empty() {
-                    tools.execute(call.function.name, arguments, root, mode, allowed_commands, allowed_write_paths)
+                let hook_outcome = run_pre_tool_hooks(PreToolHookInput { hooks: input.pre_tool_hooks.clone(), session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: std.json.encode(arguments) })
+                let effective_arguments = if (try std.json.Value.parse(hook_outcome.updated_input)) is .Ok(rewritten) { rewritten } else { arguments }
+                if hook_outcome.deny_reason.is_empty() {
+                    tools.execute(call.function.name, effective_arguments, root, mode, allowed_commands, allowed_write_paths)
                 } else {
-                    tools.ToolResult { content: "PreToolUse hook denied the tool call: $hook_reason", is_error: true }
+                    tools.ToolResult { content: "PreToolUse hook denied the tool call: ${hook_outcome.deny_reason}", is_error: true }
                 }
             } else {
                 invalid_arguments_result()

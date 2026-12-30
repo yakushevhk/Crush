@@ -27,7 +27,7 @@ Statuses:
 | LSP | planned | Client, discovery, lifecycle, tools pending |
 | Server/client mode | planned | HTTP API and workspace sharing pending |
 | ACP | planned | Editor protocol pending |
-| Hooks | partial | PreToolUse matcher/command execution, stdin payload, deny decisions, exit 2/49 handling, timeout, and on_error=deny implemented; parallel execution, halt propagation, input/output rewriting, env vars, and other hook events pending |
+| Hooks | partial | PreToolUse matcher/command execution, stdin payload, deny decisions, exit 2/49 handling, timeout, and on_error=deny implemented; parallel execution, halt propagation, output rewriting, env vars, and other hook events pending |
 | Plugins | planned | Install/update/lock/digest behavior pending |
 | Skills/custom commands | planned | Discovery and prompt injection pending |
 | OAuth/login | planned | Provider-specific flows pending |
@@ -194,7 +194,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | MCP channels | planned | Server-initiated events into sessions |
 | LSP auto-discovery | planned | Per-language server detection |
 | LSP document synchronization | planned | Open/change/save and workspace state |
-| hooks | partial | Sequential PreToolUse stdin payloads and first decision parsing implemented; parallel execution, env vars, rewrite/halt propagation, and remaining events pending |
+| hooks | partial | Sequential PreToolUse stdin payloads and first decision parsing implemented; parallel execution, env vars, halt/output-rewrite propagation, and remaining events pending |
 | skills | planned | Discovery and context injection |
 | custom commands | planned | Markdown/command definitions and execution |
 | plugins | planned | GitHub fetch, commit pinning, digest locks, updates |
