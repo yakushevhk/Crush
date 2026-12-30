@@ -485,6 +485,85 @@ pub fn prune_chat_view_with_policy(messages: Vec<provider.ChatMessage>, policy: 
     PruneView { messages: out, saved: reclaimed }
 }
 
+
+/// Result of pruning a cloned persisted session view.
+pub struct PruneSessionView {
+    pub messages: Vec<session.Message> = [],
+    pub saved: u64 = 0,
+}
+
+priv fn session_turn_boundary(messages: Vec<session.Message>, protect_turns: u64) -> u64 {
+    if protect_turns == 0 { return 0 }
+    let seen: u64 = 0
+    let index = messages.len()
+    while index > 0 {
+        index -= 1
+        if messages[index].role != session.Role.User { continue }
+        seen += 1
+        if seen == protect_turns { return index }
+    }
+    0
+}
+
+priv fn session_tool_name(messages: Vec<session.Message>, tool_call_id: str) -> str {
+    for message in messages {
+        if message.role != session.Role.Assistant { continue }
+        for call in assistant_tool_calls(message) {
+            if call.id == tool_call_id { return call.function.name.clone() }
+        }
+    }
+    "tool"
+}
+
+/// Session-message form of upstream Prune. Compaction plans against this view
+/// before messages are converted to provider wire form. Binary and error
+/// metadata remain explicit gaps documented in the parity matrix.
+pub fn prune_session_view_with_policy(messages: Vec<session.Message>, policy: PrunePolicy) -> PruneSessionView {
+    if policy.disabled || messages.is_empty() { return PruneSessionView { messages: messages.clone() } }
+    if policy.start_tokens > 0 && estimate_all(messages) < policy.start_tokens {
+        return PruneSessionView { messages: messages.clone() }
+    }
+    let boundary = session_turn_boundary(messages, policy.protect_turns)
+    let candidates: Vec<PruneCandidate> = []
+    let total: u64 = 0
+    for i in 0..boundary {
+        if messages[i].role != session.Role.Tool { continue }
+        if messages[i].content.starts_with("[tool output pruned:") {
+            candidates.clear()
+            total = 0
+            continue
+        }
+        let name = if messages[i].tool_name.is_empty() { session_tool_name(messages, messages[i].tool_call_id) } else { messages[i].tool_name.clone() }
+        if protected_tool(policy, name) { continue }
+        let size = 16u64 + tokens(messages[i].content)
+        candidates.push(PruneCandidate { index: i, tokens: size })
+        total += size
+    }
+    if total <= policy.protect_tokens { return PruneSessionView { messages: messages.clone() } }
+    let max_reclaim = total - policy.protect_tokens
+    if max_reclaim < policy.minimum_reclaim { return PruneSessionView { messages: messages.clone() } }
+    let cutoff = if policy.minimum_reclaim > 0 { max_reclaim / policy.minimum_reclaim * policy.minimum_reclaim } else { max_reclaim }
+    let selected: Vec<PruneCandidate> = []
+    let reclaimed: u64 = 0
+    for candidate in candidates {
+        if reclaimed >= cutoff { break }
+        selected.push(candidate)
+        reclaimed += candidate.tokens
+    }
+    if selected.is_empty() || reclaimed < policy.minimum_reclaim { return PruneSessionView { messages: messages.clone() } }
+    let out = messages.clone()
+    for candidate in selected {
+        let content = out[candidate.index].content.clone()
+        let name = if out[candidate.index].tool_name.is_empty() { session_tool_name(messages, out[candidate.index].tool_call_id) } else { out[candidate.index].tool_name.clone() }
+        out[candidate.index].content = prune_skeleton(name, candidate.tokens, content, false)
+    }
+    PruneSessionView { messages: out, saved: reclaimed }
+}
+
+pub fn prune_session_view(messages: Vec<session.Message>, context_window: u64, configured_tail_tokens: u64) -> PruneSessionView {
+    prune_session_view_with_policy(messages, prune_policy_for_window(context_window, configured_tail_tokens))
+}
+
 priv fn repeat_text(text: str, count: u64) -> str {
     let out = ""
     for _ in 0..count { out.push(text) }

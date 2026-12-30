@@ -338,23 +338,38 @@ priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Stor
     if body.len() < 2 {
         return CompactionWriteResult { error: "this session has nothing to compact yet" }
     }
-    let estimated_body_tokens = compaction.tokens(previous_checkpoint) + compaction.estimate_all(body)
+    // Upstream plans against the same pruned view the model has been
+    // receiving. Indices are unchanged because pruning rewrites content in
+    // place; the persisted/full region is still what the transcript sidecar
+    // preserves.
+    let pruned_active = if cfg.options.compaction.prune_tool_results {
+        compaction.prune_session_view(active_messages, selection.context_window, cfg.options.compaction.tail_tokens).messages
+    } else {
+        active_messages.clone()
+    }
+    let view = compaction.message_range(pruned_active, body_start, pruned_active.len())
+    let estimated_body_tokens = compaction.tokens(previous_checkpoint) + compaction.estimate_all(view)
     let overhead_tokens = compaction.overhead(opened.meta.prompt_tokens, estimated_body_tokens, selection.context_window)
     let usable_window = compaction.usable_window(selection.context_window, overhead_tokens)
     let tail_tokens = compaction.tail_budget(usable_window, cfg.options.compaction.tail_tokens)
-    let cut = compaction.plan(body, compaction.Policy { keep_recent_tokens: tail_tokens, min_tail_turns: 2 })
+    let cut = compaction.plan(view, compaction.Policy { keep_recent_tokens: tail_tokens, min_tail_turns: 2 })
     let region_end = if cut.found { cut.index } else { body.len() }
     let summary_region = compaction.message_range(body, 0u64, region_end)
     if summary_region.is_empty() {
         return CompactionWriteResult { error: "this session has nothing to compact yet" }
     }
+    let model_region = summary_region.clone()
+    let region_limit = compaction.region_limit(usable_window)
+    if region_limit > 0 && compaction.estimate_all(summary_region) > region_limit {
+        model_region = compaction.message_range(view, 0u64, region_end)
+    }
     let hidden_count = summary_region.len()
     let transcript_path = write_compaction_transcript(options.data_root, session_id, message.id, summary_region) ?? ""
-    let summary_result = agent.summarize_conversation(selection, agent.transcript_history(summary_region), options.instructions, previous_checkpoint, transcript_path, bridge)
+    let summary_result = agent.summarize_conversation(selection, agent.transcript_history(model_region), options.instructions, previous_checkpoint, transcript_path, bridge)
     if summary_result.text.is_empty() {
         return CompactionWriteResult { error: summary_result.error.clone() }
     }
-    let estimated_tokens = compaction.estimate_all(summary_region)
+    let estimated_tokens = compaction.estimate_all(model_region)
     let checkpoint = summary_result.text.clone()
     checkpoint.push("
 

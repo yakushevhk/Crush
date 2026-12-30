@@ -1191,7 +1191,8 @@ Do not copy that transcript into the checkpoint. Record its path so the next mod
     let prompt_estimate = (system.len() + 3u64) / 4u64 + (user.len() + 3u64) / 4u64
     for message in messages {
         if message.content is .Some(content) { prompt_estimate += (content.len() + 3u64) / 4u64 }
-        for call in message.tool_calls { prompt_estimate += (call.function.arguments.len() + 3u64) / 4u64 }
+        if message.role == "tool" { prompt_estimate += 16u64 }
+        for call in message.tool_calls { prompt_estimate += 16u64 + (call.function.name.len() + 3u64) / 4u64 + (call.function.arguments.len() + 3u64) / 4u64 }
         wire_messages.push(message.clone())
     }
     let (budget, tight_budget) = compaction.checkpoint_output_budget(selection.context_window, prompt_estimate, selection.default_max_tokens)
