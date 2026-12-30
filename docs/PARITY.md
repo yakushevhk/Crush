@@ -112,8 +112,8 @@ Each row corresponds to a tool implementation or closely related tool family in 
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| `crush.json` loading | partial | Typed decode, system/user-config discovery, upward project discovery to the git boundary, crush.json/.crush.json precedence, and provider/model map merging implemented; validation, full deep-merge semantics, plugin layering, machine-owned data config, and exact migration behavior pending |
-| `crushrc` Bash config | partial | crushrc/.crushrc files execute through Bash with shell semantics and Crush-shaped builtins for provider/model/mcp/hook/permissions/option/tool/export records; user stdout is separated from the config wire, values may use shell expansion and multiline quoting, and shell files override JSON in the same directory; full builtin surface, removal merging nuances, stateful query builtins, LSP/OAuth/gateway/prompt/compaction options, exact export application, diagnostics, and plugin ordering pending |
+| `crush.json` loading | partial | Typed decode, system/user-config discovery, upward project discovery to the git boundary, crush.json/.crush.json precedence, and provider/model map merging implemented; validation, full deep-merge semantics, machine-owned data config and exact migration behavior pending |
+| `crushrc` Bash config | partial | crushrc/.crushrc files execute through Bash with shell semantics and Crush-shaped builtins for provider/model/mcp/hook/permissions/option/tool/export records; user stdout is separated from the config wire, values may use shell expansion and multiline quoting, and shell files override JSON in the same directory; full builtin surface, removal merging nuances, stateful query builtins, LSP/OAuth/gateway/prompt/compaction options, exact export application, diagnostics, and custom-tool precedence exception pending |
 | `.crush` project config | partial | `.crush.json` participates in upward project merging and overrides `crush.json` in the same directory; `.crushrc` is also executed and takes precedence over JSON; `.crush` plugins/skills directories pending |
 | user config directory | partial | crush.json discovery implemented; XDG/CRUSH_CONFIG_DIR layering is partial |
 | environment variable expansion | partial | `$VAR` and `${VAR}` expansion implemented for credential templates; command substitution and full shell semantics pending |
@@ -124,7 +124,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | LSP server config | planned | Command, filetypes, initialization options |
 | hooks config | partial | hooks.PreToolUse/PostToolUse/PostToolUseFailure entries decode/merge with name, matcher, command, timeout, and on_error |
 | keybindings/themes/options | planned | TUI integration dependent |
-| plugins as trusted shell config | planned | Install/lock model pending |
+| plugins as trusted shell config | partial | Non-hidden *.sh files in global and project plugins directories, including exactly one directory down, are discovered in upstream path order and executed through the crushrc Bash harness before project config; install/update lock management, custom-tool precedence exception, and trust diagnostics pending |
 | schema generation | partial | Placeholder schema output only |
 | context files (`AGENTS.md`, `CRUSH.md`, etc.) | partial | Root-file discovery in upstream precedence order and project_context XML injection into the system prompt implemented; recursive rules, symlink deduplication, and exact path expansion semantics pending |
 
@@ -197,7 +197,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | hooks | partial | Sequential tool-lifecycle stdin payloads and first decision parsing implemented; parallel execution, halt propagation, non-string output rewrites, and remaining events pending |
 | skills | partial | Project/global recursive discovery and prompt metadata injection implemented; full spec validation, builtin catalog, repo toggles, tracking, and invocation pending |
 | custom commands | planned | Markdown/command definitions and execution |
-| plugins | planned | GitHub fetch, commit pinning, digest locks, updates |
+| plugins | partial | Trusted plugin shell loading/order implemented; GitHub fetch, commit pinning, digest locks, install/list/update commands pending |
 | clipboard/terminal hyperlinks | planned | Platform terminal integration |
 | pinentry/ssh-askpass | planned | Native credential prompts and security key notices |
 
