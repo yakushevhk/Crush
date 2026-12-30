@@ -239,40 +239,59 @@ priv fn configured_model(cfg: config.CrushConfig, key: str, provider: config.Pro
     }
 }
 
-/// Resolve the first usable configured OpenAI-compatible provider. Provider
-/// ordering follows the JSON map insertion order in this bootstrap; exact
-/// upstream default-model semantics arrive with the catalog milestone.
+priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.ProviderConfig) -> Option<Selection> needs { std.sys.Env } {
+    if p.disable || p.base_url.is_empty() { return .None }
+    if !(p.type.is_empty() || p.type == "openai") { return .None }
+    let api_key = config.resolve_credential(p.api_key)
+    if !p.api_key.is_empty() && api_key.is_empty() { return .None }
+    let model = configured_model(cfg, key, p)
+    if model.is_empty() { return .None }
+    let selection = Selection {
+        provider: key.clone(),
+        base_url: p.base_url.clone(),
+        api_key,
+        model,
+        system_prompt_prefix: p.system_prompt_prefix.clone(),
+        session_affinity_header: p.session_affinity_header.clone(),
+        extra_body: p.extra_body.clone(),
+        extra_headers: p.extra_headers.clone(),
+    }
+    if cfg.models.lookup("large") is .Some(selected) {
+        if (selected.provider.is_empty() || selected.provider == key) && !selected.model.is_empty() {
+            selection.reasoning_effort = selected.reasoning_effort.clone()
+            selection.max_tokens = selected.max_tokens
+            selection.temperature = selected.temperature
+            selection.top_p = selected.top_p
+            selection.top_k = selected.top_k
+            selection.frequency_penalty = selected.frequency_penalty
+            selection.presence_penalty = selected.presence_penalty
+        }
+    }
+    .Some(selection)
+}
+
+/// Resolve a configured OpenAI-compatible provider. The provider named by
+/// models.large gets first precedence; remaining providers follow JSON map
+/// insertion order. Exact upstream catalog/default semantics arrive with the
+/// catalog milestone.
 pub fn resolve_configured(cfg: config.CrushConfig) -> Option<Selection> needs { std.sys.Env } {
+    let preferred = ""
+    if cfg.models.lookup("large") is .Some(selected) {
+        preferred = selected.provider.clone()
+    }
+    if !preferred.is_empty() {
+        if cfg.providers.lookup(preferred) is .Some(p) {
+            if select_configured_provider(cfg, preferred, p) is .Some(selection) {
+                return .Some(selection)
+            }
+        }
+    }
     for key in cfg.providers.keys_view() {
+        if key == preferred { continue }
         if cfg.providers.lookup(key) is .Some(p) {
-            if p.disable || p.base_url.is_empty() { continue }
-            if !(p.type.is_empty() || p.type == "openai") { continue }
-            let api_key = config.resolve_credential(p.api_key)
-            if !p.api_key.is_empty() && api_key.is_empty() { continue }
-            let model = configured_model(cfg, key, p)
-            if model.is_empty() { continue }
-            let selection = Selection {
-                provider: key.clone(),
-                base_url: p.base_url.clone(),
-                api_key,
-                model,
-                system_prompt_prefix: p.system_prompt_prefix.clone(),
-                session_affinity_header: p.session_affinity_header.clone(),
-                extra_body: p.extra_body.clone(),
-                extra_headers: p.extra_headers.clone(),
+            if select_configured_provider(cfg, key, p) is .Some(selection) {
+                return .Some(selection)
             }
-            if cfg.models.lookup("large") is .Some(selected) {
-                if (selected.provider.is_empty() || selected.provider == key) && !selected.model.is_empty() {
-                    selection.reasoning_effort = selected.reasoning_effort.clone()
-                    selection.max_tokens = selected.max_tokens
-                    selection.temperature = selected.temperature
-                    selection.top_p = selected.top_p
-                    selection.top_k = selected.top_k
-                    selection.frequency_penalty = selected.frequency_penalty
-                    selection.presence_penalty = selected.presence_penalty
-                }
-            }
-            return .Some(selection)
         }
     }
     .None

@@ -112,13 +112,13 @@ Each row corresponds to a tool implementation or closely related tool family in 
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| `crush.json` loading | partial | Typed decode and first-project-file loading implemented; validation, user config, and merging pending |
+| `crush.json` loading | partial | Typed decode, user-config discovery, and provider/model map merging implemented; validation, full deep-merge semantics, crushrc, and multi-file layering pending |
 | `crushrc` Bash config | planned | Major upstream feature; requires shellconfig-compatible evaluator |
 | `.crush` project config | planned | Discovery/merge order pending |
-| user config directory | partial | Path resolution only |
+| user config directory | partial | crush.json discovery implemented; XDG/CRUSH_CONFIG_DIR layering is partial |
 | environment variable expansion | partial | `$VAR` and `${VAR}` expansion implemented for credential templates; command substitution and full shell semantics pending |
 | provider definitions | planned | Full provider/model schema pending |
-| model selection aliases | planned | Large/small/default resolution pending |
+| model selection aliases | planned | models.large provider precedence implemented; small/default runtime resolution pending |
 | permissions config | planned | Rules, allowed commands, default mode |
 | MCP server config | planned | stdio/http/sse definitions and headers |
 | LSP server config | planned | Command, filetypes, initialization options |

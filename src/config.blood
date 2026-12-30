@@ -124,16 +124,62 @@ pub fn project_config_candidates(root: str) -> Vec<str> {
     ]
 }
 
+
+priv fn merge_providers(base: Map<str, ProviderConfig>, overlay: Map<str, ProviderConfig>) -> Map<str, ProviderConfig> {
+    let out = base.clone()
+    for key in overlay.keys_view() {
+        if overlay.lookup(key) is .Some(value) {
+            out.insert(key.clone(), value.clone())
+        }
+    }
+    out
+}
+
+priv fn merge_models(base: Map<str, SelectedModel>, overlay: Map<str, SelectedModel>) -> Map<str, SelectedModel> {
+    let out = base.clone()
+    for key in overlay.keys_view() {
+        if overlay.lookup(key) is .Some(value) {
+            out.insert(key.clone(), value.clone())
+        }
+    }
+    out
+}
+
+priv fn merge_config(base: CrushConfig, overlay: CrushConfig) -> CrushConfig {
+    let out = overlay.clone()
+    out.providers = merge_providers(base.providers, overlay.providers)
+    out.models = merge_models(base.models, overlay.models)
+    out
+}
+
+priv fn global_config_candidates() -> Vec<str> needs { std.sys.Env } {
+    if std.sys.Env.var("CRUSH_CONFIG_DIR") is .Some(custom) {
+        return [std.path.join(custom, "crush.json")]
+    }
+    if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(xdg) {
+        return [std.path.join(std.path.join(xdg, "crush"), "crush.json")]
+    }
+    let home = std.sys.Env.var("HOME") ?? "."
+    [std.path.join(std.path.join(std.path.join(home, ".config"), "crush"), "crush.json")]
+}
+
 /// Load the first existing project config, or the empty config when none is
 /// present. Parse and I/O failures are intentionally fatal at this layer; the
 /// CLI decides how to present them.
-pub fn load_project_config(root: str) -> CrushConfig needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    for path in project_config_candidates(root) {
+pub fn load_project_config(root: str) -> CrushConfig needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let merged = CrushConfig.empty()
+    for path in global_config_candidates() {
         if std.sys.Fs.exists(path)? {
-            return read_json(path)?
+            merged = merge_config(merged, read_json(path)?)
         }
     }
-    CrushConfig.empty()
+    for path in project_config_candidates(root) {
+        if std.sys.Fs.exists(path)? {
+            merged = merge_config(merged, read_json(path)?)
+            return merged
+        }
+    }
+    merged
 }
 
 /// Read all directly discovered context files into one prompt-context block.
