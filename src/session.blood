@@ -59,6 +59,10 @@ pub fn now_unix_ms() -> i64 needs { std.sys.Clock } {
     std.time.wall_ns() / 1_000_000
 }
 
+pub fn hash_id(id: str) -> str {
+    crush.xxh3_session_hash(id)
+}
+
 pub fn new_session_id() -> str needs { std.sys.Random, std.sys.Clock } fails { std.os.Errno } {
     std.Uuid.v7()?.text()
 }
@@ -235,8 +239,9 @@ pub fn resolve_id(store: Store, prefix: str) -> Result<str, str> needs { std.sys
     if !valid_id(prefix) { return Result<str, str>.Err("session id contains invalid characters") }
     let matches: Vec<str> = []
     for id in list_ids(store)? {
-        if id == prefix { return Result<str, str>.Ok(id.clone()) }
-        if id.starts_with(prefix) { matches.push(id.clone()) }
+        let hashed = hash_id(id)
+        if id == prefix || hashed == prefix { return Result<str, str>.Ok(id.clone()) }
+        if id.starts_with(prefix) || hashed.starts_with(prefix) { matches.push(id.clone()) }
     }
     if matches.len() == 1 { return Result<str, str>.Ok(matches[0].clone()) }
     if matches.len() == 0 { return Result<str, str>.Err("session not found: $prefix") }
@@ -329,4 +334,28 @@ test "session id prefix resolution requires uniqueness" {
 test "session timestamps format as UTC RFC3339" {
     assert rfc3339_unix_ms(0) == "1970-01-01T00:00:00Z"
     assert rfc3339_unix_ms(1_764_000_000_000) == "2025-11-24T16:00:00Z"
+}
+
+test "hash session ids display and resolve as upstream public identifiers" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root = "/tmp/crush-session-hash-resolution-test"
+        defer { let _ = (try std.os.remove_all(root)).ok() }
+        let _ = (try std.os.remove_all(root)).ok()
+        let store = Store.at(root)
+        let id = "01a2c766-7729-77eb-b71d-31708f862f21"
+        let other = "01a2c766-7729-77eb-b71d-31708f862f22"
+        save_meta(store, make_meta(id, "one", "/tmp/project"))?
+        save_meta(store, make_meta(other, "two", "/tmp/project"))?
+        let hashed = hash_id(id)
+        assert hashed.len() == 16
+        assert hashed != id
+        match resolve_id(store, hashed)? {
+            .Ok(found) => assert found == id,
+            .Err(_) => assert false,
+        }
+        match resolve_id(store, hashed[..7])? {
+            .Ok(found) => assert found == id,
+            .Err(_) => assert false,
+        }
+    }
 }

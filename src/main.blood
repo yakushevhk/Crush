@@ -953,7 +953,7 @@ priv fn session_list_cmd(custom_data_dir: str, json_output: bool) -> u8 needs { 
         if json_output {
             let summaries: Vec<session.Summary> = []
             for meta in metas {
-                summaries.push(session.Summary { id: meta.id.clone(), uuid: meta.id.clone(), title: meta.title.clone(), created: session.rfc3339_unix_ms(meta.created_unix_ms), modified: session.rfc3339_unix_ms(meta.updated_unix_ms) })
+                summaries.push(session.Summary { id: session.hash_id(meta.id), uuid: meta.id.clone(), title: meta.title.clone(), created: session.rfc3339_unix_ms(meta.created_unix_ms), modified: session.rfc3339_unix_ms(meta.updated_unix_ms) })
             }
             print_out(std.json.encode(summaries))?
             print_out("\n")?
@@ -961,7 +961,8 @@ priv fn session_list_cmd(custom_data_dir: str, json_output: bool) -> u8 needs { 
         }
         let out = ""
         for meta in metas {
-            out.push(meta.id[..if meta.id.len() < 7 { meta.id.len() } else { 7 }])
+            let hashed = session.hash_id(meta.id)
+            out.push(hashed[..7])
             out.push(" ")
             out.push(session.rfc3339_unix_ms(meta.created_unix_ms))
             out.push(" ")
