@@ -125,6 +125,7 @@ priv struct TuiShellState {
     models_selected: u64 = 0,
     models_scroll_offset: u64 = 0,
     models_type_small: bool = false,
+    help_expanded: bool = false,
     models_items: Vec<ModelPickerItem> = [],
     animation_active: bool = false,
     animation_frame: u64 = 0,
@@ -1088,6 +1089,56 @@ priv fn render_queue_pills<Msg>(mut v: tui.View<Msg>, state: TuiShellState, term
     }
 }
 
+priv fn push_help_pad<Msg>(mut v: tui.View<Msg>, current: u64, target: u64) {
+    if target > current { v.span(repeat_piece(" ", target - current), tui.Style {}) }
+}
+
+priv fn push_help_pair<Msg>(mut v: tui.View<Msg>, mut current: u64, key_col: u64, desc_col: u64, key: str, desc: str) -> u64 {
+    if key.is_empty() { return current }
+    push_help_pad(mut v, current, key_col)
+    current = key_col
+    v.span(key, ansi_style(102u8))
+    current += key.len()
+    push_help_pad(mut v, current, desc_col)
+    current = desc_col
+    v.span(desc, ansi_style(59u8))
+    current += desc.len()
+    current
+}
+
+priv fn render_expanded_help_line<Msg>(mut v: tui.View<Msg>, width: u16, ellipsis: bool, badge: str, key1: str, desc1: str, key2: str, desc2: str, key3: str, desc3: str) {
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        let col: u64 = 0
+        if !badge.is_empty() {
+            v.span(badge, tui.Style { foreground: ansi256(235u8), background: ansi256(49u8), bold: true })
+            col = 10u64
+        }
+        col = push_help_pair(mut v, mut col, 12u64, 24u64, key1, desc1)
+        if width >= 72u16 {
+            col = push_help_pair(mut v, mut col, 39u64, 52u64, key2, desc2)
+        }
+        if width >= 100u16 {
+            col = push_help_pair(mut v, mut col, 70u64, 77u64, key3, desc3)
+        }
+        if ellipsis {
+            let ellipsis_col = if width >= 72u16 { 67u64 } else { 36u64 }
+            push_help_pad(mut v, col, ellipsis_col)
+            v.span("…", ansi_style(237u8))
+        }
+    }
+}
+
+priv fn render_expanded_help<Msg>(mut v: tui.View<Msg>, normal_mode: bool, width: u16) {
+    let badge = if normal_mode { " ▼ NORMAL " } else { " ▼ YOLO " }
+    render_expanded_help_line(mut v, width, true, badge, "shift+tab", "mode", "ctrl+j", "newline", "ctrl+g", "less")
+    render_expanded_help_line(mut v, width, false, "", "alt+m", "modes", "@", "mention file", "ctrl+c", "quit")
+    render_expanded_help_line(mut v, width, false, "", "/ or ctrl+p", "commands", "ctrl+o", "open editor", "", "")
+    render_expanded_help_line(mut v, width, false, "", "ctrl+l", "models", "ctrl+shift+v", "paste text", "", "")
+    render_expanded_help_line(mut v, width, false, "", "ctrl+s", "sessions", "ctrl+shift+a", "select all", "", "")
+    render_expanded_help_line(mut v, width, false, "", "ctrl+y", "toggle yolo", "ctrl+shift+c", "copy selection", "", "")
+    render_expanded_help_line(mut v, width, false, "", "", "", "ctrl+shift+x", "cut selection", "", "")
+}
+
 priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, terminal_width: u16, terminal_height: u16) {
     let normal_mode = state.mode == "normal"
     let running = state.agent_busy || state.permission_pending
@@ -1122,6 +1173,10 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
         }
     }
     v.text("")
+    if state.help_expanded {
+        render_expanded_help(mut v, normal_mode, terminal_width)
+        return
+    }
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         if !state.notice.is_empty() {
             v.span(" OKAY!  ", tui.Style { foreground: ansi256(235u8), background: ansi256(42u8), bold: true })
@@ -3964,6 +4019,10 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
         state.notice = if state.mouse_enabled { "Mouse support enabled" } else { "Mouse support disabled" }
         return .Redraw
     }
+    if item.id == "toggle_help" {
+        state.help_expanded = !state.help_expanded
+        return .Redraw
+    }
     if item.id == "toggle_pills" {
         state.queue_expanded = !state.queue_expanded
         return .Redraw
@@ -4456,6 +4515,10 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             } else {
                 tui_new_session(mut state)
             }
+            return .Redraw
+        }
+        if kind != terminal.KEY_RELEASE && code == 'g' && (mods & terminal.MOD_CTRL) != 0 {
+            state.help_expanded = !state.help_expanded
             return .Redraw
         }
         if kind != terminal.KEY_RELEASE && code == 't' && (mods & terminal.MOD_CTRL) != 0 {

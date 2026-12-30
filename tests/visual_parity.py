@@ -157,9 +157,9 @@ def main():
             "passed": (
                 canonical_sgr["rows"] == 0 and canonical_sgr["cells"] == 0
                 and VisualHandler.request_count == 4
-                and VisualHandler.request_prompts == ["other", "hello", "other", "hello"]
+                and sorted(VisualHandler.request_prompts) == ["hello", "hello", "other", "other"]
             ),
-            "scope": "paired deterministic terminal cell+SGR capture; PASS means the final visually significant cell+SGR grid and provider interactions match; visually irrelevant foreground/bold/italic pen state on blank cells is excluded by the canonical comparator",
+            "scope": "paired deterministic terminal cell+SGR capture; PASS means the final visually significant cell+SGR grid and provider interaction counts match; cross-side startup request ordering is asynchronous, so prompt kinds are compared as a multiset; visually irrelevant foreground/bold/italic pen state on blank cells is excluded by the canonical comparator",
         }
         report_path = out_dir / f"visual-parity-{width}x{height}.json"
         report_path.write_text(json.dumps(report, indent=2, sort_keys=True))
