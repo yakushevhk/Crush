@@ -27,7 +27,7 @@ pub fn tool_specs() -> Vec<provider.ChatTool> {
         spec("view", "Read part of a UTF-8 project file in upstream numbered-file format. Reads default to 200 lines; use offset and limit for large files.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":0}},"additionalProperties":false}"#),
         spec("write", "Create or replace a project file with exact UTF-8 content.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"content":{"type":"string"}},"required":["file_path","content"],"additionalProperties":false}"#),
         spec("edit", "Replace exact text in a project file, create it when the first old_string is empty, or apply an atomic edits batch.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"},"edits":{"type":"array","items":{"type":"object","properties":{"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"additionalProperties":false}}},"required":["file_path"],"additionalProperties":false}"#),
-        spec("ls", "List a project directory. Directory names end with a slash.", r#"{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}"#),
+        spec("ls", "List files and directories as a tree; skips hidden files and common system dirs; max 1000 files. Use glob to find files by pattern, grep to search contents.", r#"{"type":"object","properties":{"path":{"type":"string"},"ignore":{"type":"array","items":{"type":"string"}},"depth":{"type":"integer","minimum":0}},"additionalProperties":false}"#),
         spec("grep", "Find regex matches in a project file or recursively in a directory. Non-UTF-8 files are skipped.", r#"{"type":"object","properties":{"path":{"type":"string"},"pattern":{"type":"string"},"include":{"type":"string"},"literal_text":{"type":"boolean"},"max_results":{"type":"integer","minimum":1}},"required":["pattern"],"additionalProperties":false}"#),
         spec("glob", "Find files by glob pattern; skips hidden files and common ignored paths; max 100 files. Use grep to search contents.", r#"{"type":"object","properties":{"pattern":{"type":"string"},"path":{"type":"string"}},"required":["pattern"],"additionalProperties":false}"#),
         spec("bash", "Run a shell command in the project and return captured stdout and stderr.", r#"{"type":"object","properties":{"description":{"type":"string"},"command":{"type":"string"},"working_dir":{"type":"string"},"run_in_background":{"type":"boolean"},"auto_background_after":{"type":"integer","minimum":0},"timeout_ms":{"type":"integer","minimum":1}},"required":["description","command"],"additionalProperties":false}"#),
@@ -98,6 +98,16 @@ pub fn bool_field(args: std.json.Value, key: str) -> Option<bool> {
     } else {
         .None
     }
+}
+
+priv fn string_array_field(args: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if (try args.get(key)) is .Ok(value) && value.is_array() {
+        for i in 0..value.len() {
+            if (value.at(i) ?? std.json.Value.Null).as_str() is .Some(item) { out.push(item.clone()) }
+        }
+    }
+    out
 }
 
 
@@ -641,29 +651,84 @@ pub fn multiedit_file(root: str, path: str, edits: std.json.Value) -> ToolResult
     }
 }
 
-/// List one project directory with trailing slashes for directories.
-pub fn list_dir(root: str, path: str) -> ToolResult needs { std.sys.Fs } {
-    let rel = if path.is_empty() { "." } else { path }
-    let full = try { project_path(root, rel)? } catch {
-        std.Malformed { .. } => return err("unsafe path: $path"),
-    }
-    try {
-        let entries = std.sys.Fs.list(full)?
-        let rows: Vec<str> = []
-        for entry in entries {
-            let row = entry.name.clone()
-            if entry.kind is std.sys.FileKind.Dir { row.push("/") }
-            rows.push(row)
+priv fn ls_ignored(name: str, is_dir: bool, ignore_patterns: Vec<str>) -> bool {
+    if hidden_or_common_ignored_path(name) { return true }
+    for pattern in ignore_patterns {
+        let compiled: Option<regex.Matcher> = try { .Some(regex.Matcher.compile(glob_to_regex(pattern), regex.CompileOptions {})?) } catch {
+            regex.Refused { .. } => .None,
         }
-        rows.sort()
-        let text = std.text.join(rows, "\n")
-        text.push("\n")
-        ok(text)
-    } catch {
-        std.sys.IoError { .. } => io_error_text("list", rel),
+        if compiled is .Some(matcher) && matcher.matches(name) { return true }
+    }
+    false
+}
+
+priv fn append_ls_entries(root: str, rel: str, mut out: str, level: u64, max_depth: u64, ignore_patterns: Vec<str>, mut count: u64, mut truncated: bool) needs { std.sys.Fs } {
+    if truncated { return }
+    let dir = if rel == "." { root.clone() } else { std.path.join(root, rel) }
+    let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => return }
+    let dirs: Vec<str> = []
+    let files: Vec<str> = []
+    for entry in entries {
+        if entry.kind is std.sys.FileKind.Dir { dirs.push(entry.name.clone()) } else { files.push(entry.name.clone()) }
+    }
+    dirs.sort()
+    files.sort()
+    for name in dirs {
+        if truncated { return }
+        if ls_ignored(name, true, ignore_patterns) { continue }
+        for _i in 0..level { out.push("  ") }
+        out.push("- ")
+        out.push(name)
+        out.push("/\n")
+        count += 1
+        if count >= 1_000 { truncated = true; return }
+        if max_depth == 0 || level < max_depth {
+            let child = if rel == "." { name.clone() } else { "$rel/$name" }
+            append_ls_entries(root, child, mut out, level + 1, max_depth, ignore_patterns, mut count, mut truncated)
+        }
+    }
+    for name in files {
+        if truncated { return }
+        if ls_ignored(name, false, ignore_patterns) { continue }
+        for _i in 0..level { out.push("  ") }
+        out.push("- ")
+        out.push(name)
+        out.push("\n")
+        count += 1
+        if count >= 1_000 { truncated = true; return }
     }
 }
 
+/// List a project directory as upstream's recursive tree, with hidden/common
+/// ignores, optional basename globs, depth bounds, and a 1000-entry cap.
+pub fn list_dir(root: str, path: str, ignore_patterns: Vec<str>, depth: u64) -> ToolResult needs { std.sys.Fs } {
+    let rel = if path.is_empty() { "." } else { path }
+    let full = if rel == "." { root.clone() } else {
+        try { project_path(root, rel)? } catch {
+            std.Malformed { .. } => return err("unsafe path: $path"),
+        }
+    }
+    if !(try { std.sys.Fs.exists(full)? } catch { std.sys.IoError { .. } => false }) { return err("path does not exist: $full") }
+    let tree = "- "
+    tree.push(full)
+    if !full.ends_with("/") { tree.push("/") }
+    tree.push("\n")
+    let count: u64 = 0
+    let truncated = false
+    append_ls_entries(full, ".", mut tree, 1, depth, ignore_patterns, mut count, mut truncated)
+    let output = ""
+    if truncated {
+        output.push("There are more than 1000 files in the directory. Use a more specific path or use the Glob tool to find specific files. The first 1000 files and directories are included below.\n")
+    }
+    if depth > 0 {
+        output.push("The directory tree is shown up to a depth of ")
+        output.push_u64(depth)
+        output.push(". Use a higher depth and a specific path to see more levels.\n")
+    }
+    output.push("\n")
+    output.push(tree)
+    ok(output)
+}
 
 pub fn walk_files(root: str, rel: str, mut out: Vec<str>, depth: u64) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     if depth > 32 { return }
@@ -1791,7 +1856,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
                 result
             }
         },
-        "ls" => list_dir(root, string_field(args, "path") ?? "."),
+        "ls" => list_dir(root, string_field(args, "path") ?? ".", string_array_field(args, "ignore"), u64_field(args, "depth") ?? 0),
         "grep" => {
             let .Some(pattern) = string_field(args, "pattern") else { return err("grep requires pattern") }
             grep_path(GrepInput { root: root.clone(), path: string_field(args, "path") ?? ".", pattern, include: string_field(args, "include") ?? "", literal_text: bool_field(args, "literal_text") ?? false, max_results: u64_field(args, "max_results") ?? 100 })
@@ -2094,6 +2159,32 @@ test "glob uses upstream result shape limits and basename matching" {
         assert !result.content.ends_with("\n")
         assert glob_files(root, "*.missing", "").content == "No files found"
         assert glob_files(root, "", "").is_error
+    }
+}
+
+test "ls emits upstream recursive tree shape with depth and ignores" {
+    provide { std.sys.Host } {
+        let root = "/tmp/crush-ls-tree-test"
+        let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
+        std.sys.Fs.make_dir_all(std.path.join(root, "zdir/inner"))?
+        std.sys.Fs.make_dir_all(std.path.join(root, "adir"))?
+        std.sys.write_text(std.path.join(root, "zdir/inner/deep.txt"), "deep")?
+        std.sys.write_text(std.path.join(root, "zdir/file.txt"), "file")?
+        std.sys.write_text(std.path.join(root, "adir/a.txt"), "a")?
+        std.sys.write_text(std.path.join(root, ".hidden"), "h")?
+        std.sys.write_text(std.path.join(root, "root.txt"), "r")?
+        let unlimited = list_dir(root, ".", [], 0)
+        let expected_prefix = "\n- $root/\n  - adir/\n    - a.txt\n  - zdir/\n    - inner/\n      - deep.txt\n    - file.txt\n  - root.txt\n"
+        assert unlimited.content == expected_prefix
+        assert !unlimited.content.contains(".hidden")
+        let shallow = list_dir(root, ".", [], 1)
+        assert shallow.content.starts_with("The directory tree is shown up to a depth of 1.")
+        assert !shallow.content.contains("deep.txt")
+        assert !shallow.content.contains("inner/")
+        assert shallow.content.contains("zdir/")
+        let ignored = list_dir(root, ".", ["zdir"], 0)
+        assert !ignored.content.contains("zdir/")
+        assert list_dir(root, "missing", [], 0).is_error
     }
 }
 
