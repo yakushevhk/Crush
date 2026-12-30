@@ -215,7 +215,7 @@ Real local X11 xterm screenshots at exact 80, 120, and 160 column geometry are s
 
 | Interface | Status | Notes |
 | --- | --- | --- |
-| interactive chat TUI | partial | Basic prompt/response loop and question prompts exist with typeahead-safe unbuffered line input; simple `@path` mentions expand to upstream-shaped text attachments; line-oriented `/model` runtime switching and `/session` selection commands exist; full-screen chat/editor/status/model picker/fuzzy completion/permission dialogs still pending |
+| interactive chat TUI | partial | Basic prompt/response loop and question prompts exist with typeahead-safe unbuffered line input; simple `@path` mentions expand to upstream-shaped text attachments; line-oriented `/model` validated cross-provider runtime switching and `/session` selection commands exist; full-screen chat/editor/status/model picker/fuzzy completion/permission dialogs still pending |
 | markdown/syntax rendering | planned | Blood `md`/`syntax`/terminal packages under evaluation |
 | diff rendering | planned | Edit previews and file diffs |
 | spinner/progress/elapsed time | planned | Agent/tool progress |

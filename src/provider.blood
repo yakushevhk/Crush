@@ -752,6 +752,27 @@ priv fn configured_model(cfg: config.CrushConfig, key: str, provider: config.Pro
     }
 }
 
+priv fn apply_catalog_metadata(mut selection: Selection, catalog: config.ProviderModel) {
+    if !catalog.type.is_empty() { selection.provider_type = config.normalize_provider_type(catalog.type) }
+    selection.context_window = catalog.context_window
+    selection.default_max_tokens = catalog.default_max_tokens
+    selection.input_cost_per_million = catalog.pricing.input
+    selection.output_cost_per_million = catalog.pricing.output
+    selection.cache_create_cost_per_million = catalog.pricing.cache_create
+    selection.cache_hit_cost_per_million = catalog.pricing.cache_hit
+    selection.supports_vision = catalog.capabilities.vision
+    selection.supports_audio = catalog.capabilities.audio
+    selection.can_reason = !catalog.reasoning.thinking.is_empty() && catalog.reasoning.thinking != "never"
+    if selection.reasoning_effort.is_empty() { selection.reasoning_effort = catalog.reasoning.default_effort_level.clone() }
+}
+
+priv fn catalog_model_named(models: Vec<config.ProviderModel>, id: str) -> Option<config.ProviderModel> {
+    for candidate in models {
+        if candidate.id == id { return .Some(candidate.clone()) }
+    }
+    .None
+}
+
 priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.ProviderConfig, role: str) -> Option<Selection> needs { std.sys.Env, http.Client, std.sys.Clock } {
     if p.disable || p.base_url.is_empty() { return .None }
     let normalized_type = config.normalize_provider_type(p.type)
@@ -782,17 +803,7 @@ priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.
         extra_headers: p.extra_headers.clone(),
     }
     if catalog_model is .Some(catalog) {
-        if !catalog.type.is_empty() { selection.provider_type = config.normalize_provider_type(catalog.type) }
-        selection.context_window = catalog.context_window
-        selection.default_max_tokens = catalog.default_max_tokens
-        selection.input_cost_per_million = catalog.pricing.input
-        selection.output_cost_per_million = catalog.pricing.output
-        selection.cache_create_cost_per_million = catalog.pricing.cache_create
-        selection.cache_hit_cost_per_million = catalog.pricing.cache_hit
-        selection.supports_vision = catalog.capabilities.vision
-        selection.supports_audio = catalog.capabilities.audio
-        selection.can_reason = !catalog.reasoning.thinking.is_empty() && catalog.reasoning.thinking != "never"
-        if selection.reasoning_effort.is_empty() { selection.reasoning_effort = catalog.reasoning.default_effort_level.clone() }
+        apply_catalog_metadata(mut selection, catalog)
     }
     if cfg.models.lookup(role) is .Some(selected) {
         if (selected.provider.is_empty() || selected.provider == key) && !selected.model.is_empty() {
@@ -1612,6 +1623,50 @@ pub fn complete_chat_streaming(selection: Selection, move request: ChatRequest) 
 /// Apply the `run --model` override. `provider/model` pins both fields; a bare
 /// model overrides only the model id. Exact multi-provider disambiguation and
 /// catalog validation are later milestones.
+/// Resolve a `provider/model` override across provider boundaries while
+/// preserving that provider's endpoint, credentials, headers, and catalog
+/// metadata for the requested model. Bare model overrides keep the already
+/// selected provider, as upstream's CLI override does.
+pub fn resolve_model_override(cfg: config.CrushConfig, fallback: Selection, override: str) -> Result<Selection, str>
+    needs { std.sys.Env, http.Client, std.sys.Clock }
+{
+    if override.is_empty() { return Result<Selection, str>.Ok(fallback.clone()) }
+    let provider_part = ""
+    let model_part = override.clone()
+    if (try override.find("/")) is .Ok(at) {
+        provider_part = override[..at].clone()
+        model_part = override[at + 1..override.len()].clone()
+    }
+    if model_part.is_empty() {
+        return Result<Selection, str>.Err("model override has an empty model id")
+    }
+    let base = fallback.clone()
+    if !provider_part.is_empty() && provider_part != fallback.provider {
+        if cfg.providers.lookup(provider_part) is .Some(provider_config) {
+            if select_configured_provider(cfg, provider_part, provider_config, "large") is .Some(selected) {
+                base = selected
+            } else {
+                return Result<Selection, str>.Err("model provider $provider_part is unavailable")
+            }
+        } else {
+            return Result<Selection, str>.Err("model provider not found: $provider_part")
+        }
+    }
+    let overridden = apply_model_override(base, override)
+    if overridden is .Err(message) { return Result<Selection, str>.Err(message.clone()) }
+    if overridden is .Ok(selection) {
+        let lookup_provider = if provider_part.is_empty() { selection.provider.clone() } else { provider_part.clone() }
+        if cfg.providers.lookup(lookup_provider) is .Some(provider_config) {
+            if catalog_model_named(provider_config.models, selection.model) is .Some(catalog) {
+                apply_catalog_metadata(mut selection, catalog)
+            }
+        }
+        if selection.max_tokens == 0 { selection.max_tokens = selection.default_max_tokens }
+        return Result<Selection, str>.Ok(selection)
+    }
+    Result<Selection, str>.Err("invalid model override")
+}
+
 pub fn apply_model_override(selection: Selection, override: str) -> Result<Selection, str> {
     if override.is_empty() { return Result<Selection, str>.Ok(selection.clone()) }
     let provider_part = ""

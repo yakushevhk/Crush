@@ -243,7 +243,7 @@ priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Stor
     }
     let selection = maybe_selection ?? provider.Selection {}
     if !small_model_override.is_empty() {
-        let overridden = provider.apply_model_override(selection, small_model_override)
+        let overridden = provider.resolve_model_override(cfg, selection, small_model_override)
         if overridden is .Err(message) {
             return CompactionWriteResult { error: "invalid --small-model override: $message" }
         }
@@ -379,6 +379,64 @@ priv fn interactive_files_cmd(root: str, query: str) needs { std.sys.Fs, std.sys
     }
 }
 
+priv fn load_interactive_config(root: str) -> Option<config.CrushConfig> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    try {
+        .Some(config.load_project_config(root)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+        std.json.Bad { .. } => .None,
+    }
+}
+
+priv fn interactive_model_rows(cfg: config.CrushConfig) -> Vec<str> {
+    let rows: Vec<str> = []
+    for provider_name in cfg.providers.keys_view() {
+        if cfg.providers.lookup(provider_name) is .Some(p) {
+            for model in p.models {
+                let row = "$provider_name/${model.id}"
+                if cfg.models.lookup("large") is .Some(selected) && selected.provider == provider_name && selected.model == model.id {
+                    row.push(" (default)")
+                }
+                rows.push(row)
+            }
+        }
+    }
+    rows
+}
+
+priv fn interactive_model_valid(cfg: config.CrushConfig, override: str) -> bool {
+    if !override.contains("/") { return false }
+    let at = override.find("/") ?? 0
+    let provider_name = override[..at].clone()
+    let model_id = override[at + 1..override.len()].clone()
+    if provider_name.is_empty() || model_id.is_empty() { return false }
+    if cfg.providers.lookup(provider_name) is .Some(p) {
+        if p.models.len() == 0 { return p.discover_models }
+        for model in p.models {
+            if model.id == model_id { return true }
+        }
+    }
+    false
+}
+
+priv fn interactive_models_cmd(root: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    if load_interactive_config(root) is .Some(cfg) {
+        let rows = interactive_model_rows(cfg)
+        if rows.len() == 0 {
+            print_out("no configured catalog models
+")?
+        } else {
+            print_out("configured models:
+")?
+            for row in rows { print_out("  $row
+")? }
+        }
+    } else {
+        print_err("crush: could not load model configuration")
+    }
+}
+
 priv fn interactive_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, http.Client } {
     try {
         print_out("crush interactive (line-oriented bootstrap; full TUI pending)\ntype /exit or press EOF to quit\n")?
@@ -402,6 +460,10 @@ priv fn interactive_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.
                 let _ = compact_session_cmd(CompactCommandInput { custom_data_dir: options.custom_data_dir.clone(), flag_cwd: options.flag_cwd.clone(), requested_session_input: active_session.clone(), small_model_override: options.small_model.clone() })
                 continue
             }
+            if prompt == "/models" {
+                interactive_models_cmd(effective_root(options.flag_cwd))?
+                continue
+            }
             if prompt == "/model" {
                 if active_model.is_empty() {
                     print_out("active model: configured default\n")?
@@ -416,8 +478,17 @@ priv fn interactive_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.
                     print_err("usage: /model provider/model")
                     continue
                 }
-                active_model = requested_model.clone()
-                print_out("active model: $active_model\n")?
+                let valid = if load_interactive_config(effective_root(options.flag_cwd)) is .Some(cfg) {
+                    interactive_model_valid(cfg, requested_model)
+                } else {
+                    false
+                }
+                if valid {
+                    active_model = requested_model.clone()
+                    print_out("active model: $active_model\n")?
+                } else {
+                    print_err("crush: unknown configured model: $requested_model")
+                }
                 continue
             }
             if prompt == "/session" {
@@ -709,7 +780,7 @@ $arg_prompt" }
     }
     append_log(data_dir(custom_data_dir), "INFO", "run start session=$session_id cwd=$root mode=$mode")
     if provider.resolve(cfg) is .Some(resolved) {
-        let model_result = provider.apply_model_override(resolved, model_override)
+        let model_result = provider.resolve_model_override(cfg, resolved, model_override)
         if model_result.is_err() {
             print_err("crush: invalid --model override")
             return 1
@@ -748,7 +819,7 @@ $arg_prompt" }
             selection.clone()
         }
         if !small_model_override.is_empty() {
-            let small_model_result = provider.apply_model_override(small_selection, small_model_override)
+            let small_model_result = provider.resolve_model_override(cfg, small_selection, small_model_override)
             if small_model_result.is_err() {
                 print_err("crush: invalid --small-model override")
                 return 1

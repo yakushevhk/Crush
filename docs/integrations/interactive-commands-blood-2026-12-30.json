@@ -1,6 +1,6 @@
 {
   "agent_models": [
-    "synthetic-model",
+    "alt-model",
     "other-model"
   ],
   "errors": [],
@@ -8,12 +8,12 @@
   "returncode": 0,
   "second_wire_contains_first_turn": true,
   "second_wire_contains_second_turn": true,
-  "session_id": "01a2c6fb-1d10-7770-8dc5-887f0ada673f",
-  "session_prefix": "01a2c6fb",
-  "stderr": "",
-  "stdout": "crush interactive (line-oriented bootstrap; full TUI pending)\ntype /exit or press EOF to quit\ncrush> files matching 'dfzt':\n  src/deep_fuzzy_target.txt\ncrush> active model: configured default\ncrush> active model: local/synthetic-model\ncrush> active session: latest\ncrush> interactive-complete\ncrush> \n",
+  "session_id": "01a2c6ff-484f-7a7f-b920-9db166ffa459",
+  "session_prefix": "01a2c6ff",
+  "stderr": "crush: unknown configured model: local/not-a-model\n",
+  "stdout": "crush interactive (line-oriented bootstrap; full TUI pending)\ntype /exit or press EOF to quit\ncrush> files matching 'dfzt':\n  src/deep_fuzzy_target.txt\ncrush> configured models:\n  local/other-model (default)\n  local/synthetic-model\n  alt/alt-model\ncrush> active model: configured default\ncrush> crush> active model: alt/alt-model\ncrush> active session: latest\ncrush> interactive-complete\ncrush> \n",
   "suite": "interactive_commands",
   "switch_returncode": 0,
   "switch_stderr": "",
-  "switch_stdout": "crush interactive (line-oriented bootstrap; full TUI pending)\ntype /exit or press EOF to quit\ncrush> 01a2c6fb-1d10-7770-8dc5-887f0ada673f\tsynthetic-title\ncrush> active session: 01a2c6fb-1d10-7770-8dc5-887f0ada673f\ncrush> active session: 01a2c6fb-1d10-7770-8dc5-887f0ada673f\ncrush> interactive-complete\ncrush> \n"
+  "switch_stdout": "crush interactive (line-oriented bootstrap; full TUI pending)\ntype /exit or press EOF to quit\ncrush> 01a2c6ff-484f-7a7f-b920-9db166ffa459\tsynthetic-title\ncrush> active session: 01a2c6ff-484f-7a7f-b920-9db166ffa459\ncrush> active session: 01a2c6ff-484f-7a7f-b920-9db166ffa459\ncrush> interactive-complete\ncrush> \n"
 }
