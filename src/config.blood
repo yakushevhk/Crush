@@ -103,6 +103,7 @@ pub struct McpServerConfig {
     pub command: str = "",
     pub args: Vec<str> = [],
     pub env: Map<str, str> = Map.new(),
+    pub headers: Map<str, str> = Map.new(),
     pub type: str = "stdio",
     pub url: str = "",
     pub disabled: bool = false,
@@ -514,6 +515,7 @@ priv fn apply_shell_mcp(mut cfg: CrushConfig, args: Vec<str>) {
     for value in shell_flag_values(args, "--disabled-tools") { server.disabled_tools.push(value.clone()) }
     for value in shell_flag_values(args, "--enabled-tools") { server.enabled_tools.push(value.clone()) }
     shell_insert_pairs(mut server.env, args, "--env")
+    shell_insert_pairs(mut server.headers, args, "--header")
     cfg.mcp.insert(name.clone(), server)
 }
 
@@ -1078,7 +1080,7 @@ model large local/m --temperature 0.2 --max-tokens 123
 permissions allow view ls
 permissions deny deploy
 permissions safe "go build"
-mcp add filesystem --command node --args /x --args "--flag with space" --env A "b c"
+mcp add filesystem --command node --args /x --args "--flag with space" --env A "b c" --header X-Test "header value"
 hook add PreToolUse --matcher '^bash$' --command 'echo hook' --name no-test
 tool add jira_search --description 'Search Jira' --param jql 'JQL query' --required jql --command 'echo "$jql"'
 tool action jira_search exact --description 'Exact search' --param key 'Issue key' --required key --skip-permission true --command 'echo "$key"'
@@ -1102,6 +1104,7 @@ option default-mode yolo
     assert server.command == "node"
     assert server.args.contains("--flag with space")
     assert server.env.get("A")? == "b c"
+    assert server.headers.get("X-Test")? == "header value"
     let hooks = cfg.hooks.get("PreToolUse")?
     assert hooks.len() == 1 && hooks[0].command == "echo hook"
     let tool = cfg.custom_tools.get("jira_search")?

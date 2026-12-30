@@ -23,7 +23,7 @@ Statuses:
 | Session persistence | partial | JSONL bootstrap persists user, assistant tool-call, tool-result, and final-assistant messages with resumable metadata; list/show exist; SQLite parity pending |
 | Built-in tools | partial | Ten core local/network tools exist; file-mutating and view/download schemas now use upstream file_path names, and fetch can save file_path bodies with legacy path input accepted internally; registry coverage, upstream edge semantics, grep include/literal_text implemented, comprehensive capping, file tracking, and remaining tool families pending |
 | Permissions | partial | Read-only tools are allowed in normal mode; safe shell subset, configured command/write/tool allowlists, credential-path protection, yolo dangerous-command blocking, sysadmin override, interactive once/session prompts for bash/write/network/custom tools, and exact per-session grant persistence exist; full upstream command analysis, rich dialogs, program-level/persistent approvals, cancellation, and audit state pending |
-| MCP | partial | Stdio MCP servers are connected through Blood `mcp.process`, tools are discovered and exposed as namespaced model tools, and calls execute over legacy/auto negotiated JSON-RPC; persistent lifecycle, HTTP/SSE, resources/prompts, approvals, health, and channels pending |
+| MCP | partial | Stdio MCP servers connect through Blood `mcp.process`, and Streamable HTTP MCP servers connect through Blood `mcp.http` with dual-era negotiation, static headers, retries, discovery, and calls; both project tools as namespaced model tools and flatten text/resource-link results. Persistent lifecycle, deprecated HTTP+SSE, resources/prompts, OAuth, approvals, health, and channels pending |
 | LSP | planned | Client, discovery, lifecycle, tools pending |
 | Server/client mode | planned | HTTP API and workspace sharing pending |
 | ACP | planned | Editor protocol pending |
@@ -96,7 +96,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | `lsp_restart` | planned | Server lifecycle management |
 | `list_mcp_resources` | planned | Resource listing across connected MCP servers |
 | `read_mcp_resource` | planned | Resource content retrieval |
-| MCP dynamic tools | partial | Stdio tools are projected as `mcp__<server>__<tool>` with upstream schemas, enabled/disabled tool filtering, and text/resource-link result flattening; persistent sessions, approvals, annotations, structured output, binary content, and channel events pending |
+| MCP dynamic tools | partial | Stdio and Streamable HTTP tools are projected as `mcp__<server>__<tool>` with upstream schemas, enabled/disabled tool filtering, and text/resource-link result flattening; persistent sessions, approvals, annotations, structured output, binary content, and channel events pending |
 | `todos` | partial | Full-list replacement validates statuses, persists per session, and returns upstream-style progress summary; metadata transitions, one-in-progress enforcement, and TUI rendering pending |
 | `question` | partial | Interactive line-oriented structured questions support 1-5 yes_no/single_choice/multi_choice/free_text entries, numbered choice mapping, cancellation, and answer feedback; tabbed TUI confirmation, rich markdown, keyboard multi-select, metadata, cancellation propagation, and ACP forms pending |
 | `recall` | planned | Prior-session/context recall |
@@ -120,7 +120,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | provider definitions | partial | Legacy/v3 type normalization maps openai/azure to Responses, openai-compat/OpenRouter/Vercel/Google/local types to completions, and anthropic/bedrock to messages; OAuth, discovery, usage meters, gateways, and full schema pending |
 | model selection aliases | planned | models.large provider precedence implemented; small/default runtime resolution pending |
 | permissions config | partial | default_mode selects normal/yolo/sysadmin when no explicit mode flag is present, allowed_commands exact/prefix rules allow otherwise-denied bash commands in normal mode, and allowed_write_paths exact/directory-boundary rules allow otherwise-denied write/edit/multiedit/download paths in normal mode, allowed_tools preapproves named builtin/custom tools and custom tool:action pairs in normal mode, and options.disabled_tools removes tools from the schema plus defensively rejects direct calls; full rule language, program-level/persistent prompt approvals, rich prompt UI, cancellation, and audit state pending |
-| MCP server config | partial | `mcp` maps decode and merge command/args/type/disabled/enabled_tools/disabled_tools/timeout/tool_timeout/url/env shapes; stdio command/args/filtering/timeouts are used, while env expansion, HTTP/SSE, headers, and OAuth remain pending |
+| MCP server config | partial | `mcp` maps decode and merge command/args/type/disabled/enabled_tools/disabled_tools/timeout/tool_timeout/url/env/headers shapes; stdio command/args/filtering/timeouts and HTTP URL/headers/timeouts are used, while env expansion, deprecated SSE, and OAuth remain pending |
 | LSP server config | planned | Command, filetypes, initialization options |
 | hooks config | partial | Tool and turn hook entries decode/merge with name, matcher, command, timeout, and on_error; event lookup accepts case/underscore/hyphen spelling variants |
 | keybindings/themes/options | planned | TUI integration dependent |
@@ -189,7 +189,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | Integration | Status | Notes |
 | --- | --- | --- |
 | MCP stdio | partial | Uses Blood `mcp.process` for bounded newline JSON-RPC startup, auto/legacy negotiation, list/call, stderr tails, and clean close; connections are currently short-lived per discovery/call rather than persistent session children |
-| MCP HTTP/SSE | planned | Streaming transports and reconnects |
+| MCP HTTP/SSE | partial | Streamable HTTP discovery and calls use `mcp.http` with modern/legacy negotiation, static request headers, response decoding, retries, and bounded per-call sessions; deprecated HTTP+SSE, reconnecting persistent sessions, and unsolicited channels pending |
 | MCP OAuth | planned | Remote server sign-in |
 | MCP channels | planned | Server-initiated events into sessions |
 | LSP auto-discovery | planned | Per-language server detection |

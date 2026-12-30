@@ -52,12 +52,61 @@ priv fn tool_enabled(server: config.McpServerConfig, name: str) -> bool {
     true
 }
 
+priv fn seconds_or_default(value: u64, fallback: u64) -> std.time.Duration {
+    std.time.seconds((if value == 0 { fallback } else { value }).to_i64())
+}
+
+priv fn http_config(server: config.McpServerConfig) -> mcp.http.Client.Config {
+    let headers: Vec<mcp.http.Header> = []
+    for name in server.headers.keys_view() {
+        if server.headers.lookup(name) is .Some(value) {
+            headers.push(mcp.http.Header { name: name.clone(), value: value.clone() })
+        }
+    }
+    let timeout = seconds_or_default(server.timeout, 10)
+    mcp.http.Client.Config {
+        endpoint: server.url.clone(),
+        client: mcp.client.Client.Config.new("crush", "0.1.0"),
+        headers,
+        startup_timeout: .Some(timeout),
+        read_timeout: .Some(timeout),
+        list_all_timeout: .Some(timeout),
+        call_timeout: mcp.client.CallTimeout { idle: .Some(seconds_or_default(server.tool_timeout, 300)), total: .None },
+    }
+}
+
+/// Discover tools from one Streamable HTTP MCP server. Startup and protocol
+/// failures are non-fatal for the same reason as stdio discovery failures.
+priv fn discover_http(server_name: str, server: config.McpServerConfig) -> Vec<RemoteTool> needs { http.Client, std.sys.Clock } {
+    let out: Vec<RemoteTool> = []
+    if server.disabled || server.type != "http" || server.url.trim().is_empty() { return out }
+    if (try mcp.http.Client.connect(http_config(server))) is .Ok(client) {
+        if (try client.list_tools()) is .Ok(remote_tools) {
+            for tool in remote_tools {
+                if tool_enabled(server, tool.name) {
+                    if project_tool(server_name, tool) is .Some(projected) {
+                        out.push(projected)
+                    }
+                }
+            }
+        }
+        client.close()
+    }
+    out
+}
+
 /// Discover tools from one stdio MCP server. Startup or protocol failures are
 /// intentionally non-fatal so one bad server cannot prevent the coding agent
 /// from running; exact health reporting lands with the fuller MCP manager.
-pub fn discover_one(server_name: str, server: config.McpServerConfig) -> Vec<RemoteTool> needs { std.sys.Process, std.sys.Clock } {
+pub fn discover_one(server_name: str, server: config.McpServerConfig) -> Vec<RemoteTool> needs { std.sys.Process, std.sys.Clock, http.Client } {
     let out: Vec<RemoteTool> = []
-    if server.disabled || server.type != "stdio" || server.command.trim().is_empty() { return out }
+    if server.disabled {
+        return out
+    }
+    if server.type == "http" {
+        return discover_http(server_name, server)
+    }
+    if server.type != "stdio" || server.command.trim().is_empty() { return out }
     match connect_result(server) {
         std.Result.Err { .. } => out,
         std.Result.Ok { value } => {
@@ -107,7 +156,7 @@ pub fn discover_one(server_name: str, server: config.McpServerConfig) -> Vec<Rem
 }
 
 /// Discover tools from every configured stdio MCP server.
-pub fn discover_all(servers: Vec<config.NamedMcpServer>) -> Vec<RemoteTool> needs { std.sys.Process, std.sys.Clock } {
+pub fn discover_all(servers: Vec<config.NamedMcpServer>) -> Vec<RemoteTool> needs { std.sys.Process, std.sys.Clock, http.Client } {
     let out: Vec<RemoteTool> = []
     for server in servers {
         for tool in discover_one(server.name, server.config) {
@@ -135,9 +184,60 @@ priv fn content_text(content: Vec<mcp.client.Content>) -> str {
     out
 }
 
-/// Invoke one remote MCP tool over a short-lived stdio connection. Keeping one
-/// persistent child per server/session is the next lifecycle milestone.
-pub fn call_one(server: config.McpServerConfig, remote_name: str, arguments: std.json.Value) -> tools.ToolResult needs { std.sys.Process, std.sys.Clock } {
+/// Invoke one remote tool over Streamable HTTP. The upstream-style persistent
+/// per-session client lifecycle is still pending, but the wire protocol,
+/// negotiation, retries, headers, and tool result adaptation are real.
+priv fn call_http(server: config.McpServerConfig, remote_name: str, arguments: std.json.Value) -> tools.ToolResult needs { http.Client, std.sys.Clock } {
+    if server.disabled || server.type != "http" || server.url.trim().is_empty() {
+        return tools.ToolResult { content: "MCP server is unavailable", is_error: true }
+    }
+    let mcp_arguments = if arguments.is_object() {
+        try {
+            mcp.JsonObject.from_value(arguments)?
+        } catch {
+            mcp.Error { .. } => return tools.ToolResult { content: "MCP tool arguments must be a JSON object", is_error: true },
+        }
+    } else {
+        return tools.ToolResult { content: "MCP tool arguments must be a JSON object", is_error: true }
+    }
+    let connected = try mcp.http.Client.connect(http_config(server))
+    match move connected {
+        std.Result.Ok { value: client } => {
+            let call_result = try client.call_tool(remote_name, .Some(mcp_arguments))
+            if call_result is .Ok(outcome) {
+                let text = "MCP tool did not return a result"
+                let is_error = true
+                match outcome {
+                    mcp.client.CallOutcome.Complete { result } => {
+                        text = content_text(result.content)
+                        if text.is_empty() { text = "<no output>" }
+                        is_error = result.is_error
+                    },
+                    _ => {
+                        text = "MCP tool returned an unsupported input-required or extension result"
+                        is_error = true
+                    },
+                }
+                client.close()
+                tools.ToolResult { content: text, is_error }
+            } else if call_result is .Err(error) {
+                client.close()
+                tools.ToolResult { content: "MCP tool failed: ${error.inner.message}", is_error: true }
+            } else {
+                client.close()
+                tools.ToolResult { content: "MCP tool did not return a result", is_error: true }
+            }
+        },
+        std.Result.Err { error } => tools.ToolResult { content: "MCP server failed to connect: ${error.inner.message}", is_error: true },
+    }
+}
+
+/// Invoke one remote MCP tool over a short-lived stdio or HTTP connection. Keeping one
+/// persistent client per server/session is the next lifecycle milestone.
+pub fn call_one(server: config.McpServerConfig, remote_name: str, arguments: std.json.Value) -> tools.ToolResult needs { std.sys.Process, std.sys.Clock, http.Client } {
+    if server.type == "http" {
+        return call_http(server, remote_name, arguments)
+    }
     if server.disabled || server.type != "stdio" || server.command.trim().is_empty() {
         return tools.ToolResult { content: "MCP server is unavailable", is_error: true }
     }
