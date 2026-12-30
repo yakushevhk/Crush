@@ -1260,7 +1260,7 @@ pub fn safe_read_only_shell(command: str) -> bool {
     if first == "git" {
         return words.len() > 1 && (words[1] == "status" || words[1] == "diff" || words[1] == "log" || words[1] == "show" || words[1] == "rev-parse")
     }
-    first == "ls" || first == "pwd" || first == "echo" || first == "cat" || first == "head" || first == "tail" || first == "grep" || first == "rg" || first == "find" || first == "wc"
+    first == "ls" || first == "pwd" || first == "echo" || first == "printf" || first == "cat" || first == "head" || first == "tail" || first == "grep" || first == "rg" || first == "find" || first == "wc"
 }
 
 /// Run a shell command in the project and return combined output. Non-zero
