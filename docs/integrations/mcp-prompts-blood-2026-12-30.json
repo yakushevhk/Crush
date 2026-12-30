@@ -2,14 +2,14 @@
   "passed": true,
   "transports": {
     "http": {
-      "agent_requests": 3,
+      "agent_requests": 5,
       "checks": {
         "exit_zero": true,
         "final_answer": true,
-        "http_prompt_requests": true,
+        "five_agent_requests": true,
+        "http_resource_prompt_requests": true,
         "no_mcp_errors": true,
-        "no_provider_errors": true,
-        "three_agent_requests": true
+        "no_provider_errors": true
       },
       "mcp_errors": [],
       "mcp_methods": [
@@ -17,6 +17,14 @@
         "initialize",
         "notifications/initialized",
         "tools/list",
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "resources/list",
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "resources/read",
         "server/discover",
         "initialize",
         "notifications/initialized",
@@ -32,16 +40,16 @@
         "returncode": 0,
         "stderr": "",
         "stdout": "mcp-prompts-complete\n",
-        "wall_ms": 25.689
+        "wall_ms": 56.029
       }
     },
     "stdio": {
-      "agent_requests": 3,
+      "agent_requests": 5,
       "checks": {
         "exit_zero": true,
         "final_answer": true,
-        "no_provider_errors": true,
-        "three_agent_requests": true
+        "five_agent_requests": true,
+        "no_provider_errors": true
       },
       "mcp_errors": [],
       "mcp_methods": [],
@@ -51,7 +59,7 @@
         "returncode": 0,
         "stderr": "",
         "stdout": "mcp-prompts-complete\n",
-        "wall_ms": 178.149
+        "wall_ms": 290.434
       }
     }
   }

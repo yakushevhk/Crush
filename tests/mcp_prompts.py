@@ -31,11 +31,15 @@ for line in sys.stdin:
         # Exercise the documented auto-probe restart path for legacy servers.
         sys.exit(1)
     if method == "initialize":
-        result = {"protocolVersion": "2025-11-25", "capabilities": {"prompts": {}}, "serverInfo": {"name": "prompt-mock", "version": "1"}}
+        result = {"protocolVersion": "2025-11-25", "capabilities": {"prompts": {}, "resources": {}}, "serverInfo": {"name": "prompt-mock", "version": "1"}}
     elif method == "notifications/initialized":
         continue
     elif method == "tools/list":
         result = {"tools": []}
+    elif method == "resources/list":
+        result = {"resources": [{"uri": "synthetic://resource", "name": "Synthetic Resource", "title": "Synthetic Resource", "description": "loopback resource", "mimeType": "text/plain"}]}
+    elif method == "resources/read":
+        result = {"contents": [{"uri": "synthetic://resource", "mimeType": "text/plain", "text": "resource-output:synthetic"}]}
     elif method == "prompts/list":
         result = {"prompts": [{"name": "review", "title": "Review", "description": "review synthetic code", "arguments": [{"name": "path", "required": True}]}]}
     elif method == "prompts/get":
@@ -69,12 +73,18 @@ class Provider:
                         outer.agent_requests += 1
                         count = outer.agent_requests
                         if count == 1:
-                            msg = tool_message("list_prompts", "list_mcp_prompts", {"mcp_name": "promptsrv"})
+                            msg = tool_message("list_resources", "list_mcp_resources", {"mcp_name": "promptsrv"})
                         elif count == 2:
-                            msg = tool_message("get_prompt", "get_mcp_prompt", {"mcp_name": "promptsrv", "prompt_name": "review", "arguments": {"path": "src/app.py"}})
+                            assert "Synthetic Resource (synthetic://resource)" in json.dumps(body), json.dumps(body)
+                            msg = tool_message("read_resource", "read_mcp_resource", {"mcp_name": "promptsrv", "uri": "synthetic://resource"})
                         elif count == 3:
+                            assert "resource-output:synthetic" in json.dumps(body), json.dumps(body)
+                            msg = tool_message("list_prompts", "list_mcp_prompts", {"mcp_name": "promptsrv"})
+                        elif count == 4:
+                            assert "Review (review)" in json.dumps(body), json.dumps(body)
+                            msg = tool_message("get_prompt", "get_mcp_prompt", {"mcp_name": "promptsrv", "prompt_name": "review", "arguments": {"path": "src/app.py"}})
+                        elif count == 5:
                             text = json.dumps(body)
-                            assert "Review (review)" in text, text
                             assert "prompt-output:src/app.py" in text, text
                             msg = {"role": "assistant", "content": "mcp-prompts-complete"}
                         else:
@@ -85,7 +95,7 @@ class Provider:
                     self.send_header("content-length", str(len(raw)))
                     self.end_headers()
                     self.wfile.write(raw)
-                    if count == 3:
+                    if count == 5:
                         outer.done.set()
                 except Exception as exc:
                     outer.errors.append(repr(exc)); outer.done.set()
@@ -132,9 +142,13 @@ class McpHttpServer:
                     if method == "server/discover":
                         self._send(404, {"error": "legacy probe unsupported"})
                     elif method == "initialize":
-                        self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": "2025-11-25", "capabilities": {"prompts": {}}, "serverInfo": {"name": "prompt-http-mock", "version": "1"}}}, session=True)
+                        self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": "2025-11-25", "capabilities": {"prompts": {}, "resources": {}}, "serverInfo": {"name": "prompt-http-mock", "version": "1"}}}, session=True)
                     elif method == "notifications/initialized":
                         self._send(202)
+                    elif method == "resources/list":
+                        self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"resources": [{"uri": "synthetic://resource", "name": "Synthetic Resource", "title": "Synthetic Resource", "description": "loopback resource", "mimeType": "text/plain"}]}})
+                    elif method == "resources/read":
+                        self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"contents": [{"uri": "synthetic://resource", "mimeType": "text/plain", "text": "resource-output:synthetic"}]}})
                     elif method == "prompts/list":
                         self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"prompts": [{"name": "review", "title": "Review", "description": "review synthetic code", "arguments": [{"name": "path", "required": True}]}]}})
                     elif method == "prompts/get":
@@ -184,11 +198,11 @@ def run_transport(binary, transport, tmp):
     checks = {
         "exit_zero": proc.returncode == 0,
         "final_answer": "mcp-prompts-complete" in proc.stdout,
-        "three_agent_requests": provider.agent_requests == 3,
+        "five_agent_requests": provider.agent_requests == 5,
         "no_provider_errors": not provider.errors,
     }
     if transport == "http":
-        checks["http_prompt_requests"] = sum(1 for q in mcp_server.requests if q["body"].get("method") in ("prompts/list", "prompts/get")) == 2
+        checks["http_resource_prompt_requests"] = sum(1 for q in mcp_server.requests if q["body"].get("method") in ("resources/list", "resources/read", "prompts/list", "prompts/get")) == 4
         checks["no_mcp_errors"] = not mcp_server.errors
     return {"passed": all(checks.values()), "checks": checks, "run": {"returncode": proc.returncode, "stdout": proc.stdout[-1000:], "stderr": proc.stderr[-1000:], "wall_ms": round((time.perf_counter() - started) * 1000, 3)}, "provider_errors": provider.errors, "agent_requests": provider.agent_requests, "mcp_methods": [q["body"].get("method") for q in (mcp_server.requests if transport == "http" else [])], "mcp_errors": (mcp_server.errors if transport == "http" else [])}
 
