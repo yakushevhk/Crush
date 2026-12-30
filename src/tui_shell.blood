@@ -168,6 +168,7 @@ priv struct TuiShellState {
     completion_items: Vec<str> = [],
     attachments: Vec<str> = [],
     mode_menu_mouse_pressed: bool = false,
+    project_default_mode: str = "",
 }
 
 
@@ -1426,6 +1427,23 @@ priv fn mode_menu_apply_mode(mut state: TuiShellState, picked: u64) {
     }
 }
 
+priv fn direct_project_default_mode(root: str) -> str needs { std.sys.Fs } {
+    for name in ["crush.json", ".crush.json"] {
+        let path = std.path.join(root, name)
+        let exists = try { std.sys.Fs.exists(path)? } catch {
+            std.sys.IoError { .. } => false,
+        }
+        if !exists { continue }
+        let cfg = try { config.read_json(path)? } catch {
+            std.sys.IoError { .. } => continue,
+            std.Malformed { .. } => continue,
+            std.json.Bad { .. } => continue,
+        }
+        if !cfg.options.default_mode.is_empty() { return cfg.options.default_mode.clone() }
+    }
+    ""
+}
+
 priv fn mode_menu_apply_default(mut state: TuiShellState, picked: u64) -> bool needs { std.sys.Fs, std.sys.Env } {
     let picked_mode = if picked == 1u64 { "plan" } else if picked == 2u64 { "yolo" } else if picked == 3u64 { "sysadmin" } else { "normal" }
     let picked_label = if picked == 1u64 { "Plan" } else if picked == 2u64 { "YOLO" } else if picked == 3u64 { "Sysadmin" } else { "Normal" }
@@ -1437,7 +1455,6 @@ priv fn mode_menu_apply_default(mut state: TuiShellState, picked: u64) -> bool n
         state.mode_menu_mouse_pressed = false
         return false
     }
-    state.default_mode = picked_mode.clone()
     state.confirm_sysadmin_default = false
     let saved = try {
         config.save_default_mode(picked_mode)?
@@ -1447,8 +1464,17 @@ priv fn mode_menu_apply_default(mut state: TuiShellState, picked: u64) -> bool n
         std.Malformed { .. } => false,
         std.json.Bad { .. } => false,
     }
-    state.notice_warning = false
-    state.notice = "Crush now starts in ${picked_label} mode"
+    if !state.project_default_mode.is_empty() && state.project_default_mode != picked_mode {
+        let effective = state.project_default_mode.clone()
+        let effective_label = if effective == "plan" { "Plan" } else if effective == "yolo" { "YOLO" } else if effective == "sysadmin" { "Sysadmin" } else { "Normal" }
+        state.default_mode = effective
+        state.notice_warning = true
+        state.notice = "Saved, but this project's config starts Crush in ${effective_label} mode"
+    } else {
+        state.default_mode = picked_mode.clone()
+        state.notice_warning = false
+        state.notice = "Crush now starts in ${picked_label} mode"
+    }
     state.mode_menu_setting_default = false
     state.mode_menu_mouse_pressed = false
     saved
@@ -5662,8 +5688,8 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let logo_index = try { std.rand.below(5)? } catch { std.os.Errno { .. } => 0u64 }
     let logo_step5 = logo_index
     let logo_step4 = try { std.rand.below(4)? } catch { std.os.Errno { .. } => 0u64 }
-    let startup_mode = if options.mode == "normal" && !options.explicit_normal && (initial_default_mode == "plan" || initial_default_mode == "yolo" || initial_default_mode == "sysadmin") { initial_default_mode.clone() } else { options.mode.clone() }
-    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: startup_mode, agent_enabled: true, binary, session: options.session, model: options.model, provider: provider.clone(), model_id: model_id.clone(), small_provider, small_model_id, small_model_title, global_provider: provider.clone(), global_model_id: model_id.clone(), global_model_title: model_title.clone(), configured_models, recent_large_models, recent_small_models, model_title, sidebar_model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), force_compact_mode: initial_force_compact_mode, transparent: initial_transparent, mouse_enabled: initial_mouse_enabled, api_key_config_path: config.global_data_config_path(), default_mode: initial_default_mode, terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") && !initial_transparent }
+    let startup_mode = if options.mode == "normal" && initial_default_mode == "plan" { "plan" } else if options.mode == "normal" && !options.explicit_normal && (initial_default_mode == "yolo" || initial_default_mode == "sysadmin") { initial_default_mode.clone() } else { options.mode.clone() }
+    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: startup_mode, agent_enabled: true, binary, session: options.session, model: options.model, provider: provider.clone(), model_id: model_id.clone(), small_provider, small_model_id, small_model_title, global_provider: provider.clone(), global_model_id: model_id.clone(), global_model_title: model_title.clone(), configured_models, recent_large_models, recent_small_models, model_title, sidebar_model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), force_compact_mode: initial_force_compact_mode, transparent: initial_transparent, mouse_enabled: initial_mouse_enabled, api_key_config_path: config.global_data_config_path(), default_mode: initial_default_mode, project_default_mode: direct_project_default_mode(options.root), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") && !initial_transparent }
     randomize_tui_placeholders(mut state)
     let jobs = std.sync.Channel.new<TuiAgentJob>(16)
     defer std.sync.Channel.release(jobs)
