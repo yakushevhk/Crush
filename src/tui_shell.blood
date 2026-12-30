@@ -3220,6 +3220,27 @@ priv fn tui_small_model_override(state: TuiShellState) -> str {
     "${state.small_provider}/${state.small_model_id}"
 }
 
+priv fn plan_handoff_choice_at(col: u32, row: u32, width: u16, height: u16) -> Option<u64> {
+    if width < 66u16 || height < 12u16 { return .None }
+    if row != height.to_u32() - 5u32 { return .None }
+    if col >= 5u32 && col <= 21u32 { return .Some(0u64) }
+    if col >= 23u32 && col <= 43u32 { return .Some(1u64) }
+    if col >= 45u32 && col <= 62u32 { return .Some(2u64) }
+    .None
+}
+
+priv fn tui_confirm_plan_handoff(mut state: TuiShellState, confirm: u64, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> bool needs { std.sys.Fs, std.sys.Random } {
+    state.plan_handoff_open = false
+    state.plan_handoff_pending = false
+    state.chat_focused = false
+    state.mode = if confirm == 1u64 { "yolo" } else { "normal" }
+    state.mode_banner = if confirm == 1u64 { "System level commands stay blocked. The rest run unprompted." } else { "Back to coding. Tools that need permission ask first." }
+    if state.agent_enabled && !state.agent_busy {
+        return tui_start_agent_prompt_ex(mut state, "Implement the plan.", "", true, true, job_sink, anim_sink)
+    }
+    true
+}
+
 priv fn tui_start_agent_prompt(mut state: TuiShellState, prompt: str, instructions: str, compaction_preview: bool, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> bool needs { std.sys.Fs, std.sys.Random } {
     tui_start_agent_prompt_ex(mut state, prompt, instructions, compaction_preview, false, job_sink, anim_sink)
 }
@@ -4962,6 +4983,17 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             }
             return .None
         }
+        if state.plan_handoff_open && !state.plan_handoff_editing && kind == terminal.MOUSE_RELEASE && button == 0u8 {
+            if plan_handoff_choice_at(col, row, state.window_width, state.window_height) is .Some(choice) {
+                state.plan_handoff_selected = choice
+                if choice == 2u64 {
+                    state.plan_handoff_editing = true
+                } else {
+                    let _ = tui_confirm_plan_handoff(mut state, choice, job_sink, anim_sink)
+                }
+                return .Redraw
+            }
+        }
         if state.lines.len() == 0u64 { return .None }
         if kind == terminal.MOUSE_SCROLL_UP {
             let max_scroll = transcript_max_scrollback(state)
@@ -5512,13 +5544,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 confirm = state.plan_handoff_selected
             }
             if confirm < 2u64 {
-                state.plan_handoff_open = false
-                state.plan_handoff_pending = false
-                state.mode = if confirm == 1u64 { "yolo" } else { "normal" }
-                state.mode_banner = if confirm == 1u64 { "System level commands stay blocked. The rest run unprompted." } else { "Back to coding. Tools that need permission ask first." }
-                if state.agent_enabled && !state.agent_busy {
-                    let _ = tui_start_agent_prompt_ex(mut state, "Implement the plan.", "", true, true, job_sink, anim_sink)
-                }
+                let _ = tui_confirm_plan_handoff(mut state, confirm, job_sink, anim_sink)
                 return .Redraw
             }
             if confirm == 2u64 {

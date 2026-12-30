@@ -16,6 +16,20 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import benchmark_parity as bp
 
 
+def mouse_down(session, col, row, button=0):
+    subprocess.run(["tmux", "send-keys", "-t", session, "-l", f"\x1b[<{button};{col};{row}M"], check=True)
+
+
+def mouse_up(session, col, row, button=0):
+    subprocess.run(["tmux", "send-keys", "-t", session, "-l", f"\x1b[<{button};{col};{row}m"], check=True)
+
+
+def click(session, col, row, button=0):
+    mouse_down(session, col, row, button)
+    time.sleep(0.03)
+    mouse_up(session, col, row, button)
+
+
 def normalize_capture(text):
     lines = []
     for line in text.splitlines():
@@ -73,6 +87,15 @@ def run_one(binary, side, project, root, action):
             bp.wait_text(session, "bench-response-revise-this", timeout=8)
             time.sleep(0.7)
             final = bp.capture(session)
+        elif action in {"mousecoding", "mouseyolo"}:
+            click(session, 8 if action == "mousecoding" else 28, 26)
+            bp.wait_text(session, "bench-response-Implement the plan.", timeout=8)
+            time.sleep(0.7)
+            final = bp.capture(session)
+        elif action == "mouseedit":
+            click(session, 50, 26)
+            time.sleep(0.5)
+            final = bp.capture(session)
         entries = list(bp.BenchHandler.request_models[start_count:])
         return {"initial": initial, "collapsed": collapsed if action == "collapse" else "", "final": final, "entries": entries}
     finally:
@@ -95,7 +118,7 @@ def main():
     try:
         project = bp.make_project(root, server.server_port)
         results = {}
-        for action in ["initial", "edit", "coding", "yolo", "collapse", "feedback"]:
+        for action in ["initial", "edit", "coding", "yolo", "collapse", "feedback", "mousecoding", "mouseyolo", "mouseedit"]:
             results[action] = {
                 "upstream": run_one(sys.argv[1], "upstream", project, root, action),
                 "blood": run_one(sys.argv[2], "blood", project, root, action),
@@ -106,7 +129,7 @@ def main():
 
     matches = {}
     diffs = {}
-    for action in ["initial", "edit"]:
+    for action in ["initial", "edit", "mouseedit"]:
         same, rows = compare(results[action]["upstream"]["final"], results[action]["blood"]["final"])
         matches[f"{action}_visual_rows"] = same
         diffs[action] = rows
@@ -118,7 +141,7 @@ def main():
     diffs["collapse_refocus"] = rows
 
     functional = {}
-    for action, badge in [("coding", "▼ NORMAL"), ("yolo", "▼ YOLO")]:
+    for action, badge in [("coding", "▼ NORMAL"), ("yolo", "▼ YOLO"), ("mousecoding", "▼ NORMAL"), ("mouseyolo", "▼ YOLO")]:
         for side in ["upstream", "blood"]:
             final = results[action][side]["final"]
             entries = results[action][side]["entries"]
@@ -136,7 +159,7 @@ def main():
             else:
                 functional[f"{action}_{side}_plan_mutations_absent"] = False
                 functional[f"{action}_{side}_coder_mutations_restored"] = False
-    for action in ["coding", "yolo", "feedback"]:
+    for action in ["coding", "yolo", "feedback", "mousecoding", "mouseyolo"]:
         same, rows = compare(results[action]["upstream"]["final"], results[action]["blood"]["final"])
         matches[f"{action}_visual_rows"] = same
         diffs[action] = rows
@@ -169,10 +192,10 @@ def main():
         "blood_final_rows": {action: normalize_capture(results[action]["blood"]["final"]) for action in results},
         "upstream_wire_entries": {action: results[action]["upstream"]["entries"] for action in results},
         "blood_wire_entries": {action: results[action]["blood"]["entries"] for action in results},
-        "scope": "physical tmux comparison at 120x30 using the same deterministic loopback provider and project: shift+tab into plan mode, a completed CRUSH_PLAN response renders as a bordered markdown card with markers hidden, the inline handoff opens, Revise plan editing layout matches, feedback submission starts a visible revision turn, Escape moves focus to chat without hiding the handoff and Tab restores handoff focus without another agent request, Start coding and Code with YOLO switch modes and send the hidden 'Implement the plan.' continuation, and coder mutation tools return after the plan-only request. Dynamic clock minutes, usage totals affected by asynchronous title generation, and random ready-placeholder wording are masked.",
+        "scope": "physical tmux comparison at 120x30 using the same deterministic loopback provider and project: shift+tab into plan mode, a completed CRUSH_PLAN response renders as a bordered markdown card with markers hidden, the inline handoff opens, keyboard and mouse entry into Revise plan editing layout matches, feedback submission starts a visible revision turn, Escape moves focus to chat without hiding the handoff and Tab restores handoff focus without another agent request, keyboard and mouse Start coding and Code with YOLO switch modes and send the hidden 'Implement the plan.' continuation, and coder mutation tools return after the plan-only request. Dynamic clock minutes, usage totals affected by asynchronous title generation, and random ready-placeholder wording are masked.",
         "known_gaps": [
             "exact provider tool inventory still differs because upstream exposes asynchronous agent_dispatch/agent_send/agent_status/agent_stop and sourcegraph while Blood uses synchronous agent",
-            "streaming open-card rendering, markdown features beyond this fixture, mouse/text selection, asynchronous backend mode-switch failures, multi-client follow behavior, narrow sizes, SGR/pixel equality, and full Plan agent lifecycle remain open",
+            "streaming open-card rendering, markdown features beyond this fixture, mouse text selection/hover precision, asynchronous backend mode-switch failures, multi-client follow behavior, narrow sizes, SGR/pixel equality, and full Plan agent lifecycle remain open",
         ],
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "tui-plan-handoff-proof-2026-12-30.json"
