@@ -534,7 +534,8 @@ priv fn interactive_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.
                 fire_session_start: !session_active,
                 defer_session_end: true,
             }
-            let _ = run_cmd(run_options)
+            let run_bridge = agent_events.AgentBridge {}
+            let _ = run_cmd(run_options, move run_bridge)
             session_active = true
             had_turn = true
             } else {
@@ -609,25 +610,39 @@ priv fn most_recent_session_id(store: session.Store) -> str needs { std.sys.Fs }
 }
 
 @derive(std.Eq, std.Show)
-priv struct RunOptions {
-    words: Vec<str> = [],
-    custom_data_dir: str = "",
-    flag_cwd: str = "",
-    mode: str = "",
-    requested_session: str = "",
-    continue_recent: bool = false,
-    model: str = "",
-    small_model: str = "",
-    reasoning_effort: str = "",
-    verbose: bool = false,
-    explicit_normal: bool = false,
-    read_stdin: bool = true,
-    interactive: bool = false,
-    fire_session_start: bool = true,
-    defer_session_end: bool = false,
+pub struct RunOptions {
+    pub words: Vec<str> = [],
+    pub custom_data_dir: str = "",
+    pub flag_cwd: str = "",
+    pub mode: str = "",
+    pub requested_session: str = "",
+    pub continue_recent: bool = false,
+    pub model: str = "",
+    pub small_model: str = "",
+    pub reasoning_effort: str = "",
+    pub verbose: bool = false,
+    pub explicit_normal: bool = false,
+    pub read_stdin: bool = true,
+    pub interactive: bool = false,
+    pub fire_session_start: bool = true,
+    pub defer_session_end: bool = false,
 }
 
-priv fn run_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, http.Client } {
+priv fn run_elapsed_parts(started_ns: i64) -> (u64, str) needs { std.sys.Clock } {
+    let finished_ns = std.time.wall_ns()
+    let elapsed_seconds: u64 = if finished_ns > started_ns { ((finished_ns - started_ns) / 1_000_000_000i64).to_u64() } else { 0u64 }
+    let finished_rfc = std.time.format_rfc3339(std.time.Timestamp { ns: finished_ns })
+    (elapsed_seconds, if finished_rfc.len() >= 16u64 { finished_rfc[11u64..16u64].clone() } else { "00:00" })
+}
+
+priv fn run_cmd_with_empty_bridge(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, http.Client } {
+    let bridge = agent_events.AgentBridge {}
+    run_cmd(options, move bridge)
+}
+
+pub fn run_cmd(options: RunOptions, move bridge: agent_events.AgentBridge) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, http.Client } {
+    defer agent_events.AgentBridge.release(move bridge)
+    let started_ns = std.time.wall_ns()
     let words = options.words
     let custom_data_dir = options.custom_data_dir
     let flag_cwd = options.flag_cwd
@@ -855,12 +870,17 @@ $arg_prompt" }
             agent.run_lifecycle_hooks(agent.LifecycleHookInput { hooks: session_start_hooks, event: "SessionStart", session_id: session_id.clone(), root: root.clone(), source: if resumed { "resume" } else { "startup" } })
         }
         let mcp_tools = mcp_client.discover_all(mcp_servers, root)
-        let outcome = agent.run_coder(agent.RunInput { selection: selection.clone(), prompt: effective_prompt, root: root.clone(), mode: mode.clone(), reasoning_effort, verbose: options.verbose, allowed_commands: cfg.permissions.allowed_commands.clone(), allowed_write_paths: cfg.permissions.allowed_write_paths.clone(), allowed_tools: cfg.permissions.allowed_tools.clone(), disabled_tools: cfg.options.disabled_tools.clone(), mcp_servers, mcp_tools, lsp_servers, context_paths: cfg.options.context_paths.clone(), global_context_paths: cfg.options.global_context_paths.clone(), pre_tool_hooks, post_tool_hooks, post_tool_failure_hooks, turn_start_hooks, turn_end_hooks, stop_failure_hooks, custom_tools, skills_paths: cfg.options.skills_paths.clone(), global_skills_paths: cfg.options.global_skills_paths.clone(), disabled_skills: cfg.options.disabled_skills.clone(), small_model: small_model_text, small_selection, data_dir: data_dir(custom_data_dir), session_id: session_id.clone(), interactive: options.interactive || std.sys.Env.var("CRUSH_RUN_INTERACTIVE_PERMISSIONS") is .Some(_), prune_tool_results: cfg.options.compaction.prune_tool_results, compaction_tail_tokens: cfg.options.compaction.tail_tokens, max_cost_usd: cfg.options.max_cost_usd, starting_cost_usd: meta.cost }, move agent.transcript_history(prior))
+        let run_bridge = agent_events.AgentBridge.share(bridge)
+        let outcome = agent.run_coder(agent.RunInput { selection: selection.clone(), prompt: effective_prompt, root: root.clone(), mode: mode.clone(), reasoning_effort, verbose: options.verbose, allowed_commands: cfg.permissions.allowed_commands.clone(), allowed_write_paths: cfg.permissions.allowed_write_paths.clone(), allowed_tools: cfg.permissions.allowed_tools.clone(), disabled_tools: cfg.options.disabled_tools.clone(), mcp_servers, mcp_tools, lsp_servers, context_paths: cfg.options.context_paths.clone(), global_context_paths: cfg.options.global_context_paths.clone(), pre_tool_hooks, post_tool_hooks, post_tool_failure_hooks, turn_start_hooks, turn_end_hooks, stop_failure_hooks, custom_tools, skills_paths: cfg.options.skills_paths.clone(), global_skills_paths: cfg.options.global_skills_paths.clone(), disabled_skills: cfg.options.disabled_skills.clone(), small_model: small_model_text, small_selection, data_dir: data_dir(custom_data_dir), session_id: session_id.clone(), interactive: options.interactive || std.sys.Env.var("CRUSH_RUN_INTERACTIVE_PERMISSIONS") is .Some(_), prune_tool_results: cfg.options.compaction.prune_tool_results, compaction_tail_tokens: cfg.options.compaction.tail_tokens, max_cost_usd: cfg.options.max_cost_usd, starting_cost_usd: meta.cost }, move agent.transcript_history(prior), move run_bridge)
         if !options.defer_session_end {
             agent.run_lifecycle_hooks(agent.LifecycleHookInput { hooks: session_end_hooks, event: "SessionEnd", session_id: session_id.clone(), root: root.clone(), reason: "exit" })
         }
         if outcome.failed {
-            print_err("crush: ${outcome.error}")
+            if bridge.events is .Some(sink) {
+                let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .Done { text: outcome.error.clone(), failed: true, cancelled: false, elapsed_seconds: run_elapsed_parts(started_ns).0, finished_hhmm: run_elapsed_parts(started_ns).1 })
+            } else {
+                print_err("crush: ${outcome.error}")
+            }
             return 1
         }
         let answer = outcome.text.clone()
@@ -916,15 +936,20 @@ $arg_prompt" }
                 print_err("crush: warning: automatic compaction skipped: ${auto_compacted.error}")
             }
         }
-        try {
-            if outcome.streamed_output {
-                print_out("\n")?
-            } else {
-                print_out("$answer\n")?
-            }
+        if bridge.events is .Some(sink) {
+            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .Done { text: answer.clone(), failed: false, cancelled: false, elapsed_seconds: run_elapsed_parts(started_ns).0, finished_hhmm: run_elapsed_parts(started_ns).1 })
             0
-        } catch {
-            std.sys.IoError { .. } => 1,
+        } else {
+            try {
+                if outcome.streamed_output {
+                    print_out("\n")?
+                } else {
+                    print_out("$answer\n")?
+                }
+                0
+            } catch {
+                std.sys.IoError { .. } => 1,
+            }
         }
     } else {
         try {
@@ -1838,7 +1863,7 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
         "dirs" => dirs_cmd(parsed.data_dir),
         "models" => models_cmd(effective_root(parsed.cwd)),
         "schema" => schema_cmd(),
-        "run" => run_cmd(RunOptions { words: parsed.args.clone(), custom_data_dir: parsed.data_dir.clone(), flag_cwd: parsed.cwd.clone(), mode: cli_parse.permission_mode(parsed), requested_session: parsed.session.clone(), continue_recent: parsed.continue_recent, model: parsed.model.clone(), small_model: parsed.small_model.clone(), reasoning_effort: parsed.reasoning_effort.clone(), verbose: parsed.verbose, explicit_normal: parsed.normal }),
+        "run" => run_cmd_with_empty_bridge(RunOptions { words: parsed.args.clone(), custom_data_dir: parsed.data_dir.clone(), flag_cwd: parsed.cwd.clone(), mode: cli_parse.permission_mode(parsed), requested_session: parsed.session.clone(), continue_recent: parsed.continue_recent, model: parsed.model.clone(), small_model: parsed.small_model.clone(), reasoning_effort: parsed.reasoning_effort.clone(), verbose: parsed.verbose, explicit_normal: parsed.normal }),
         "compact" => compact_session_cmd(CompactCommandInput { custom_data_dir: parsed.data_dir, flag_cwd: parsed.cwd, requested_session_input: parsed.session, small_model_override: parsed.small_model }),
         "session" | "sessions" | "s" => session_cmd(parsed.args, parsed.data_dir, parsed.json),
         "stats" => stats_cmd(parsed.data_dir, parsed.all, parsed.crawl_dir),

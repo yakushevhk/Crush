@@ -1849,16 +1849,39 @@ priv fn permission_write(text: str) -> bool needs { std.sys.Stdio } {
     }
 }
 
-/// Ask for one interactive permission decision. `session` persists the exact
-/// command/path grant for this session; broad program-level upstream grants
-/// and rich dialog choices remain later parity work.
-priv fn confirm_permission(name: str, args: std.json.Value) -> str needs { std.sys.Stdio } {
+priv fn permission_parts(name: str, args: std.json.Value) -> (str, str) {
     let detail = if name == "bash" {
         string_field(args, "command") ?? ""
     } else {
         file_path_field(args) ?? string_field(args, "url") ?? ""
     }
-    let description = string_field(args, "description") ?? ""
+    (detail, string_field(args, "description") ?? "")
+}
+
+priv fn structured_permission_decision(name: str, args: std.json.Value, bridge: view agent_events.AgentBridge) -> str {
+    if bridge.events is .Some(sink) {
+        if bridge.permission_decisions is .Some(receiver) {
+            let (detail, description) = permission_parts(name, args)
+            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .PermissionRequest { tool: name.clone(), detail, description })
+            let received: Option<agent_events.PermissionDecision> = try { .Some(receiver.recv()?) } catch {
+                std.sync.ChannelClosed { .. } => .None,
+            }
+            if received is .Some(decision) {
+                if decision is .Once { return "once" }
+                if decision is .SessionExact { return "session" }
+                if decision is .SessionProgram { return "program" }
+            }
+            return "no"
+        }
+    }
+    ""
+}
+
+/// Ask for one interactive permission decision. `session` persists the exact
+/// command/path grant for this session; broad program-level upstream grants
+/// and rich dialog choices remain later parity work.
+priv fn confirm_permission(name: str, args: std.json.Value) -> str needs { std.sys.Stdio } {
+    let (detail, description) = permission_parts(name, args)
     let description_suffix = if description.is_empty() { "" } else { " [$description]" }
     if detail.is_empty() {
         if !permission_write("\nPermission required: allow $name$description_suffix? [y]es once/[s]ession/[N]o ") { return "no" }
@@ -1884,7 +1907,8 @@ priv fn confirm_permission(name: str, args: std.json.Value) -> str needs { std.s
 /// Resolve one interactive permission prompt and persist exact session grants.
 /// Non-interactive calls and negative/EOF answers deny. This is the shared
 /// bootstrap prompt used by built-in and custom tools.
-pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root: str, interactive: bool) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root: str, interactive: bool, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    defer agent_events.AgentBridge.release(move bridge)
     let grant_key = permission_key(name, args)
     if permission_granted(job_root, grant_key) { return true }
     if name == "bash" {
@@ -1894,7 +1918,8 @@ pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root:
         }
     }
     if !interactive { return false }
-    let decision = confirm_permission(name, args)
+    let decision = structured_permission_decision(name, args, bridge)
+    if decision.is_empty() { decision = confirm_permission(name, args) }
     if decision == "session" {
         let _ = save_permission_grant(job_root, grant_key)
         true
@@ -1912,7 +1937,7 @@ pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root:
 }
 
 /// Execute one built-in tool call by name with a JSON object argument.
-pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, http.Client } {
+pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>, move bridge: agent_events.AgentBridge) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, http.Client } {
     let saving_fetch = name == "fetch" && file_path_field(args).is_some()
     if (!read_only(name) || saving_fetch) && mode == "normal" {
         let denied = false
@@ -1932,9 +1957,15 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
             }
             denied = !permitted
         }
-        if denied && !interactive_permission_allowed(name, args, job_root, interactive) {
-            return err("permission denied in normal mode; approve interactively, rerun with --yolo, or configure permissions")
+        if denied {
+            if !interactive_permission_allowed(name, args, job_root, interactive, move bridge) {
+                return err("permission denied in normal mode; approve interactively, rerun with --yolo, or configure permissions")
+            }
+        } else {
+            agent_events.AgentBridge.release(move bridge)
         }
+    } else {
+        agent_events.AgentBridge.release(move bridge)
     }
     if file_path_field(args) is .Some(path) {
         if protected_path(path) { return err("refusing protected credential path: $path") }
@@ -2518,10 +2549,14 @@ test "lsp restart reports one-shot lifecycle honestly" {
                 .with_allow_http(true)
                 .with_allow_private_ips(true)
             provide { http.Client.Reactor(client_config) } {
-            let missing = execute("lsp_restart", std.json.Value.parse(r#"{"name":"typescript"}"#)?, "", "yolo", [], [], "", false, [])
+            let missing_args = std.json.Value.parse(r#"{"name":"typescript"}"#)?
+            let missing_bridge = agent_events.AgentBridge {}
+            let missing = execute("lsp_restart", missing_args, "", "yolo", [], [], "", false, [], move missing_bridge)
             assert !missing.is_error
             assert missing.content == "LSP client 'typescript' is not running. It will be started again the next time a file it handles is used."
-            let all = execute("lsp_restart", std.json.Value.parse(r#"{}"#)?, "", "yolo", [], [], "", false, [])
+            let all_args = std.json.Value.parse(r#"{}"#)?
+            let all_bridge = agent_events.AgentBridge {}
+            let all = execute("lsp_restart", all_args, "", "yolo", [], [], "", false, [], move all_bridge)
             assert all.content == "No LSP clients to restart. Servers that failed to start will be tried again on next use."
             }
         }

@@ -1450,7 +1450,17 @@ pub fn complete_anthropic(selection: Selection, move request: ChatRequest) -> Ch
 /// accumulators are reused on the growing event journal; that is intentionally
 /// simple and bounded for this bootstrap, while still exposing text deltas to
 /// the terminal as soon as the wire event containing them arrives.
-priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_text: bool) -> (ChatResponse, bool)
+priv fn emit_stream_delta(delta: str, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>) needs { std.sys.Stdio } {
+    if event_sink is .Some(sink) {
+        let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .TextDelta { text: delta.clone() })
+    } else if emit_text {
+        let _ = try { std.sys.Stdio.write_out(delta)?; true } catch {
+            std.sys.IoError { .. } => false,
+        }
+    }
+}
+
+priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>) -> (ChatResponse, bool)
     needs { http.Client, std.sys.Stdio }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
@@ -1507,13 +1517,11 @@ priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_
                             fail err
                         },
                     }
-                    if emit_text && parsed.choices.len() > 0 {
+                    if parsed.choices.len() > 0 {
                         if parsed.choices[0].message.content is .Some(text) && text.len() > printed_len {
                             let delta = text[printed_len..text.len()].clone()
                             printed_len = text.len()
-                            let _ = try { std.sys.Stdio.write_out(delta)?; true } catch {
-                                std.sys.IoError { .. } => false,
-                            }
+                            emit_stream_delta(delta, emit_text, event_sink)
                         }
                     }
                     latest = .Some(parsed)
@@ -1564,7 +1572,7 @@ priv fn open_protocol_stream(selection: Selection, protocol: str, payload: str) 
 }
 
 /// Execute an incremental OpenAI Responses streaming request.
-pub fn complete_responses_live(selection: Selection, move request: ChatRequest, emit_text: bool) -> (ChatResponse, bool)
+pub fn complete_responses_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>) -> (ChatResponse, bool)
     needs { http.Client, std.sys.Clock, std.sys.Stdio }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
@@ -1580,11 +1588,11 @@ pub fn complete_responses_live(selection: Selection, move request: ChatRequest, 
         let error_text = read_open_body_text(move body, 65_536)
         fail ProviderError { message: error_text, status }
     }
-    consume_sse_incremental(move body, "responses", emit_text)?
+    consume_sse_incremental(move body, "responses", emit_text, event_sink)?
 }
 
 /// Execute an incremental Anthropic messages streaming request.
-pub fn complete_anthropic_live(selection: Selection, move request: ChatRequest, emit_text: bool) -> (ChatResponse, bool)
+pub fn complete_anthropic_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>) -> (ChatResponse, bool)
     needs { http.Client, std.sys.Clock, std.sys.Stdio }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
@@ -1600,21 +1608,21 @@ pub fn complete_anthropic_live(selection: Selection, move request: ChatRequest, 
         let error_text = read_open_body_text(move body, 65_536)
         fail ProviderError { message: error_text, status }
     }
-    consume_sse_incremental(move body, "anthropic", emit_text)?
+    consume_sse_incremental(move body, "anthropic", emit_text, event_sink)?
 }
 
 /// Dispatch one incremental top-level completion through the selected provider
 /// protocol. The boolean reports whether output was emitted from SSE events.
-pub fn complete_chat_streaming_live(selection: Selection, move request: ChatRequest, emit_text: bool) -> (ChatResponse, bool)
+pub fn complete_chat_streaming_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>) -> (ChatResponse, bool)
     needs { http.Client, std.sys.Clock, std.sys.Stdio }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
     if selection.provider_type == "anthropic" {
-        complete_anthropic_live(selection, request, emit_text)?
+        complete_anthropic_live(selection, request, emit_text, event_sink)?
     } else if selection.provider_type == "responses" {
-        complete_responses_live(selection, request, emit_text)?
+        complete_responses_live(selection, request, emit_text, event_sink)?
     } else {
-        complete_openai_streaming_live(selection, move request, emit_text)?
+        complete_openai_streaming_live(selection, move request, emit_text, event_sink)?
     }
 }
 
@@ -1895,7 +1903,7 @@ priv fn build_stream_response(id: str, model: str, content: str, builders: Vec<T
 /// arrive; when `emit_text` is true, content deltas are written immediately.
 /// The boolean result reports whether at least one SSE event was consumed so
 /// callers can avoid duplicating already-rendered text.
-pub fn complete_openai_streaming_live(selection: Selection, move request: ChatRequest, emit_text: bool) -> (ChatResponse, bool)
+pub fn complete_openai_streaming_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>) -> (ChatResponse, bool)
     needs { http.Client, std.sys.Clock, std.sys.Stdio }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
@@ -1966,11 +1974,9 @@ pub fn complete_openai_streaming_live(selection: Selection, move request: ChatRe
                         let before = content.len()
                         let new_usage = process_stream_chunk(stream_chunk, mut content, mut builders, mut finish)
                         if new_usage is .Some(u) { usage = .Some(u) }
-                        if emit_text && content.len() > before {
+                        if content.len() > before {
                             let delta = content[before..content.len()].clone()
-                            let _ = try { std.sys.Stdio.write_out(delta)?; true } catch {
-                                std.sys.IoError { .. } => false,
-                            }
+                            emit_stream_delta(delta, emit_text, event_sink)
                         }
                     }
                 } else {

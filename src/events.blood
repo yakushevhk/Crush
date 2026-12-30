@@ -1,0 +1,56 @@
+namespace agent_events
+
+/// User decision for one structured permission request.
+@derive(Copy)
+pub enum PermissionDecision {
+    Once,
+    SessionExact,
+    SessionProgram,
+    Deny,
+}
+
+/// Structured agent lifecycle events consumed by the fullscreen interface.
+/// These events are the native in-process replacement for stdout sentinel
+/// scraping; the older child-process bridge is transitional compatibility.
+pub enum AgentEvent {
+    TextDelta { text: str },
+    Usage { prompt_tokens: u64, completion_tokens: u64 },
+    ToolStart { id: str, name: str, arguments_json: str },
+    ToolEnd { id: str, name: str, content: str, is_error: bool },
+    PermissionRequest { tool: str, detail: str, description: str },
+    Done { text: str, failed: bool, cancelled: bool, elapsed_seconds: u64, finished_hhmm: str },
+    Error { text: str },
+}
+
+/// Linear runtime bridges owned by one in-process agent turn. The fullscreen
+/// shell keeps its own sender/receiver handles; these moved handles are the
+/// agent-side endpoints and are released exactly once when the turn ends.
+pub struct AgentBridge {
+    pub events: Option<std.sync.Sink<AgentEvent>> = .None,
+    pub permission_decisions: Option<std.sync.Receiver<PermissionDecision>> = .None,
+}
+
+
+/// Create independent shared endpoint handles for one nested tool permission
+/// or execution boundary. The returned linear bridge must be consumed by that
+/// boundary; the source bridge remains owned by its caller.
+pub fn AgentBridge.share(bridge: view AgentBridge) -> AgentBridge {
+    AgentBridge {
+        events: if bridge.events is .Some(sink) { .Some(sink.share()) } else { .None },
+        permission_decisions: if bridge.permission_decisions is .Some(receiver) { .Some(receiver.share()) } else { .None },
+    }
+}
+
+/// Consume the agent-side bridge endpoints without closing the UI-side
+/// channel handles they were shared from.
+pub fn AgentBridge.release(move bridge: AgentBridge) {
+    let AgentBridge { events, permission_decisions, .. } = move bridge
+    match move events {
+        .Some(sink) => std.sync.Sink.release<agent_events.AgentEvent>(move sink),
+        .None => {},
+    }
+    match move permission_decisions {
+        .Some(receiver) => std.sync.Receiver.release<agent_events.PermissionDecision>(move receiver),
+        .None => {},
+    }
+}

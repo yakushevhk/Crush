@@ -1168,7 +1168,7 @@ priv fn crush_info_result(input: RunInput, args: std.json.Value, skill_count: u6
 }
 
 
-priv fn mcp_server_result(input: RunInput, name: str, args: std.json.Value, root: str, hook_allow: bool, mode: str, allowed_tools: Vec<str>) -> tools.ToolResult needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio, http.Client } {
+priv fn mcp_server_result(input: RunInput, name: str, args: std.json.Value, root: str, hook_allow: bool, mode: str, allowed_tools: Vec<str>, bridge: agent_events.AgentBridge) -> tools.ToolResult needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio, http.Client } {
     let .Some(server_name) = tools.string_field(args, "mcp_name") else {
         return tools.ToolResult { content: "mcp_name parameter is required", is_error: true }
     }
@@ -1188,7 +1188,7 @@ priv fn mcp_server_result(input: RunInput, name: str, args: std.json.Value, root
         }
     }
     if mode == "normal" && !hook_allow && !allowed_tools.contains(name) {
-        if !tools.interactive_permission_allowed(name, args, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive) {
+        if !tools.interactive_permission_allowed(name, args, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, move agent_events.AgentBridge.share(bridge)) {
             return tools.ToolResult { content: "permission denied in normal mode; approve interactively, allow $name, or use a PreToolUse allow hook", is_error: true }
         }
     }
@@ -1278,7 +1278,7 @@ priv fn run_agent_tool(input: RunInput, args: std.json.Value) -> tools.ToolResul
     if access != "read" && access != "write" {
         return tools.ToolResult { content: "access must be \"read\" or \"write\"", is_error: true }
     }
-    let outcome = run_coder(subagent_input(input, prompt, access), [])
+    let outcome = run_coder(subagent_input(input, prompt, access), [], agent_events.AgentBridge {})
     if outcome.failed {
         tools.ToolResult { content: "subagent failed: ${outcome.error}", is_error: true }
     } else if outcome.text.is_empty() {
@@ -1427,9 +1427,10 @@ pub fn should_auto_compact(used_tokens: u64, context_window: u64, max_output_tok
 /// Execute the first bounded coder-agent loop. It is intentionally small: one
 /// agent, one model, non-streaming requests, and a fixed step ceiling. It is
 /// nevertheless a real tool-use loop rather than a provider-only completion.
-pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> AgentOutcome
+pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move bridge: agent_events.AgentBridge) -> AgentOutcome
     needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
+    defer agent_events.AgentBridge.release(move bridge)
     let selection = input.selection
     let prompt = input.prompt
     let root = input.root
@@ -1479,7 +1480,8 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
         request.presence_penalty = selection.presence_penalty
         let response = try {
             if input.depth == 0 {
-                let (live_response, did_stream) = provider.complete_chat_streaming_live(selection, request, true)?
+                let stream_to_stdout = !bridge.events.is_some()
+                let (live_response, did_stream) = provider.complete_chat_streaming_live(selection, request, stream_to_stdout, bridge.events)?
                 if did_stream { streamed_output = true }
                 live_response
             } else {
@@ -1518,9 +1520,13 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
             completion_tokens += usage.completion_tokens
             total_tokens += usage.total_tokens
         }
-        if input.depth == 0 && response_total_tokens > 0u64 && std.sys.Env.var("CRUSH_TUI_BRIDGE") is .Some { .. } {
-            let _ = try { std.sys.Stdio.write_out("┃USAGE┃${response_prompt_tokens}┃${response_completion_tokens}\n")?; true } catch {
-                std.sys.IoError { .. } => false,
+        if input.depth == 0 && response_total_tokens > 0u64 {
+            if bridge.events is .Some(sink) {
+                let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .Usage { prompt_tokens: response_prompt_tokens, completion_tokens: response_completion_tokens })
+            } else if std.sys.Env.var("CRUSH_TUI_BRIDGE") is .Some { .. } {
+                let _ = try { std.sys.Stdio.write_out("┃USAGE┃${response_prompt_tokens}┃${response_completion_tokens}\n")?; true } catch {
+                    std.sys.IoError { .. } => false,
+                }
             }
         }
         if response.choices.len() == 0 {
@@ -1559,6 +1565,9 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
                 let effective_arguments = if (try std.json.Value.parse(hook_outcome.updated_input)) is .Ok(rewritten) { rewritten } else { arguments }
                 if hook_outcome.deny_reason.is_empty() {
                     ran_tool = true
+                    if bridge.events is .Some(sink) {
+                        let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolStart { id: call.id.clone(), name: call.function.name.clone(), arguments_json: executed_arguments_json.clone() })
+                    }
                     if input.disabled_tools.contains(call.function.name) {
                         tools.ToolResult { content: "tool ${call.function.name} is disabled by configuration", is_error: true }
                     } else if call.function.name == "agent" {
@@ -1573,7 +1582,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
                         let discovered_count = skills.discover_project(root).len() + skills.discover_global(input.global_skills_paths).len()
                         crush_info_result(input, effective_arguments, discovered_count)
                     } else if call.function.name == "list_mcp_resources" || call.function.name == "read_mcp_resource" || call.function.name == "list_mcp_prompts" || call.function.name == "get_mcp_prompt" {
-                        mcp_server_result(input, call.function.name, effective_arguments, root, hook_outcome.allow, mode, allowed_tools)
+                        mcp_server_result(input, call.function.name, effective_arguments, root, hook_outcome.allow, mode, allowed_tools, bridge)
                     } else if find_mcp_tool(input.mcp_tools, call.function.name) is .Some(remote_tool) {
                         if input.agent_access == "read" {
                             tools.ToolResult { content: "MCP tools are unavailable to a read-only subagent", is_error: true }
@@ -1586,7 +1595,8 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
                         let resolved_custom = resolve_custom_tool(custom_tool, effective_arguments)
                         let action_allow_key = "${call.function.name}:${resolved_custom.action}"
                         if mode == "normal" && !resolved_custom.skip_permission && resolved_custom.problem.is_empty() && !hook_outcome.allow && !allowed_tools.contains(call.function.name) && !allowed_tools.contains(action_allow_key) {
-                            if tools.interactive_permission_allowed(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive) {
+                            let custom_permission_bridge = agent_events.AgentBridge.share(bridge)
+                            if tools.interactive_permission_allowed(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, move custom_permission_bridge) {
                                 execute_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root, input.session_id, resolved_custom)
                             } else {
                                 tools.ToolResult { content: "permission denied in normal mode; approve interactively, configure skip_permission, allow ${call.function.name} or $action_allow_key, or use a PreToolUse allow hook", is_error: true }
@@ -1595,7 +1605,8 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
                             execute_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root, input.session_id, resolved_custom)
                         }
                     } else {
-                        tools.execute(call.function.name, effective_arguments, root, if (hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal" { "sysadmin" } else { mode }, allowed_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, input.lsp_servers)
+                        let tool_bridge = agent_events.AgentBridge.share(bridge)
+                        tools.execute(call.function.name, effective_arguments, root, if (hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal" { "sysadmin" } else { mode }, allowed_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, input.lsp_servers, move tool_bridge)
                     }
                 } else {
                     tools.ToolResult { content: "PreToolUse hook denied the tool call: ${hook_outcome.deny_reason}", is_error: true }
@@ -1622,6 +1633,9 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
             if verbose {
                 let state = if result.is_error { "error" } else { "ok" }
                 std.sys.Stdio.eprintln("[crush] tool ${call.id}: $state")
+            }
+            if bridge.events is .Some(sink) {
+                let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolEnd { id: call.id.clone(), name: call.function.name.clone(), content: result.content.clone(), is_error: result.is_error })
             }
             events.push(TranscriptEvent {
                 role: session.Role.Tool,
