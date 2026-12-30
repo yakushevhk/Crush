@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Physical tmux proof for staged compaction preview keep/redo behavior."""
+import hashlib
 import json
 import pathlib
 import subprocess
@@ -76,7 +77,7 @@ def run(binary, mode):
 def main():
     binary = sys.argv[1] if len(sys.argv) > 1 else "/tmp/crush-blood-current"
     results = [run(binary, mode) for mode in ("keep", "redo")]
-    report = {"suite": "tui_compact_preview", "binary": binary, "passed": all(item["passed"] for item in results), "cases": results}
+    report = {"suite": "tui_compact_preview", "binary": binary, "binary_sha256": hashlib.sha256(pathlib.Path(binary).read_bytes()).hexdigest(), "passed": all(item["passed"] for item in results), "cases": results}
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["passed"] else 1
 

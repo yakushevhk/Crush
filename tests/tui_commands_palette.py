@@ -37,6 +37,21 @@ def run(binary, label):
     try:
         checks = {}
         checks["ready"] = bp.wait_text(session, "NORMAL", timeout=5)[0]
+        bp.send(session, "C-p")
+        time.sleep(0.2)
+        bp.send(session, "C-p")
+        time.sleep(0.25)
+        out["wrapped_no_session"] = bp.capture(session)
+        checks["wrapped_no_session_seen"] = "Quit" in out["wrapped_no_session"] and "Open External Editor" in out["wrapped_no_session"]
+        bp.send(session, "Escape")
+        time.sleep(0.12)
+        bp.send(session, "C-p")
+        time.sleep(0.12)
+        bp.send(session, "C-n")
+        time.sleep(0.25)
+        out["after_ctrl_n"] = bp.capture(session)
+        checks["ctrl_n_closes_palette"] = "Commands" not in out["after_ctrl_n"]
+        checks["ctrl_n_no_transcript_noise"] = "new session" not in out["after_ctrl_n"]
         bp.type_prompt(session, "streamsetup")
         checks["stream_seen"] = bp.wait_text(session, "stream-token-setup", timeout=5)[0]
         bp.wait_text(session, "synthetic-model", timeout=3)
@@ -55,6 +70,15 @@ def run(binary, label):
         checks["preview_dialog_seen"] = "Compact (Preview First)" in out["preview_dialog"] and "applied if you keep it" in out["preview_dialog"]
         bp.send(session, "Escape")
         time.sleep(0.15)
+        out["filter_captures"] = {}
+        for filter_text in ("session", "clear", "model", "toggle", "xyz"):
+            bp.send(session, "/")
+            time.sleep(0.12)
+            bp.send(session, filter_text)
+            time.sleep(0.22)
+            out["filter_captures"][filter_text] = bp.capture(session)
+            bp.send(session, "Escape")
+            time.sleep(0.08)
         bp.send(session, "/")
         time.sleep(0.15)
         for _ in range(3):
@@ -82,10 +106,13 @@ def run(binary, label):
 
 def compare(upstream, blood):
     checks = {}
+    checks["wrapped_no_session_central_equal"] = central_lines(upstream["wrapped_no_session"], 4, 25) == central_lines(blood["wrapped_no_session"], 4, 25)
     checks["slash_central_equal"] = central_lines(upstream["slash"], 4, 25) == central_lines(blood["slash"], 4, 25)
     checks["typed_central_equal"] = central_lines(upstream["typed"], 4, 25) == central_lines(blood["typed"], 4, 25)
     checks["preview_dialog_equal"] = dialog_lines(upstream["preview_dialog"]) == dialog_lines(blood["preview_dialog"])
     checks["direct_dialog_equal"] = dialog_lines(upstream["direct_dialog"]) == dialog_lines(blood["direct_dialog"])
+    for filter_text in ("session", "clear", "model", "toggle", "xyz"):
+        checks[f"filter_{filter_text}_central_equal"] = central_lines(upstream["filter_captures"][filter_text], 4, 25) == central_lines(blood["filter_captures"][filter_text], 4, 25)
     checks["upstream_passed"] = upstream["passed"]
     checks["blood_passed"] = blood["passed"]
     return checks

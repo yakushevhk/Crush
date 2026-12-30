@@ -91,9 +91,13 @@ priv struct TuiShellState {
     animation_frame: u64 = 0,
     animation_label: str = "",
     compact_preview_pending: bool = false,
+    compact_preview_inline_open: bool = false,
+    compact_preview_focused: bool = false,
     compact_preview_selected: u64 = 0,
     compact_preview_redo_open: bool = false,
     compact_preview_notes: str = "",
+    has_checkpoint: bool = false,
+    window_width: u16 = 0,
 }
 
 
@@ -1454,6 +1458,19 @@ priv struct CommandPaletteItem {
     id: str = "",
     title: str = "",
     shortcut: str = "",
+    filter_text: str = "",
+}
+
+priv struct CommandPaletteSpec {
+    id: str = "",
+    title: str = "",
+    shortcut: str = "",
+    extra_filter: str = "",
+}
+
+priv struct CommandPaletteMatch {
+    item: CommandPaletteItem,
+    score: i64 = 0i64,
 }
 
 priv fn ascii_lower(text: str) -> str {
@@ -1465,70 +1482,142 @@ priv fn ascii_lower(text: str) -> str {
     out
 }
 
-priv fn command_fuzzy_match(filter: str, title: str) -> bool {
-    if filter.is_empty() { return true }
-    let needle = ascii_lower(filter)
-    let haystack = ascii_lower(title)
-    let at: u64 = 0
-    for i in 0u64..needle.len() {
-        let b = needle.byte(i)
-        let found = false
-        while at < haystack.len() {
-            let current = haystack.byte(at)
-            at += 1u64
-            if current == b {
-                found = true
-                break
+priv fn ascii_equal_fold(a: u8, b: u8) -> bool {
+    std.text.ascii_lower(a) == std.text.ascii_lower(b)
+}
+
+priv fn fuzzy_separator(b: u8) -> bool {
+    b == '/' || b == '-' || b == '_' || b == ' ' || b == '.' || b == '\\'
+}
+
+/// ASCII-specialized port of upstream `sahilm/fuzzy` scoring. System command
+/// names and aliases are ASCII, which keeps the measured ranking byte-for-byte
+/// compatible; Unicode custom command ranking remains a documented gap.
+priv fn command_fuzzy_score(pattern: str, text: str) -> Option<i64> {
+    if pattern.is_empty() || text.is_empty() { return .None }
+    let total: i64 = 0i64
+    let score: i64 = 0i64
+    let best_score: i64 = -1i64
+    let matched_index: i64 = -1i64
+    let last_match_index: i64 = -1i64
+    let adjacent_bonus: i64 = 0i64
+    let match_count: u64 = 0u64
+    let pattern_index: u64 = 0u64
+    let last: u8 = 0u8
+    for j in 0u64..text.len() {
+        let candidate = text.byte(j)
+        if pattern_index < pattern.len() && ascii_equal_fold(candidate, pattern.byte(pattern_index)) {
+            score = 0i64
+            if j == 0u64 { score += 10i64 }
+            if std.text.is_ascii_lower(last) && std.text.is_ascii_upper(candidate) { score += 20i64 }
+            if j != 0u64 && fuzzy_separator(last) { score += 20i64 }
+            if match_count > 0u64 {
+                let bonus = if last_match_index + 1i64 == j.to_i64() { adjacent_bonus * 2i64 + 5i64 } else { 0i64 }
+                score += bonus
+                adjacent_bonus += bonus
+            }
+            if score > best_score {
+                best_score = score
+                matched_index = j.to_i64()
             }
         }
-        if !found { return false }
+        let nextc = if j + 1u64 < text.len() { text.byte(j + 1u64) } else { 0u8 }
+        let nextp = if pattern_index + 1u64 < pattern.len() { pattern.byte(pattern_index + 1u64) } else { 0u8 }
+        if ascii_equal_fold(nextp, nextc) || nextc == 0u8 {
+            if matched_index >= 0i64 {
+                if match_count == 0u64 {
+                    let leading_penalty = matched_index * -5i64
+                    best_score += if leading_penalty < -15i64 { -15i64 } else { leading_penalty }
+                }
+                total += best_score
+                match_count += 1u64
+                last_match_index = matched_index
+                score = 0i64
+                best_score = -1i64
+                matched_index = -1i64
+                pattern_index += 1u64
+            }
+        }
+        last = candidate
     }
-    true
+    if match_count != pattern.len() { return .None }
+    total += match_count.to_i64() - text.len().to_i64()
+    .Some(total)
+}
+
+
+priv fn command_palette_item(spec: CommandPaletteSpec) -> CommandPaletteItem {
+    let filter_text = spec.title.clone()
+    if !spec.extra_filter.is_empty() {
+        filter_text.push(" ")
+        filter_text.push(spec.extra_filter)
+    }
+    CommandPaletteItem { id: spec.id.clone(), title: spec.title.clone(), shortcut: spec.shortcut.clone(), filter_text }
 }
 
 priv fn command_palette_items(state: TuiShellState) -> Vec<CommandPaletteItem> {
     let items: Vec<CommandPaletteItem> = []
-    items.push(CommandPaletteItem { id: "new_session", title: "New Session", shortcut: "ctrl+n" })
-    items.push(CommandPaletteItem { id: "switch_session", title: "Sessions", shortcut: "ctrl+s" })
-    items.push(CommandPaletteItem { id: "switch_model", title: "Switch Model", shortcut: "ctrl+l" })
+    items.push(command_palette_item(CommandPaletteSpec { id: "new_session", title: "New Session", shortcut: "ctrl+n", extra_filter: "clear" }))
+    items.push(command_palette_item(CommandPaletteSpec { id: "switch_session", title: "Sessions", shortcut: "ctrl+s", extra_filter: "" }))
+    items.push(command_palette_item(CommandPaletteSpec { id: "switch_model", title: "Switch Model", shortcut: "ctrl+l", extra_filter: "" }))
     let has_session = !state.session.is_empty() && state.session != "-"
     if has_session {
-        items.push(CommandPaletteItem { id: "compact", title: "Compact Session", shortcut: "" })
-        items.push(CommandPaletteItem { id: "compact-preview", title: "Compact (Preview First)", shortcut: "" })
-        items.push(CommandPaletteItem { id: "toggle_sidebar", title: "Toggle Sidebar", shortcut: "ctrl+b" })
+        items.push(command_palette_item(CommandPaletteSpec { id: "compact", title: "Compact Session", shortcut: "", extra_filter: "summarize compress" }))
+        if !state.compact_preview_pending {
+            items.push(command_palette_item(CommandPaletteSpec { id: "compact-preview", title: "Compact (Preview First)", shortcut: "", extra_filter: "" }))
+        }
     }
-    items.push(CommandPaletteItem { id: "open_external_editor", title: "Open External Editor", shortcut: "ctrl+o" })
-    items.push(CommandPaletteItem { id: "toggle_skills", title: "Toggle Skills", shortcut: "" })
-    items.push(CommandPaletteItem { id: "terminals", title: "Terminals", shortcut: "" })
-    items.push(CommandPaletteItem { id: "select_notifications", title: "Notification Style", shortcut: "" })
-    items.push(CommandPaletteItem { id: "switch_mode", title: "Switch Mode", shortcut: "alt+m" })
-    items.push(CommandPaletteItem { id: "toggle_yolo", title: "Toggle Yolo Mode", shortcut: "ctrl+y" })
-    items.push(CommandPaletteItem { id: "toggle_sysadmin", title: "Toggle Sysadmin Mode", shortcut: "" })
-    items.push(CommandPaletteItem { id: "toggle_help", title: "Toggle Help", shortcut: "ctrl+g" })
-    items.push(CommandPaletteItem { id: "init", title: "Initialize Project", shortcut: "" })
-    items.push(CommandPaletteItem { id: "toggle_transparent", title: "Disable Background Color", shortcut: "" })
-    items.push(CommandPaletteItem { id: "switch_theme", title: "Themes", shortcut: "" })
+    if has_session && state.compact_preview_pending {
+        items.push(command_palette_item(CommandPaletteSpec { id: "keep-checkpoint", title: "Keep Checkpoint", shortcut: "", extra_filter: "" }))
+        items.push(command_palette_item(CommandPaletteSpec { id: "discard-checkpoint", title: "Discard Checkpoint", shortcut: "", extra_filter: "" }))
+    }
+    if has_session && state.has_checkpoint {
+        items.push(command_palette_item(CommandPaletteSpec { id: "restore", title: "Restore Checkpoint", shortcut: "", extra_filter: "uncompact undo" }))
+    }
+    if state.window_width >= 120u16 && has_session {
+        items.push(command_palette_item(CommandPaletteSpec { id: "toggle_sidebar", title: "Toggle Sidebar", shortcut: "ctrl+b", extra_filter: "" }))
+    }
+    items.push(command_palette_item(CommandPaletteSpec { id: "open_external_editor", title: "Open External Editor", shortcut: "ctrl+o", extra_filter: "" }))
+    items.push(command_palette_item(CommandPaletteSpec { id: "toggle_skills", title: "Toggle Skills", shortcut: "", extra_filter: "" }))
+    if state.queued_prompts.len() > 0u64 {
+        items.push(command_palette_item(CommandPaletteSpec { id: "toggle_pills", title: "Toggle Queue", shortcut: "ctrl+t", extra_filter: "" }))
+    }
+    items.push(command_palette_item(CommandPaletteSpec { id: "terminals", title: "Terminals", shortcut: "", extra_filter: "" }))
+    items.push(command_palette_item(CommandPaletteSpec { id: "select_notifications", title: "Notification Style", shortcut: "", extra_filter: "" }))
+    items.push(command_palette_item(CommandPaletteSpec { id: "switch_mode", title: "Switch Mode", shortcut: "alt+m", extra_filter: "" }))
+    items.push(command_palette_item(CommandPaletteSpec { id: "toggle_yolo", title: "Toggle Yolo Mode", shortcut: "ctrl+y", extra_filter: "" }))
+    items.push(command_palette_item(CommandPaletteSpec { id: "toggle_sysadmin", title: "Toggle Sysadmin Mode", shortcut: "", extra_filter: "" }))
+    items.push(command_palette_item(CommandPaletteSpec { id: "toggle_help", title: "Toggle Help", shortcut: "ctrl+g", extra_filter: "" }))
+    items.push(command_palette_item(CommandPaletteSpec { id: "init", title: "Initialize Project", shortcut: "", extra_filter: "" }))
+    items.push(command_palette_item(CommandPaletteSpec { id: "toggle_transparent", title: "Disable Background Color", shortcut: "", extra_filter: "" }))
+    items.push(command_palette_item(CommandPaletteSpec { id: "switch_theme", title: "Themes", shortcut: "", extra_filter: "" }))
+    items.push(command_palette_item(CommandPaletteSpec { id: "toggle_mouse", title: "Disable Mouse", shortcut: "", extra_filter: "" }))
+    items.push(command_palette_item(CommandPaletteSpec { id: "channels", title: "Channels", shortcut: "", extra_filter: "" }))
+    items.push(command_palette_item(CommandPaletteSpec { id: "quit", title: "Quit", shortcut: "ctrl+c", extra_filter: "exit" }))
     items
 }
 
+
 priv fn filtered_command_palette_items(state: TuiShellState) -> Vec<CommandPaletteItem> {
-    let filter = ascii_lower(state.commands_filter)
-    let compact_exact = filter == "compact"
-    let out: Vec<CommandPaletteItem> = []
-    for priority in 0u64..3u64 {
-        for item in command_palette_items(state) {
-            if !command_fuzzy_match(state.commands_filter, item.title) { continue }
-            let item_priority = if compact_exact && item.id == "compact-preview" { 0u64 } else if compact_exact && item.id == "compact" { 1u64 } else { 2u64 }
-            if item_priority == priority { out.push(item.clone()) }
+    let items = command_palette_items(state)
+    if state.commands_filter.is_empty() { return items }
+    let scored: Vec<CommandPaletteMatch> = []
+    for item in items {
+        if command_fuzzy_score(state.commands_filter, item.filter_text) is .Some(score) {
+            scored.push(CommandPaletteMatch { item: item.clone(), score })
         }
     }
+    scored.sort_by(|a: CommandPaletteMatch, b: CommandPaletteMatch| -> std.Ordering { b.score.cmp(a.score) })
+    let out: Vec<CommandPaletteItem> = []
+    for entry in scored { out.push(entry.item.clone()) }
     out
 }
+
 
 priv fn render_command_palette_row<Msg>(mut v: tui.View<Msg>, title: str, shortcut: str, selected: bool, content_width: u64, scrollbar_mode: u64) {
     let row_width = if scrollbar_mode > 0u64 { content_width + 1u64 } else { content_width }
     let visible_title = if title.len() > row_width { title[..row_width].clone() } else { title.clone() }
-    let trailing = if scrollbar_mode > 0u64 { 3u64 } else { 2u64 }
+    let trailing = if scrollbar_mode > 0u64 { 3u64 } else { 1u64 }
     let gap = if row_width > visible_title.len() + shortcut.len() + trailing { row_width - visible_title.len() - shortcut.len() - trailing } else { 1u64 }
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         let style = if selected { tui.Style { foreground: ansi256(255u8), background: ansi256(237u8) } } else { tui.Style { foreground: ansi256(251u8) } }
@@ -1567,20 +1656,30 @@ priv fn render_commands_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
         v.text_untrusted(input_line, foreground: if state.commands_filter.is_empty() { ansi256(59u8) } else { ansi256(251u8) })
         v.text("")
         let matches = filtered_command_palette_items(state)
+        let shown = std.num.min(matches.len(), 14u64)
         if matches.len() == 0u64 {
-            v.text_untrusted("No matches.", foreground: ansi256(251u8))
+            v.text_untrusted(" No matches.", foreground: ansi256(251u8))
         } else {
-            let shown = std.num.min(matches.len(), 14u64)
             let first = if state.commands_selected >= shown && shown > 0u64 { state.commands_selected - shown + 1u64 } else { 0u64 }
+            let thumb_size = if matches.len() > 14u64 { (14u64 * 14u64) / matches.len() } else { 0u64 }
+            if thumb_size == 0u64 && matches.len() > 14u64 { thumb_size = 1u64 }
+            let max_offset = if matches.len() > 14u64 { matches.len() - 14u64 } else { 0u64 }
+            let track_space = if matches.len() > 14u64 && 14u64 > thumb_size { 14u64 - thumb_size } else { 0u64 }
+            let thumb_pos = if max_offset > 0u64 && track_space > 0u64 {
+                let scaled = (first * track_space) / max_offset
+                if scaled > track_space { track_space } else { scaled }
+            } else { 0u64 }
             for row in 0u64..shown {
                 let item_index = first + row
                 if item_index < matches.len() {
-                    render_command_palette_row(mut v, matches[item_index].title, matches[item_index].shortcut, item_index == state.commands_selected, content_width, if matches.len() > 14u64 { if row < 9u64 { 1u64 } else { 2u64 } } else { 0u64 })
+                    let scrollbar_mode = if matches.len() > 14u64 { if row >= thumb_pos && row < thumb_pos + thumb_size { 1u64 } else { 2u64 } } else { 0u64 }
+                    render_command_palette_row(mut v, matches[item_index].title, matches[item_index].shortcut, item_index == state.commands_selected, content_width, scrollbar_mode)
                 }
             }
-            for _pad in shown..14u64 {
-                v.text("")
-            }
+        }
+        let filler_start = if matches.len() == 0u64 { 1u64 } else { shown }
+        for _pad in filler_start..14u64 {
+            v.text("")
         }
         v.text("")
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -1814,13 +1913,14 @@ priv fn render_transcript_lines<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
 }
 
 priv fn render_compact_preview_prompt<Msg>(mut v: tui.View<Msg>, state: TuiShellState) {
-    if !state.compact_preview_pending { return }
+    if !state.compact_preview_pending || !state.compact_preview_inline_open { return }
     v.text("")
     if state.compact_preview_redo_open {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span("  ", tui.Style {})
-            v.span("?", ansi_style(49u8))
-            v.span(" What should the next one do differently?", ansi_style(251u8))
+            v.span(" ? ", ansi_style(49u8))
+            v.span(" ", tui.Style {})
+            v.span("What should the next one do differently?", ansi_style(251u8))
         }
         v.text("")
         let notes = if state.compact_preview_notes.is_empty() { "  > Describe what to change..." } else { "  > ${state.compact_preview_notes}" }
@@ -1829,20 +1929,28 @@ priv fn render_compact_preview_prompt<Msg>(mut v: tui.View<Msg>, state: TuiShell
     }
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         v.span("  ", tui.Style {})
-        v.span("?", ansi_style(49u8))
-        v.span("  Keep this checkpoint?", ansi_style(251u8))
+        v.span(" ? ", ansi_style(49u8))
+        v.span(" ", tui.Style {})
+        v.span("Keep this checkpoint?", ansi_style(251u8))
     }
     v.text("")
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-        v.span("    ", tui.Style {})
+        v.span("  ", tui.Style {})
         let labels = ["Keep", "Discard", "Redo with notes"]
         for i in 0u64..3u64 {
-            if i > 0u64 { v.span("       ", tui.Style {}) }
-            let selected = state.compact_preview_selected == i
-            v.span(labels[i], if selected { tui.Style { foreground: ansi256(235u8), background: ansi256(255u8), bold: true } } else { ansi_style(102u8) })
+            if i > 0u64 { v.span(" ", tui.Style {}) }
+            let selected = state.compact_preview_focused && state.compact_preview_selected == i
+            let button_style = if selected { tui.Style { foreground: ansi256(235u8), background: ansi256(255u8), bold: true } } else { ansi_style(102u8) }
+            v.span("   ", button_style)
+            v.span(labels[i], button_style)
+            v.span("   ", button_style)
         }
     }
     v.text("")
+}
+
+priv fn compact_inline_active(state: TuiShellState) -> bool {
+    state.compact_preview_pending && state.compact_preview_inline_open
 }
 
 priv fn render_chat_main<Msg>(mut v: tui.View<Msg>, state: TuiShellState, theme: tui.Theme, terminal_width: u16, terminal_height: u16) {
@@ -1852,13 +1960,16 @@ priv fn render_chat_main<Msg>(mut v: tui.View<Msg>, state: TuiShellState, theme:
     }
     render_queue_pills(mut v, state, terminal_width, terminal_height)
     render_compact_preview_prompt(mut v, state)
-    render_upstream_editor(mut v, state, terminal_width)
+    if !compact_inline_active(state) {
+        render_upstream_editor(mut v, state, terminal_width)
+    }
 }
 
 priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
     let theme = v.theme()
     let width = v.width()
     let height = v.height()
+    state.window_width = width
     let wide_chat = state.lines.len() > 0 && width >= 120u16 && height >= 30u16
     v.col_keyed("root", width: .Fill, height: .Fill, gap: 0, padding: .all(1)) { mut v =>
         if wide_chat {
@@ -2064,7 +2175,12 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 state.cost = latest.cost
                 if state.session.is_empty() { state.session = latest.id.clone() }
                 state.compact_preview_pending = tui_compaction_preview_pending(state.data_dir, latest.id)
-                if state.compact_preview_pending { state.compact_preview_selected = 0u64 }
+                state.has_checkpoint = tui_compaction_checkpoint_present(state.data_dir, latest.id)
+                if state.compact_preview_pending {
+                    state.compact_preview_selected = 0u64
+                    state.compact_preview_inline_open = true
+                    state.compact_preview_focused = true
+                }
             }
             if !rebuilt_transcript {
                 append_output_lines(mut state, text)
@@ -2281,6 +2397,50 @@ priv fn tui_compaction_preview_pending(data_dir: str, session_id: str) -> bool n
     }
 }
 
+priv fn tui_compaction_checkpoint_present(data_dir: str, session_id: str) -> bool needs { std.sys.Fs } {
+    if session_id.is_empty() { return false }
+    try {
+        let messages = session.load_messages(tui_session_store(data_dir), session_id)?
+        for message in messages {
+            if message.metadata_json.contains("\"crush_compaction_checkpoint\":true") { return true }
+        }
+        false
+    } catch {
+        std.sys.IoError { .. } => false,
+        std.Malformed { .. } => false,
+        std.json.Bad { .. } => false,
+    }
+}
+
+priv fn tui_restore_checkpoint(data_dir: str, session_id: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if session_id.is_empty() { return false }
+    try {
+        let store = tui_session_store(data_dir)
+        let messages = session.load_messages(store, session_id)?
+        let remove_index: u64 = messages.len()
+        let scan = messages.len()
+        while scan > 0u64 {
+            scan -= 1u64
+            if messages[scan].metadata_json.contains("\"crush_compaction_checkpoint\":true") {
+                remove_index = scan
+                break
+            }
+        }
+        if remove_index == messages.len() { return false }
+        let kept: Vec<session.Message> = []
+        for index in 0u64..messages.len() {
+            if index != remove_index { kept.push(messages[index].clone()) }
+        }
+        session.save_messages(store, session_id, kept)?
+        session.sync_meta(store, session_id)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+        std.Malformed { .. } => false,
+        std.json.Bad { .. } => false,
+    }
+}
+
 priv fn tui_settle_compaction_preview(data_dir: str, session_id: str, keep: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {
     if session_id.is_empty() { return false }
     try {
@@ -2309,6 +2469,31 @@ priv fn tui_settle_compaction_preview(data_dir: str, session_id: str, keep: bool
         std.Malformed { .. } => false,
         std.json.Bad { .. } => false,
     }
+}
+
+priv fn tui_apply_checkpoint_decision(mut state: TuiShellState, keep: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if !tui_settle_compaction_preview(state.data_dir, state.session, keep) {
+        state.status = "checkpoint decision failed"
+        return false
+    }
+    state.compact_preview_pending = false
+    state.compact_preview_inline_open = false
+    state.compact_preview_focused = false
+    state.has_checkpoint = tui_compaction_checkpoint_present(state.data_dir, state.session)
+    state.lines = tui_transcript_lines(state.data_dir, state.session)
+    state.status = if keep { "checkpoint kept" } else { "checkpoint discarded" }
+    true
+}
+
+priv fn tui_abandon_pending_preview(mut state: TuiShellState) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if !state.compact_preview_pending { return false }
+    let dropped = tui_settle_compaction_preview(state.data_dir, state.session, false)
+    state.compact_preview_pending = false
+    state.compact_preview_inline_open = false
+    state.compact_preview_focused = false
+    state.compact_preview_redo_open = false
+    state.compact_preview_notes = ""
+    dropped
 }
 
 priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys.Fs } {
@@ -2856,7 +3041,7 @@ priv fn tui_send_permission_answer(state: TuiShellState, move answer: str, answe
     }
 }
 
-priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Fs } {
+priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Fs, std.sys.Clock } {
     let matches = filtered_command_palette_items(state)
     if matches.len() == 0u64 { return .Redraw }
     let index = if state.commands_selected >= matches.len() { 0u64 } else { state.commands_selected }
@@ -2871,13 +3056,38 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
         state.status = "compact instructions"
         return .Redraw
     }
+    if item.id == "keep-checkpoint" {
+        let _ = tui_apply_checkpoint_decision(mut state, true)
+        return .Redraw
+    }
+    if item.id == "discard-checkpoint" {
+        let _ = tui_apply_checkpoint_decision(mut state, false)
+        return .Redraw
+    }
+    if item.id == "restore" {
+        if tui_restore_checkpoint(state.data_dir, state.session) {
+            state.lines = tui_transcript_lines(state.data_dir, state.session)
+            state.has_checkpoint = tui_compaction_checkpoint_present(state.data_dir, state.session)
+            state.compact_preview_pending = tui_compaction_preview_pending(state.data_dir, state.session)
+            state.compact_preview_inline_open = state.compact_preview_pending
+            state.compact_preview_focused = state.compact_preview_pending
+            state.status = "checkpoint restored"
+        } else {
+            state.status = "no checkpoint to restore"
+        }
+        return .Redraw
+    }
     if item.id == "new_session" {
+        let _ = tui_abandon_pending_preview(mut state)
         state.queued_prompts = []
         state.queue_expanded = false
         state.session = "-"
         state.lines = []
         state.stream_open = false
-        tui_push_line(mut state, "new session")
+        state.compact_preview_pending = false
+        state.compact_preview_inline_open = false
+        state.compact_preview_focused = false
+        state.has_checkpoint = false
         return .Redraw
     }
     if item.id == "switch_session" {
@@ -2886,6 +3096,23 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
         }
         state.status = "session list shown; rich picker pending"
         return .Redraw
+    }
+    if item.id == "toggle_pills" {
+        state.queue_expanded = !state.queue_expanded
+        return .Redraw
+    }
+    if item.id == "toggle_yolo" {
+        state.mode = if state.mode == "yolo" { "normal" } else { "yolo" }
+        state.status = "Permission mode: ${state.mode}"
+        return .Redraw
+    }
+    if item.id == "toggle_sysadmin" {
+        state.mode = if state.mode == "sysadmin" { "normal" } else { "sysadmin" }
+        state.status = "Permission mode: ${state.mode}"
+        return .Redraw
+    }
+    if item.id == "quit" {
+        return .Quit
     }
     state.status = "${item.title} command parity pending"
     .Redraw
@@ -2918,6 +3145,21 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 return .Redraw
             }
             let matches = filtered_command_palette_items(state)
+            if code == 'p' && (mods & terminal.MOD_CTRL) != 0 && matches.len() > 0u64 {
+                state.commands_selected = if state.commands_selected == 0u64 { matches.len() - 1u64 } else { state.commands_selected - 1u64 }
+                return .Redraw
+            }
+            if (mods & terminal.MOD_CTRL) != 0 {
+                let shortcut_id = if code == 'n' { "new_session" } else if code == 's' { "switch_session" } else if code == 'l' { "switch_model" } else if code == 'b' { "toggle_sidebar" } else if code == 'o' { "open_external_editor" } else if code == 'g' { "toggle_help" } else { "" }
+                if !shortcut_id.is_empty() {
+                    for index in 0u64..matches.len() {
+                        if matches[index].id == shortcut_id {
+                            state.commands_selected = index
+                            return tui_command_palette_confirm(mut state, job_sink, anim_sink)
+                        }
+                    }
+                }
+            }
             if code == terminal.KEY_UP && matches.len() > 0u64 {
                 state.commands_selected = if state.commands_selected == 0u64 { matches.len() - 1u64 } else { state.commands_selected - 1u64 }
                 return .Redraw
@@ -2971,7 +3213,11 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             }
             return .Redraw
         }
-        if kind != terminal.KEY_RELEASE && state.compact_preview_pending {
+        if kind != terminal.KEY_RELEASE && compact_inline_active(state) && code == terminal.KEY_TAB {
+            state.compact_preview_focused = !state.compact_preview_focused
+            return .Redraw
+        }
+        if kind != terminal.KEY_RELEASE && compact_inline_active(state) && state.compact_preview_focused {
             if state.compact_preview_redo_open {
                 if code == terminal.KEY_ESCAPE {
                     state.compact_preview_redo_open = false
@@ -2983,6 +3229,8 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                     if !notes.is_empty() {
                         let _ = tui_settle_compaction_preview(state.data_dir, state.session, false)
                         state.compact_preview_pending = false
+                        state.compact_preview_inline_open = false
+                        state.compact_preview_focused = false
                         state.compact_preview_redo_open = false
                         state.compact_preview_notes = ""
                         if tui_start_agent_prompt(mut state, "/compact", notes, true, job_sink, anim_sink) {
@@ -3023,7 +3271,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             } else if code == terminal.KEY_ENTER {
                 choice = state.compact_preview_selected
             } else if code == terminal.KEY_ESCAPE {
-                state.compact_preview_pending = false
+                state.compact_preview_focused = false
                 state.status = "checkpoint preview collapsed"
                 return .Redraw
             }
@@ -3033,15 +3281,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             }
             if choice == 0u64 || choice == 1u64 {
                 let keep = choice == 0u64
-                if tui_settle_compaction_preview(state.data_dir, state.session, keep) {
-                    state.compact_preview_pending = false
-                    if tui_latest_session_meta(state.data_dir) is .Some(latest) {
-                        state.lines = tui_transcript_lines(state.data_dir, latest.id)
-                    }
-                    state.status = if keep { "checkpoint kept" } else { "checkpoint discarded" }
-                } else {
-                    state.status = "checkpoint decision failed"
-                }
+                let _ = tui_apply_checkpoint_decision(mut state, keep)
                 return .Redraw
             }
             return .Redraw
@@ -3083,6 +3323,11 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             }
             return .Redraw
         }
+        if kind != terminal.KEY_RELEASE && code == 'y' && (mods & terminal.MOD_CTRL) != 0 {
+            state.mode = if state.mode == "yolo" { "normal" } else { "yolo" }
+            state.status = "Permission mode: ${state.mode}"
+            return .Redraw
+        }
         if kind != terminal.KEY_RELEASE && code == 'c' && (mods & terminal.MOD_CTRL) != 0 {
             return .Quit
         }
@@ -3112,6 +3357,9 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 }
                 return .Redraw
             }
+        }
+        if kind != terminal.KEY_RELEASE && compact_inline_active(state) && !state.compact_preview_focused {
+            return .Redraw
         }
         let action = state.input.handle_key(tui.KeyEvent { code, mods, kind })
         if action is .Submit {
@@ -3152,12 +3400,16 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 return .Redraw
             }
             if prompt == "/new" {
+                let _ = tui_abandon_pending_preview(mut state)
                 state.queued_prompts = []
                 state.queue_expanded = false
                 state.session = "-"
                 state.lines = []
                 state.stream_open = false
-                tui_push_line(mut state, "new session")
+                state.compact_preview_pending = false
+                state.compact_preview_inline_open = false
+                state.compact_preview_focused = false
+                state.has_checkpoint = false
                 return .Redraw
             }
             if prompt == "/session" || prompt.starts_with("/session ") {
@@ -3176,10 +3428,15 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 }
                 match resolution {
                     .Ok(id) => {
+                        let _ = tui_abandon_pending_preview(mut state)
                         state.queued_prompts = []
                         state.queue_expanded = false
                         state.session = id.clone()
                         state.lines = tui_transcript_lines(state.data_dir, id)
+                        state.compact_preview_pending = tui_compaction_preview_pending(state.data_dir, id)
+                        state.compact_preview_inline_open = state.compact_preview_pending
+                        state.compact_preview_focused = state.compact_preview_pending
+                        state.has_checkpoint = tui_compaction_checkpoint_present(state.data_dir, id)
                         state.stream_open = false
                         let hashed = session.hash_id(id)
                         tui_push_line(mut state, "switched to session ${hashed[..7]}")
@@ -3189,6 +3446,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 return .Redraw
             }
             if state.agent_enabled {
+                let _ = tui_abandon_pending_preview(mut state)
                 let _ = tui_start_agent_prompt(mut state, prompt, "", true, job_sink, anim_sink)
             }
         }
@@ -3593,4 +3851,43 @@ test "commands palette initial items omit compaction without a session" {
         assert item.id != "compact"
         assert item.id != "compact-preview"
     }
+}
+
+test "commands palette inventory includes upstream bottom entries" {
+    let state = TuiShellState { input: tui.TextInputState.single_line() }
+    let matches = filtered_command_palette_items(state)
+    assert matches.len() == 17u64
+    assert matches[14].id == "toggle_mouse"
+    assert matches[15].id == "channels"
+    assert matches[16].id == "quit"
+    assert matches[16].shortcut == "ctrl+c"
+    assert matches[16].filter_text.contains("exit")
+}
+
+test "commands palette exposes queue toggle only when prompts are queued" {
+    let empty_state = TuiShellState { input: tui.TextInputState.single_line() }
+    for item in filtered_command_palette_items(empty_state) {
+        assert item.id != "toggle_pills"
+    }
+    let queued_state = TuiShellState { input: tui.TextInputState.single_line(), queued_prompts: ["next"] }
+    let found = false
+    for item in filtered_command_palette_items(queued_state) {
+        if item.id == "toggle_pills" {
+            found = true
+            assert item.title == "Toggle Queue"
+            assert item.shortcut == "ctrl+t"
+        }
+    }
+    assert found
+}
+
+test "commands palette fuzzy aliases order clear and undo like upstream" {
+    let state = TuiShellState { input: tui.TextInputState.single_line(), session: "01a2c857-0000-7000-8000-000000000001", has_checkpoint: true, commands_filter: "clear" }
+    let matches = filtered_command_palette_items(state)
+    assert matches.len() > 0u64
+    assert matches[0].id == "new_session"
+    let undo_state = TuiShellState { input: tui.TextInputState.single_line(), session: "01a2c857-0000-7000-8000-000000000001", has_checkpoint: true, commands_filter: "undo" }
+    let undo_matches = filtered_command_palette_items(undo_state)
+    assert undo_matches.len() == 2u64
+    assert undo_matches[0].id == "restore"
 }
