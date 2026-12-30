@@ -1128,6 +1128,7 @@ priv fn merge_config(base: CrushConfig, overlay: CrushConfig) -> CrushConfig {
     let out = overlay.clone()
     out.providers = merge_providers(base.providers, overlay.providers)
     out.models = merge_models(base.models, overlay.models)
+    out.recent_models = if overlay.recent_models.len() == 0u64 { base.recent_models.clone() } else { overlay.recent_models.clone() }
     let context_paths = base.options.context_paths.clone()
     for path in overlay.options.context_paths {
         if !context_paths.contains(path) { context_paths.push(path.clone()) }

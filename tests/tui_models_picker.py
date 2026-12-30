@@ -31,7 +31,8 @@ def run(binary, label, multi=False):
         (project / "crush.json").write_text(json.dumps(cfg))
     data = root / "data"
     data.mkdir()
-    session, _pid = bp.launch(binary, label, project, data, 120, 30, f"modelpick{label}")
+    global_data = root / "global-data"
+    session, _pid = bp.launch(binary, label, project, data, 120, 30, f"modelpick{label}", global_data=global_data)
     out = {"label": label, "passed": False}
     try:
         checks = {}

@@ -2686,30 +2686,27 @@ priv fn tui_load_models_picker(mut state: TuiShellState) -> bool {
 
 priv fn small_model_picker_items(state: TuiShellState) -> Vec<ModelPickerItem> {
     let out: Vec<ModelPickerItem> = []
+    if state.recent_small_models.len() > 0u64 {
+        out.push(ModelPickerItem { title: "Recently used", selectable: false, group_header: true, group_title: "Recently used" })
+        for recent in state.recent_small_models { out.push(recent.clone()) }
+        out.push(ModelPickerItem { selectable: false, spacer: true, group_title: "Recently used" })
+    }
     if !state.model_id.is_empty() {
-        let recents = if state.recent_small_models.len() > 0u64 {
-            state.recent_small_models.clone()
-        } else {
-            let recent = model_picker_item(state.provider, state.model_id, if state.model_title.is_empty() { state.model_id.clone() } else { state.model_title.clone() })
-            recent.show_provider = true
-            let single: Vec<ModelPickerItem> = []
-            single.push(recent)
-            single
-        }
-        if state.recent_small_models.len() > 0u64 {
-            out.push(ModelPickerItem { title: "Recently used", selectable: false, group_header: true, group_title: "Recently used" })
-        }
-        for recent in recents { out.push(recent.clone()) }
-        out.push(ModelPickerItem { selectable: false, spacer: true })
-        out.push(ModelPickerItem { title: state.provider.clone(), selectable: false, group_header: true, configured_group: true })
+        out.push(ModelPickerItem { title: state.provider.clone(), selectable: false, group_header: true, configured_group: true, group_title: state.provider.clone() })
         if state.configured_models.len() > 0u64 {
             for configured in state.configured_models {
-                out.push(configured.clone())
+                let item = configured.clone()
+                item.group_title = state.provider.clone()
+                item.configured_group = true
+                out.push(item)
             }
         } else {
-            out.push(model_picker_item(state.provider, state.model_id, state.model_id))
+            let item = model_picker_item(state.provider, state.model_id, state.model_id)
+            item.group_title = state.provider.clone()
+            item.configured_group = true
+            out.push(item)
         }
-        out.push(ModelPickerItem { selectable: false, spacer: true })
+        out.push(ModelPickerItem { selectable: false, spacer: true, group_title: state.provider.clone() })
     }
     let catalog_start = state.models_items.len()
     for index in 0u64..state.models_items.len() {
@@ -3810,6 +3807,14 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 state.models_type_small = !state.models_type_small
                 state.models_selected = 0u64
                 state.models_scroll_offset = 0u64
+                let type_matches = filtered_model_picker_items(state)
+                for item_index in 0u64..type_matches.len() {
+                    if type_matches[item_index].selectable && type_matches[item_index].provider == state.provider && type_matches[item_index].id == state.model_id {
+                        state.models_selected = item_index
+                        state.models_scroll_offset = item_index
+                        break
+                    }
+                }
                 return .Redraw
             }
             if matches.len() > 0u64 && (code == terminal.KEY_UP || (code == 'p' && (mods & terminal.MOD_CTRL) != 0)) {

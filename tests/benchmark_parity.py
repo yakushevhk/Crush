@@ -1086,10 +1086,17 @@ def main():
     parser.add_argument("--workload-seconds", type=float, default=1800)
     parser.add_argument("--skip-workload", action="store_true")
     args = parser.parse_args()
-    upstream = pathlib.Path(args.upstream).resolve()
-    blood = pathlib.Path(args.blood).resolve()
+    upstream_source = pathlib.Path(args.upstream).resolve()
+    blood_source = pathlib.Path(args.blood).resolve()
     out_dir = pathlib.Path(args.out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
+    # Freeze both executables before measurement. Callers may keep rebuilding
+    # their normal development binary while the long mixed workload runs; the
+    # benchmark must measure one exact immutable SHA-256 from start to finish.
+    upstream = out_dir / "upstream-benchmark-binary"
+    blood = out_dir / "blood-benchmark-binary"
+    shutil.copy2(upstream_source, upstream)
+    shutil.copy2(blood_source, blood)
     root = pathlib.Path(f"/tmp/crush-bench-{os.getpid()}")
     shutil.rmtree(root, ignore_errors=True)
     root.mkdir(parents=True)
@@ -1165,6 +1172,7 @@ def main():
             size = binary.stat().st_size
             binary_rows[side] = {
                 "path": str(binary),
+                "source_path": str(upstream_source if side == "upstream" else blood_source),
                 "sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
                 "size_bytes": size,
                 "installation_footprint_bytes": size,
