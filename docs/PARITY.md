@@ -374,6 +374,14 @@ Fixed the narrow metadata-separator clipping as a layout ownership bug rather th
 
 `tests/tui_plan_responsive.py` passes complete normalized-row comparisons against exact upstream at 60x20, 80x24, 120x30, and 160x40. Artifact `docs/ux/tui-plan-responsive-proof-2026-12-30.json` covers closed plan cards, metadata separator visibility/position, blank-row allocation, handoff question/buttons, and stacked narrow buttons. Resize while the handoff is open, scrolled positions, feedback mode at non-120 sizes, multiline wrapped plans, and SGR/pixel parity remain open.
 
+## Provider retry cancellation, 2026-12-30
+
+Provider retry backoff is now cancellation-aware instead of a single blocking sleep. The bounded retry delay is still the same nominal 5s/10s/20s schedule, but it is consumed in small slices while polling the cancellation file. Cancellation before a retry attempt, during the retry wait after a retryable HTTP status, or during the wait after a transient open failure now closes the turn through the same typed cancellation path.
+
+The paired physical proof uses a loopback provider whose first agent response is HTTP 503 and whose next response would hold the SSE stream open. After double-Escape during the retry lifecycle, upstream and Blood both expose cancellation quickly (measured 56.1ms versus 55.3ms after the second Escape in this run), produce zero normalized row diffs, leak no retry-budget/provider error text, and leave zero child processes. Empty cancellation transcript spacing was aligned with upstream: no extra blank row is inserted before `Canceled` when there is no partial assistant content.
+
+Candidate proof binary SHA-256: `a12f7917e43802cca7712a07e14a584d75d164b39a25f8d49094ddd62231ffb7`. Normal streaming cancellation regression remains PASS. Remaining gaps are exact upstream backoff timing and Retry-After semantics, the full status matrix, cancellation before first response, narrow sizes, and SGR/pixel parity.
+
 ## Normal streaming cancellation, 2026-12-30
 
 Live provider streaming now participates in cancellation instead of relying only on outer task cancellation. OpenAI-compatible, Responses, and Anthropic SSE loops poll the same cancellation file before bounded body reads; when cancellation appears they close the provider body and fail the in-flight completion. The agent then reaches the existing cancellation classifier, while the fullscreen worker gives the natural completion path a short grace window before force-cancelling. This prevents duplicate terminal `AgentOutput` events: one came from the worker fallback and one from the agent event stream.

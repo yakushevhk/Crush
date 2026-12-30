@@ -211,6 +211,29 @@ class BenchHandler(BaseHTTPRequestHandler):
                 self.write(base.sse_chunk({}, usage={"prompt_tokens": 4, "completion_tokens": count, "total_tokens": count + 4}))
                 self.write("data: [DONE]\n\n")
                 return
+            if text.startswith("retryhang"):
+                key = text.strip()
+                with type(self).lock:
+                    attempts = type(self).drop_attempts.get(key, 0) + 1
+                    type(self).drop_attempts[key] = attempts
+                if attempts == 1:
+                    body = b"retry later"
+                    self.send_response(503)
+                    self.send_header("content-type", "text/plain")
+                    self.send_header("content-length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                self.send_headers()
+                self.write(base.sse_chunk({"role": "assistant"}))
+                started = time.time()
+                while time.time() - started < 3:
+                    try:
+                        self.write(": ping\n\n")
+                    except OSError:
+                        return
+                    time.sleep(0.05)
+                return
             if text.startswith("openpartial"):
                 self.send_headers()
                 self.write(base.sse_chunk({"role": "assistant"}))

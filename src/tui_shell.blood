@@ -3492,7 +3492,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                         append_cancelled_stream_markdown_lines(mut state, partial)
                     }
                     if !had_active_tool_call {
-                        state.lines.push("")
+                        if !partial.is_empty() { state.lines.push("") }
                         state.lines.push("Canceled")
                     }
                 } else {
@@ -3501,7 +3501,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                         let _ = state.lines.remove(state.lines.len() - 1) ?? ""
                     }
                     if cancelled && !had_active_tool_call {
-                        state.lines.push("")
+                        if !text.trim().is_empty() { state.lines.push("") }
                         state.lines.push("Canceled")
                     }
                 }
