@@ -133,13 +133,14 @@ priv fn invalid_arguments_result() -> tools.ToolResult {
 /// plain assistant text rather than making the whole session unusable.
 pub fn transcript_history(messages: Vec<session.Message>) -> Vec<provider.ChatMessage> {
     let out: Vec<provider.ChatMessage> = []
-    for message in messages {
-        if message.role == session.Role.System && message.metadata_json.contains("\"crush_compaction_checkpoint\":true") {
-            // A checkpoint hides everything before it for future provider
-            // requests. The journal itself remains append-only; compaction is
-            // a view boundary, not destructive history rewriting.
-            out.clear()
-            out.push(provider.system_message(message.content))
+    for message in session.active_view(messages) {
+        if session.is_compaction_preview(message) { continue }
+        if session.is_compaction_checkpoint(message) {
+            // Upstream presents the checkpoint as the user turn carrying it,
+            // then places the verbatim tail selected by the checkpoint cut
+            // after it. The journal remains append-only; active_view performs
+            // the logical reordering without deleting either side.
+            out.push(provider.user_message(message.content))
             continue
         }
         match message.role {
@@ -1111,7 +1112,7 @@ priv fn provider_error_detail(status: u16, body: str) -> str {
 /// shape; memory ledger, previous-checkpoint merging, token accounting, and
 /// undo flow remain separate parity work. Failure returns structured detail so callers can refuse to write
 /// a checkpoint rather than silently discarding context.
-pub fn summarize_conversation(selection: provider.Selection, messages: Vec<provider.ChatMessage>, instructions: str, transcript_path: str, bridge: view agent_events.AgentBridge) -> ConversationSummary needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+pub fn summarize_conversation(selection: provider.Selection, messages: Vec<provider.ChatMessage>, instructions: str, previous_checkpoint: str, transcript_path: str, bridge: view agent_events.AgentBridge) -> ConversationSummary needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     if messages.len() < 2 { return ConversationSummary {} }
     let system = r#"You are writing the checkpoint for a coding session. Every message above is about to be deleted. The next model sees only your text and, usually, the last few turns verbatim.
 
@@ -1164,6 +1165,17 @@ Rules:
 
 The user asked that this checkpoint emphasize the above. It changes what to foreground, not what to preserve: every constraint the user stated and every rejected approach still have to survive. ")
     }
+    if !previous_checkpoint.is_empty() {
+        user.push("
+
+<previous_checkpoint>
+")
+        user.push(previous_checkpoint)
+        user.push("
+</previous_checkpoint>
+
+A model earlier in this session wrote the checkpoint above, and the messages it replaced are gone. Keep what still matters, above all the user's constraints and rejected approaches. Correct what the conversation above contradicts, drop what is settled, and shorten the rest.")
+    }
     if !transcript_path.is_empty() {
         user.push("
 
@@ -1182,13 +1194,7 @@ Do not copy that transcript into the checkpoint. Record its path so the next mod
         for call in message.tool_calls { prompt_estimate += (call.function.arguments.len() + 3u64) / 4u64 }
         wire_messages.push(message.clone())
     }
-    let budget = 8_192u64
-    if selection.default_max_tokens > 0 && selection.default_max_tokens < budget { budget = selection.default_max_tokens }
-    if selection.context_window > 0 {
-        let room = if selection.context_window > prompt_estimate { selection.context_window - prompt_estimate } else { 0u64 }
-        if room < budget { budget = room }
-    }
-    if budget < 1_024u64 { budget = 1_024u64 }
+    let (budget, tight_budget) = compaction.checkpoint_output_budget(selection.context_window, prompt_estimate, selection.default_max_tokens)
     user.push("
 
 Write at most ")
@@ -1576,6 +1582,9 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
     let allowed_write_paths = input.allowed_write_paths
     let allowed_tools = input.allowed_tools
     let messages: Vec<provider.ChatMessage> = [provider.system_message(system_prompt(SystemPromptInput { root: root.clone(), mode: mode.clone(), prefix: selection.system_prompt_prefix.clone(), project_context: project_context(root, input.context_paths), global_context: global_context(input.global_context_paths), skills_xml: skills_prompt_xml(root, input.skills_paths, input.global_skills_paths, input.disabled_skills) }))]
+    if input.depth == 0 {
+        messages.push(provider.user_message("<system_reminder>This is a reminder that your todo list is currently empty. DO NOT mention this to the user explicitly because they are already aware.\nIf you are working on tasks that would benefit from a todo list please use the \"todos\" tool to create one.\nIf not, please feel free to ignore. Again do not mention this message to the user.</system_reminder>"))
+    }
     for message in history {
         messages.push(message.clone())
     }
@@ -1959,10 +1968,30 @@ test "compaction checkpoint hides earlier transcript entries without deleting th
         session.Message { role: session.Role.User, content: "after" },
     ])
     assert history.len() == 2
-    assert history[0].role == "system"
+    assert history[0].role == "user"
     assert history[0].content == .Some("checkpoint summary")
     assert history[1].role == "user"
     assert history[1].content == .Some("after")
+}
+
+test "checkpoint cut id restores checkpoint then verbatim tail in provider order" {
+    let history = transcript_history([
+        session.Message { id: "u-old", role: session.Role.User, content: "old" },
+        session.Message { id: "a-old", role: session.Role.Assistant, content: "old answer" },
+        session.Message { id: "u-tail", role: session.Role.User, content: "tail" },
+        session.Message { id: "a-tail", role: session.Role.Assistant, content: "tail answer" },
+        session.Message { id: "checkpoint", role: session.Role.System, content: "checkpoint summary", metadata_json: r#"{"crush_compaction_checkpoint":true,"cut_message_id":"u-tail"}"# },
+        session.Message { id: "u-after", role: session.Role.User, content: "after" },
+    ])
+    assert history.len() == 4
+    assert history[0].role == "user"
+    assert history[0].content == .Some("checkpoint summary")
+    assert history[1].role == "user"
+    assert history[1].content == .Some("tail")
+    assert history[2].role == "assistant"
+    assert history[2].content == .Some("tail answer")
+    assert history[3].role == "user"
+    assert history[3].content == .Some("after")
 }
 
 test "persisted tool transcript converts back to provider messages" {

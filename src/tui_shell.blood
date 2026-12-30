@@ -4286,7 +4286,7 @@ priv fn tui_settle_compaction_preview(data_dir: str, session_id: str, keep: bool
                 found = true
                 if keep {
                     let adopted = message.clone()
-                    adopted.metadata_json = r#"{"crush_compaction_checkpoint":true,"format":"blood-bootstrap-v1"}"#
+                    adopted.metadata_json = message.metadata_json.replace("\"crush_compaction_preview\":true", "\"crush_compaction_checkpoint\":true")
                     kept.push(adopted)
                 }
             } else {

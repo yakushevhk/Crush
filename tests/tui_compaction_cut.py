@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""Paired wire proof for upstream tail cut planning and post-checkpoint ordering."""
+import hashlib
+import json
+import os
+import pathlib
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import ThreadingHTTPServer
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+import benchmark_parity as bp
+
+TURNS = 4
+FILL_CHARS = 22_000
+
+
+def sha256(path):
+    return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+
+
+def send_literal(session, text):
+    # tmux rejects one very large send-keys argument. Chunked literal input is
+    # still deterministic and exercises the same editor path on both binaries.
+    for at in range(0, len(text), 1000):
+        subprocess.run(["tmux", "send-keys", "-t", session, "-l", text[at:at + 1000]], check=True)
+        time.sleep(0.004)
+
+
+def wait_agent_count(target, timeout=10):
+    start = time.perf_counter()
+    while time.perf_counter() - start < timeout:
+        if bp.BenchHandler.agent_count >= target:
+            return True
+        time.sleep(0.03)
+    return False
+
+
+def conversation_wire_view(payload):
+    messages = list(payload.get("messages", []))
+    if messages and messages[0].get("role") == "system":
+        messages = messages[1:]
+    if messages and messages[0].get("role") == "user" and "todo list is currently empty" in str(messages[0].get("content", "")):
+        messages = messages[1:]
+    return messages
+
+
+def normalize_value(value):
+    if isinstance(value, dict):
+        return {key: normalize_value(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [normalize_value(item) for item in value]
+    if isinstance(value, str):
+        return re.sub(
+            r"/tmp/compaction-cut-[^/\s]+/data-(?:upstream|blood)/compaction/[0-9A-Za-z-]+/[^\s]+\.txt",
+            "<transcript-path>",
+            value,
+        )
+    return value
+
+
+def wait_checkpoint_ready(session, timeout=10):
+    start = time.perf_counter()
+    while time.perf_counter() - start < timeout:
+        text = bp.capture(session)
+        if "Session Summary" in text and "Keep this checkpoint?" not in text and "Hang on" not in text:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def launch_continue(binary, side, project, data, width, height, unique, global_data):
+    session = f"bench-{side}-{unique}-{os.getpid()}"
+    pidfile = pathlib.Path(f"/tmp/{session}.pid")
+    try:
+        pidfile.unlink()
+    except FileNotFoundError:
+        pass
+    if side == "upstream":
+        env = "TERM=xterm-256color CRUSH_DISABLE_METRICS=1 CRUSH_DISABLE_PROVIDER_AUTO_UPDATE=1 HTTPS_PROXY=http://127.0.0.1:1 NO_PROXY=127.0.0.1,localhost"
+    else:
+        env = "TERM=xterm-256color CRUSH_TUI=1"
+    env += f" CRUSH_GLOBAL_DATA={shlex.quote(str(global_data))}"
+    args = f"{shlex.quote(str(binary))} --continue --cwd {shlex.quote(str(project))} --data-dir {shlex.quote(str(data))}"
+    if side == "blood":
+        args += " --normal interactive"
+    command = f"cd {shlex.quote(str(project))} && echo $$ > {shlex.quote(str(pidfile))} && exec env {env} {args}"
+    result = subprocess.run(["tmux", "new-session", "-d", "-s", session, "-x", str(width), "-y", str(height), command], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr)
+    pid = None
+    deadline = time.time() + 2
+    while time.time() < deadline:
+        try:
+            pid = int(pidfile.read_text().strip())
+            break
+        except (FileNotFoundError, ValueError):
+            time.sleep(0.01)
+    return session, pid
+
+
+def seed_cli_turns(binary, side, project, data):
+    env = os.environ.copy()
+    env.update({
+        "CRUSH_DISABLE_METRICS": "1",
+        "CRUSH_DISABLE_PROVIDER_AUTO_UPDATE": "1",
+        "HTTPS_PROXY": "http://127.0.0.1:1",
+        "NO_PROXY": "127.0.0.1,localhost",
+    })
+    outputs = []
+    for turn in range(TURNS):
+        filler = chr(ord("a") + turn) * FILL_CHARS
+        command = [str(binary), "--cwd", str(project), "--data-dir", str(data), "run", "-q"]
+        if turn:
+            command.append("--continue")
+        command.append("cutfill" + filler)
+        result = subprocess.run(command, cwd=project, env=env, capture_output=True, text=True, timeout=30)
+        outputs.append({"turn": turn, "returncode": result.returncode, "stdout_tail": result.stdout[-300:], "stderr_tail": result.stderr[-500:]})
+        if result.returncode != 0 or "cutfill-response" not in result.stdout:
+            raise RuntimeError(f"{side}: CLI seed turn {turn} failed: {outputs[-1]}")
+    return outputs
+
+
+def run_one(binary, side, project, root):
+    data = root / f"data-{side}"
+    data.mkdir()
+    cli_outputs = seed_cli_turns(binary, side, project, data)
+    before_compactions = len(bp.BenchHandler.compaction_payloads)
+    before_chats = len(bp.BenchHandler.chat_payloads)
+    before_agents = bp.BenchHandler.agent_count
+    global_data = root / f"global-{side}"
+    global_data.mkdir(parents=True, exist_ok=True)
+    session, pid = launch_continue(binary, side, project, data, 120, 30, f"compactcut{side}", global_data)
+    try:
+        bp.wait_text(session, "NORMAL", timeout=8)
+        agents = before_agents
+        bp.send(session, "/")
+        time.sleep(0.15)
+        for _ in range(3):
+            bp.send(session, "Down")
+            time.sleep(0.03)
+        bp.send(session, "Enter")
+        deadline = time.perf_counter() + 5
+        while time.perf_counter() < deadline:
+            dialog = bp.capture(session)
+            if "Compact Session" in dialog and "Instructions" in dialog:
+                break
+            time.sleep(0.05)
+        else:
+            raise RuntimeError(f"{side}: compaction instructions dialog did not open")
+        bp.send(session, "slowcompact")
+        bp.send(session, "Enter")
+        bp.wait_text(session, "Session Summary", timeout=15)
+        wait_checkpoint_ready(session, timeout=8)
+        time.sleep(0.25)
+        compact_capture = bp.capture(session)
+        compactions = bp.BenchHandler.compaction_payloads[before_compactions:]
+        agents = bp.BenchHandler.agent_count + 1
+        bp.type_prompt(session, "cutfillafter")
+        if not wait_agent_count(agents, timeout=10):
+            raise RuntimeError(f"{side}: post-compaction turn did not finish")
+        bp.wait_text(session, "cutfill-response", timeout=4)
+        time.sleep(0.2)
+        chats = bp.BenchHandler.chat_payloads[before_chats:]
+        normal_after = chats[-1] if chats else {}
+        transcript_root = data / "compaction"
+        transcript_files = sorted(transcript_root.glob("*/*.txt")) if transcript_root.exists() else []
+        return {
+            "compaction_payload": compactions[-1] if compactions else {},
+            "compaction_count": len(compactions),
+            "after_payload": normal_after,
+            "compact_capture": compact_capture,
+            "transcript_file_sizes": sorted(path.stat().st_size for path in transcript_files),
+            "stats": bp.proc_stats(pid) if pid else None,
+            "cli_outputs": cli_outputs,
+        }
+    finally:
+        subprocess.run(["tmux", "kill-session", "-t", session], capture_output=True)
+
+
+def main():
+    if len(sys.argv) != 3:
+        raise SystemExit("usage: tui_compaction_cut.py UPSTREAM_BIN BLOOD_BIN")
+    root = pathlib.Path(tempfile.mkdtemp(prefix="compaction-cut-"))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), bp.BenchHandler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        project = bp.make_project(root, server.server_port)
+        upstream = run_one(sys.argv[1], "upstream", project, root)
+        blood = run_one(sys.argv[2], "blood", project, root)
+    finally:
+        server.shutdown()
+        server.server_close()
+    up_compact = normalize_value(upstream["compaction_payload"])
+    blood_compact = normalize_value(blood["compaction_payload"])
+    up_after = normalize_value(upstream["after_payload"])
+    blood_after = normalize_value(blood["after_payload"])
+    up_after_conversation = normalize_value(conversation_wire_view(upstream["after_payload"]))
+    blood_after_conversation = normalize_value(conversation_wire_view(blood["after_payload"]))
+    compact_roles = [message.get("role") for message in blood_compact.get("messages", [])]
+    after_roles = [message.get("role") for message in blood_after.get("messages", [])]
+    full_uncut_count = 1 + TURNS * 2 + 1
+    region_count = max(0, len(blood_compact.get("messages", [])) - 2)
+    replaced_match = re.search(r"Replaced (\d+) earlier messages", blood["compact_capture"])
+    upstream_replaced_match = re.search(r"Replaced (\d+) earlier messages", upstream["compact_capture"])
+    after_json = json.dumps(blood_after)
+    structural = {
+        "one_compaction_payload_each": upstream["compaction_count"] == 1 and blood["compaction_count"] == 1,
+        "compaction_payloads_equal_after_path_normalization": up_compact == blood_compact,
+        "post_compaction_payloads_equal_after_path_normalization": up_after == blood_after,
+        "post_compaction_conversation_wire_equal": up_after_conversation == blood_after_conversation,
+        "cut_reduced_region": 0 < len(blood_compact.get("messages", [])) < full_uncut_count,
+        "compaction_wire_shape": compact_roles[0] == "system" and compact_roles[-1] == "user" and "system" not in compact_roles[1:-1],
+        "footer_replaced_count_matches_region": replaced_match and upstream_replaced_match and int(replaced_match.group(1)) == region_count and upstream_replaced_match.group(1) == replaced_match.group(1),
+        "post_checkpoint_is_user_wire_message": any(message.get("role") == "user" and "<compaction_info" in str(message.get("content", "")) for message in blood_after.get("messages", [])),
+        "post_checkpoint_does_not_send_whole_transcript": len(blood_after.get("messages", [])) < TURNS * 2 + 2 and ("a" * 200) not in after_json,
+        "post_checkpoint_retains_verbatim_tail": len(blood_after.get("messages", [])) > 2,
+        "transcript_sidecars_written": bool(upstream["transcript_file_sizes"]) and bool(blood["transcript_file_sizes"]),
+        "no_child_processes": upstream["stats"] is not None and upstream["stats"].get("children") == 0 and blood["stats"] is not None and blood["stats"].get("children") == 0,
+    }
+    scoped_structural = {key: value for key, value in structural.items() if key != "post_compaction_payloads_equal_after_path_normalization"}
+    passed = all(scoped_structural.values())
+    artifact = {
+        "passed": passed,
+        "upstream_binary": sys.argv[1],
+        "upstream_sha256": sha256(sys.argv[1]),
+        "blood_binary": sys.argv[2],
+        "blood_sha256": sha256(sys.argv[2]),
+        "turns": TURNS,
+        "fill_chars_per_user_turn": FILL_CHARS,
+        "structural": structural,
+        "compaction_message_count": len(blood_compact.get("messages", [])),
+        "compaction_roles": compact_roles,
+        "post_compaction_roles": after_roles,
+        "region_count": region_count,
+        "upstream_compaction_payload": up_compact,
+        "blood_compaction_payload": blood_compact,
+        "upstream_post_compaction_payload": up_after,
+        "blood_post_compaction_payload": blood_after,
+        "transcript_file_sizes": {"upstream": upstream["transcript_file_sizes"], "blood": blood["transcript_file_sizes"]},
+        "process_stats": {"upstream": upstream["stats"], "blood": blood["stats"]},
+        "scope": "physical paired loopback proof at exact upstream SHA, scoped to compaction cut/checkpoint/tail wire behavior: four large deterministic plain-text turns trigger the default 20k tail policy, direct Compact Session runs with slowcompact instructions, then one post-compaction turn is sent. Compares complete normalized compaction and post-compaction chat JSON upstream vs Blood. The only normalization is the machine/session-specific transcript sidecar path. Validates cut reduction, footer replaced count, checkpoint-as-user post-compaction ordering, absence of the oldest region from later context, verbatim tail retention, sidecar presence, and child-process audit.",
+        "known_gaps": [
+            "full post-compaction regular-agent wire parity is measured but not gated in this scoped proof because the ordinary coder system prompt/tool catalog/reminder lifecycle is not yet fully upstream-identical",
+            "tool-call interior split-turn physical proof, pruning, repeated-checkpoint merge prompt, memory/todo/system-prefix cases, exact token overhead accounting with nonzero windows, sidecar permissions/pruning/format, region limits, and cost accounting remain open",
+        ],
+    }
+    out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "tui-compaction-cut-proof-2026-12-30.json"
+    out.write_text(json.dumps(artifact, indent=2) + "\n")
+    print(json.dumps({"passed": passed, "structural_failed": sorted(k for k, v in structural.items() if not v), "compaction_equal": up_compact == blood_compact, "after_equal": up_after == blood_after, "compaction_messages": len(blood_compact.get("messages", [])), "after_messages": len(blood_after.get("messages", [])), "region_count": region_count}))
+    if not passed:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

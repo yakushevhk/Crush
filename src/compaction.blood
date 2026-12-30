@@ -1,0 +1,474 @@
+namespace compaction
+
+/// Policy bounds how much of a transcript a compaction may retain verbatim.
+/// Values and semantics mirror upstream internal/compaction.Policy.
+@derive(Copy, std.Eq, std.Show)
+pub struct Policy {
+    pub keep_recent_tokens: u64 = 20_000,
+    pub min_tail_turns: u64 = 2,
+    pub max_tail_tokens: u64 = 0,
+}
+
+/// The selected cut. Index is in the session-message slice passed to plan.
+@derive(std.Eq, std.Show)
+pub struct Cut {
+    pub found: bool = false,
+    pub index: u64 = 0,
+    pub message_id: str = "",
+    pub summarized: u64 = 0,
+    pub kept: u64 = 0,
+    pub kept_tokens: u64 = 0,
+    pub split_turn: bool = false,
+}
+
+@derive(std.Eq, std.Json)
+priv struct AssistantToolMetadata {
+    pub tool_calls: Vec<provider.ChatToolCall> = [],
+}
+
+priv fn text_tokens(text: str) -> u64 {
+    if text.is_empty() { 0 } else { tokens_for_chars(text.len()) }
+}
+
+pub fn tokens(text: str) -> u64 {
+    text_tokens(text)
+}
+
+priv fn tokens_for_chars(chars: u64) -> u64 {
+    if chars == 0 { 0 } else { (chars + 3u64) / 4u64 }
+}
+
+/// Return checkpoint prose without the generated compaction_info footer, so a
+/// later checkpoint merges state rather than bookkeeping.
+pub fn body(summary: str) -> str {
+    if (try summary.find("<compaction_info")) is .Ok(start) {
+        if (try summary[start..summary.len()].find("</compaction_info>")) is .Ok(relative_end) {
+            let end = start + relative_end + "</compaction_info>".len()
+            let merged = summary[..start].clone()
+            merged.push(summary[end..summary.len()])
+            return merged.trim()
+        }
+    }
+    summary.clone()
+}
+
+priv fn assistant_tool_calls(message: session.Message) -> Vec<provider.ChatToolCall> {
+    if message.metadata_json.is_empty() { return [] }
+    if message.metadata_json.trim().starts_with("[") {
+        return std.json.decode<Vec<provider.ChatToolCall>>(message.metadata_json) ?? []
+    }
+    let metadata = std.json.decode<AssistantToolMetadata>(message.metadata_json) ?? AssistantToolMetadata {}
+    metadata.tool_calls
+}
+
+/// Approximate provider context cost of one persisted message. Blood's journal
+/// does not yet represent reasoning, images, or binary parts; those remain
+/// explicit parity gaps. Tool metadata is deliberately excluded, as upstream's
+/// regression tests require.
+pub fn estimate_message(message: session.Message) -> u64 {
+    let total = text_tokens(message.content)
+    match message.role {
+        session.Role.Assistant => {
+            for call in assistant_tool_calls(message) {
+                total += 16u64 + text_tokens(call.function.name) + text_tokens(call.function.arguments)
+            }
+        },
+        session.Role.Tool => {
+            total += 16u64
+        },
+        _ => {},
+    }
+    total
+}
+
+pub fn estimate_all(messages: Vec<session.Message>) -> u64 {
+    let total: u64 = 0
+    for message in messages { total += estimate_message(message) }
+    total
+}
+
+pub fn message_range(messages: Vec<session.Message>, start: u64, end: u64) -> Vec<session.Message> {
+    let out: Vec<session.Message> = []
+    let stop = std.num.min(end, messages.len())
+    if start >= stop { return out }
+    for i in start..stop { out.push(messages[i].clone()) }
+    out
+}
+
+priv fn starts_turn(message: session.Message) -> bool {
+    message.role == session.Role.User
+}
+
+priv fn valid_cuts(messages: Vec<session.Message>) -> Vec<u64> {
+    let cuts: Vec<u64> = []
+    for i in 1..messages.len() {
+        if starts_turn(messages[i]) { cuts.push(i) }
+    }
+    cuts
+}
+
+/// Every index at which no locally executed tool call is waiting for its
+/// result. Turn boundaries satisfy this by construction; interior boundaries
+/// are used only when one oversized turn cannot fit the tail ceiling.
+priv fn safe_cuts(messages: Vec<session.Message>) -> Vec<u64> {
+    let pending: Map<str, bool> = Map.new()
+    let out: Vec<u64> = []
+    for i in 0..messages.len() {
+        if i > 0 && pending.len() == 0 { out.push(i) }
+        let message = messages[i]
+        if message.role == session.Role.Assistant {
+            for call in assistant_tool_calls(message) {
+                pending.insert(call.id.clone(), true)
+            }
+        }
+        if message.role == session.Role.Tool && !message.tool_call_id.is_empty() {
+            let _ = pending.remove(message.tool_call_id)
+        }
+    }
+    out
+}
+
+priv fn prefix_estimates(messages: Vec<session.Message>) -> Vec<u64> {
+    let prefix: Vec<u64> = [0]
+    for message in messages {
+        prefix.push(prefix[prefix.len() - 1] + estimate_message(message))
+    }
+    prefix
+}
+
+priv fn kept_tokens(prefix: Vec<u64>, from: u64) -> u64 {
+    prefix[prefix.len() - 1] - prefix[from]
+}
+
+priv fn count_turns(messages: Vec<session.Message>, from: u64) -> u64 {
+    let count: u64 = 0
+    for i in from..messages.len() {
+        if starts_turn(messages[i]) { count += 1 }
+    }
+    count
+}
+
+priv fn snap_forward(cuts: Vec<u64>, index: u64) -> u64 {
+    for cut in cuts {
+        if cut >= index { return cut }
+    }
+    cuts[cuts.len() - 1]
+}
+
+priv fn snap_backward(cuts: Vec<u64>, index: u64) -> u64 {
+    let previous: Option<u64> = .None
+    for cut in cuts {
+        if cut >= index { break }
+        previous = .Some(cut)
+    }
+    previous ?? 0
+}
+
+priv fn has_backward(cuts: Vec<u64>, index: u64) -> bool {
+    for cut in cuts {
+        if cut >= index { return false }
+        return true
+    }
+    false
+}
+
+priv fn ceiling_for(policy: Policy) -> u64 {
+    if policy.max_tail_tokens > 0 { policy.max_tail_tokens } else { policy.keep_recent_tokens * 2u64 }
+}
+
+priv fn over_ceiling(cut: Cut, policy: Policy) -> bool {
+    cut.found && cut.kept_tokens > ceiling_for(policy)
+}
+
+/// Move a cut forward to the first safe boundary fitting the ceiling. A later
+/// cut always keeps less, so the first fitting boundary keeps the most context.
+priv fn tighten(safe: Vec<u64>, cut: u64, prefix: Vec<u64>, ceiling: u64) -> u64 {
+    for candidate in safe {
+        if candidate <= cut { continue }
+        if kept_tokens(prefix, candidate) <= ceiling { return candidate }
+    }
+    cut
+}
+
+/// Pick the cut point exactly in the shape of upstream compaction.Plan: prefer
+/// whole user-turn boundaries, honor the two-turn floor only inside the tail
+/// ceiling, cap the tail at half the transcript, and split an oversized turn
+/// only at boundaries that keep tool calls paired with their results.
+pub fn plan(messages: Vec<session.Message>, policy: Policy) -> Cut {
+    if policy.keep_recent_tokens == 0 || messages.len() < 2 { return Cut {} }
+    let boundaries = valid_cuts(messages)
+    if boundaries.is_empty() { return Cut {} }
+    let prefix = prefix_estimates(messages)
+    let n = messages.len()
+    let cut: Option<u64> = .None
+    let scan = n
+    while scan > 0 {
+        scan -= 1
+        if prefix[n] - prefix[scan] >= policy.keep_recent_tokens {
+            cut = .Some(snap_forward(boundaries, scan))
+            break
+        }
+    }
+    if cut.is_none() { return Cut {} }
+    let cut_index = cut ?? 0
+    let transcript_ceiling = prefix[n] / 2u64
+    let ceiling = std.num.min(ceiling_for(policy), transcript_ceiling)
+    while policy.min_tail_turns > 0 && count_turns(messages, cut_index) < policy.min_tail_turns {
+        if !has_backward(boundaries, cut_index) { break }
+        let previous = snap_backward(boundaries, cut_index)
+        if previous >= cut_index || kept_tokens(prefix, previous) > ceiling { break }
+        cut_index = previous
+    }
+    let split = false
+    if kept_tokens(prefix, cut_index) > ceiling {
+        let inner = tighten(safe_cuts(messages), cut_index, prefix, ceiling)
+        if inner > cut_index {
+            cut_index = inner
+            split = !starts_turn(messages[cut_index])
+        }
+    }
+    if cut_index == 0 { return Cut {} }
+    Cut {
+        found: true,
+        index: cut_index,
+        message_id: messages[cut_index].id.clone(),
+        summarized: cut_index,
+        kept: n - cut_index,
+        kept_tokens: kept_tokens(prefix, cut_index),
+        split_turn: split,
+    }
+}
+
+pub fn tail_budget(context_window: u64, configured: u64) -> u64 {
+    if context_window == 0 {
+        if configured > 0 { return configured }
+        return 20_000
+    }
+    if configured > 0 {
+        return std.num.min(configured, std.num.max(context_window / 4u64, 4_096u64))
+    }
+    std.num.max(context_window * 15u64 / 100u64, 4_096u64)
+}
+
+pub fn overhead(reported_prompt_tokens: u64, estimated_messages: u64, context_window: u64) -> u64 {
+    if reported_prompt_tokens <= estimated_messages { return 0 }
+    let value = reported_prompt_tokens - estimated_messages
+    if context_window > 0 && value > context_window / 2u64 { return context_window / 2u64 }
+    value
+}
+
+pub fn usable_window(context_window: u64, overhead_tokens: u64) -> u64 {
+    if context_window == 0 { return 0 }
+    std.num.max(if context_window > overhead_tokens { context_window - overhead_tokens } else { 0 }, context_window / 2u64)
+}
+
+pub fn checkpoint_output_budget(context_window: u64, prompt_tokens: u64, model_default_max_tokens: u64) -> (u64, bool) {
+    let budget: u64 = 8_192
+    if model_default_max_tokens > 0 && model_default_max_tokens < budget { budget = model_default_max_tokens }
+    let tight = false
+    if context_window > 0 {
+        if context_window > prompt_tokens {
+            let room = context_window - prompt_tokens
+            if room < budget { budget = room }
+        } else {
+            budget = 0
+        }
+        tight = budget < 1_024u64
+    }
+    if budget < 1_024u64 { budget = 1_024u64 }
+    (budget, tight)
+}
+
+pub fn region_limit(context_window: u64) -> u64 {
+    if context_window == 0 { 0 } else { context_window * 3u64 / 5u64 }
+}
+
+priv fn compaction_reserve(context_window: u64, max_output_tokens: u64) -> u64 {
+    if context_window == 0 { return 0 }
+    let reserve = if context_window > 200_000 { 20_000 } else { context_window / 5u64 }
+    if max_output_tokens > 0 {
+        let ceiling = context_window / 4u64
+        let want = std.num.min(max_output_tokens, ceiling)
+        if want > reserve { reserve = want }
+    }
+    reserve
+}
+
+priv fn should_auto_compact(used_tokens: u64, context_window: u64, max_output_tokens: u64) -> bool {
+    if context_window == 0 { return false }
+    if used_tokens >= context_window { return true }
+    context_window - used_tokens <= compaction_reserve(context_window, max_output_tokens)
+}
+
+priv fn repeat_text(text: str, count: u64) -> str {
+    let out = ""
+    for _ in 0..count { out.push(text) }
+    out
+}
+
+priv fn filler(role: session.Role, id: str, tokens: u64) -> session.Message {
+    session.Message { id: id.clone(), role, content: repeat_text("x", tokens * 4u64) }
+}
+
+priv fn turn(id: str, tokens: u64) -> Vec<session.Message> {
+    [filler(session.Role.User, "u-$id", tokens), filler(session.Role.Assistant, "a-$id", tokens)]
+}
+
+priv fn append_turn(mut messages: Vec<session.Message>, id: str, tokens: u64) {
+    for message in turn(id, tokens) { messages.push(message.clone()) }
+}
+
+priv fn tool_step(id: str, call_tokens: u64, result_tokens: u64) -> Vec<session.Message> {
+    let input = repeat_text("i", call_tokens * 4u64)
+    let metadata = "{\"tool_calls\":[{\"id\":\"tc-$id\",\"type\":\"function\",\"function\":{\"name\":\"view\",\"arguments\":\""
+    // The synthetic input is a repeated single letter, so JSON needs no other escaping.
+    metadata.push(input)
+    metadata.push("\"}}]}")
+    [
+        session.Message { id: "call-$id", role: session.Role.Assistant, metadata_json: metadata },
+        session.Message { id: "result-$id", role: session.Role.Tool, tool_call_id: "tc-$id", content: repeat_text("r", result_tokens * 4u64) },
+    ]
+}
+
+priv fn append_tool_step(mut messages: Vec<session.Message>, id: str, call_tokens: u64, result_tokens: u64) {
+    for message in tool_step(id, call_tokens, result_tokens) { messages.push(message.clone()) }
+}
+
+priv fn long_turn(steps: u64, tokens_each: u64) -> Vec<session.Message> {
+    let messages: Vec<session.Message> = [filler(session.Role.User, "u-long", tokens_each)]
+    for i in 0..steps { append_tool_step(mut messages, "$i", tokens_each, tokens_each) }
+    messages
+}
+
+priv fn append_long_turn(mut messages: Vec<session.Message>, steps: u64, tokens_each: u64) {
+    for message in long_turn(steps, tokens_each) { messages.push(message.clone()) }
+}
+
+test "compaction token and reserve arithmetic matches upstream vectors" {
+    assert tokens("") == 0u64
+    assert tokens("abcdefghyyyy") == 3u64
+    assert tokens_for_chars(8u64) == 2u64
+    assert compaction_reserve(0u64, 0u64) == 0u64
+    assert compaction_reserve(200_000u64, 0u64) == 40_000u64
+    assert compaction_reserve(400_000u64, 0u64) == 20_000u64
+    assert compaction_reserve(200_000u64, 45_000u64) == 45_000u64
+    assert compaction_reserve(200_000u64, 120_000u64) == 50_000u64
+    assert should_auto_compact(160_000u64, 200_000u64, 0u64)
+    assert !should_auto_compact(159_999u64, 200_000u64, 0u64)
+    assert !should_auto_compact(999_999u64, 0u64, 0u64)
+    assert overhead(179_907u64, 155_520u64, 600_000u64) == 24_387u64
+    assert overhead(90_000u64, 100_000u64, 600_000u64) == 0u64
+    assert overhead(1_000_000u64, 10_000u64, 600_000u64) == 300_000u64
+    assert usable_window(600_000u64, 24_387u64) == 575_613u64
+    assert usable_window(600_000u64, 900_000u64) == 300_000u64
+    assert tail_budget(600_000u64, 0u64) == 90_000u64
+    assert tail_budget(0u64, 0u64) == 20_000u64
+    assert tail_budget(600_000u64, 8_000u64) == 8_000u64
+}
+
+test "checkpoint output budget matches upstream vectors" {
+    assert checkpoint_output_budget(200_000u64, 10_000u64, 4_096u64) == (4_096u64, false)
+    assert checkpoint_output_budget(200_000u64, 10_000u64, 64_000u64) == (8_192u64, false)
+    assert checkpoint_output_budget(200_000u64, 10_000u64, 0u64) == (8_192u64, false)
+    assert checkpoint_output_budget(200_000u64, 196_000u64, 0u64) == (4_000u64, false)
+    assert checkpoint_output_budget(200_000u64, 199_900u64, 0u64) == (1_024u64, true)
+    assert checkpoint_output_budget(0u64, 0u64, 0u64) == (8_192u64, false)
+}
+
+test "plan keeps nothing when transcript fits tail budget" {
+    let messages = turn("1", 100u64)
+    append_turn(mut messages, "2", 100u64)
+    assert !plan(messages, Policy { keep_recent_tokens: 20_000, min_tail_turns: 2 }).found
+}
+
+test "plan cuts at a user turn boundary" {
+    let messages: Vec<session.Message> = []
+    for i in 0..6u64 {
+        append_turn(mut messages, "$i", 2_000u64)
+    }
+    let cut = plan(messages, Policy { keep_recent_tokens: 10_000, min_tail_turns: 2 })
+    assert cut.found
+    assert cut.index == 8u64
+    assert cut.index % 2u64 == 0u64
+    assert cut.summarized == 8u64
+    assert cut.kept == 4u64
+    assert cut.message_id == messages[8].id
+    assert cut.kept_tokens == 8_000u64
+    assert count_turns(messages, cut.index) == 2u64
+}
+
+test "plan turn floor widens only inside ceiling" {
+    let messages = turn("1", 5_000u64)
+    append_turn(mut messages, "2", 10u64)
+    append_turn(mut messages, "3", 10u64)
+    let cut = plan(messages, Policy { keep_recent_tokens: 5, min_tail_turns: 2, max_tail_tokens: 5_000 })
+    assert cut.found
+    assert cut.index == 2u64
+    assert cut.message_id == "u-2"
+    assert count_turns(messages, cut.index) == 2u64
+}
+
+test "plan turn floor cannot break the budget" {
+    let messages = turn("1", 5_000u64)
+    append_turn(mut messages, "2", 40_000u64)
+    append_turn(mut messages, "3", 30_000u64)
+    let cut = plan(messages, Policy { keep_recent_tokens: 5_000, min_tail_turns: 2 })
+    assert cut.found
+    assert count_turns(messages, cut.index) == 1u64
+    assert cut.message_id == "u-3"
+    assert cut.kept_tokens < estimate_all(messages)
+}
+
+test "plan replaces at least half of an early compacted transcript" {
+    let messages: Vec<session.Message> = []
+    for i in 0..70u64 { append_turn(mut messages, "$i", 1_000u64) }
+    let cut = plan(messages, Policy { keep_recent_tokens: 137_000, min_tail_turns: 2 })
+    assert cut.found
+    assert cut.kept_tokens <= 70_000u64
+    assert cut.summarized >= cut.kept
+    assert cut.index % 2u64 == 0u64
+}
+
+test "plan requires a second user boundary and positive budget" {
+    let messages: Vec<session.Message> = [session.Message { id: "u-only", role: session.Role.User, content: "only turn" }, filler(session.Role.Assistant, "a-1", 30_000u64)]
+    assert !plan(messages, Policy { keep_recent_tokens: 1_000, min_tail_turns: 1 }).found
+    assert !plan(turn("1", 100u64), Policy { keep_recent_tokens: 0 }).found
+}
+
+test "plan never separates a tool call from its result" {
+    let messages: Vec<session.Message> = [session.Message { id: "u-start", role: session.Role.User, content: "start" }]
+    messages.push(filler(session.Role.Assistant, "a-big", 4_000u64))
+    messages.push(session.Message { id: "tool", role: session.Role.Tool, tool_call_id: "call-1", content: repeat_text("y", 16_000u64) })
+    for i in 0..3u64 { append_turn(mut messages, "$i", 2_000u64) }
+    let cut = plan(messages, Policy { keep_recent_tokens: 5_000, min_tail_turns: 1 })
+    assert cut.found
+    assert messages[cut.index].role != session.Role.Tool
+    assert messages[cut.index - 1].role != session.Role.Tool
+}
+
+test "plan splits an oversized turn only at safe tool boundaries" {
+    let messages = turn("first", 500u64)
+    append_long_turn(mut messages, 20u64, 400u64)
+    let policy = Policy { keep_recent_tokens: 2_000, min_tail_turns: 2 }
+    let cut = plan(messages, policy)
+    assert cut.found
+    assert cut.split_turn
+    assert cut.kept_tokens <= policy.keep_recent_tokens * 2u64
+    assert !over_ceiling(cut, policy)
+    assert messages[cut.index].role != session.Role.User
+}
+
+test "plan prefers whole turns under the ceiling" {
+    let messages: Vec<session.Message> = []
+    for i in 0..8u64 { append_turn(mut messages, "$i", 400u64) }
+    let cut = plan(messages, Policy { keep_recent_tokens: 2_000, min_tail_turns: 2 })
+    assert cut.found
+    assert !cut.split_turn
+    assert messages[cut.index].role == session.Role.User
+}
+
+test "safe cuts skip between a call and its result" {
+    let messages = long_turn(2u64, 100u64)
+    let safe = safe_cuts(messages)
+    assert safe == [1u64, 3u64]
+}

@@ -73,6 +73,7 @@ class BenchHandler(BaseHTTPRequestHandler):
     agent_count = 0
     request_models = []
     compaction_payloads = []
+    chat_payloads = []
 
     def log_message(self, *args):
         pass
@@ -89,13 +90,9 @@ class BenchHandler(BaseHTTPRequestHandler):
                 raw = "".join(part.get("text", "") for part in content if isinstance(part, dict))
             if raw:
                 break
-        # Main wraps first-step user prompts in project context. Unwrap only
-        # that outer envelope; compaction prompts embed transcripts containing
-        # the same marker and must keep their own leading instruction visible.
-        if raw.startswith("Use this project context"):
-            embedded = re.search(r"User request:\n([^\n]+)", raw)
-            if embedded:
-                return embedded.group(1).strip()
+        # Legacy bootstrap builds wrapped project context into the user turn.
+        # Upstream-shaped requests carry that context in the system prompt, so
+        # ordinary user text is already plain here.
         return raw.strip()
 
     def send_headers(self):
@@ -134,6 +131,8 @@ class BenchHandler(BaseHTTPRequestHandler):
             type(self).agent_count += 1
         text = self.user_text(payload)
         messages = payload.get("messages", [])
+        with type(self).lock:
+            type(self).chat_payloads.append(payload)
         if text.startswith("Write the checkpoint"):
             with type(self).lock:
                 type(self).compaction_payloads.append(payload)
@@ -329,6 +328,14 @@ class BenchHandler(BaseHTTPRequestHandler):
             if text.startswith("planready"):
                 content = "<!-- CRUSH_PLAN_START -->\n\n# Plan\n\n## Critical Files\n\n- src/example.py\n\nImplementation steps are deterministic.\n\n<!-- CRUSH_PLAN_READY -->"
                 body = self.finish_payload(content).encode()
+                self.send_response(200)
+                self.send_header("content-type", "text/event-stream")
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if text.startswith("cutfill"):
+                body = self.finish_payload("cutfill-response").encode()
                 self.send_response(200)
                 self.send_header("content-type", "text/event-stream")
                 self.send_header("content-length", str(len(body)))

@@ -306,8 +306,8 @@ priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Stor
         return CompactionWriteResult { error: "could not read session $session_id" }
     }
     let opened = maybe_opened ?? session.Opened { meta: session.Meta {}, messages: [] }
-    let hidden_count = opened.messages.len()
-    if hidden_count < 2 {
+    let active_messages = session.active_view(opened.messages)
+    if active_messages.len() < 2 {
         return CompactionWriteResult { error: "this session has nothing to compact yet" }
     }
     let maybe_selection: Option<provider.Selection> = if cfg.models.lookup("small").is_some() {
@@ -329,17 +329,32 @@ priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Stor
     let message = try { session.make_message(session_id, session.Role.System, "")? } catch {
         std.os.Errno { .. } => return CompactionWriteResult { error: "could not allocate a compaction checkpoint id" },
     }
-    let transcript_path = write_compaction_transcript(options.data_root, session_id, message.id, opened.messages) ?? ""
-    let summary_result = agent.summarize_conversation(selection, agent.transcript_history(opened.messages), options.instructions, transcript_path, bridge)
+    // Plan against the live body after any active checkpoint. The checkpoint
+    // itself is merged into the prompt by upstream rather than summarized a
+    // second time.
+    let body_start = if active_messages.len() > 0 && session.is_compaction_checkpoint(active_messages[0]) { 1u64 } else { 0u64 }
+    let body = compaction.message_range(active_messages, body_start, active_messages.len())
+    let previous_checkpoint = if body_start == 1u64 { compaction.body(active_messages[0].content) } else { "" }
+    if body.len() < 2 {
+        return CompactionWriteResult { error: "this session has nothing to compact yet" }
+    }
+    let estimated_body_tokens = compaction.estimate_all(body)
+    let overhead_tokens = compaction.overhead(opened.meta.prompt_tokens, estimated_body_tokens, selection.context_window)
+    let usable_window = compaction.usable_window(selection.context_window, overhead_tokens)
+    let tail_tokens = compaction.tail_budget(usable_window, cfg.options.compaction.tail_tokens)
+    let cut = compaction.plan(body, compaction.Policy { keep_recent_tokens: tail_tokens, min_tail_turns: 2 })
+    let region_end = if cut.found { cut.index } else { body.len() }
+    let summary_region = compaction.message_range(body, 0u64, region_end)
+    if summary_region.is_empty() {
+        return CompactionWriteResult { error: "this session has nothing to compact yet" }
+    }
+    let hidden_count = summary_region.len()
+    let transcript_path = write_compaction_transcript(options.data_root, session_id, message.id, summary_region) ?? ""
+    let summary_result = agent.summarize_conversation(selection, agent.transcript_history(summary_region), options.instructions, previous_checkpoint, transcript_path, bridge)
     if summary_result.text.is_empty() {
         return CompactionWriteResult { error: summary_result.error.clone() }
     }
-    let estimated_tokens: u64 = 0
-    for message in opened.messages {
-        if !message.content.is_empty() {
-            estimated_tokens += (message.content.len() + 3u64) / 4u64
-        }
-    }
+    let estimated_tokens = compaction.estimate_all(summary_region)
     let checkpoint = summary_result.text.clone()
     checkpoint.push("
 
@@ -347,7 +362,11 @@ priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Stor
     checkpoint.push_u64(hidden_count)
     checkpoint.push("\" replaced_tokens=\"")
     checkpoint.push_u64(estimated_tokens)
-    checkpoint.push("\" kept_messages=\"0\" kept_tokens=\"0\"")
+    checkpoint.push("\" kept_messages=\"")
+    checkpoint.push_u64(if cut.found { cut.kept } else { 0u64 })
+    checkpoint.push("\" kept_tokens=\"")
+    checkpoint.push_u64(if cut.found { cut.kept_tokens } else { 0u64 })
+    checkpoint.push("\"")
     if !transcript_path.is_empty() {
         checkpoint.push(" transcript_path=\"")
         checkpoint.push(transcript_path)
@@ -359,6 +378,14 @@ This checkpoint replaces ")
     checkpoint.push(" earlier messages (~")
     checkpoint.push_u64(estimated_tokens)
     checkpoint.push(" tokens).")
+    if cut.found && cut.kept > 0u64 {
+        checkpoint.push("
+The ")
+        checkpoint.push_u64(cut.kept)
+        checkpoint.push(" most recent messages (~")
+        checkpoint.push_u64(cut.kept_tokens)
+        checkpoint.push(" tokens) were not summarized and follow verbatim.")
+    }
     if !transcript_path.is_empty() {
         checkpoint.push("
 Full text of the replaced region: ")
@@ -372,10 +399,17 @@ When you need an exact quote, error message, or file body from before this check
     message.model = selection.model.clone()
     message.provider = selection.provider.clone()
     message.metadata_json = if options.preview { r#"{"crush_compaction_preview":true,"format":"blood-bootstrap-v1"}"# } else { r#"{"crush_compaction_checkpoint":true,"format":"blood-bootstrap-v1"}"# }
+    if cut.found && !cut.message_id.is_empty() {
+        message.metadata_json = message.metadata_json[..message.metadata_json.len() - 1u64].clone()
+        message.metadata_json.push(",\"cut_message_id\":\"")
+        message.metadata_json.push(cut.message_id)
+        message.metadata_json.push("\"}")
+    }
+    let checkpoint_prompt_tokens = if cut.found { compaction.tokens(checkpoint) + cut.kept_tokens + overhead_tokens } else { 0u64 }
     let wrote = try {
         session.append_message(store, message)?
         session.sync_meta(store, session_id)?
-        if !options.preview { session.apply_checkpoint_usage(store, session_id)? }
+        if !options.preview { session.apply_checkpoint_usage_with_prompt(store, session_id, checkpoint_prompt_tokens)? }
         true
     } catch {
         std.sys.IoError { .. } => false,
@@ -1029,12 +1063,7 @@ $arg_prompt" }
             std.sys.IoError { .. } => run_warn(bridge, "crush: warning: could not persist model metadata"),
             std.Malformed { .. } => run_warn(bridge, "crush: warning: generated a malformed session path"),
         }
-        let base_prompt = if context.len() > 0 {
-            "Use this project context when answering.\n$context\n\nUser request:\n$prompt"
-        } else {
-            prompt.clone()
-        }
-        let effective_prompt = agent.expand_file_mentions(base_prompt, root)
+        let effective_prompt = agent.expand_file_mentions(prompt, root)
         let pre_tool_hooks = config.hook_event(cfg.hooks, "PreToolUse")
         let post_tool_hooks = config.hook_event(cfg.hooks, "PostToolUse")
         let post_tool_failure_hooks = config.hook_event(cfg.hooks, "PostToolUseFailure")
@@ -2093,7 +2122,30 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
         return version_cmd()
     }
     if parsed.command == "interactive" && std.sys.Env.var("CRUSH_TUI") is .Some(flag) && flag == "1" {
-        return run_tui_shell(TuiShellOptions { root: effective_root(parsed.cwd), data_dir: data_dir(parsed.data_dir), mode: cli_parse.permission_mode(parsed), session: parsed.session.clone(), model: parsed.model.clone(), small_model: parsed.small_model.clone(), explicit_normal: parsed.normal })
+        let initial_session = parsed.session.clone()
+        if initial_session.is_empty() && parsed.continue_recent {
+            let store = session.Store.at(sessions_root(parsed.data_dir))
+            let maybe_latest: Option<str> = try {
+                .Some(most_recent_session_id(store)?)
+            } catch {
+                std.sys.IoError { .. } => {
+                    print_err("crush: warning: could not inspect sessions")
+                    .None
+                },
+                std.Malformed { .. } => {
+                    print_err("crush: warning: a session id is malformed")
+                    .None
+                },
+                std.json.Bad { .. } => {
+                    print_err("crush: warning: a session contains invalid JSON")
+                    .None
+                },
+            }
+            if maybe_latest is .Some(id) {
+                initial_session = id.clone()
+            }
+        }
+        return run_tui_shell(TuiShellOptions { root: effective_root(parsed.cwd), data_dir: data_dir(parsed.data_dir), mode: cli_parse.permission_mode(parsed), session: initial_session, model: parsed.model.clone(), small_model: parsed.small_model.clone(), explicit_normal: parsed.normal })
     }
     match parsed.command {
         "interactive" => interactive_cmd(RunOptions { words: parsed.args.clone(), custom_data_dir: parsed.data_dir.clone(), flag_cwd: parsed.cwd.clone(), mode: cli_parse.permission_mode(parsed), requested_session: parsed.session.clone(), continue_recent: parsed.continue_recent, model: parsed.model.clone(), small_model: parsed.small_model.clone(), reasoning_effort: parsed.reasoning_effort.clone(), verbose: parsed.verbose, explicit_normal: parsed.normal }),

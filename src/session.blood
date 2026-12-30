@@ -174,6 +174,75 @@ pub fn append_message(store: Store, message: Message) needs { std.sys.Fs } fails
 
 
 
+/// Persisted compaction bookkeeping stored in the checkpoint message metadata.
+/// Blood uses the original cut message id rather than a journal index because
+/// compaction checkpoints are appended after the verbatim tail they logically
+/// precede.
+@derive(std.Eq, std.Show, std.Json)
+pub struct CompactionMetadata {
+    pub crush_compaction_checkpoint: bool = false,
+    pub crush_compaction_preview: bool = false,
+    pub format: str = "",
+    pub cut_message_id: str = "",
+    pub source_message_count: u64 = 0,
+}
+
+pub fn compaction_metadata(message: Message) -> CompactionMetadata {
+    if message.metadata_json.is_empty() { return CompactionMetadata {} }
+    std.json.decode<CompactionMetadata>(message.metadata_json) ?? CompactionMetadata {}
+}
+
+pub fn is_compaction_checkpoint(message: Message) -> bool {
+    compaction_metadata(message).crush_compaction_checkpoint || message.metadata_json.contains("\"crush_compaction_checkpoint\":true")
+}
+
+pub fn is_compaction_preview(message: Message) -> bool {
+    compaction_metadata(message).crush_compaction_preview || message.metadata_json.contains("\"crush_compaction_preview\":true")
+}
+
+/// Rebuild the active provider-view order without deleting journal history.
+/// A checkpoint is logically first, followed by the verbatim tail selected by
+/// its cut message id, then turns written after adoption. Inactive preview and
+/// superseded checkpoint rows never enter the provider view.
+pub fn active_view(messages: Vec<Message>) -> Vec<Message> {
+    let checkpoint_index: Option<u64> = .None
+    let scan = messages.len()
+    while scan > 0 {
+        scan -= 1
+        if is_compaction_checkpoint(messages[scan]) {
+            checkpoint_index = .Some(scan)
+            break
+        }
+    }
+    if checkpoint_index.is_none() { return messages.clone() }
+    let index = checkpoint_index ?? 0
+    let checkpoint = messages[index].clone()
+    let metadata = compaction_metadata(checkpoint)
+    let out: Vec<Message> = [checkpoint]
+    let cut_index: Option<u64> = .None
+    if !metadata.cut_message_id.is_empty() {
+        let scan = index
+        while scan > 0 {
+            scan -= 1
+            if messages[scan].id == metadata.cut_message_id {
+                cut_index = .Some(scan)
+                break
+            }
+        }
+    }
+    if cut_index is .Some(cut) {
+        for i in cut..index {
+            if is_compaction_checkpoint(messages[i]) || is_compaction_preview(messages[i]) { continue }
+            out.push(messages[i].clone())
+        }
+    }
+    for i in (index + 1u64)..messages.len() {
+        if is_compaction_checkpoint(messages[i]) || is_compaction_preview(messages[i]) { continue }
+        out.push(messages[i].clone())
+    }
+    out
+}
+
 /// Recompute cheap derived metadata from the journal. SQLite will maintain
 /// these fields transactionally later; the JSONL bootstrap derives them after
 /// writes instead.
@@ -206,16 +275,23 @@ pub fn delete(store: Store, id: str) -> bool needs { std.sys.Fs, std.sys.Process
 }
 
 /// Apply the estimated counters implied by an adopted compaction checkpoint.
-/// Blood does not yet model upstream's verbatim-tail cut plan, so the no-cut
-/// shape is exactly zero prompt and zero completion tokens; total cumulative
-/// tokens and cost are deliberately left untouched.
-pub fn apply_checkpoint_usage(store: Store, id: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+/// With no verbatim-tail cut the upstream shape is exactly zero prompt and
+/// zero completion tokens; with a cut the prompt is checkpoint plus kept tail
+/// plus measured fixed overhead. Total cumulative tokens and cost are
+/// deliberately left untouched.
+pub fn apply_checkpoint_usage_with_prompt(store: Store, id: str, prompt_tokens: u64) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let meta = load_meta(store, id)?
-    meta.prompt_tokens = 0u64
+    meta.prompt_tokens = prompt_tokens
     meta.completion_tokens = 0u64
     meta.estimated_usage = true
     meta.updated_unix_ms = now_unix_ms()
     let _ = save_meta(store, meta)?
+}
+
+/// Legacy no-cut checkpoint counters used by the current preview acceptance
+/// path. Direct compaction uses apply_checkpoint_usage_with_prompt.
+pub fn apply_checkpoint_usage(store: Store, id: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    apply_checkpoint_usage_with_prompt(store, id, 0u64)?
 }
 
 /// Record token usage from one completed agent run. Prompt and completion
