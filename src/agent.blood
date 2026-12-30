@@ -57,9 +57,9 @@ pub fn system_prompt(input: SystemPromptInput) -> str {
 /// Read configured project context files in upstream discovery order. Files
 /// that disappear, cannot be read, or are not valid UTF-8 are skipped rather
 /// than preventing the agent from starting.
-pub fn project_context(root: str) -> str needs { std.sys.Fs } {
+pub fn project_context(root: str, extra_paths: Vec<str>) -> str needs { std.sys.Fs } {
     let out = ""
-    let paths = try { config.discover_context_files(root)? } catch {
+    let paths = try { config.discover_context_files_with(root, extra_paths)? } catch {
         std.sys.IoError { .. } => return out,
     }
     for path in paths {
@@ -118,6 +118,7 @@ pub struct RunInput {
     pub verbose: bool = false,
     pub allowed_commands: Vec<str> = [],
     pub allowed_write_paths: Vec<str> = [],
+    pub context_paths: Vec<str> = [],
 }
 
 /// Execute the first bounded coder-agent loop. It is intentionally small: one
@@ -134,7 +135,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
     let verbose = input.verbose
     let allowed_commands = input.allowed_commands
     let allowed_write_paths = input.allowed_write_paths
-    let messages: Vec<provider.ChatMessage> = [provider.system_message(system_prompt(SystemPromptInput { root: root.clone(), mode: mode.clone(), prefix: selection.system_prompt_prefix.clone(), project_context: project_context(root) }))]
+    let messages: Vec<provider.ChatMessage> = [provider.system_message(system_prompt(SystemPromptInput { root: root.clone(), mode: mode.clone(), prefix: selection.system_prompt_prefix.clone(), project_context: project_context(root, input.context_paths) }))]
     for message in history {
         messages.push(message.clone())
     }

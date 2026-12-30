@@ -48,6 +48,8 @@ pub struct PermissionConfig {
 @derive(std.Json, std.Eq, std.Show)
 pub struct OptionsConfig {
     pub data_directory: str = "",
+    pub context_paths: Vec<str> = [],
+    pub global_context_paths: Vec<str> = [],
     pub attribution: bool = true,
     pub auto_lsp: bool = true,
     pub debug: bool = false,
@@ -114,6 +116,25 @@ pub fn discover_context_files(root: str) -> Vec<str> needs { std.sys.Fs } fails 
 }
 
 
+
+/// Existing context files under `root`, including extra configured relative
+/// paths after the built-in upstream names. Duplicates are kept only once in
+/// first-precedence order.
+pub fn discover_context_files_with(root: str, extra_paths: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found: Vec<str> = []
+    let names = context_file_names()
+    for extra in extra_paths {
+        names.push(extra.clone())
+    }
+    for name in names {
+        let path = std.path.join(root, name)
+        if std.sys.Fs.exists(path)? && !found.contains(path) {
+            found.push(path)
+        }
+    }
+    found
+}
+
 /// Candidate project-level config files in the order tried by the bootstrap
 /// loader. User config and deep merging are separate parity milestones.
 pub fn project_config_candidates(root: str) -> Vec<str> {
@@ -149,6 +170,16 @@ priv fn merge_config(base: CrushConfig, overlay: CrushConfig) -> CrushConfig {
     let out = overlay.clone()
     out.providers = merge_providers(base.providers, overlay.providers)
     out.models = merge_models(base.models, overlay.models)
+    let context_paths = base.options.context_paths.clone()
+    for path in overlay.options.context_paths {
+        if !context_paths.contains(path) { context_paths.push(path.clone()) }
+    }
+    out.options.context_paths = context_paths
+    let global_context_paths = base.options.global_context_paths.clone()
+    for path in overlay.options.global_context_paths {
+        if !global_context_paths.contains(path) { global_context_paths.push(path.clone()) }
+    }
+    out.options.global_context_paths = global_context_paths
     out
 }
 
