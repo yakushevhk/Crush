@@ -163,6 +163,7 @@ priv struct HookExecution {
     payload: str = "",
     timeout_seconds: u64 = 30,
     on_error: str = "allow",
+    env_prefix: str = "",
 }
 
 priv fn hook_failure(exec: HookExecution) -> HookDecision {
@@ -175,7 +176,7 @@ priv fn hook_failure(exec: HookExecution) -> HookDecision {
 
 priv fn run_hook(exec: HookExecution) -> HookDecision needs { std.sys.Env, std.sys.Process } {
     try {
-        let cmd = std.sys.shell_command(exec.command)
+        let cmd = std.sys.shell_command("${exec.env_prefix}; ${exec.command}")
         cmd.cwd = exec.root.clone()
         cmd.timeout_ns = (if exec.timeout_seconds == 0 { 30 } else { exec.timeout_seconds }) * 1_000_000_000
         let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
@@ -230,6 +231,44 @@ priv struct PreToolHookInput {
     tool_name: str = "",
     tool_call_id: str = "",
     arguments_json: str = "{}",
+}
+
+
+/// POSIX-shell single-quote a value for the hook wrapper's export prelude.
+pub fn shell_single_quote(text: str) -> str {
+    let out = "'"
+    for part in text.split("'") {
+        if out.len() > 1 { out.push("'\\''") }
+        out.push(part)
+    }
+    out.push("'")
+    out
+}
+
+priv fn export_var(name: str, value: str, mut out: str) {
+    out.push(" ")
+    out.push(name)
+    out.push("=")
+    out.push(shell_single_quote(value))
+}
+
+priv fn hook_env_prefix(input: PreToolHookInput, current_input: str) -> str {
+    let out = "export CRUSH='1' AGENT='crush' AI_AGENT='crush'"
+    export_var("CRUSH_EVENT", "PreToolUse", mut out)
+    export_var("CRUSH_SESSION_ID", input.session_id, mut out)
+    export_var("CRUSH_CWD", input.root, mut out)
+    export_var("CRUSH_PROJECT_DIR", input.root, mut out)
+    export_var("CLAUDE_PROJECT_DIR", input.root, mut out)
+    export_var("CRUSH_TOOL_NAME", input.tool_name, mut out)
+    if (try std.json.Value.parse(current_input)) is .Ok(args) {
+        if tools.string_field(args, "command") is .Some(command) {
+            export_var("CRUSH_TOOL_INPUT_COMMAND", command, mut out)
+        }
+        if tools.string_field(args, "file_path") is .Some(path) {
+            export_var("CRUSH_TOOL_INPUT_FILE_PATH", path, mut out)
+        }
+    }
+    out
 }
 
 priv struct PreToolHookOutcome {
@@ -288,7 +327,7 @@ priv fn run_pre_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs 
         }
         if !matched { continue }
         let payload = "{\"event\":\"PreToolUse\",\"hook_event_name\":\"PreToolUse\",\"session_id\":${std.json.encode(input.session_id)},\"cwd\":${std.json.encode(input.root)},\"tool_name\":${std.json.encode(input.tool_name)},\"tool_use_id\":${std.json.encode(input.tool_call_id)},\"tool_input\":$current_input}"
-        let decision = run_hook(HookExecution { command: hook.command.clone(), root: input.root.clone(), payload, timeout_seconds: hook.timeout, on_error: hook.on_error.clone() })
+        let decision = run_hook(HookExecution { command: hook.command.clone(), root: input.root.clone(), payload, timeout_seconds: hook.timeout, on_error: hook.on_error.clone(), env_prefix: hook_env_prefix(input, current_input) })
         if !decision.updated_input.is_empty() {
             current_input = merge_tool_input(current_input, decision.updated_input)
         }
