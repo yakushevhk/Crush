@@ -1728,8 +1728,7 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
 }
 
 priv fn animation_color(index: u64, frame: u64) -> u8 {
-    let palette = [207u8, 207u8, 171u8, 171u8, 135u8, 135u8, 99u8, 99u8, 63u8, 99u8, 99u8, 135u8, 135u8, 171u8, 171u8]
-    palette[(index + frame) % palette.len()]
+    working_animation_color(index, frame)
 }
 
 priv fn animation_char(index: u64, frame: u64) -> str {
@@ -6535,7 +6534,7 @@ test "assistant animation has deterministic birth dots scramble and elapsed suff
     assert animation_char(0u64, 0u64) == "."
     assert animation_char(0u64, 25u64) != "."
     assert animation_char(4u64, 25u64) == animation_char(4u64, 25u64)
-    assert animation_color(0u64, 0u64) == 207u8
+    assert animation_color(0u64, 0u64) == 63u8
 }
 
 test "compaction adoption keeps visible transcript rows like upstream" {

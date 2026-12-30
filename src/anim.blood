@@ -61,6 +61,21 @@ pub fn working_animation_birth_seed() -> u64 {
     xxh3_64_short("pending-assistant|${working_animation_cache_key()}")
 }
 
+
+/// xterm-256 quantization of the default Charmtone cycling gradient ramp.
+/// Upstream builds a 45-color HCL ramp and samples it at frame + column.
+/// The physical parity terminal renders through the xterm-256 color profile;
+/// these indexes are the resulting public terminal colors for ramp positions
+/// 0 through 43.
+pub fn working_animation_ramp_color(position: u64) -> u8 requires position < 44u64 {
+    let ramp = [63u8, 99u8, 99u8, 99u8, 135u8, 135u8, 135u8, 135u8, 171u8, 171u8, 171u8, 171u8, 171u8, 207u8, 207u8, 207u8, 207u8, 207u8, 171u8, 171u8, 171u8, 171u8, 171u8, 135u8, 135u8, 135u8, 135u8, 99u8, 99u8, 99u8, 63u8, 99u8, 99u8, 99u8, 135u8, 135u8, 135u8, 135u8, 171u8, 171u8, 171u8, 171u8, 171u8, 207u8]
+    ramp[position]
+}
+
+pub fn working_animation_color(index: u64, frame: u64) -> u8 {
+    working_animation_ramp_color((frame % 30u64) + index)
+}
+
 pub fn working_animation_glyph(index: u64, frame: u64) -> str {
     let chars = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f", "A", "B", "C", "D", "E", "F", "~", "!", "@", "#", "$", "£", "€", "%", "^", "&", "*", "(", ")", "+", "=", "_"]
     let seed = working_animation_seed()
@@ -99,6 +114,11 @@ test "working animation glyph and birth schedules match upstream deterministic v
     assert working_animation_glyph(14u64, 19u64) == "*"
     assert working_animation_glyph(0u64, 0u64) == "!"
     assert working_animation_glyph(14u64, 29u64) == "*"
+    assert working_animation_color(0u64, 0u64) == 63u8
+    assert working_animation_color(14u64, 0u64) == 207u8
+    assert working_animation_color(0u64, 19u64) == 171u8
+    assert working_animation_color(11u64, 19u64) == 63u8
+    assert working_animation_color(14u64, 29u64) == 207u8
     let expected_birth = [7u64, 11u64, 18u64, 7u64, 17u64, 7u64, 0u64, 13u64, 9u64, 18u64, 15u64, 13u64, 7u64, 18u64, 8u64]
     for index in 0u64..15u64 {
         assert working_animation_birth_step(index) == expected_birth[index]

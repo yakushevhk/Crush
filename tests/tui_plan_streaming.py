@@ -39,6 +39,46 @@ def spinner_frame_index(rows):
     token = row.split()[0]
     return EXPECTED_SPINNER_FRAMES.index(token) if token in EXPECTED_SPINNER_FRAMES else None
 
+EXPECTED_SPINNER_RAMP = [63, 99, 99, 99, 135, 135, 135, 135, 171, 171, 171, 171, 171, 207, 207, 207, 207, 207, 171, 171, 171, 171, 171, 135, 135, 135, 135, 99, 99, 99, 63, 99, 99, 99, 135, 135, 135, 135, 171, 171, 171, 171, 171, 207]
+ANSI_SGR = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def spinner_frame_colors(raw):
+    for line in raw.splitlines():
+        plain = ANSI_SGR.sub("", line)
+        token = plain.strip().split()[0] if plain.strip() else ""
+        if token not in EXPECTED_SPINNER_FRAMES:
+            continue
+        frame = EXPECTED_SPINNER_FRAMES.index(token)
+        visible = 0
+        color = None
+        colors = []
+        index = 0
+        while index < len(line) and len(colors) < 15:
+            if line[index] == "\x1b":
+                match = ANSI_SGR.match(line, index)
+                if match:
+                    sequence = match.group(0)
+                    color_match = re.match(r"\x1b\[38;5;(\d+)m", sequence)
+                    if color_match:
+                        color = int(color_match.group(1))
+                    elif sequence == "\x1b[39m":
+                        color = None
+                    index = match.end()
+                    continue
+            if visible >= 3:
+                colors.append(color)
+            visible += 1
+            index += 1
+        if len(colors) == 15:
+            return frame, colors
+    return None, None
+
+
+def expected_spinner_colors(frame):
+    return EXPECTED_SPINNER_RAMP[frame:frame + 15]
+
+
 def sha256(path):
     return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 
@@ -53,7 +93,8 @@ def run_one(binary, side, project, root):
         time.sleep(0.8 if side == "upstream" else 0.45)
         bp.type_prompt(session, "planopen")
         time.sleep(1.0)
-        return bp.capture(session)
+        raw = subprocess.run(["tmux", "capture-pane", "-t", session, "-p", "-e"], capture_output=True, text=True).stdout
+        return bp.capture(session), raw
     finally:
         subprocess.run(["tmux", "kill-session", "-t", session], capture_output=True)
 
@@ -72,14 +113,16 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         project = bp.make_project(root, server.server_port)
-        upstream = run_one(sys.argv[1], "upstream", project, root)
-        blood = run_one(sys.argv[2], "blood", project, root)
+        upstream, upstream_sgr = run_one(sys.argv[1], "upstream", project, root)
+        blood, blood_sgr = run_one(sys.argv[2], "blood", project, root)
     finally:
         server.shutdown()
         server.server_close()
     same, diffs = compare(upstream, blood)
     upstream_rows = normalize_capture(upstream)
     blood_rows = normalize_capture(blood)
+    upstream_frame, upstream_colors = spinner_frame_colors(upstream_sgr)
+    blood_frame, blood_colors = spinner_frame_colors(blood_sgr)
     structural = {
         "upstream_open_card_top": upstream_rows[3].startswith("   ╭"),
         "blood_open_card_top": blood_rows[3].startswith("   ╭"),
@@ -90,6 +133,8 @@ def main():
         "upstream_exact_spinner_frame": spinner_frame_index(upstream.splitlines()) is not None,
         "blood_exact_spinner_frame": spinner_frame_index(blood.splitlines()) is not None,
         "spinner_frame_phase_close": spinner_frame_index(upstream.splitlines()) is not None and spinner_frame_index(blood.splitlines()) is not None and min((spinner_frame_index(upstream.splitlines()) - spinner_frame_index(blood.splitlines())) % 30, (spinner_frame_index(blood.splitlines()) - spinner_frame_index(upstream.splitlines())) % 30) <= 1,
+        "upstream_exact_spinner_gradient": upstream_frame is not None and upstream_colors == expected_spinner_colors(upstream_frame),
+        "blood_exact_spinner_gradient": blood_frame is not None and blood_colors == expected_spinner_colors(blood_frame),
         "upstream_marker_hidden": "CRUSH_PLAN_START" not in upstream,
         "blood_marker_hidden": "CRUSH_PLAN_START" not in blood,
     }
@@ -104,12 +149,13 @@ def main():
         "blood_sha256": sha256(sys.argv[2]),
         "visual_rows_match": same,
         "structural": structural,
+        "spinner_colors": {"upstream_frame": upstream_frame, "upstream": upstream_colors, "blood_frame": blood_frame, "blood": blood_colors},
         "diffs": diffs,
         "upstream_rows": upstream_rows,
         "blood_rows": blood_rows,
-        "scope": "physical tmux comparison at 120x30 using a loopback provider that streams CRUSH_PLAN_START plus partial plan markdown and then keeps the SSE stream open; validates exact-line marker hiding, open card top/side borders without bottom border, streamed markdown rows, pending-turn spinner position/shape/elapsed-seconds presence, and editor busy row. Exact deterministic spinner glyphs are validated against the upstream xxh3/Go-PCG frame schedule; exact elapsed/frame phase and random working-placeholder wording are masked as explicitly nondeterministic.",
+        "scope": "physical tmux comparison at 120x30 using a loopback provider that streams CRUSH_PLAN_START plus partial plan markdown and then keeps the SSE stream open; validates exact-line marker hiding, open card top/side borders without bottom border, streamed markdown rows, pending-turn spinner position/shape/elapsed-seconds presence, and editor busy row. Exact deterministic spinner glyphs and xterm-256 gradient colors are validated against the upstream xxh3/Go-PCG/HCL-ramp schedule; exact elapsed/frame phase and random working-placeholder wording are masked as explicitly nondeterministic.",
         "known_gaps": [
-            "gradient colors, birth/fade wall-clock lifecycle, multi-chunk partial markdown wrapping, narrow sizes, SGR/pixel parity, and cancellation while the stream remains open remain open",
+            "birth/fade wall-clock lifecycle, non-256-color terminal profiles/truecolor output, multi-chunk partial markdown wrapping, narrow sizes, byte-exact SGR emission/pixel parity, and cancellation while the stream remains open remain open",
         ],
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "tui-plan-streaming-proof-2026-12-30.json"

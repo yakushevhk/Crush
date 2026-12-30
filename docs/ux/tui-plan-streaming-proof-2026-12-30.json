@@ -4,8 +4,8 @@
   "height": 30,
   "upstream_binary": "/tmp/crush-upstream-bin",
   "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
-  "blood_binary": "/tmp/crush-blood-anim-final",
-  "blood_sha256": "ad80b7e1322004545abc2b2bc9868ca3f0423cd3c04e5dbde321291ac07abb68",
+  "blood_binary": "/tmp/crush-blood-color",
+  "blood_sha256": "1209e77db0aec54f6356d3bbc1db7687d3ed1e626ab9c7010e3a6c8ed0020719",
   "visual_rows_match": true,
   "structural": {
     "upstream_open_card_top": true,
@@ -17,8 +17,48 @@
     "upstream_exact_spinner_frame": true,
     "blood_exact_spinner_frame": true,
     "spinner_frame_phase_close": true,
+    "upstream_exact_spinner_gradient": true,
+    "blood_exact_spinner_gradient": true,
     "upstream_marker_hidden": true,
     "blood_marker_hidden": true
+  },
+  "spinner_colors": {
+    "upstream_frame": 19,
+    "upstream": [
+      171,
+      171,
+      171,
+      171,
+      135,
+      135,
+      135,
+      135,
+      99,
+      99,
+      99,
+      63,
+      99,
+      99,
+      99
+    ],
+    "blood_frame": 20,
+    "blood": [
+      171,
+      171,
+      171,
+      135,
+      135,
+      135,
+      135,
+      99,
+      99,
+      99,
+      63,
+      99,
+      99,
+      99,
+      135
+    ]
   },
   "diffs": [],
   "upstream_rows": [
@@ -28,7 +68,7 @@
     "   \u256d\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e   synthetic-title",
     "   \u2502                                                                                \u2502",
     "   \u2502   Plan                                                                         \u2502   /tmp/plan-streaming-proof-",
-    "   \u2502                                                                                \u2502   ekyxhdm1/project",
+    "   \u2502                                                                                \u2502   qy8mdana/project",
     "   \u2502  Critical Files                                                                \u2502",
     "   \u2502                                                                                \u2502   \u25c7  via local",
     "   \u2502  \u2022 src/example.py                                                              \u2502     0% (N) $0.00",
@@ -60,7 +100,7 @@
     "   \u256d\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e   synthetic-title",
     "   \u2502                                                                                \u2502",
     "   \u2502   Plan                                                                         \u2502   /tmp/plan-streaming-proof-",
-    "   \u2502                                                                                \u2502   ekyxhdm1/project",
+    "   \u2502                                                                                \u2502   qy8mdana/project",
     "   \u2502  Critical Files                                                                \u2502",
     "   \u2502                                                                                \u2502   \u25c7  via local",
     "   \u2502  \u2022 src/example.py                                                              \u2502     0% (N) $0.00",
@@ -85,8 +125,8 @@
     "  \u25bc PLAN  Plan with Crush before generating any code.",
     ""
   ],
-  "scope": "physical tmux comparison at 120x30 using a loopback provider that streams CRUSH_PLAN_START plus partial plan markdown and then keeps the SSE stream open; validates exact-line marker hiding, open card top/side borders without bottom border, streamed markdown rows, pending-turn spinner position/shape/elapsed-seconds presence, and editor busy row. Exact deterministic spinner glyphs are validated against the upstream xxh3/Go-PCG frame schedule; exact elapsed/frame phase and random working-placeholder wording are masked as explicitly nondeterministic.",
+  "scope": "physical tmux comparison at 120x30 using a loopback provider that streams CRUSH_PLAN_START plus partial plan markdown and then keeps the SSE stream open; validates exact-line marker hiding, open card top/side borders without bottom border, streamed markdown rows, pending-turn spinner position/shape/elapsed-seconds presence, and editor busy row. Exact deterministic spinner glyphs and xterm-256 gradient colors are validated against the upstream xxh3/Go-PCG/HCL-ramp schedule; exact elapsed/frame phase and random working-placeholder wording are masked as explicitly nondeterministic.",
   "known_gaps": [
-    "gradient colors, birth/fade wall-clock lifecycle, multi-chunk partial markdown wrapping, narrow sizes, SGR/pixel parity, and cancellation while the stream remains open remain open"
+    "birth/fade wall-clock lifecycle, non-256-color terminal profiles/truecolor output, multi-chunk partial markdown wrapping, narrow sizes, byte-exact SGR emission/pixel parity, and cancellation while the stream remains open remain open"
   ]
 }
