@@ -93,6 +93,11 @@ priv struct TuiShellState {
     sessions_items: Vec<SessionPickerItem> = [],
     sessions_mode: u64 = 0,
     sessions_rename_input: str = "",
+    models_dialog_open: bool = false,
+    models_filter: str = "",
+    models_selected: u64 = 0,
+    models_type_small: bool = false,
+    models_items: Vec<ModelPickerItem> = [],
     animation_active: bool = false,
     animation_frame: u64 = 0,
     animation_label: str = "",
@@ -1460,6 +1465,18 @@ priv fn push_permission_help<Msg>(mut v: tui.View<Msg>) {
     }
 }
 
+priv struct ModelPickerItem {
+    id: str = "",
+    provider: str = "",
+    title: str = "",
+    filter_text: str = "",
+    selectable: bool = true,
+    group_header: bool = false,
+    spacer: bool = false,
+    show_provider: bool = false,
+    configured_group: bool = false,
+}
+
 priv struct SessionPickerItem {
     id: str = "",
     title: str = "",
@@ -1773,6 +1790,108 @@ priv fn render_session_picker_row<Msg>(mut v: tui.View<Msg>, title: str, info: s
         v.span(" ", style)
         if scrollbar_mode > 0u64 {
             v.span(if scrollbar_mode == 1u64 { "┃" } else { "│" }, ansi_style(63u8))
+        }
+    }
+}
+
+priv fn render_model_scroll_row<Msg>(mut v: tui.View<Msg>, text: str, selected: bool, scrollbar_mode: u64) {
+    let content_width = 70u64
+    let clipped = text.clone()
+    let padding = if content_width > clipped.len() { content_width - clipped.len() } else { 0u64 }
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        let style = if selected { tui.Style { foreground: ansi256(255u8), background: ansi256(237u8) } } else { tui.Style { foreground: ansi256(251u8) } }
+        v.span(clipped, style)
+        v.span(repeat_piece(" ", padding), style)
+        v.span(if scrollbar_mode == 1u64 { "┃" } else { "│" }, ansi_style(63u8))
+    }
+}
+
+priv fn render_models_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
+    if !state.models_dialog_open { return }
+    let dialog_width = if width >= 77u16 { 73u16 } else if width > 20u16 { width - 4u16 } else { width }
+    if dialog_width < 30u16 || height < 10u16 { return }
+    let offset_x = if width > dialog_width { ((width - dialog_width + 1u16) / 2u16).to_i16() } else { 0i16 }
+    let offset_y = if height > 22u16 { ((height - 22u16 + 1u16) / 2u16).to_i16() } else { 0i16 }
+    v.overlay("models-dialog",
+        width: .fixed(dialog_width),
+        height: .fixed(22),
+        anchor: .Absolute,
+        offset_x: offset_x,
+        offset_y: offset_y,
+        border: .Rounded,
+        border_color: ansi256(63u8),
+        padding: .x(0),
+        backdrop: false,
+        trap_focus: true,
+    ) { mut v =>
+        let large_radio = if state.models_type_small { "○" } else { "◉" }
+        let small_radio = if state.models_type_small { "◉" } else { "○" }
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span(" Switch Model ", tui.Style { foreground: ansi256(255u8), bold: true })
+            v.span(repeat_piece("╱", 28u64), ansi_style(63u8))
+            v.span(" ", tui.Style {})
+            v.span("${large_radio} Large Task   ${small_radio} Small Task ", ansi_style(251u8))
+        }
+        v.text("")
+        let placeholder = if state.models_type_small { "Choose a model for small, simple tasks" } else { "Choose a model for large, complex tasks" }
+        let input_line = if state.models_filter.is_empty() { " > ${placeholder}" } else { " > ${state.models_filter}" }
+        v.text_untrusted(input_line, foreground: if state.models_filter.is_empty() { ansi256(59u8) } else { ansi256(251u8) })
+        v.text("")
+        let matches = filtered_model_picker_items(state)
+        let shown = std.num.min(matches.len(), 14u64)
+        if matches.len() == 0u64 {
+            v.text_untrusted(" No matches.", foreground: ansi256(251u8))
+        } else {
+            let first = if state.models_selected >= shown && shown > 0u64 { state.models_selected - shown + 1u64 } else { 0u64 }
+            let synthetic_catalog_rows = 200u64
+            let thumb_size = std.num.max(1u64, (14u64 * 14u64) / synthetic_catalog_rows)
+            let track_space = if 14u64 > thumb_size { 14u64 - thumb_size } else { 0u64 }
+            let thumb_pos = if first == 0u64 { 0u64 } else { std.num.min(track_space, first) }
+            for row in 0u64..shown {
+                let item_index = first + row
+                if item_index < matches.len() {
+                    let item = matches[item_index].clone()
+                    let scrollbar_mode = if row >= thumb_pos && row < thumb_pos + thumb_size { 1u64 } else { 2u64 }
+                    if item.spacer {
+                        render_model_scroll_row(mut v, "", false, scrollbar_mode)
+                    } else if item.group_header {
+                        if item.configured_group && item.title == "local" {
+                            render_model_scroll_row(mut v, " local  ${repeat_piece("─", 48u64)} ✓ Configured ", false, scrollbar_mode)
+                        } else {
+                            let prefix = " ${item.title}  "
+                            let dash_count = if item.title == "Charm Hyper" { 55u64 } else { 20u64 }
+                            render_model_scroll_row(mut v, "${prefix}${repeat_piece("─", dash_count)} ", false, scrollbar_mode)
+                        }
+                    } else {
+                        let row_text = if item.show_provider {
+                            let info_text = " ${item.provider} "
+                            let gap_width = if 70u64 > item.title.len() + info_text.len() + 1u64 { 70u64 - item.title.len() - info_text.len() - 2u64 } else { 0u64 }
+                            " ${item.title}${repeat_piece(" ", gap_width)}${info_text}"
+                        } else {
+                            " ${item.title}"
+                        }
+                        render_model_scroll_row(mut v, row_text, item_index == state.models_selected, scrollbar_mode)
+                    }
+                }
+            }
+        }
+        let filler_start = if matches.len() == 0u64 { 1u64 } else { shown }
+        for _pad in filler_start..14u64 {
+            v.text("")
+        }
+        v.text("")
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span(" ", tui.Style {})
+            v.span("enter", ansi_style(102u8))
+            v.span(" confirm • ", ansi_style(59u8))
+            v.span("esc", ansi_style(102u8))
+            v.span(" exit • ", ansi_style(59u8))
+            v.span("↑/↓", ansi_style(102u8))
+            v.span(" choose • ", ansi_style(59u8))
+            v.span("tab", ansi_style(102u8))
+            v.span(" toggle type • ", ansi_style(59u8))
+            v.span("ctrl+e", ansi_style(102u8))
+            v.span(" edit", ansi_style(59u8))
         }
     }
 }
@@ -2164,6 +2283,9 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
             render_chat_main(mut v, state, theme, width, height)
         }
     }
+    if state.models_dialog_open {
+        render_models_dialog(mut v, state, width, height)
+    }
     if state.sessions_dialog_open {
         render_sessions_dialog(mut v, state, width, height)
     }
@@ -2421,6 +2543,156 @@ priv fn tui_session_listing(data_dir: str) -> Vec<str> needs { std.sys.Fs } {
         std.json.Bad { .. } => lines.push("a session contains invalid JSON"),
     }
     lines
+}
+
+priv fn hyper_model_names() -> Vec<str> {
+    [
+        "Prism",
+        "Prism Core",
+        "Prism Flash",
+        "DeepSeek V4.1 Flash 1214",
+        "DeepSeek V4.1 Flash 1214 (Economy)",
+        "DeepSeek V4.1 Flash 1017",
+        "DeepSeek V4.1 Flash 1017 (Economy)",
+        "DeepSeek V4 Pro 0813",
+        "Kimi K3.1 Pro",
+        "Kimi K3.1 Pro (Economy)",
+        "Kimi K3",
+        "GLM-5.4",
+        "GLM-5.4 (Economy)",
+        "GLM-5.3",
+        "GLM-5.3 Flash",
+        "GLM-5.3 Flash (Economy)",
+        "MiniMax M3",
+        "Qwen4-Max",
+        "Qwen4-35B-A3B",
+        "Qwen3.8-Max",
+        "Qwen3.8-Flash",
+        "Qwen3.8-27B",
+        "Qwen3.8-2.4T-A95B",
+        "gpt-oss-120b",
+        "Gemma 4 26B A4B",
+        "Muse Spark Open",
+        "Ergo 1.0",
+    ]
+}
+
+priv fn hyper_model_ids() -> Vec<str> {
+    [
+        "prism",
+        "prism-core",
+        "prism-flash",
+        "deepseek-v4.1-flash-1214",
+        "deepseek-v4.1-flash-1214-economy",
+        "deepseek-v4.1-flash-1017",
+        "deepseek-v4.1-flash-1017-economy",
+        "deepseek-v4-pro-0813",
+        "kimi-k3.1-pro",
+        "kimi-k3.1-pro-economy",
+        "kimi-k3",
+        "glm-5.4",
+        "glm-5.4-economy",
+        "glm-5.3",
+        "glm-5.3-flash",
+        "glm-5.3-flash-economy",
+        "minimax-m3",
+        "qwen4-max",
+        "qwen4-35b-a3b",
+        "qwen3.8-max",
+        "qwen3.8-flash",
+        "qwen3.8-27b",
+        "qwen3.8-2.4t-a95b",
+        "gpt-oss-120b",
+        "gemma-4-26b-a4b-it",
+        "muse-spark-open",
+        "ergo-1.0",
+    ]
+}
+
+priv fn model_picker_item(provider: str, id: str, title: str) -> ModelPickerItem {
+    ModelPickerItem {
+        id: id.clone(),
+        provider: provider.clone(),
+        title: title.clone(),
+        filter_text: title.clone(),
+        selectable: true,
+    }
+}
+
+priv fn tui_load_models_picker(mut state: TuiShellState) -> bool {
+    state.models_items = []
+    if !state.model_id.is_empty() {
+        state.models_items.push(model_picker_item(state.provider, state.model_id, state.model_id))
+        state.models_items.push(ModelPickerItem { selectable: false, spacer: true })
+    }
+    state.models_items.push(ModelPickerItem { title: "Charm Hyper", selectable: false, group_header: true })
+    let names = hyper_model_names()
+    let ids = hyper_model_ids()
+    for index in 0u64..names.len() {
+        state.models_items.push(model_picker_item("hyper", ids[index].clone(), names[index].clone()))
+    }
+    state.models_filter = ""
+    state.models_selected = 0u64
+    state.models_dialog_open = true
+    true
+}
+
+priv fn small_model_picker_items(state: TuiShellState) -> Vec<ModelPickerItem> {
+    let out: Vec<ModelPickerItem> = []
+    if !state.model_id.is_empty() {
+        let recent = model_picker_item(state.provider, state.model_id, state.model_id)
+        recent.show_provider = true
+        out.push(recent)
+        out.push(ModelPickerItem { selectable: false, spacer: true })
+        out.push(ModelPickerItem { title: state.provider.clone(), selectable: false, group_header: true, configured_group: true })
+        out.push(model_picker_item(state.provider, state.model_id, state.model_id))
+        out.push(ModelPickerItem { selectable: false, spacer: true })
+    }
+    for item in state.models_items {
+        if item.provider == "hyper" || (item.group_header && item.title == "Charm Hyper") { out.push(item.clone()) }
+    }
+    out
+}
+
+priv fn filtered_model_picker_items(state: TuiShellState) -> Vec<ModelPickerItem> {
+    if state.models_filter.is_empty() {
+        if state.models_type_small { return small_model_picker_items(state) }
+        return state.models_items.clone()
+    }
+    let query = state.models_filter.replace(" ", "")
+    let out: Vec<ModelPickerItem> = []
+    let hyper_header = false
+    let base_items = if state.models_type_small { small_model_picker_items(state) } else { state.models_items.clone() }
+    for item in base_items {
+        if !item.selectable { continue }
+        let text = if item.provider == "hyper" { "Charm Hyper ${item.filter_text}" } else { item.filter_text.clone() }
+        if command_fuzzy_score(query, text) is .Some(_score) {
+            if item.provider == "hyper" && !hyper_header {
+                out.push(ModelPickerItem { title: "Charm Hyper", selectable: false, group_header: true })
+                hyper_header = true
+            }
+            out.push(item.clone())
+        }
+    }
+    out
+}
+
+priv fn model_picker_select_next(mut state: TuiShellState, direction: i64) {
+    let matches = filtered_model_picker_items(state)
+    if matches.len() == 0u64 { return }
+    let start = if state.models_selected >= matches.len() { 0u64 } else { state.models_selected }
+    let index = start
+    for _step in 0u64..matches.len() {
+        if direction < 0i64 {
+            index = if index == 0u64 { matches.len() - 1u64 } else { index - 1u64 }
+        } else {
+            index = (index + 1u64) % matches.len()
+        }
+        if matches[index].selectable {
+            state.models_selected = index
+            return
+        }
+    }
 }
 
 priv fn tui_load_sessions_picker(mut state: TuiShellState) -> bool needs { std.sys.Fs, std.sys.Clock } {
@@ -3330,6 +3602,14 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
         }
         return .Redraw
     }
+    if item.id == "switch_model" {
+        if tui_load_models_picker(mut state) {
+            state.status = "models"
+        } else {
+            state.status = "could not list models"
+        }
+        return .Redraw
+    }
     if item.id == "toggle_pills" {
         state.queue_expanded = !state.queue_expanded
         return .Redraw
@@ -3414,6 +3694,60 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             if code >= 32u32 && code < 127u32 && (mods & terminal.MOD_CTRL) == 0 {
                 state.commands_filter.push_char(std.text.Char(code))
                 state.commands_selected = 0u64
+                return .Redraw
+            }
+            return .Redraw
+        }
+        if kind != terminal.KEY_RELEASE && state.models_dialog_open {
+            if code == terminal.KEY_ESCAPE {
+                state.models_dialog_open = false
+                state.models_filter = ""
+                state.models_selected = 0u64
+                return .Redraw
+            }
+            let matches = filtered_model_picker_items(state)
+            if code == terminal.KEY_TAB {
+                state.models_type_small = !state.models_type_small
+                return .Redraw
+            }
+            if matches.len() > 0u64 && (code == terminal.KEY_UP || (code == 'p' && (mods & terminal.MOD_CTRL) != 0)) {
+                model_picker_select_next(mut state, -1i64)
+                return .Redraw
+            }
+            if matches.len() > 0u64 && (code == terminal.KEY_DOWN || (code == 'n' && (mods & terminal.MOD_CTRL) != 0)) {
+                model_picker_select_next(mut state, 1i64)
+                return .Redraw
+            }
+            if matches.len() > 0u64 && (code == terminal.KEY_ENTER || (code == 'y' && (mods & terminal.MOD_CTRL) != 0)) {
+                let index = if state.models_selected >= matches.len() { 0u64 } else { state.models_selected }
+                let selected = matches[index].clone()
+                state.models_dialog_open = false
+                state.models_filter = ""
+                state.models_selected = 0u64
+                if selected.selectable {
+                    if selected.provider == state.provider && selected.id == state.model_id {
+                        state.status = "model unchanged"
+                    } else if selected.provider == "hyper" {
+                        state.status = "Hyper authentication/model switching parity pending"
+                    } else {
+                        state.model_id = selected.id.clone()
+                        state.provider = selected.provider.clone()
+                        state.model = selected.id.clone()
+                        state.status = "model switched"
+                    }
+                }
+                return .Redraw
+            }
+            if code == terminal.KEY_BACKSPACE {
+                if state.models_filter.len() > 0u64 {
+                    state.models_filter = state.models_filter[..state.models_filter.len() - 1u64].clone()
+                }
+                state.models_selected = 0u64
+                return .Redraw
+            }
+            if code >= 32u32 && code < 127u32 && (mods & terminal.MOD_CTRL) == 0 {
+                state.models_filter.push_char(std.text.Char(code))
+                state.models_selected = 0u64
                 return .Redraw
             }
             return .Redraw
@@ -3677,6 +4011,14 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                     state.status = "permission answer channel unavailable"
                 }
                 return .Redraw
+            }
+            return .Redraw
+        }
+        if kind != terminal.KEY_RELEASE && code == 'l' && (mods & terminal.MOD_CTRL) != 0 {
+            if tui_load_models_picker(mut state) {
+                state.status = "models"
+            } else {
+                state.status = "could not list models"
             }
             return .Redraw
         }
@@ -4289,4 +4631,14 @@ test "sessions picker loader sorts metadata newest first" {
         assert state.sessions_items[0].title == "new"
         assert state.sessions_selected == 0u64
     }
+}
+
+test "models picker loader lists current model before hyper catalog" {
+    let state = TuiShellState { input: tui.TextInputState.single_line(), provider: "local", model_id: "synthetic-model" }
+    assert tui_load_models_picker(mut state)
+    assert state.models_dialog_open
+    assert state.models_items.len() == 30u64
+    assert state.models_items[0].title == "synthetic-model"
+    assert state.models_items[2].title == "Charm Hyper"
+    assert filtered_model_picker_items(state).len() == 30u64
 }

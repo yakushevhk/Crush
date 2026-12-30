@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Physical upstream/Blood parity proof for the first-generation rich models picker."""
+import hashlib
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import ThreadingHTTPServer
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+import benchmark_parity as bp
+
+
+def central_lines(capture, first_row=4, last_row=25, first_col=24, last_col=97):
+    rows = capture.splitlines()
+    return [row[first_col:last_col] for row in rows[first_row:last_row + 1]]
+
+
+def run(binary, label):
+    root = pathlib.Path(tempfile.mkdtemp(prefix=f"models-picker-{label}-"))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), bp.BenchHandler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    project = bp.make_project(root, server.server_port)
+    data = root / "data"
+    data.mkdir()
+    session, _pid = bp.launch(binary, label, project, data, 120, 30, f"modelpick{label}")
+    out = {"label": label, "passed": False}
+    try:
+        checks = {}
+        checks["ready"] = bp.wait_text(session, "NORMAL", timeout=5)[0]
+        bp.send(session, "C-l")
+        time.sleep(0.55)
+        out["initial"] = bp.capture(session)
+        checks["initial_seen"] = all(token in out["initial"] for token in ("Switch Model", "Choose a model for large, complex tasks", "synthetic-model", "Charm Hyper", "Prism Core", "Kimi K3"))
+        bp.send(session, "Tab")
+        time.sleep(0.2)
+        out["small"] = bp.capture(session)
+        checks["small_seen"] = "Choose a model for small, simple tasks" in out["small"] and "○ Large Task   ◉ Small Task" in out["small"]
+        bp.send(session, "Enter")
+        time.sleep(0.35)
+        out["after_enter"] = bp.capture(session)
+        checks["enter_closes"] = "Switch Model" not in out["after_enter"]
+        bp.send(session, "C-l")
+        time.sleep(0.2)
+        bp.send(session, "Escape")
+        time.sleep(0.2)
+        out["after_escape"] = bp.capture(session)
+        checks["escape_closes"] = "Switch Model" not in out["after_escape"]
+        out["passed"] = all(checks.values())
+        out["checks"] = checks
+    finally:
+        subprocess.run(["tmux", "kill-session", "-t", session], capture_output=True)
+        server.shutdown()
+    return out
+
+
+def compare(upstream, blood):
+    return {
+        "initial_central_equal": central_lines(upstream["initial"]) == central_lines(blood["initial"]),
+        "small_central_equal": central_lines(upstream["small"]) == central_lines(blood["small"]),
+        "upstream_passed": upstream["passed"],
+        "blood_passed": blood["passed"],
+    }
+
+
+def main():
+    upstream_bin = sys.argv[1] if len(sys.argv) > 1 else "/tmp/crush-upstream-bin"
+    blood_bin = sys.argv[2] if len(sys.argv) > 2 else "/tmp/crush-blood-current"
+    upstream = run(upstream_bin, "upstream")
+    blood = run(blood_bin, "blood")
+    checks = compare(upstream, blood)
+    report = {
+        "suite": "tui_models_picker",
+        "upstream_binary": upstream_bin,
+        "upstream_binary_sha256": hashlib.sha256(pathlib.Path(upstream_bin).read_bytes()).hexdigest(),
+        "blood_binary": blood_bin,
+        "blood_binary_sha256": hashlib.sha256(pathlib.Path(blood_bin).read_bytes()).hexdigest(),
+        "passed": all(checks.values()),
+        "checks": checks,
+        "upstream_checks": upstream["checks"],
+        "blood_checks": blood["checks"],
+        "scope_note": "narrow first-viewport proof only: configured local model plus Charm Hyper first page; full provider catalog/filter/auth actions remain open",
+    }
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
