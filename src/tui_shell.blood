@@ -125,6 +125,14 @@ priv struct TuiShellState {
     models_selected: u64 = 0,
     models_scroll_offset: u64 = 0,
     models_type_small: bool = false,
+    api_key_dialog_open: bool = false,
+    api_key_input: str = "",
+    api_key_state: u64 = 0,
+    api_key_verify_ticks: u64 = 0,
+    api_key_provider: str = "",
+    api_key_model: str = "",
+    api_key_type_small: bool = false,
+    api_key_config_path: str = "",
     help_expanded: bool = false,
     transcript_scrollback: u32 = 0u32,
     transcript_scrollbar_seen: bool = false,
@@ -1977,6 +1985,122 @@ priv fn render_model_scroll_row<Msg>(mut v: tui.View<Msg>, text: str, selected: 
     }
 }
 
+priv fn api_key_spinner(frame: u64) -> str {
+    let frames = ["⣷", "⣯", "⣟", "⡿", "⢿", "⣻", "⣽", "⣾"]
+    frames[frame % frames.len()].clone()
+}
+
+priv fn api_key_title(state: TuiShellState) -> str {
+    let key_name = "${state.api_key_provider} Key"
+    if state.api_key_state == 1u64 { return "Verifying your $key_name..." }
+    if state.api_key_state == 2u64 { return "$key_name validated." }
+    if state.api_key_state == 3u64 { return "Invalid $key_name. Try again?" }
+    "Enter your $key_name."
+}
+
+priv fn render_api_key_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
+    if !state.api_key_dialog_open { return }
+    let dialog_width = if width >= 62u16 { 60u16 } else if width > 4u16 { width - 2u16 } else { width }
+    let dialog_height = 10u16
+    if dialog_width < 24u16 || height < dialog_height { return }
+    let offset_x = if width > dialog_width { ((width - dialog_width) / 2u16).to_i16() } else { 0i16 }
+    let offset_y = if height > dialog_height { ((height - dialog_height) / 2u16).to_i16() } else { 0i16 }
+    let inner_width = if dialog_width > 2u16 { (dialog_width - 2u16).to_u64() } else { 1u64 }
+    v.overlay("api-key-dialog",
+        width: .fixed(dialog_width),
+        height: .fixed(dialog_height),
+        anchor: .Absolute,
+        offset_x: offset_x,
+        offset_y: offset_y,
+        border: .Rounded,
+        border_color: ansi256(63u8),
+        padding: .x(0),
+        backdrop: false,
+        trap_focus: true,
+    ) { mut v =>
+        let title = api_key_title(state)
+        let title_plain = " $title "
+        let slash_count = if inner_width > title_plain.len() + 1u64 { inner_width - title_plain.len() - 1u64 } else { 0u64 }
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span(" ", tui.Style {})
+            if state.api_key_state == 3u64 {
+                v.span("Invalid ", ansi_style(204u8))
+                v.span("${state.api_key_provider} Key", ansi_style(207u8))
+                v.span(". Try again? ", ansi_style(204u8))
+            } else if state.api_key_state == 2u64 {
+                v.span("${state.api_key_provider} Key", ansi_style(207u8))
+                v.span(" validated. ", ansi_style(251u8))
+            } else if state.api_key_state == 1u64 {
+                v.span("Verifying your ", ansi_style(251u8))
+                v.span("${state.api_key_provider} Key", ansi_style(207u8))
+                v.span("... ", ansi_style(251u8))
+            } else {
+                v.span("Enter your ", ansi_style(251u8))
+                v.span("${state.api_key_provider} Key", ansi_style(207u8))
+                v.span(". ", ansi_style(251u8))
+            }
+            v.span(repeat_piece("╱", slash_count), ansi_style(63u8))
+        }
+        v.text("")
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span(" ", tui.Style {})
+            if state.api_key_state == 1u64 {
+                v.span(api_key_spinner(state.animation_frame), ansi_style(49u8))
+                v.span(" ", tui.Style {})
+            } else if state.api_key_state == 2u64 {
+                v.span("✓ ", ansi_style(49u8))
+            } else if state.api_key_state == 3u64 {
+                v.span("E ", ansi_style(204u8))
+            } else {
+                v.span("> ", ansi_style(49u8))
+            }
+            if state.api_key_input.is_empty() && state.api_key_state == 0u64 {
+                v.span("Paste your key...", ansi_style(59u8))
+            } else {
+                v.span(state.api_key_input, ansi_style(251u8))
+            }
+        }
+        v.text("")
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span(" This will be written in your global configuration:", ansi_style(59u8))
+        }
+        let path = if state.api_key_config_path.is_empty() { "crush.json" } else { state.api_key_config_path.clone() }
+        let path_width = if inner_width > 2u64 { inner_width - 2u64 } else { inner_width }
+        if path.len() <= path_width {
+            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                v.span(" ", tui.Style {})
+                v.span(path, ansi_style(59u8))
+            }
+        } else {
+            let pos = 0u64
+            while pos < path.len() {
+                let end = if pos + path_width < path.len() { pos + path_width } else { path.len() }
+                v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                    v.span(" ", tui.Style {})
+                    v.span(path[pos..end], ansi_style(59u8))
+                }
+                pos = end
+            }
+        }
+        v.text("")
+        if state.api_key_state == 1u64 {
+            v.text("")
+        } else {
+            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                v.span(" ", tui.Style {})
+                v.span("enter", ansi_style(102u8))
+                if state.api_key_state == 2u64 {
+                    v.span(" save & continue", ansi_style(59u8))
+                } else {
+                    v.span(" submit • ", ansi_style(59u8))
+                    v.span("esc", ansi_style(102u8))
+                    v.span(" exit", ansi_style(59u8))
+                }
+            }
+        }
+    }
+}
+
 priv fn render_models_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
     if !state.models_dialog_open { return }
     let dialog_width = if width >= 77u16 { 73u16 } else if width > 20u16 { width - 4u16 } else { width }
@@ -2061,7 +2185,7 @@ priv fn render_models_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, wi
             v.span("↑/↓", ansi_style(102u8))
             v.span(" choose • ", ansi_style(59u8))
             v.span("tab", ansi_style(102u8))
-            let edit_enabled = if state.models_selected < matches.len() { matches[state.models_selected].provider == state.provider } else { false }
+            let edit_enabled = if state.models_selected < matches.len() { tui_provider_is_configured(state, matches[state.models_selected].provider) } else { false }
             if edit_enabled {
                 v.span(" toggle type • ", ansi_style(59u8))
                 v.span("ctrl+e", ansi_style(102u8))
@@ -2533,6 +2657,9 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
         }
     }
     render_transcript_scrollbar(mut v, state, width, height)
+    if state.api_key_dialog_open {
+        render_api_key_dialog(mut v, state, width, height)
+    }
     if state.models_dialog_open {
         render_models_dialog(mut v, state, width, height)
     }
@@ -2682,12 +2809,12 @@ priv fn tui_start_agent_prompt(mut state: TuiShellState, prompt: str, instructio
     }
     if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone(), meta: prompt != "/compact", inprocess, prompt: prompt.clone(), data_dir: state.data_dir.clone(), requested_session, continue_recent, model: tui_large_model_override(state), small_model: tui_small_model_override(state), mode: state.mode.clone(), instructions: instructions.clone(), compaction_preview }) is .Ok {
         randomize_tui_placeholders(mut state)
-        tui_animation_control(anim_sink, true)
+        tui_sync_animation_clock(state, anim_sink)
         state.agent_busy = true
         state.status = "running child agent"
         true
     } else {
-        tui_animation_control(anim_sink, false)
+        tui_sync_animation_clock(state, anim_sink)
         state.agent_busy = false
         state.status = "agent worker unavailable"
         false
@@ -2765,12 +2892,19 @@ priv fn finish_active_tool_line(mut state: TuiShellState, marker: str, replaceme
 priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Fs, std.sys.Random } {
     match msg {
         .AnimTick => {
-            if state.animation_active {
+            if state.animation_active || state.api_key_state == 1u64 {
                 state.animation_frame += 1u64
-                .Redraw
-            } else {
-                .None
             }
+            if state.api_key_state == 1u64 {
+                state.api_key_verify_ticks += 1u64
+                if state.api_key_verify_ticks >= 15u64 {
+                    state.api_key_state = 3u64
+                    state.api_key_verify_ticks = 0u64
+                    tui_sync_animation_clock(state, anim_sink)
+                }
+                return .Redraw
+            }
+            if state.animation_active { .Redraw } else { .None }
         },
         .AgentDelta { text } => {
             append_stream_text(mut state, strip_usage_sentinels(text))
@@ -2870,7 +3004,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             state.cancel_requested = false
             state.agent_busy = false
             clear_animation_line(mut state)
-            tui_animation_control(anim_sink, false)
+            tui_sync_animation_clock(state, anim_sink)
             if was_cancelled {
                 state.queued_prompts = []
                 state.queue_expanded = false
@@ -3122,6 +3256,13 @@ priv fn filtered_model_picker_items(state: TuiShellState) -> Vec<ModelPickerItem
         }
     }
     out
+}
+
+priv fn tui_provider_is_configured(state: TuiShellState, provider: str) -> bool {
+    for item in state.configured_models {
+        if item.provider == provider { return true }
+    }
+    false
 }
 
 priv fn model_picker_select_next(mut state: TuiShellState, direction: i64) {
@@ -3758,6 +3899,10 @@ priv fn tui_animation_control(sink: std.sync.Sink<bool>, running: bool) {
     let _ = std.sync.Sink.try_send<bool>(sink, running)
 }
 
+priv fn tui_sync_animation_clock(state: TuiShellState, anim_sink: std.sync.Sink<bool>) {
+    tui_animation_control(anim_sink, state.animation_active || state.api_key_state == 1u64)
+}
+
 priv fn tui_animation_clock(control: std.sync.Channel<bool>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Clock, terminal.TermWakeSys } {
     let out_sink = inbox.sink()
     defer std.sync.Sink.release<TuiShellMsg>(move out_sink)
@@ -4226,6 +4371,36 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             }
             return .Redraw
         }
+        if kind != terminal.KEY_RELEASE && state.api_key_dialog_open {
+            if state.api_key_state == 1u64 { return .Redraw }
+            if code == terminal.KEY_ESCAPE {
+                state.api_key_dialog_open = false
+                state.api_key_input = ""
+                state.api_key_state = 0u64
+                state.api_key_verify_ticks = 0u64
+                return .Redraw
+            }
+            if code == terminal.KEY_ENTER || (code == 'y' && (mods & terminal.MOD_CTRL) != 0) {
+                if state.api_key_state == 0u64 || state.api_key_state == 3u64 {
+                    state.api_key_state = 1u64
+                    state.api_key_verify_ticks = 0u64
+                    state.animation_frame = 0u64
+                    tui_sync_animation_clock(state, anim_sink)
+                }
+                return .Redraw
+            }
+            if code == terminal.KEY_BACKSPACE {
+                if state.api_key_input.len() > 0u64 {
+                    state.api_key_input = state.api_key_input[..state.api_key_input.len() - 1u64].clone()
+                }
+                return .Redraw
+            }
+            if code >= 32u32 && code < 127u32 && (mods & terminal.MOD_CTRL) == 0 {
+                state.api_key_input.push_char(std.text.Char(code))
+                return .Redraw
+            }
+            return .Redraw
+        }
         if kind != terminal.KEY_RELEASE && state.models_dialog_open {
             if code == terminal.KEY_ESCAPE {
                 state.models_dialog_open = false
@@ -4257,6 +4432,24 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             }
             if matches.len() > 0u64 && (code == terminal.KEY_DOWN || (code == 'n' && (mods & terminal.MOD_CTRL) != 0)) {
                 model_picker_select_next(mut state, 1i64)
+                return .Redraw
+            }
+            if matches.len() > 0u64 && code == 'e' && (mods & terminal.MOD_CTRL) != 0 {
+                let index = if state.models_selected >= matches.len() { 0u64 } else { state.models_selected }
+                let selected = matches[index].clone()
+                if selected.selectable && tui_provider_is_configured(state, selected.provider) {
+                    state.models_dialog_open = false
+                    state.models_filter = ""
+                    state.models_selected = 0u64
+                    state.models_scroll_offset = 0u64
+                    state.api_key_dialog_open = true
+                    state.api_key_input = ""
+                    state.api_key_state = 0u64
+                    state.api_key_verify_ticks = 0u64
+                    state.api_key_provider = selected.provider.clone()
+                    state.api_key_model = selected.id.clone()
+                    state.api_key_type_small = state.models_type_small
+                }
                 return .Redraw
             }
             if matches.len() > 0u64 && (code == terminal.KEY_ENTER || (code == 'y' && (mods & terminal.MOD_CTRL) != 0)) {
@@ -4934,7 +5127,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let logo_index = try { std.rand.below(5)? } catch { std.os.Errno { .. } => 0u64 }
     let logo_step5 = logo_index
     let logo_step4 = try { std.rand.below(4)? } catch { std.os.Errno { .. } => 0u64 }
-    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model, provider: provider.clone(), model_id: model_id.clone(), small_provider, small_model_id, small_model_title, global_provider: provider.clone(), global_model_id: model_id.clone(), global_model_title: model_title.clone(), configured_models, recent_large_models, recent_small_models, model_title, sidebar_model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), force_compact_mode: initial_force_compact_mode, transparent: initial_transparent, mouse_enabled: initial_mouse_enabled, terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") && !initial_transparent }
+    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model, provider: provider.clone(), model_id: model_id.clone(), small_provider, small_model_id, small_model_title, global_provider: provider.clone(), global_model_id: model_id.clone(), global_model_title: model_title.clone(), configured_models, recent_large_models, recent_small_models, model_title, sidebar_model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), force_compact_mode: initial_force_compact_mode, transparent: initial_transparent, mouse_enabled: initial_mouse_enabled, api_key_config_path: config.global_data_config_path(), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") && !initial_transparent }
     randomize_tui_placeholders(mut state)
     let jobs = std.sync.Channel.new<TuiAgentJob>(16)
     defer std.sync.Channel.release(jobs)
