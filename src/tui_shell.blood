@@ -1528,7 +1528,6 @@ priv fn render_mode_menu<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width:
 }
 
 priv fn render_plan_handoff<Msg>(mut v: tui.View<Msg>, state: TuiShellState) {
-    if !state.plan_handoff_editing { v.text("") }
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         v.span("   ", tui.Style {})
         v.span("?", ansi_style(49u8))
@@ -3065,7 +3064,7 @@ priv fn render_chat_main<Msg>(mut v: tui.View<Msg>, state: TuiShellState, theme:
     v.scroll("transcript", width: .Fill, height: .Fill, focusable: false, scrollbar: false, offset_y: transcript_render_offset(state, v.height(), terminal_width, wrap_width.to_u16())) { mut v =>
         render_transcript_lines(mut v, state, theme, terminal_width, wrap_width)
     }
-    v.text("")
+    if !state.plan_handoff_open { v.text("") }
     render_queue_pills(mut v, state, terminal_width, terminal_height)
     render_compact_preview_prompt(mut v, state)
     if !compact_inline_active(state) {
