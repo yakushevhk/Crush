@@ -203,6 +203,8 @@ pub struct Selection {
     pub reasoning_effort: str = "",
     pub max_tokens: u64 = 0,
     pub system_prompt_prefix: str = "",
+    pub session_affinity_header: str = "",
+    pub session_id: str = "",
     pub extra_headers: Map<str, str> = Map.new(),
 }
 
@@ -237,6 +239,7 @@ pub fn resolve_configured(cfg: config.CrushConfig) -> Option<Selection> needs { 
                 api_key,
                 model,
                 system_prompt_prefix: p.system_prompt_prefix.clone(),
+                session_affinity_header: p.session_affinity_header.clone(),
                 extra_headers: p.extra_headers.clone(),
             }
             if cfg.models.lookup("large") is .Some(selected) {
@@ -289,6 +292,13 @@ priv fn post_chat(selection: Selection, payload: str) -> str
     for name in selection.extra_headers.keys_view() {
         if selection.extra_headers.lookup(name) is .Some(value) {
             headers.push((name.clone(), value.clone()))
+        }
+    }
+    if !selection.session_id.is_empty() {
+        headers.push(("x-session-id", selection.session_id.clone()))
+        headers.push(("x-session-affinity", selection.session_id.clone()))
+        if !selection.session_affinity_header.is_empty() {
+            headers.push((selection.session_affinity_header.clone(), selection.session_id.clone()))
         }
     }
     let options = http.RequestOptions {

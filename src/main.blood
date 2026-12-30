@@ -348,6 +348,7 @@ $arg_prompt" }
             return 1
         }
         let selection = model_result.unwrap_or(resolved)
+        selection.session_id = session_id.clone()
         let effective_prompt = if context.len() > 0 {
             "Use this project context when answering.\n$context\n\nUser request:\n$prompt"
         } else {
