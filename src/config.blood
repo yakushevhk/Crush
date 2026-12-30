@@ -1331,9 +1331,7 @@ pub fn save_preferred_model(model_type: str, selected: SelectedModel) needs { st
     std.sys.write_text(path, std.json.encode(root))?
 }
 
-/// Persist the machine-owned compact-sidebar preference exactly at
-/// `options.tui.compact_mode`, preserving unrelated global config keys.
-pub fn save_tui_compact_mode(enabled: bool) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+priv fn save_tui_bool_option(key: str, enabled: bool) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let path = global_data_config_path()
     let root = if std.sys.Fs.exists(path)? {
         std.json.Value.parse(std.sys.Fs.read_text(path)?)?
@@ -1342,12 +1340,28 @@ pub fn save_tui_compact_mode(enabled: bool) needs { std.sys.Env, std.sys.Fs } fa
     }
     let options_base = json_object_get(root, "options") ?? json_object([])
     let tui_base = json_object_get(options_base, "tui") ?? json_object([])
-    let tui_obj = json_object_set(move tui_base, "compact_mode", std.json.Value.Bool { value: enabled })
+    let tui_obj = json_object_set(move tui_base, key, std.json.Value.Bool { value: enabled })
     let options_obj = json_object_set(move options_base, "tui", tui_obj)
     root = json_object_set(move root, "options", options_obj)
     let parent = std.path.parent(path) ?? ""
     if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }
     std.sys.write_text(path, std.json.encode(root))?
+}
+
+/// Persist the machine-owned compact-sidebar preference exactly at
+/// `options.tui.compact_mode`, preserving unrelated global config keys.
+pub fn save_tui_compact_mode(enabled: bool) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    save_tui_bool_option("compact_mode", enabled)?
+}
+
+/// Persist the machine-owned transparent-background preference.
+pub fn save_tui_transparent(enabled: bool) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    save_tui_bool_option("transparent", enabled)?
+}
+
+/// Persist the machine-owned mouse-support preference.
+pub fn save_tui_mouse(enabled: bool) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    save_tui_bool_option("mouse", enabled)?
 }
 
 priv fn global_config_candidates() -> Vec<str> needs { std.sys.Env } {

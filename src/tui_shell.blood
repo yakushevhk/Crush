@@ -138,6 +138,8 @@ priv struct TuiShellState {
     window_width: u16 = 0,
     window_height: u16 = 0,
     force_compact_mode: bool = false,
+    transparent: bool = false,
+    mouse_enabled: bool = true,
 }
 
 
@@ -1706,9 +1708,9 @@ priv fn command_palette_items(state: TuiShellState) -> Vec<CommandPaletteItem> {
     items.push(command_palette_item(CommandPaletteSpec { id: "toggle_sysadmin", title: "Toggle Sysadmin Mode", shortcut: "", extra_filter: "" }))
     items.push(command_palette_item(CommandPaletteSpec { id: "toggle_help", title: "Toggle Help", shortcut: "ctrl+g", extra_filter: "" }))
     items.push(command_palette_item(CommandPaletteSpec { id: "init", title: "Initialize Project", shortcut: "", extra_filter: "" }))
-    items.push(command_palette_item(CommandPaletteSpec { id: "toggle_transparent", title: "Disable Background Color", shortcut: "", extra_filter: "" }))
+    items.push(command_palette_item(CommandPaletteSpec { id: "toggle_transparent", title: if state.transparent { "Enable Background Color" } else { "Disable Background Color" }, shortcut: "", extra_filter: "" }))
     items.push(command_palette_item(CommandPaletteSpec { id: "switch_theme", title: "Themes", shortcut: "", extra_filter: "" }))
-    items.push(command_palette_item(CommandPaletteSpec { id: "toggle_mouse", title: "Disable Mouse", shortcut: "", extra_filter: "" }))
+    items.push(command_palette_item(CommandPaletteSpec { id: "toggle_mouse", title: if state.mouse_enabled { "Disable Mouse" } else { "Enable Mouse" }, shortcut: "", extra_filter: "" }))
     items.push(command_palette_item(CommandPaletteSpec { id: "channels", title: "Channels", shortcut: "", extra_filter: "" }))
     items.push(command_palette_item(CommandPaletteSpec { id: "quit", title: "Quit", shortcut: "ctrl+c", extra_filter: "exit" }))
     items
@@ -3809,7 +3811,7 @@ priv fn tui_send_permission_answer(state: TuiShellState, move answer: str, answe
     }
 }
 
-priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
     let matches = filtered_command_palette_items(state)
     if matches.len() == 0u64 { return .Redraw }
     let index = if state.commands_selected >= matches.len() { 0u64 } else { state.commands_selected }
@@ -3877,6 +3879,36 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
         }
         return .Redraw
     }
+    if item.id == "toggle_transparent" {
+        state.transparent = !state.transparent
+        if state.transparent {
+            if tui_restore_terminal_background(state) { state.terminal_bg_owned = false }
+        } else {
+            let _ = tui_apply_terminal_background(mut state)
+        }
+        let _saved = try {
+            config.save_tui_transparent(state.transparent)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+            std.Malformed { .. } => false,
+            std.json.Bad { .. } => false,
+        }
+        return .Redraw
+    }
+    if item.id == "toggle_mouse" {
+        state.mouse_enabled = !state.mouse_enabled
+        let _saved = try {
+            config.save_tui_mouse(state.mouse_enabled)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+            std.Malformed { .. } => false,
+            std.json.Bad { .. } => false,
+        }
+        state.notice = if state.mouse_enabled { "Mouse support enabled" } else { "Mouse support disabled" }
+        return .Redraw
+    }
     if item.id == "toggle_pills" {
         state.queue_expanded = !state.queue_expanded
         return .Redraw
@@ -3902,11 +3934,11 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
     if ev is .Background { rgb, .. } {
         if !state.terminal_bg_owned {
             state.original_bg_rgb = rgb
-            let _ = tui_apply_terminal_background(mut state)
+            if !state.transparent { let _ = tui_apply_terminal_background(mut state) }
         }
         return .Redraw
     }
-    if ev is .DeviceAttrs && !state.terminal_bg_owned {
+    if ev is .DeviceAttrs && !state.terminal_bg_owned && !state.transparent {
         let _ = tui_apply_terminal_background(mut state)
         return .None
     }
@@ -4530,27 +4562,14 @@ priv fn picker_item_for_selection(cfg: config.CrushConfig, provider: str, model:
 /// terminal rendering, resize handling, keyboard editing, scroll layout, and
 /// submission state without replacing the proven line-oriented agent path.
 pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.sys.Stdio, http.Client, std.tasks.Tasks } {
-    let run_config = tui.RunConfig { title: "Crush" }
-    let rt = tui.Runtime.new<TuiShellMsg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), run_config)
-    let upstream_theme = rt.theme()
-    upstream_theme.base = ui.tokens.PackedColor.default()
-    upstream_theme.sunken = ui.tokens.PackedColor.default()
-    upstream_theme.raised = ui.tokens.PackedColor.default()
-    upstream_theme.overlay = ui.tokens.PackedColor.default()
-    upstream_theme.text.foreground = ui.tokens.PackedColor.default()
-    upstream_theme.quiet.foreground = ansi256(102u8)
-    upstream_theme.faint.foreground = ansi256(59u8)
-    upstream_theme.accent.foreground = ansi256(207u8)
-    upstream_theme.link.foreground = ansi256(37u8)
-    upstream_theme.ok.foreground = ansi256(42u8)
-    upstream_theme.danger.foreground = ansi256(204u8)
-    rt.set_theme(upstream_theme)
     let wake = terminal.WakeChannel.open()
     defer terminal.WakeChannel.close(move wake)
     let inbox = std.sync.Channel.new<TuiShellMsg>(16)
     defer std.sync.Channel.release(inbox)
     let provider = ""
     let initial_force_compact_mode = false
+    let initial_transparent = false
+    let initial_mouse_enabled = true
     let model_id = options.model.clone()
     let small_provider = ""
     let small_model_id = ""
@@ -4558,6 +4577,8 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     try {
         let cfg = config.load_project_config(options.root)?
         initial_force_compact_mode = if cfg.options.tui.compact_mode is .Some(enabled) { enabled } else { false }
+        initial_transparent = if cfg.options.tui.transparent is .Some(enabled) { enabled } else { false }
+        initial_mouse_enabled = if cfg.options.tui.mouse is .Some(enabled) { enabled } else { true }
         if cfg.models.lookup("large") is .Some(selected) {
             provider = selected.provider.clone()
             if model_id.is_empty() { model_id = selected.model.clone() }
@@ -4580,6 +4601,21 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         std.Malformed { .. } => provider = "invalid-config",
         std.json.Bad { .. } => provider = "invalid-config",
     }
+    let run_config = tui.RunConfig { title: "Crush", mouse: initial_mouse_enabled }
+    let rt = tui.Runtime.new<TuiShellMsg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), run_config)
+    let upstream_theme = rt.theme()
+    upstream_theme.base = ui.tokens.PackedColor.default()
+    upstream_theme.sunken = ui.tokens.PackedColor.default()
+    upstream_theme.raised = ui.tokens.PackedColor.default()
+    upstream_theme.overlay = ui.tokens.PackedColor.default()
+    upstream_theme.text.foreground = ui.tokens.PackedColor.default()
+    upstream_theme.quiet.foreground = ansi256(102u8)
+    upstream_theme.faint.foreground = ansi256(59u8)
+    upstream_theme.accent.foreground = ansi256(207u8)
+    upstream_theme.link.foreground = ansi256(37u8)
+    upstream_theme.ok.foreground = ansi256(42u8)
+    upstream_theme.danger.foreground = ansi256(204u8)
+    rt.set_theme(upstream_theme)
     let recent_large_models: Vec<ModelPickerItem> = []
     let recent_small_models: Vec<ModelPickerItem> = []
     let _recent_cfg_loaded = try {
@@ -4626,7 +4662,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let logo_index = try { std.rand.below(5)? } catch { std.os.Errno { .. } => 0u64 }
     let logo_step5 = logo_index
     let logo_step4 = try { std.rand.below(4)? } catch { std.os.Errno { .. } => 0u64 }
-    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model, provider: provider.clone(), model_id: model_id.clone(), small_provider, small_model_id, small_model_title, global_provider: provider.clone(), global_model_id: model_id.clone(), global_model_title: model_title.clone(), configured_models, recent_large_models, recent_small_models, model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal"), force_compact_mode: initial_force_compact_mode }
+    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model, provider: provider.clone(), model_id: model_id.clone(), small_provider, small_model_id, small_model_title, global_provider: provider.clone(), global_model_id: model_id.clone(), global_model_title: model_title.clone(), configured_models, recent_large_models, recent_small_models, model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), force_compact_mode: initial_force_compact_mode, transparent: initial_transparent, mouse_enabled: initial_mouse_enabled, terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") && !initial_transparent }
     randomize_tui_placeholders(mut state)
     let jobs = std.sync.Channel.new<TuiAgentJob>(16)
     defer std.sync.Channel.release(jobs)
