@@ -33,7 +33,7 @@ pub fn tool_specs() -> Vec<provider.ChatTool> {
         spec("bash", "Run a shell command in the project and return captured stdout and stderr.", r#"{"type":"object","properties":{"description":{"type":"string"},"command":{"type":"string"},"working_dir":{"type":"string"},"run_in_background":{"type":"boolean"},"auto_background_after":{"type":"integer","minimum":0},"timeout_ms":{"type":"integer","minimum":1}},"required":["description","command"],"additionalProperties":false}"#),
         spec("fetch", "Retrieve an HTTP or HTTPS URL as UTF-8 text. Large responses are truncated.", r#"{"type":"object","properties":{"url":{"type":"string"},"file_path":{"type":"string"},"timeout":{"type":"integer","minimum":1},"max_bytes":{"type":"integer","minimum":1}},"required":["url"],"additionalProperties":false}"#),
         spec("download", "Download an HTTP or HTTPS URL into a project-relative file.", r#"{"type":"object","properties":{"url":{"type":"string"},"file_path":{"type":"string"}},"required":["url","file_path"],"additionalProperties":false}"#),
-        spec("job_output", "Get stdout/stderr from a background shell by ID; omit shell_id to list this session's jobs. Set wait=true to block briefly until it finishes.", r#"{"type":"object","properties":{"shell_id":{"type":"string"},"wait":{"type":"boolean"}},"additionalProperties":false}"#),
+        spec("job_output", "Get stdout/stderr from a background shell by ID; omit shell_id to list this session's jobs. Set wait=true to block until it finishes, at most 2 minutes.", r#"{"type":"object","properties":{"shell_id":{"type":"string"},"wait":{"type":"boolean"}},"additionalProperties":false}"#),
         spec("job_kill", "Stop a background job by its shell ID. It ends at once (like SIGTERM) and the ID stops working.", r#"{"type":"object","properties":{"shell_id":{"type":"string"}},"required":["shell_id"],"additionalProperties":false}"#),
         spec("list_mcp_resources", "List available resource URIs from an MCP server by name; use before read_mcp_resource.", r#"{"type":"object","properties":{"mcp_name":{"type":"string","description":"The MCP server name"}},"required":["mcp_name"],"additionalProperties":false}"#),
         spec("read_mcp_resource", "Read a resource by URI from an MCP server; returns text content.", r#"{"type":"object","properties":{"mcp_name":{"type":"string","description":"The MCP server name"},"uri":{"type":"string","description":"The resource URI to read"}},"required":["mcp_name","uri"],"additionalProperties":false}"#),
@@ -1376,6 +1376,10 @@ priv fn start_background_job_with_id(input: BackgroundJobStart, id: str) -> Tool
     let wrapped = "(\n"
     wrapped.push(input.command)
     wrapped.push("\n)\ncode=$$?\nprintf '%s' \"$$code\" > ")
+    wrapped.push(shell_quote_single("$exit_path.tmp"))
+    wrapped.push("\nmv ")
+    wrapped.push(shell_quote_single("$exit_path.tmp"))
+    wrapped.push(" ")
     wrapped.push(shell_quote_single(exit_path))
     wrapped.push("\nexit \"$$code\"\n")
     try {
@@ -1459,17 +1463,20 @@ pub fn background_job_output(job_root: str, shell_id: str, wait_for_finish: bool
     if shell_id.is_empty() { return list_background_jobs(job_root) }
     if load_job_meta(job_root, shell_id) is .None { return err("background shell not found: $shell_id") }
     let waited: u64 = 0
-    while wait_for_finish && job_exit_text(job_root, shell_id).is_none() && waited < 30_000 {
+    while wait_for_finish && job_exit_text(job_root, shell_id).is_none() && waited < 120_000 {
         std.sys.Clock.sleep(std.time.millis(250))
         waited += 250
     }
     let output = truncate_shell_output(job_log_text(job_root, shell_id), job_root, shell_id)
-    let status = if job_exit_text(job_root, shell_id) is .Some(code) { "exited with code $code" } else { "running" }
-    if output.is_empty() {
-        ok("status: $status\n<no output>")
-    } else {
-        ok("status: $status\n$output")
+    let done_code: Option<str> = job_exit_text(job_root, shell_id)
+    let status = if done_code.is_some() { "completed" } else { "running" }
+    let text = output
+    if done_code is .Some(code) && code != "0" {
+        if !text.is_empty() { text.push("\n") }
+        text.push("Exit code $code")
     }
+    if text.is_empty() { text = "no output" }
+    ok("Status: $status\n\n$text")
 }
 
 /// Terminate the process group of one session-owned background job.
@@ -2354,7 +2361,10 @@ test "bash foreground output uses upstream cwd framing exit status and sequentia
         assert failed.content == "\nExit code 2\n\n<cwd>$root</cwd>"
         let background = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "sleep 3", job_root: jobs.clone() }, true, 5, 0)
         assert background.content.starts_with("Background shell started with ID: 004\n\nUse job_output tool to view output or job_kill to terminate.")
-        let _ = kill_background_job(jobs, "004")
+        let killed = kill_background_job(jobs, "004")
+        assert !killed.is_error
+        let job_out = background_job_output(jobs, "004", false)
+        assert job_out.content == "Status: completed\n\nExit code 143"
     }
 }
 
