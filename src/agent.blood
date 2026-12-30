@@ -82,19 +82,21 @@ pub struct RunInput {
     pub root: str = "",
     pub mode: str = "",
     pub reasoning_effort: str = "",
+    pub verbose: bool = false,
 }
 
 /// Execute the first bounded coder-agent loop. It is intentionally small: one
 /// agent, one model, non-streaming requests, and a fixed step ceiling. It is
 /// nevertheless a real tool-use loop rather than a provider-only completion.
 pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> AgentOutcome
-    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process }
+    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }
 {
     let selection = input.selection
     let prompt = input.prompt
     let root = input.root
     let mode = input.mode
     let reasoning_effort = input.reasoning_effort
+    let verbose = input.verbose
     let messages: Vec<provider.ChatMessage> = [provider.system_message(system_prompt(root, mode, selection.system_prompt_prefix))]
     for message in history {
         messages.push(message.clone())
@@ -140,10 +142,17 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
         }
         for call in message.tool_calls {
             tool_calls += 1
+            if verbose {
+                std.sys.Stdio.eprintln("[crush] tool ${call.id}: ${call.function.name} ${call.function.arguments}")
+            }
             let result = if (try std.json.Value.parse(call.function.arguments)) is .Ok(arguments) {
                 tools.execute(call.function.name, arguments, root, mode)
             } else {
                 invalid_arguments_result()
+            }
+            if verbose {
+                let state = if result.is_error { "error" } else { "ok" }
+                std.sys.Stdio.eprintln("[crush] tool ${call.id}: $state")
             }
             events.push(TranscriptEvent {
                 role: session.Role.Tool,

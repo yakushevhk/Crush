@@ -11,6 +11,8 @@ pub struct ParsedCli {
     pub data_dir: str = "",
     pub host: str = "",
     pub debug: bool = false,
+    pub quiet: bool = false,
+    pub verbose: bool = false,
     pub yolo: u64 = 0,
     pub sysadmin: bool = false,
     pub normal: bool = false,
@@ -90,6 +92,16 @@ pub fn parse(args: Vec<str>) -> ParsedCli fails { CliError } {
         }
         if word == "-d" || word == "--debug" {
             parsed.debug = true
+            i += 1
+            continue
+        }
+        if word == "-q" || word == "--quiet" {
+            parsed.quiet = true
+            i += 1
+            continue
+        }
+        if word == "-v" || word == "--verbose" {
+            parsed.verbose = true
             i += 1
             continue
         }
