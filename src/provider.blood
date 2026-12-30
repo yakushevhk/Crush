@@ -467,6 +467,7 @@ pub struct ResponsesRequest {
     pub max_output_tokens: Option<u64>,
     @std.Json(omit_empty: true)
     pub reasoning: Option<ResponsesReasoning>,
+    pub stream: bool = false,
 }
 
 @derive(Copy, std.Eq, std.Show, std.Json, std.Default)
@@ -871,18 +872,183 @@ priv fn post_responses(selection: Selection, payload: str) -> str
     text
 }
 
-/// Execute one non-streaming OpenAI Responses request. Incremental Responses
-/// SSE events remain a later transport milestone; tool use and usage are real.
-pub fn complete_responses(selection: Selection, request: ChatRequest) -> ChatResponse
+priv fn responses_json_string(value: std.json.Value, key: str) -> str {
+    json_string_field(value, key)
+}
+
+priv fn responses_json_u64(value: std.json.Value, key: str) -> u64 {
+    json_u64_field(value, key)
+}
+
+/// Parse OpenAI Responses server-sent events into the internal chat response
+/// shape. Output-item registration, output-text deltas, function-call argument
+/// deltas, completed metadata, and usage are accumulated independently so the
+/// server may fragment JSON arguments and text arbitrarily.
+pub fn parse_responses_sse(text: str) -> ChatResponse fails { std.json.Bad } {
+    let content = ""
+    let builders: Vec<ToolBuilder> = []
+    let block_types: Vec<str> = []
+    let saw_calls = false
+    let id = ""
+    let model = ""
+    let created: u64 = 0
+    let input_tokens: u64 = 0
+    let output_tokens: u64 = 0
+    let total_tokens: u64 = 0
+    for event in text.split("\n\n") {
+        let data = ""
+        for line in event.lines() {
+            if line.starts_with("data:") {
+                if !data.is_empty() { data.push("\n") }
+                data.push(line[5..line.len()].trim())
+            }
+        }
+        if data.is_empty() { continue }
+        let value = std.json.Value.parse(data)?
+        let event_type = responses_json_string(value, "type")
+        if event_type == "response.created" || event_type == "response.in_progress" {
+            if (try value.get("response")) is .Ok(response) {
+                if id.is_empty() { id = responses_json_string(response, "id") }
+                if model.is_empty() { model = responses_json_string(response, "model") }
+                let at = responses_json_u64(response, "created_at")
+                if at > 0 { created = at }
+            }
+        } else if event_type == "response.output_item.added" {
+            let index = responses_json_u64(value, "output_index")
+            if index < 64 && (try value.get("item")) is .Ok(item) {
+                if block_types.len() <= index {
+                    let missing = index + 1 - block_types.len()
+                    block_types.reserve(missing)
+                    for _ in 0..missing { block_types.push("") }
+                }
+                let item_type = responses_json_string(item, "type")
+                block_types[index] = item_type.clone()
+                if item_type == "function_call" {
+                    saw_calls = true
+                    let at = anthropic_builder_at(mut builders, index)
+                    if at < 64 {
+                        builders[at].id = responses_json_string(item, "call_id")
+                        if builders[at].id.is_empty() { builders[at].id = responses_json_string(item, "id") }
+                        builders[at].type = "function"
+                        builders[at].name = responses_json_string(item, "name")
+                        let initial = responses_json_string(item, "arguments")
+                        if !initial.is_empty() && initial != "{}" { builders[at].arguments.push(initial) }
+                    }
+                } else if item_type == "message" {
+                    if (try item.get("content")) is .Ok(parts) {
+                        if parts is .List { items } {
+                            for part_index in 0..items.len() {
+                                let part = items[part_index]
+                                if responses_json_string(part, "type") == "output_text" {
+                                    content.push(responses_json_string(part, "text"))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if event_type == "response.output_text.delta" {
+            content.push(responses_json_string(value, "delta"))
+        } else if event_type == "response.function_call_arguments.delta" {
+            saw_calls = true
+            let index = responses_json_u64(value, "output_index")
+            let at = anthropic_builder_at(mut builders, index)
+            if at < 64 {
+                builders[at].arguments.push(responses_json_string(value, "delta"))
+            }
+        } else if event_type == "response.function_call_arguments.done" {
+            let index = responses_json_u64(value, "output_index")
+            let at = anthropic_builder_at(mut builders, index)
+            if at < 64 && builders[at].arguments.is_empty() {
+                builders[at].arguments = responses_json_string(value, "arguments")
+            }
+        } else if event_type == "response.output_item.done" {
+            let index = responses_json_u64(value, "output_index")
+            if index < 64 && (try value.get("item")) is .Ok(item) {
+                if responses_json_string(item, "type") == "function_call" {
+                    saw_calls = true
+                    let at = anthropic_builder_at(mut builders, index)
+                    if at < 64 {
+                        if builders[at].id.is_empty() {
+                            builders[at].id = responses_json_string(item, "call_id")
+                            if builders[at].id.is_empty() { builders[at].id = responses_json_string(item, "id") }
+                        }
+                        if builders[at].name.is_empty() { builders[at].name = responses_json_string(item, "name") }
+                        if builders[at].arguments.is_empty() { builders[at].arguments = responses_json_string(item, "arguments") }
+                    }
+                }
+            }
+        } else if event_type == "response.completed" {
+            if (try value.get("response")) is .Ok(response) {
+                let rid = responses_json_string(response, "id")
+                if !rid.is_empty() { id = rid }
+                let rmodel = responses_json_string(response, "model")
+                if !rmodel.is_empty() { model = rmodel }
+                let at = responses_json_u64(response, "created_at")
+                if at > 0 { created = at }
+                if (try response.get("usage")) is .Ok(usage) {
+                    input_tokens = responses_json_u64(usage, "input_tokens")
+                    output_tokens = responses_json_u64(usage, "output_tokens")
+                    total_tokens = responses_json_u64(usage, "total_tokens")
+                }
+            }
+        }
+    }
+    let calls: Vec<ChatToolCall> = []
+    for i in 0..builders.len() {
+        let builder = builders[i]
+        let is_tool = if i < block_types.len() { block_types[i] == "function_call" } else { !builder.name.is_empty() }
+        if is_tool && !builder.name.is_empty() {
+            calls.push(ChatToolCall {
+                id: builder.id.clone(),
+                type: "function",
+                function: ToolCallFunction {
+                    name: builder.name.clone(),
+                    arguments: if builder.arguments.is_empty() { "{}" } else { builder.arguments.clone() },
+                },
+            })
+        }
+    }
+    if total_tokens == 0 { total_tokens = input_tokens + output_tokens }
+    let call_count = calls.len()
+    ChatResponse {
+        id,
+        object: "chat.completion",
+        created,
+        model,
+        choices: [ChatChoice {
+            index: 0,
+            message: ChatChoiceMessage {
+                role: "assistant",
+                content: if content.is_empty() { .None } else { .Some(content) },
+                tool_calls: calls,
+            },
+            finish_reason: if saw_calls || call_count > 0 { "tool_calls" } else { "stop" },
+        }],
+        usage: .Some(ChatUsage { prompt_tokens: input_tokens, completion_tokens: output_tokens, total_tokens }),
+    }
+}
+
+/// Execute one streaming OpenAI Responses request. Incremental UI callbacks are
+/// still pending, but SSE output items, fragmented arguments, usage, and final
+/// metadata are real protocol events. Buffered non-streaming replies remain an
+/// interoperability fallback for simple compatible servers.
+pub fn complete_responses(selection: Selection, move request: ChatRequest) -> ChatResponse
     needs { http.Client }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
     if selection.model.is_empty() || request.model.is_empty() {
         fail ProviderError { message: "model is empty" }
     }
-    let payload = merge_extra_body(selection, std.json.encode(responses_request(selection, request)))?
+    let responses = responses_request(selection, request)
+    responses.stream = true
+    let payload = merge_extra_body(selection, std.json.encode(responses))?
     let text = post_responses(selection, payload)?
-    responses_chat_response(std.json.decode<ResponsesResponse>(text)?)
+    if text.trim().starts_with("event:") || text.trim().starts_with("data:") {
+        parse_responses_sse(text)?
+    } else {
+        responses_chat_response(std.json.decode<ResponsesResponse>(text)?)
+    }
 }
 
 priv fn post_anthropic(selection: Selection, payload: str) -> str
@@ -1217,6 +1383,50 @@ pub fn complete_openai_streaming(selection: Selection, move request: ChatRequest
 }
 
 
+
+test "responses sse parser accumulates output text tool arguments and usage" {
+    let body = r##"event: response.created
+data: {"type":"response.created","response":{"id":"resp_1","object":"response","created_at":123,"model":"gpt-test","output":[],"status":"in_progress"}}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","output_index":0,"item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"ls","arguments":""}}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":0,"delta":"{\"path"}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":0,"delta":"\":\".\"}"}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","output_index":0,"item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"ls","arguments":"{\"path\":\".\"}"}}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","output_index":1,"item":{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":""}]}}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","item_id":"msg_1","output_index":1,"content_index":0,"delta":"res"}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","item_id":"msg_1","output_index":1,"content_index":0,"delta":"ponses ok"}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_1","object":"response","created_at":123,"model":"gpt-test","output":[],"status":"completed","usage":{"input_tokens":13,"output_tokens":7,"total_tokens":20}}}
+
+"##
+    let response = parse_responses_sse(body)?
+    assert response.id == "resp_1" && response.model == "gpt-test" && response.created == 123
+    assert response.choices[0].finish_reason == "tool_calls"
+    assert response.choices[0].message.content == .Some("responses ok")
+    assert response.choices[0].message.tool_calls.len() == 1
+    assert response.choices[0].message.tool_calls[0].id == "call_1"
+    assert response.choices[0].message.tool_calls[0].function.name == "ls"
+    assert response.choices[0].message.tool_calls[0].function.arguments == "{\"path\":\".\"}"
+    if response.usage is .Some(usage) {
+        assert usage.prompt_tokens == 13 && usage.completion_tokens == 7 && usage.total_tokens == 20
+    } else {
+        assert false
+    }
+}
 
 test "responses conversion maps instructions tools and tool results" {
     let assistant = ChatChoiceMessage {
