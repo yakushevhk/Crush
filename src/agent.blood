@@ -85,7 +85,7 @@ pub fn run_coder(selection: provider.Selection, prompt: str, root: str, mode: st
     while steps < MAX_STEPS {
         steps += 1
         let request = provider.chat_request(selection.model, messages.clone(), tools.tool_specs())
-        let response = try { provider.complete_openai(selection, request)? } catch {
+        let response = try { provider.complete_openai_streaming(selection, request)? } catch {
             provider.ProviderError { message, status } => return failure("provider returned HTTP $status: $message", steps, tool_calls, move events),
             http.ClientError.Request { .. } => return failure("provider request failed", steps, tool_calls, move events),
             http.ClientError.Response { .. } => return failure("provider response failed", steps, tool_calls, move events),

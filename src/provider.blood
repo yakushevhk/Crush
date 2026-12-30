@@ -49,6 +49,7 @@ pub struct ChatRequest {
     pub messages: Vec<ChatMessage> = [],
     @std.Json(omit_empty: true)
     pub tools: Vec<ChatTool> = [],
+    pub stream: bool = false,
     @std.Json(omit_empty: true)
     pub temperature: Option<f64>,
     @std.Json(omit_empty: true)
@@ -89,6 +90,63 @@ pub struct ChatResponse {
     pub usage: Option<ChatUsage>,
 }
 
+@derive(std.Eq, std.Show, std.Json)
+pub struct StreamToolFunctionDelta {
+    @std.Json(default: true)
+    pub name: str,
+    @std.Json(default: true)
+    pub arguments: str,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct StreamToolCallDelta {
+    @std.Json(default: true)
+    pub index: u64,
+    @std.Json(default: true)
+    pub id: str,
+    @std.Json(default: true)
+    pub type: str,
+    pub function: StreamToolFunctionDelta,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct StreamDelta {
+    @std.Json(default: true)
+    pub role: str,
+    @std.Json(default: true)
+    pub content: Option<str>,
+    @std.Json(default: true)
+    pub tool_calls: Vec<StreamToolCallDelta>,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct StreamChoice {
+    pub index: u64 = 0,
+    pub delta: StreamDelta,
+    @std.Json(default: true)
+    pub finish_reason: Option<str>,
+}
+
+/// One server-sent chat-completion chunk.
+@derive(std.Eq, std.Show, std.Json)
+pub struct StreamChunk {
+    pub id: str = "",
+    pub object: str = "",
+    pub created: u64 = 0,
+    pub model: str = "",
+    pub choices: Vec<StreamChoice> = [],
+    @std.Json(default: true)
+    pub usage: Option<ChatUsage>,
+}
+
+@derive(std.Eq, std.Show)
+priv struct ToolBuilder {
+    id: str = "",
+    type: str = "function",
+    name: str = "",
+    arguments: str = "",
+}
+
 @derive(std.Eq, std.Show)
 pub struct ProviderError {
     pub message: str,
@@ -125,6 +183,7 @@ pub fn chat_request(model: str, move messages: Vec<ChatMessage>, move tools: Vec
         model: model.clone(),
         messages,
         tools,
+        stream: false,
         temperature: .None,
         max_tokens: .None,
     }
@@ -203,6 +262,52 @@ pub fn resolve(cfg: config.CrushConfig) -> Option<Selection> needs { std.sys.Env
     .None
 }
 
+priv fn post_chat(selection: Selection, payload: str) -> str
+    needs { http.Client }
+    fails { ProviderError, http.ClientError }
+{
+    if selection.base_url.is_empty() {
+        fail ProviderError { message: "provider base_url is empty" }
+    }
+    let options = http.RequestOptions {
+        bearer: if selection.api_key.is_empty() { .None } else { .Some(selection.api_key.clone()) },
+        timeout: .Some(http.ClientTimeout.streaming()),
+    }
+    let response = http.Client.post(endpoint(selection.base_url, "/chat/completions"), http.ClientBody.Json { data: payload.clone() }, options)?
+    let text = response.text()?
+    if response.status < 200 || response.status >= 300 {
+        fail ProviderError { message: text, status: response.status }
+    }
+    text
+}
+
+priv fn process_stream_chunk(chunk: StreamChunk, mut content: str, mut builders: Vec<ToolBuilder>, mut finish: str) -> Option<ChatUsage> {
+    let usage = chunk.usage
+    for choice in chunk.choices {
+        if choice.delta.content is .Some(text) {
+            content.push(text)
+        }
+        for call in choice.delta.tool_calls {
+            if call.index < 64 {
+                if builders.len() <= call.index {
+                    let missing = call.index + 1 - builders.len()
+                    builders.reserve(missing)
+                    for _ in 0..missing {
+                        builders.push(ToolBuilder {})
+                    }
+                }
+                if !call.id.is_empty() { builders[call.index].id = call.id.clone() }
+                if !call.type.is_empty() { builders[call.index].type = call.type.clone() }
+                if !call.function.name.is_empty() { builders[call.index].name.push(call.function.name) }
+                builders[call.index].arguments.push(call.function.arguments)
+            }
+        }
+        if choice.finish_reason is .Some(reason) {
+            finish = reason.clone()
+        }
+    }
+    usage
+}
 /// Execute one non-streaming OpenAI-compatible chat completion. This covers
 /// the first provider-runtime milestone and is the shared base for OpenAI,
 /// OpenRouter, local OpenAI-compatible servers, and custom compatible endpoints.
@@ -219,17 +324,90 @@ pub fn complete_openai(selection: Selection, request: ChatRequest) -> ChatRespon
     if request.model.is_empty() {
         fail ProviderError { message: "request model is empty" }
     }
-    let payload = std.json.encode(request)
-    let options = http.RequestOptions {
-        bearer: if selection.api_key.is_empty() { .None } else { .Some(selection.api_key.clone()) },
-        timeout: .Some(http.ClientTimeout.streaming()),
-    }
-    let response = http.Client.post(endpoint(selection.base_url, "/chat/completions"), http.ClientBody.Json { data: payload }, options)?
-    let text = response.text()?
-    if response.status < 200 || response.status >= 300 {
-        fail ProviderError { message: text, status: response.status }
-    }
+    let text = post_chat(selection, std.json.encode(request))?
     std.json.decode<ChatResponse>(text)?
+}
+
+/// Parse an OpenAI-compatible server-sent-events body into the same logical
+/// response shape used by the agent. This first milestone buffers the SSE body
+/// before accumulation; incremental UI rendering is a later milestone.
+pub fn parse_sse_chat(text: str) -> ChatResponse fails { std.json.Bad } {
+    let content = ""
+    let builders: Vec<ToolBuilder> = []
+    let finish = ""
+    let usage: Option<ChatUsage> = .None
+    let id = ""
+    let model = ""
+    let saw_done = false
+    for event in text.split("\n\n") {
+        let data = ""
+        for line in event.lines() {
+            if line.starts_with("data:") {
+                if !data.is_empty() { data.push("\n") }
+                data.push(line[5..line.len()].trim())
+            }
+        }
+        if data.is_empty() { continue }
+        if data.trim() == "[DONE]" {
+            saw_done = true
+            continue
+        }
+        let chunk = std.json.decode<StreamChunk>(data)?
+        if !chunk.id.is_empty() { id = chunk.id.clone() }
+        if !chunk.model.is_empty() { model = chunk.model.clone() }
+        let new_usage = process_stream_chunk(chunk, mut content, mut builders, mut finish)
+        if new_usage is .Some(u) { usage = .Some(u) }
+    }
+    if !saw_done && text.len() > 0 {
+        // OpenAI-compatible servers are expected to terminate with [DONE], but
+        // some local servers omit it. The buffered events are still useful.
+    }
+    let calls: Vec<ChatToolCall> = []
+    for builder in builders {
+        calls.push(ChatToolCall {
+            id: builder.id.clone(),
+            type: if builder.type.is_empty() { "function" } else { builder.type.clone() },
+            function: ToolCallFunction { name: builder.name.clone(), arguments: builder.arguments.clone() },
+        })
+    }
+    ChatResponse {
+        id,
+        object: "chat.completion",
+        created: 0,
+        model,
+        choices: [ChatChoice {
+            index: 0,
+            message: ChatChoiceMessage {
+                role: "assistant",
+                content: if content.is_empty() { .None } else { .Some(content) },
+                tool_calls: calls,
+            },
+            finish_reason: finish,
+        }],
+        usage,
+    }
+}
+
+/// Execute a streaming OpenAI-compatible request and accumulate its SSE chunks.
+/// The transport is the streaming wire protocol; callback-based incremental
+/// rendering is intentionally separate future work.
+pub fn complete_openai_streaming(selection: Selection, move request: ChatRequest) -> ChatResponse
+    needs { http.Client }
+    fails { ProviderError, http.ClientError, std.json.Bad }
+{
+    if selection.model.is_empty() || request.model.is_empty() {
+        fail ProviderError { message: "model is empty" }
+    }
+    request.stream = true
+    let text = post_chat(selection, std.json.encode(request))?
+    if text.trim().starts_with("data:") {
+        parse_sse_chat(text)?
+    } else {
+        // Some OpenAI-compatible local servers ignore stream=true and return a
+        // normal buffered completion. Accept that degradation rather than
+        // failing an otherwise interoperable endpoint.
+        std.json.decode<ChatResponse>(text)?
+    }
 }
 
 test "endpoint joins exactly one slash" {
@@ -254,6 +432,34 @@ test "chat response decodes first choice" {
     }
 }
 
+
+test "sse parser accumulates content and tool arguments" {
+    let body = """
+data: {"id":"x","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"he"},"finish_reason":null}]}
+
+data: {"id":"x","model":"m","choices":[{"index":0,"delta":{"content":"llo"},"finish_reason":null}]}
+
+data: {"id":"x","model":"m","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"write","arguments":"{\\\"path\\\":"}}]},"finish_reason":null}]}
+
+data: {"id":"x","model":"m","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\\"a\\\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}
+
+data: [DONE]
+
+"""
+    let response = parse_sse_chat(body)?
+    assert response.choices.len() == 1
+    assert response.choices[0].message.content == .Some("hello")
+    assert response.choices[0].message.tool_calls.len() == 1
+    assert response.choices[0].message.tool_calls[0].id == "call_1"
+    assert response.choices[0].message.tool_calls[0].function.name == "write"
+    assert response.choices[0].message.tool_calls[0].function.arguments == "{\"path\":\"a\"}"
+    assert response.choices[0].finish_reason == "tool_calls"
+    if response.usage is .Some(usage) {
+        assert usage.total_tokens == 3
+    } else {
+        assert false
+    }
+}
 
 test "environment fallback selects test provider first" {
     provide { std.sys.Env.Test } {

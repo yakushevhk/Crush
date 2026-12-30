@@ -16,10 +16,10 @@ Statuses:
 | Blood package scaffold | partial | Package, CLI entry, smoke test, initial command dispatch |
 | CLI surface | partial | Persistent global flag parser, mutual-exclusion validation, `help`, `version`, `dirs`, `models`, `schema`, placeholder `run`, and initial `session list/show`; many subcommands still missing |
 | Directory resolution | partial | XDG/data/config/cache resolution without full upstream compatibility or `--data-dir` merging |
-| Agent runtime | partial | Bounded non-streaming coder loop exists with OpenAI-compatible function calling and ten local/network tools; no retries, compaction, cancellation, subagents, or multi-agent orchestration |
-| Provider runtime | partial | HTTP/TLS dependencies locked; non-streaming OpenAI-compatible chat completions, env/config provider selection, response decoding, and usage model bootstrap implemented |
+| Agent runtime | partial | Bounded streaming-wire coder loop exists with OpenAI-compatible function calling and ten local/network tools; no incremental rendering, retries, compaction, cancellation, subagents, or multi-agent orchestration |
+| Provider runtime | partial | HTTP/TLS dependencies locked; OpenAI-compatible non-streaming and streaming chat-completion wire protocols, SSE accumulation, env/config provider selection, response decoding, and usage model bootstrap implemented; incremental streaming callbacks pending |
 | Interactive TUI | planned | Placeholder exits with explanation |
-| Non-interactive run | partial | Executes a bounded tool-using non-streaming coder loop, persists intermediate transcript events, and can resume by explicit or latest session; streaming, exact upstream continuation semantics, and full permissions missing |
+| Non-interactive run | partial | Executes a bounded tool-using streaming-wire coder loop, persists intermediate transcript events, and can resume by explicit or latest session; incremental output rendering, exact upstream continuation semantics, and full permissions missing |
 | Session persistence | partial | JSONL bootstrap persists user, assistant tool-call, tool-result, and final-assistant messages with resumable metadata; list/show exist; SQLite parity pending |
 | Built-in tools | partial | Ten core local/network tools exist; registry coverage, upstream edge semantics, comprehensive capping, file tracking, and remaining tool families pending |
 | Permissions | partial | Read-only tools are allowed in normal mode while write/edit/bash require yolo/sysadmin; basic credential-path protection exists; interactive prompts, allowlists, dangerous-command classification, and audit state pending |
@@ -132,7 +132,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 
 | Provider area | Status | Notes |
 | --- | --- | --- |
-| OpenAI-compatible chat completions | partial | Non-streaming `/chat/completions` with function calling works against a mock server; streaming, vision, reasoning, provider extensions, and exact provider normalization missing |
+| OpenAI-compatible chat completions | partial | Non-streaming `/chat/completions` plus streaming SSE with function-call accumulation work against mock servers; incremental rendering, vision, reasoning, provider extensions, and exact provider normalization missing |
 | Anthropic messages | planned | Includes thinking/tool use/streaming |
 | Hyper | planned | Auth and catalog behavior required |
 | OpenAI first-party | planned | API-key and model metadata |
