@@ -27,7 +27,7 @@ Statuses:
 | LSP | planned | Client, discovery, lifecycle, tools pending |
 | Server/client mode | planned | HTTP API and workspace sharing pending |
 | ACP | planned | Editor protocol pending |
-| Hooks | planned | Execution engine and decision protocol pending |
+| Hooks | partial | PreToolUse matcher/command execution, stdin payload, deny decisions, exit 2/49 handling, timeout, and on_error=deny implemented; parallel execution, halt propagation, input/output rewriting, env vars, and other hook events pending |
 | Plugins | planned | Install/update/lock/digest behavior pending |
 | Skills/custom commands | planned | Discovery and prompt injection pending |
 | OAuth/login | planned | Provider-specific flows pending |
@@ -122,7 +122,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | permissions config | partial | default_mode selects normal/yolo/sysadmin when no explicit mode flag is present, allowed_commands exact/prefix rules allow otherwise-denied bash commands in normal mode, and allowed_write_paths exact/directory-boundary rules allow otherwise-denied write/edit/multiedit/download paths in normal mode; full rule language, write paths, prompts, persistence, and audit state pending |
 | MCP server config | planned | stdio/http/sse definitions and headers |
 | LSP server config | planned | Command, filetypes, initialization options |
-| hooks config | planned | Event/matcher/command schema |
+| hooks config | partial | hooks.PreToolUse entries decode/merge with name, matcher, command, timeout, and on_error |
 | keybindings/themes/options | planned | TUI integration dependent |
 | plugins as trusted shell config | planned | Install/lock model pending |
 | schema generation | partial | Placeholder schema output only |
@@ -194,7 +194,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | MCP channels | planned | Server-initiated events into sessions |
 | LSP auto-discovery | planned | Per-language server detection |
 | LSP document synchronization | planned | Open/change/save and workspace state |
-| hooks | planned | Parallel execution, stdin payloads, env vars, decision parsing |
+| hooks | partial | Sequential PreToolUse stdin payloads and first decision parsing implemented; parallel execution, env vars, rewrite/halt propagation, and remaining events pending |
 | skills | planned | Discovery and context injection |
 | custom commands | planned | Markdown/command definitions and execution |
 | plugins | planned | GitHub fetch, commit pinning, digest locks, updates |

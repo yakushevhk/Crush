@@ -146,6 +146,109 @@ pub struct RunInput {
     pub allowed_write_paths: Vec<str> = [],
     pub context_paths: Vec<str> = [],
     pub global_context_paths: Vec<str> = [],
+    pub pre_tool_hooks: Vec<config.HookConfig> = [],
+    pub session_id: str = "",
+}
+
+
+priv struct HookDecision {
+    deny: bool = false,
+    reason: str = "",
+}
+
+priv struct HookExecution {
+    command: str = "",
+    root: str = "",
+    payload: str = "",
+    timeout_seconds: u64 = 30,
+    on_error: str = "allow",
+}
+
+priv fn hook_failure(exec: HookExecution) -> HookDecision {
+    if exec.on_error == "deny" {
+        HookDecision { deny: true, reason: "hook command failed and on_error is deny" }
+    } else {
+        HookDecision {}
+    }
+}
+
+priv fn run_hook(exec: HookExecution) -> HookDecision needs { std.sys.Env, std.sys.Process } {
+    try {
+        let cmd = std.sys.shell_command(exec.command)
+        cmd.cwd = exec.root.clone()
+        cmd.timeout_ns = (if exec.timeout_seconds == 0 { 30 } else { exec.timeout_seconds }) * 1_000_000_000
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        let write_failed = try {
+            child.write_all(exec.payload)?
+            false
+        } catch {
+            std.sys.IoError { .. } => true,
+        }
+        if write_failed {
+            child.abort()
+            return hook_failure(exec)
+        }
+        let output = child.close()?
+        let deny = false
+        let reason = output.stderr.trim().clone()
+        let exit_code: u64 = 0
+        if output.status is .Code { code } {
+            exit_code = code.to_u64()
+        }
+        if (try std.json.Value.parse(output.stdout.trim())) is .Ok(value) {
+            if tools.string_field(value, "reason") is .Some(json_reason) && reason.is_empty() {
+                reason = json_reason
+            }
+            if tools.string_field(value, "decision") is .Some(decision) {
+                let lower = decision.lower()
+                if lower == "deny" || lower == "block" { deny = true }
+            }
+        }
+        if exit_code == 2 || exit_code == 49 {
+            deny = true
+            if reason.is_empty() {
+                reason = if exit_code == 2 { "blocked by hook" } else { "turn halted by hook" }
+            }
+        }
+        if deny { return HookDecision { deny: true, reason } }
+        if exit_code != 0 { return hook_failure(exec) }
+        HookDecision {}
+    } catch {
+        std.sys.IoError { .. } => hook_failure(exec),
+    }
+}
+
+priv struct PreToolHookInput {
+    hooks: Vec<config.HookConfig> = [],
+    session_id: str = "",
+    root: str = "",
+    tool_name: str = "",
+    tool_call_id: str = "",
+    arguments_json: str = "{}",
+}
+
+/// Run matching PreToolUse hooks sequentially. The result is empty when no
+/// hook denies the call. Parallel execution, input rewriting, halt semantics,
+/// output rewriting, hook environment variables, and post-tool events are
+/// remaining parity work.
+priv fn pre_tool_deny_reason(input: PreToolHookInput) -> str needs { std.sys.Env, std.sys.Process } {
+    for hook in input.hooks {
+        if hook.command.trim().is_empty() { continue }
+        let matched = hook.matcher.is_empty()
+        if !matched {
+            if (try regex.Matcher.compile(hook.matcher, regex.CompileOptions {})) is .Ok(matcher) {
+                matched = regex.is_match(matcher, input.tool_name)
+            }
+        }
+        if !matched { continue }
+        let payload = "{\"event\":\"PreToolUse\",\"hook_event_name\":\"PreToolUse\",\"session_id\":${std.json.encode(input.session_id)},\"cwd\":${std.json.encode(input.root)},\"tool_name\":${std.json.encode(input.tool_name)},\"tool_use_id\":${std.json.encode(input.tool_call_id)},\"tool_input\":${input.arguments_json}}"
+        let decision = run_hook(HookExecution { command: hook.command.clone(), root: input.root.clone(), payload, timeout_seconds: hook.timeout, on_error: hook.on_error.clone() })
+        if decision.deny {
+            if decision.reason.is_empty() { return "blocked by hook" }
+            return decision.reason
+        }
+    }
+    ""
 }
 
 /// Execute the first bounded coder-agent loop. It is intentionally small: one
@@ -216,7 +319,12 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
                 std.sys.Stdio.eprintln("[crush] tool ${call.id}: ${call.function.name} ${call.function.arguments}")
             }
             let result = if (try std.json.Value.parse(call.function.arguments)) is .Ok(arguments) {
-                tools.execute(call.function.name, arguments, root, mode, allowed_commands, allowed_write_paths)
+                let hook_reason = pre_tool_deny_reason(PreToolHookInput { hooks: input.pre_tool_hooks.clone(), session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: std.json.encode(arguments) })
+                if hook_reason.is_empty() {
+                    tools.execute(call.function.name, arguments, root, mode, allowed_commands, allowed_write_paths)
+                } else {
+                    tools.ToolResult { content: "PreToolUse hook denied the tool call: $hook_reason", is_error: true }
+                }
             } else {
                 invalid_arguments_result()
             }

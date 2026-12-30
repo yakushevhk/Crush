@@ -44,6 +44,18 @@ pub struct PermissionConfig {
     pub allowed_write_paths: Vec<str> = [],
 }
 
+
+/// One user-configured shell hook. The execution engine is being built in
+/// increments; this shape matches upstream's JSON representation.
+@derive(std.Json, std.Eq, std.Show)
+pub struct HookConfig {
+    pub name: str = "",
+    pub matcher: str = "",
+    pub command: str = "",
+    pub timeout: u64 = 0,
+    pub on_error: str = "allow",
+}
+
 /// Miscellaneous upstream options that are independent of the TUI.
 @derive(std.Json, std.Eq, std.Show)
 pub struct OptionsConfig {
@@ -63,6 +75,7 @@ pub struct CrushConfig {
     pub models: Map<str, SelectedModel> = Map.new(),
     pub permissions: PermissionConfig = PermissionConfig {},
     pub options: OptionsConfig = OptionsConfig {},
+    pub hooks: Map<str, Vec<HookConfig>> = Map.new(),
 }
 
 pub fn CrushConfig.empty() -> CrushConfig {
@@ -209,6 +222,13 @@ priv fn merge_config(base: CrushConfig, overlay: CrushConfig) -> CrushConfig {
         if !global_context_paths.contains(path) { global_context_paths.push(path.clone()) }
     }
     out.options.global_context_paths = global_context_paths
+    let hooks = base.hooks.clone()
+    for key in overlay.hooks.keys_view() {
+        if overlay.hooks.lookup(key) is .Some(value) {
+            hooks.insert(key.clone(), value.clone())
+        }
+    }
+    out.hooks = hooks
     out
 }
 
