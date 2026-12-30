@@ -119,7 +119,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | environment variable expansion | partial | `$VAR` and `${VAR}` expansion implemented for credential templates; command substitution and full shell semantics pending |
 | provider definitions | planned | Full provider/model schema pending |
 | model selection aliases | planned | models.large provider precedence implemented; small/default runtime resolution pending |
-| permissions config | partial | default_mode selects normal/yolo/sysadmin when no explicit mode flag is present, allowed_commands exact/prefix rules allow otherwise-denied bash commands in normal mode, and allowed_write_paths exact/directory-boundary rules allow otherwise-denied write/edit/multiedit/download paths in normal mode, allowed_tools preapproves named builtin/custom tools in normal mode, and options.disabled_tools removes tools from the schema plus defensively rejects direct calls; full rule language, prompts, persistence, and audit state pending |
+| permissions config | partial | default_mode selects normal/yolo/sysadmin when no explicit mode flag is present, allowed_commands exact/prefix rules allow otherwise-denied bash commands in normal mode, and allowed_write_paths exact/directory-boundary rules allow otherwise-denied write/edit/multiedit/download paths in normal mode, allowed_tools preapproves named builtin/custom tools in normal mode, and options.disabled_tools removes tools from the schema plus defensively rejects direct calls; full rule language, persistent/session prompt approvals, rich prompt UI, and audit state pending |
 | MCP server config | partial | `mcp` maps decode and merge command/args/type/disabled/enabled_tools/disabled_tools/timeout/tool_timeout/url/env shapes; stdio command/args/filtering/timeouts are used, while env expansion, HTTP/SSE, headers, and OAuth remain pending |
 | LSP server config | planned | Command, filetypes, initialization options |
 | hooks config | partial | hooks.PreToolUse/PostToolUse/PostToolUseFailure entries decode/merge with name, matcher, command, timeout, and on_error |
@@ -163,7 +163,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | message compaction | planned | Token-aware summaries and continuation |
 | cancellation/interruption | planned | Ctrl-C/ACP/server cancellation semantics |
 | parallel tool execution | planned | Upstream semantics need mirror tests |
-| permission prompts | planned | Interactive and ACP forms |
+| permission prompts | partial | Interactive line prompts can approve one otherwise-denied bash/write/download/fetch-save call for that call only; session/persistent approvals, rich dialogs, diffs, command previews, per-tool choices, audit state, cancellation, and ACP forms pending |
 | hook pre-tool decisions | planned | Allow/deny/modify/ask behavior |
 | file tracking | planned | Files touched per session |
 | usage tracking | planned | Token/cost aggregation |

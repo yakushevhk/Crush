@@ -880,15 +880,50 @@ pub fn kill_background_job(job_root: str, shell_id: str) -> ToolResult needs { s
     }
 }
 
+
+priv fn permission_write(text: str) -> bool needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+/// Ask for one interactive permission decision. Approval is deliberately
+/// scoped to this single call until persistent/session allowlists land.
+priv fn confirm_permission(name: str, args: std.json.Value) -> bool needs { std.sys.Stdio } {
+    let detail = if name == "bash" {
+        string_field(args, "command") ?? ""
+    } else {
+        file_path_field(args) ?? string_field(args, "url") ?? ""
+    }
+    if detail.is_empty() {
+        if !permission_write("\nPermission required: allow $name? [y/N] ") { return false }
+    } else {
+        if !permission_write("\nPermission required: allow $name `$detail`? [y/N] ") { return false }
+    }
+    let answer = try {
+        terminal_io.read_line()?
+    } catch {
+        std.sys.IoError { .. } => return false,
+    }
+    if answer is .Some(text) {
+        let lower = text.trim().lower()
+        lower == "y" || lower == "yes"
+    } else {
+        false
+    }
+}
+
 /// Execute one built-in tool call by name with a JSON object argument.
-pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, http.Client } {
+pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.Client } {
     let saving_fetch = name == "fetch" && file_path_field(args).is_some()
     if (!read_only(name) || saving_fetch) && mode == "normal" {
+        let denied = false
         if name == "bash" {
             if string_field(args, "command") is .Some(command) {
-                if !safe_read_only_shell(command) && !explicitly_allowed_command(command, allowed_commands) {
-                    return err("permission denied in normal mode; rerun with --yolo, configure permissions.allowed_commands, or use the interactive permission flow when implemented")
-                }
+                denied = !safe_read_only_shell(command) && !explicitly_allowed_command(command, allowed_commands)
             }
         } else {
             let permitted = if write_capable(name) {
@@ -900,8 +935,11 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
             } else {
                 false
             }
-            if !permitted {
-                return err("permission denied in normal mode; rerun with --yolo, configure permissions, or use the interactive permission flow when implemented")
+            denied = !permitted
+        }
+        if denied {
+            if !interactive || !confirm_permission(name, args) {
+                return err("permission denied in normal mode; approve interactively, rerun with --yolo, or configure permissions")
             }
         }
     }
