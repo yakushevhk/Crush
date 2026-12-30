@@ -300,6 +300,191 @@ priv fn should_auto_compact(used_tokens: u64, context_window: u64, max_output_to
     context_window - used_tokens <= compaction_reserve(context_window, max_output_tokens)
 }
 
+
+/// Policy bounding one request-view tool-output pruning pass. Defaults mirror
+/// upstream DefaultPrunePolicy.
+@derive(std.Eq, std.Show)
+pub struct PrunePolicy {
+    pub disabled: bool = false,
+    pub protect_tokens: u64 = 40_000,
+    pub protect_turns: u64 = 2,
+    pub minimum_reclaim: u64 = 20_000,
+    pub protected_tools: Vec<str> = ["question", "todos", "agent", "agentic_fetch", "crush_info"],
+    pub start_tokens: u64 = 0,
+}
+
+/// Result of pruning a cloned provider request view. The canonical transcript
+/// is never mutated.
+pub struct PruneView {
+    pub messages: Vec<provider.ChatMessage> = [],
+    pub saved: u64 = 0,
+}
+
+priv fn prune_policy_for_window(context_window: u64, configured_tail: u64) -> PrunePolicy {
+    let policy = PrunePolicy {}
+    if context_window == 0 { return policy }
+    let tail = tail_budget(context_window, configured_tail)
+    policy.protect_tokens = std.num.min(40_000u64, std.num.max(tail / 2u64, 2_048u64))
+    policy.minimum_reclaim = std.num.max(policy.protect_tokens / 2u64, 2_048u64)
+    policy.start_tokens = context_window * 3u64 / 5u64
+    policy
+}
+
+priv fn estimate_chat_message(message: provider.ChatMessage) -> u64 {
+    let total = if message.content is .Some(content) { tokens(content) } else { 0u64 }
+    for call in message.tool_calls {
+        total += 16u64 + tokens(call.function.name) + tokens(call.function.arguments)
+    }
+    if message.role == "tool" { total += 16u64 }
+    total
+}
+
+priv fn estimate_chat_all(messages: Vec<provider.ChatMessage>) -> u64 {
+    let total: u64 = 0
+    for message in messages { total += estimate_chat_message(message) }
+    total
+}
+
+priv fn chat_turn_boundary(messages: Vec<provider.ChatMessage>, protect_turns: u64) -> u64 {
+    if protect_turns == 0 { return 0 }
+    let seen: u64 = 0
+    let index = messages.len()
+    while index > 0 {
+        index -= 1
+        if messages[index].role != "user" { continue }
+        seen += 1
+        if seen == protect_turns { return index }
+    }
+    0
+}
+
+priv fn chat_tool_name(messages: Vec<provider.ChatMessage>, tool_call_id: str) -> str {
+    for message in messages {
+        for call in message.tool_calls {
+            if call.id == tool_call_id { return call.function.name.clone() }
+        }
+    }
+    "tool"
+}
+
+priv fn protected_tool(policy: view PrunePolicy, name: str) -> bool {
+    for protected in policy.protected_tools {
+        if protected == name { return true }
+    }
+    false
+}
+
+priv fn line_count(text: str) -> u64 {
+    if text.is_empty() { 1u64 } else { text.split("\n").len() }
+}
+
+priv fn first_line(text: str) -> str {
+    let first = if text.split("\n").len() > 0 { text.split("\n")[0].trim() } else { text.trim() }
+    if first.len() > 200 {
+        let truncated = first[..200].clone()
+        truncated.push("…")
+        return truncated
+    }
+    if first.is_empty() { "no message" } else { first }
+}
+
+priv fn spill_pointer(text: str) -> str {
+    if (try text.find("full output: ")) is .Ok(position) {
+        let start = position + "full output: ".len()
+        let rest = text[start..text.len()].clone()
+        let cut = rest.len()
+        if (try rest.find(" ")) is .Ok(space) { cut = std.num.min(cut, space) }
+        if (try rest.find("\n")) is .Ok(newline) { cut = std.num.min(cut, newline) }
+        return rest[..cut].clone()
+    }
+    ""
+}
+
+priv fn prune_skeleton(name: str, tokens: u64, content: str, is_error: bool) -> str {
+    let out = "[tool output pruned: $name; ~"
+    out.push_u64(tokens)
+    out.push(" tokens")
+    let lines = line_count(content)
+    if lines > 1 {
+        out.push(", ")
+        out.push_u64(lines)
+        out.push(" lines")
+    }
+    let spill = spill_pointer(content)
+    if !spill.is_empty() {
+        out.push("; full output: ")
+        out.push(spill)
+    }
+    if is_error {
+        out.push("; it failed: ")
+        out.push(first_line(content))
+    }
+    out.push("]")
+    out
+}
+
+@derive(Copy)
+priv struct PruneCandidate {
+    index: u64 = 0,
+    tokens: u64 = 0,
+}
+
+/// Replace stale tool outputs in a cloned provider request view using the
+/// upstream cache-stable batching rule. Blood's provider wire does not yet
+/// carry binary payload or tool-error metadata, so those upstream dimensions
+/// remain explicit gaps; text shape, turn/token protection, protected tools,
+/// batching, spill pointers, and idempotence are implemented here.
+pub fn prune_chat_view(messages: Vec<provider.ChatMessage>, context_window: u64, configured_tail_tokens: u64) -> PruneView {
+    let policy = prune_policy_for_window(context_window, configured_tail_tokens)
+    prune_chat_view_with_policy(messages, policy)
+}
+
+/// Policy-explicit form used by upstream vector tests and future config.
+pub fn prune_chat_view_with_policy(messages: Vec<provider.ChatMessage>, policy: PrunePolicy) -> PruneView {
+    if policy.disabled || messages.is_empty() { return PruneView { messages: messages.clone() } }
+    if policy.start_tokens > 0 && estimate_chat_all(messages) < policy.start_tokens {
+        return PruneView { messages: messages.clone() }
+    }
+    let boundary = chat_turn_boundary(messages, policy.protect_turns)
+    let candidates: Vec<PruneCandidate> = []
+    let total: u64 = 0
+    for i in 0..boundary {
+        if messages[i].role != "tool" { continue }
+        if messages[i].content is .Some(content) {
+            if content.starts_with("[tool output pruned:") {
+                candidates.clear()
+                total = 0
+                continue
+            }
+            let name = chat_tool_name(messages, messages[i].tool_call_id)
+            if protected_tool(policy, name) { continue }
+            let size = 16u64 + tokens(content)
+            candidates.push(PruneCandidate { index: i, tokens: size })
+            total += size
+        }
+    }
+    if total <= policy.protect_tokens { return PruneView { messages: messages.clone() } }
+    let max_reclaim = total - policy.protect_tokens
+    if max_reclaim < policy.minimum_reclaim { return PruneView { messages: messages.clone() } }
+    let cutoff = if policy.minimum_reclaim > 0 { max_reclaim / policy.minimum_reclaim * policy.minimum_reclaim } else { max_reclaim }
+    let selected: Vec<PruneCandidate> = []
+    let reclaimed: u64 = 0
+    for candidate in candidates {
+        if reclaimed >= cutoff { break }
+        selected.push(candidate)
+        reclaimed += candidate.tokens
+    }
+    if selected.is_empty() || reclaimed < policy.minimum_reclaim { return PruneView { messages: messages.clone() } }
+    let out = messages.clone()
+    for candidate in selected {
+        if out[candidate.index].content is .Some(content) {
+            let name = chat_tool_name(messages, out[candidate.index].tool_call_id)
+            out[candidate.index].content = .Some(prune_skeleton(name, candidate.tokens, content, false))
+        }
+    }
+    PruneView { messages: out, saved: reclaimed }
+}
+
 priv fn repeat_text(text: str, count: u64) -> str {
     let out = ""
     for _ in 0..count { out.push(text) }
@@ -471,4 +656,149 @@ test "safe cuts skip between a call and its result" {
     let messages = long_turn(2u64, 100u64)
     let safe = safe_cuts(messages)
     assert safe == [1u64, 3u64]
+}
+
+priv fn prune_test_policy() -> PrunePolicy {
+    PrunePolicy { protect_tokens: 1_000, protect_turns: 2, minimum_reclaim: 500 }
+}
+
+priv fn prune_tool_turn(label: str, tokens: u64, tool: str) -> Vec<provider.ChatMessage> {
+    let body = repeat_text("o", tokens * 4u64)
+    body.push(" ")
+    body.push(label)
+    [
+        provider.ChatMessage { role: "user", content: .Some("turn $label") },
+        provider.ChatMessage { role: "assistant", content: .Some(""), tool_calls: [provider.ChatToolCall { id: "call-$label", function: provider.ToolCallFunction { name: tool.clone(), arguments: "{}" } }] },
+        provider.ChatMessage { role: "tool", content: .Some(body), tool_call_id: "call-$label" },
+    ]
+}
+
+priv fn push_prune_turn(mut messages: Vec<provider.ChatMessage>, label: str, tokens: u64, tool: str) {
+    for message in prune_tool_turn(label, tokens, tool) {
+        messages.push(message.clone())
+    }
+}
+
+priv fn prune_content(messages: Vec<provider.ChatMessage>, index: u64) -> str {
+    if messages[index].content is .Some(content) { return content.clone() }
+    ""
+}
+
+test "tool pruning replaces stale output and protects the last two turns" {
+    let messages: Vec<provider.ChatMessage> = []
+    push_prune_turn(mut messages, "old", 4_000u64, "view")
+    push_prune_turn(mut messages, "r0", 5u64, "view")
+    push_prune_turn(mut messages, "r1", 5u64, "view")
+    let stored = prune_content(messages, 2u64)
+    let pruned = prune_chat_view_with_policy(messages, prune_test_policy())
+    assert pruned.saved > 0u64
+    assert pruned.messages.len() == messages.len()
+    let skeleton = prune_content(pruned.messages, 2u64)
+    assert skeleton.starts_with("[tool output pruned: view; ~")
+    assert skeleton.contains("tokens]")
+    assert skeleton.len() < stored.len() / 10u64
+    assert !prune_content(pruned.messages, 5u64).starts_with("[tool output pruned:")
+    assert !prune_content(pruned.messages, 8u64).starts_with("[tool output pruned:")
+    assert prune_content(messages, 2u64) == stored
+}
+
+test "tool pruning skips savings below the cache-miss threshold" {
+    let messages: Vec<provider.ChatMessage> = []
+    push_prune_turn(mut messages, "old", 700u64, "grep")
+    push_prune_turn(mut messages, "r0", 5u64, "view")
+    push_prune_turn(mut messages, "r1", 5u64, "view")
+    let policy = PrunePolicy { protect_tokens: 100, protect_turns: 2, minimum_reclaim: 5_000 }
+    let pruned = prune_chat_view_with_policy(messages, policy)
+    assert pruned.saved == 0u64
+    assert pruned.messages == messages
+}
+
+test "tool pruning keeps protected tools verbatim" {
+    let messages: Vec<provider.ChatMessage> = []
+    push_prune_turn(mut messages, "asked", 4_000u64, "question")
+    push_prune_turn(mut messages, "listed", 4_000u64, "view")
+    push_prune_turn(mut messages, "r0", 5u64, "view")
+    push_prune_turn(mut messages, "r1", 5u64, "view")
+    let pruned = prune_chat_view_with_policy(messages, prune_test_policy())
+    assert pruned.saved > 0u64
+    assert !prune_content(pruned.messages, 2u64).starts_with("[tool output pruned:")
+    assert prune_content(pruned.messages, 5u64).starts_with("[tool output pruned: view")
+}
+
+test "tool pruning is idempotent" {
+    let messages: Vec<provider.ChatMessage> = []
+    push_prune_turn(mut messages, "old", 4_000u64, "view")
+    push_prune_turn(mut messages, "r0", 5u64, "view")
+    push_prune_turn(mut messages, "r1", 5u64, "view")
+    let once = prune_chat_view_with_policy(messages, prune_test_policy())
+    assert once.saved > 0u64
+    let twice = prune_chat_view_with_policy(once.messages, prune_test_policy())
+    assert twice.saved == 0u64
+    assert twice.messages == once.messages
+}
+
+test "tool pruning skeleton preserves line count and spill pointer" {
+    let messages: Vec<provider.ChatMessage> = []
+    let long = repeat_text("y", 16_000u64)
+    long.push("\n... [900 lines truncated, full output: /data/.crush/shell-output/run.log] ...")
+    messages.push(provider.ChatMessage { role: "user", content: .Some("run") })
+    messages.push(provider.ChatMessage { role: "assistant", content: .Some(""), tool_calls: [provider.ChatToolCall { id: "c-b", function: provider.ToolCallFunction { name: "bash", arguments: "{}" } }] })
+    messages.push(provider.ChatMessage { role: "tool", content: .Some(long), tool_call_id: "c-b" })
+    push_prune_turn(mut messages, "r0", 5u64, "view")
+    push_prune_turn(mut messages, "r1", 5u64, "view")
+    let pruned = prune_chat_view_with_policy(messages, prune_test_policy())
+    let skeleton = prune_content(pruned.messages, 2u64)
+    assert skeleton.contains("; full output: /data/.crush/shell-output/run.log")
+    assert skeleton.contains(", 2 lines")
+    assert !skeleton.contains(repeat_text("y", 40u64))
+}
+
+test "tool pruning waits for the configured window fill" {
+    let messages: Vec<provider.ChatMessage> = []
+    push_prune_turn(mut messages, "old", 4_000u64, "view")
+    push_prune_turn(mut messages, "r0", 5u64, "view")
+    push_prune_turn(mut messages, "r1", 5u64, "view")
+    let size = estimate_chat_all(messages)
+    let early = PrunePolicy { protect_tokens: 1_000, protect_turns: 2, minimum_reclaim: 500, start_tokens: size + 1u64 }
+    assert prune_chat_view_with_policy(messages, early).saved == 0u64
+    let full = PrunePolicy { protect_tokens: 1_000, protect_turns: 2, minimum_reclaim: 500, start_tokens: size }
+    let pruned = prune_chat_view_with_policy(messages, full)
+    assert pruned.saved > 0u64
+    assert estimate_chat_all(pruned.messages) < size
+}
+
+test "tool pruning batches across minimum reclaim boundaries for cache stability" {
+    let policy = PrunePolicy { protect_tokens: 4_000, protect_turns: 1, minimum_reclaim: 2_000 }
+    let messages: Vec<provider.ChatMessage> = []
+    for i in 0..7u64 { push_prune_turn(mut messages, "t$i", 1_000u64, "view") }
+    let first = prune_chat_view_with_policy(messages, policy)
+    assert first.saved > 0u64
+    let messages2 = messages.clone()
+    push_prune_turn(mut messages2, "t7", 1_000u64, "view")
+    let second = prune_chat_view_with_policy(messages2, policy)
+    assert second.saved == first.saved
+    for i in 0..first.messages.len() {
+        assert second.messages[i] == first.messages[i]
+    }
+    let messages3 = messages.clone()
+    push_prune_turn(mut messages3, "t7", 1_000u64, "view")
+    push_prune_turn(mut messages3, "t8", 1_000u64, "view")
+    let third = prune_chat_view_with_policy(messages3, policy)
+    assert third.saved > second.saved
+    assert third.messages[8] != second.messages[8]
+}
+
+test "tool pruning policy scales protection to the model window" {
+    let big = prune_policy_for_window(600_000u64, 0u64)
+    assert big.protect_tokens == 40_000u64
+    assert !big.disabled
+    let small = prune_policy_for_window(65_536u64, 0u64)
+    assert small.protect_tokens < 40_000u64
+    assert small.protect_tokens >= 2_048u64
+    assert small.minimum_reclaim < 20_000u64
+    let tuned = prune_policy_for_window(600_000u64, 8_000u64)
+    assert tuned.protect_tokens == 4_000u64
+    let unknown = prune_policy_for_window(0u64, 0u64)
+    assert unknown.protect_tokens == 40_000u64
+    assert unknown.minimum_reclaim == 20_000u64
 }

@@ -352,6 +352,18 @@ class BenchHandler(BaseHTTPRequestHandler):
                 self.write(base.sse_chunk({}, usage={"prompt_tokens": 4, "completion_tokens": 5, "total_tokens": 9}))
                 self.write("data: [DONE]\n\n")
                 return
+            if text.startswith("prunebig") and not has_tool_result:
+                index = text.strip().replace("prunebig", "") or "0"
+                self.send_headers()
+                self.write(base.sse_chunk({"role": "assistant"}))
+                args = json.dumps({"description": "large deterministic pruning fixture", "command": "python3 -c 'print(\"x\"*3800,end=\"\")'"})
+                first = {"id": f"prunecall_{index}", "type": "function", "index": 0, "function": {"name": "bash", "arguments": ""}}
+                self.write(base.sse_chunk({"tool_calls": [first]}))
+                piece = {"index": 0, "function": {"arguments": args}}
+                self.write(base.sse_chunk({"tool_calls": [piece]}))
+                self.write(base.sse_chunk({}, "tool_calls"))
+                self.write("data: [DONE]\n\n")
+                return
             if text.startswith("toolcancel") and not has_tool_result:
                 index = text.strip().replace("toolcancel", "") or "0"
                 self.send_headers()
