@@ -186,7 +186,7 @@ priv fn effective_root(flag_cwd: str) -> str needs { std.sys.Env } {
     if flag_cwd.len() > 0 { flag_cwd } else { std.sys.Env.var("PWD") ?? "." }
 }
 
-priv fn run_cmd(words: Vec<str>, custom_data_dir: str, flag_cwd: str, mode: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+priv fn run_cmd(words: Vec<str>, custom_data_dir: str, flag_cwd: str, mode: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, http.Client } {
     if words.len() == 0 {
         return usage_error("run requires a prompt")
     }
@@ -241,11 +241,60 @@ priv fn run_cmd(words: Vec<str>, custom_data_dir: str, flag_cwd: str, mode: str)
             return 1
         },
     }
-    try {
-        print_out("Blood Crush agent runtime is not implemented yet.\nSession journal created: $session_id\nConfigured providers: ${cfg.providers.len()}\nPermission mode: $mode\nContext bytes: ${context.len()}\nReceived prompt: $prompt\n")?
-        1
-    } catch {
-        std.sys.IoError { .. } => 1,
+    if provider.resolve(cfg) is .Some(selection) {
+        let effective_prompt = if context.len() > 0 {
+            "Use this project context when answering.\n$context\n\nUser request:\n$prompt"
+        } else {
+            prompt.clone()
+        }
+        let completion = try { provider.complete_openai(selection, effective_prompt)? } catch {
+            provider.ProviderError { message, status } => {
+                print_err("crush: provider returned HTTP $status: $message")
+                return 1
+            },
+            http.ClientError.Request { .. } => {
+                print_err("crush: provider request failed")
+                return 1
+            },
+            http.ClientError.Response { .. } => {
+                print_err("crush: provider response failed")
+                return 1
+            },
+            std.json.Bad { .. } => {
+                print_err("crush: provider returned invalid chat completion JSON")
+                return 1
+            },
+        }
+        let answer = provider.first_text(completion)
+        try {
+            session.append_message(store, session.make_message(session_id, session.Role.Assistant, answer)?)?
+        } catch {
+            std.sys.IoError { .. } => {
+                print_err("crush: response received, but writing the assistant message failed")
+                return 1
+            },
+            std.Malformed { .. } => {
+                print_err("crush: generated a malformed session path")
+                return 1
+            },
+            std.os.Errno { .. } => {
+                print_err("crush: could not allocate an assistant message id")
+                return 1
+            },
+        }
+        try {
+            print_out("$answer\n")?
+            0
+        } catch {
+            std.sys.IoError { .. } => 1,
+        }
+    } else {
+        try {
+            print_out("Blood Crush agent runtime needs a configured OpenAI-compatible provider.\nSet OPENAI_API_KEY (optionally OPENAI_BASE_URL and OPENAI_MODEL), add one to crush.json, or use CRUSH_TEST_BASE_URL for a local test server.\nSession journal created: $session_id\nConfigured providers: ${cfg.providers.len()}\nPermission mode: $mode\nContext bytes: ${context.len()}\nReceived prompt: $prompt\n")?
+            1
+        } catch {
+            std.sys.IoError { .. } => 1,
+        }
     }
 }
 
@@ -338,7 +387,7 @@ priv fn unimplemented_cmd(command: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, http.Client } {
     let parsed = try { cli_parse.parse(args)? } catch {
         e => {
             print_err("crush: ${e.message}")
@@ -368,7 +417,14 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
-    dispatch(args)
+    provide { http.DnsLookup, std.tasks.PoolTasks, tls.Unaudited } {
+        let client_config = http.ClientReactorConfig.default()
+            .with_allow_http(true)
+            .with_allow_private_ips(true)
+        provide { http.Client.Reactor(client_config) } {
+            dispatch(args)
+        }
+    }
 }
 
 test "help names the major modes" {

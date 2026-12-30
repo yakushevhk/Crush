@@ -1,0 +1,215 @@
+namespace provider
+
+/// One OpenAI-compatible chat message. Multimodal parts, tool calls, reasoning
+/// fields, and provider extensions are modeled in later milestones.
+@derive(std.Eq, std.Show, std.Json)
+pub struct ChatMessage {
+    pub role: str = "",
+    pub content: str = "",
+}
+
+/// Non-streaming OpenAI-compatible chat completion request.
+@derive(std.Eq, std.Show, std.Json)
+pub struct ChatRequest {
+    pub model: str = "",
+    pub messages: Vec<ChatMessage> = [],
+    @std.Json(omit_empty: true)
+    pub temperature: Option<f64>,
+    @std.Json(omit_empty: true)
+    pub max_tokens: Option<u64>,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct ChatChoiceMessage {
+    pub role: str = "",
+    pub content: str = "",
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct ChatChoice {
+    pub index: u64 = 0,
+    pub message: ChatChoiceMessage = ChatChoiceMessage {},
+    pub finish_reason: str = "",
+}
+
+@derive(Copy, std.Eq, std.Show, std.Json)
+pub struct ChatUsage {
+    pub prompt_tokens: u64 = 0,
+    pub completion_tokens: u64 = 0,
+    pub total_tokens: u64 = 0,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct ChatResponse {
+    pub id: str = "",
+    pub object: str = "",
+    pub created: u64 = 0,
+    pub model: str = "",
+    pub choices: Vec<ChatChoice> = [],
+    @std.Json(omit_empty: true)
+    pub usage: Option<ChatUsage>,
+}
+
+@derive(std.Eq, std.Show)
+pub struct ProviderError {
+    pub message: str,
+    pub status: u16 = 0,
+}
+
+/// Join an OpenAI-compatible base URL with a versioned endpoint path.
+pub fn endpoint(base_url: str, path: str) -> str {
+    if base_url.ends_with("/") {
+        "${base_url[..base_url.len() - 1]}$path"
+    } else {
+        "$base_url$path"
+    }
+}
+
+pub fn chat_request(model: str, prompt: str) -> ChatRequest {
+    ChatRequest {
+        model: model.clone(),
+        messages: [ChatMessage { role: "user", content: prompt.clone() }],
+        temperature: .None,
+        max_tokens: .None,
+    }
+}
+
+
+/// Concrete provider endpoint selected for one run.
+@derive(std.Eq, std.Show)
+pub struct Selection {
+    pub provider: str = "",
+    pub base_url: str = "",
+    pub api_key: str = "",
+    pub model: str = "",
+}
+
+priv fn configured_model(cfg: config.CrushConfig, key: str, provider: config.ProviderConfig) -> str {
+    if cfg.models.lookup("large") is .Some(selected) {
+        if (selected.provider.is_empty() || selected.provider == key) && !selected.model.is_empty() {
+            return selected.model.clone()
+        }
+    }
+    if provider.models.len() > 0 {
+        provider.models[0].clone()
+    } else {
+        ""
+    }
+}
+
+/// Resolve the first usable configured OpenAI-compatible provider. Provider
+/// ordering follows the JSON map insertion order in this bootstrap; exact
+/// upstream default-model semantics arrive with the catalog milestone.
+pub fn resolve_configured(cfg: config.CrushConfig) -> Option<Selection> needs { std.sys.Env } {
+    for key in cfg.providers.keys_view() {
+        if cfg.providers.lookup(key) is .Some(p) {
+            if p.disable || p.base_url.is_empty() { continue }
+            if !(p.type.is_empty() || p.type == "openai") { continue }
+            let api_key = config.resolve_credential(p.api_key)
+            if !p.api_key.is_empty() && api_key.is_empty() { continue }
+            let model = configured_model(cfg, key, p)
+            if model.is_empty() { continue }
+            return .Some(Selection {
+                provider: key.clone(),
+                base_url: p.base_url.clone(),
+                api_key,
+                model,
+            })
+        }
+    }
+    .None
+}
+
+/// Resolve a provider from explicit configuration, then conventional OpenAI
+/// environment variables, then test-only loopback variables. No provider is
+/// fabricated when credentials are absent.
+pub fn resolve(cfg: config.CrushConfig) -> Option<Selection> needs { std.sys.Env } {
+    if resolve_configured(cfg) is .Some(selection) {
+        return .Some(selection)
+    }
+    if std.sys.Env.var("CRUSH_TEST_BASE_URL") is .Some(test_base) {
+        return .Some(Selection {
+            provider: "test-openai",
+            base_url: test_base,
+            api_key: std.sys.Env.var("CRUSH_TEST_API_KEY") ?? "",
+            model: std.sys.Env.var("CRUSH_TEST_MODEL") ?? "test-model",
+        })
+    }
+    if std.sys.Env.var("OPENAI_API_KEY") is .Some(key) {
+        if key.is_empty() { return .None }
+        return .Some(Selection {
+            provider: "openai",
+            base_url: std.sys.Env.var("OPENAI_BASE_URL") ?? "https://api.openai.com/v1",
+            api_key: key,
+            model: std.sys.Env.var("OPENAI_MODEL") ?? "gpt-4o-mini",
+        })
+    }
+    .None
+}
+
+/// Execute one non-streaming OpenAI-compatible chat completion. This covers
+/// the first provider-runtime milestone and is the shared base for OpenAI,
+/// OpenRouter, local OpenAI-compatible servers, and custom compatible endpoints.
+pub fn complete_openai(selection: Selection, prompt: str) -> ChatResponse
+    needs { http.Client }
+    fails { ProviderError, http.ClientError, std.json.Bad }
+{
+    if selection.base_url.is_empty() {
+        fail ProviderError { message: "provider base_url is empty" }
+    }
+    if selection.model.is_empty() {
+        fail ProviderError { message: "model is empty" }
+    }
+    let payload = std.json.encode(chat_request(selection.model, prompt))
+    let options = http.RequestOptions {
+        bearer: if selection.api_key.is_empty() { .None } else { .Some(selection.api_key.clone()) },
+        timeout: .Some(http.ClientTimeout.streaming()),
+    }
+    let response = http.Client.post(endpoint(selection.base_url, "/chat/completions"), http.ClientBody.Json { data: payload }, options)?
+    let text = response.text()?
+    if response.status < 200 || response.status >= 300 {
+        fail ProviderError { message: text, status: response.status }
+    }
+    std.json.decode<ChatResponse>(text)?
+}
+
+/// First text choice or an empty string when a provider returned none.
+pub fn first_text(response: ChatResponse) -> str {
+    if response.choices.len() == 0 { "" } else { response.choices[0].message.content.clone() }
+}
+
+test "endpoint joins exactly one slash" {
+    assert endpoint("https://api.openai.com/v1", "/chat/completions") == "https://api.openai.com/v1/chat/completions"
+    assert endpoint("https://api.openai.com/v1/", "/chat/completions") == "https://api.openai.com/v1/chat/completions"
+}
+
+test "chat request encodes OpenAI-compatible payload" {
+    let json = std.json.encode(chat_request("gpt-test", "hello"))
+    assert json.contains("\"model\":\"gpt-test\"")
+    assert json.contains("\"role\":\"user\"")
+    assert json.contains("\"content\":\"hello\"")
+}
+
+test "chat response decodes first choice" {
+    let response = std.json.decode<ChatResponse>(r#"{"id":"x","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}"#)?
+    assert first_text(response) == "hi"
+    if response.usage is .Some(usage) {
+        assert usage.total_tokens == 3
+    } else {
+        assert false
+    }
+}
+
+
+test "environment fallback selects test provider first" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("CRUSH_TEST_BASE_URL", "http://127.0.0.1:9999/v1")
+        std.sys.Env.Test.set("CRUSH_TEST_MODEL", "local-test")
+        let selected = resolve(config.CrushConfig.empty())
+        assert selected is .Some(_)
+        if selected is .Some(selection) {
+            assert selection.provider == "test-openai"
+            assert selection.model == "local-test"
+        }
+    }
+}

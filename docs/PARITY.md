@@ -16,10 +16,10 @@ Statuses:
 | Blood package scaffold | partial | Package, CLI entry, smoke test, initial command dispatch |
 | CLI surface | partial | Persistent global flag parser, mutual-exclusion validation, `help`, `version`, `dirs`, `models`, `schema`, placeholder `run`, and initial `session list/show`; many subcommands still missing |
 | Directory resolution | partial | XDG/data/config/cache resolution without full upstream compatibility or `--data-dir` merging |
-| Agent runtime | planned | No LLM loop yet |
-| Provider runtime | planned | Static bootstrap model catalog only |
+| Agent runtime | partial | Single-turn non-streaming OpenAI-compatible prompt execution exists; no tool-use loop, retries, compaction, cancellation, or multi-agent orchestration |
+| Provider runtime | partial | HTTP/TLS dependencies locked; non-streaming OpenAI-compatible chat completions, env/config provider selection, response decoding, and usage model bootstrap implemented |
 | Interactive TUI | planned | Placeholder exits with explanation |
-| Non-interactive run | planned | CLI accepts prompt but does not execute an agent |
+| Non-interactive run | partial | Executes a single non-streaming OpenAI-compatible completion when configured and persists user/assistant messages; tool use and streaming missing |
 | Session persistence | partial | JSONL bootstrap store creates session metadata and user-message journals; list/show commands exist; SQLite parity pending |
 | Built-in tools | planned | Registry and implementations pending |
 | Permissions | planned | Modes and shell/write safety rules pending |
@@ -132,7 +132,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 
 | Provider area | Status | Notes |
 | --- | --- | --- |
-| OpenAI-compatible chat completions | planned | First wire protocol milestone |
+| OpenAI-compatible chat completions | partial | Non-streaming `/chat/completions` works against a mock server; streaming, tools, vision, reasoning, and provider extensions missing |
 | Anthropic messages | planned | Includes thinking/tool use/streaming |
 | Hyper | planned | Auth and catalog behavior required |
 | OpenAI first-party | planned | API-key and model metadata |
@@ -223,8 +223,8 @@ Each row corresponds to a tool implementation or closely related tool family in 
 4. Implement local file tools (`view`, `write`, `edit`, `ls`, `glob`, `grep`) with permission hooks.
 5. Implement shell execution and background jobs.
 6. Add HTTP/TLS dependencies and implement OpenAI-compatible non-streaming then streaming calls.
-7. Implement a minimal coder agent loop using tool schemas and OpenAI-compatible providers.
-8. Implement `run` end-to-end.
+7. Implement a minimal coder agent loop using tool schemas and OpenAI-compatible providers. **(single-turn no-tool bootstrap landed)**
+8. Implement `run` end-to-end. **(single-turn provider-only path landed; full agent loop pending)**
 9. Implement session resume/list/show and usage accounting.
 10. Implement the first interactive terminal shell.
 
