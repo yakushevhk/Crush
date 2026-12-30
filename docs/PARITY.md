@@ -21,8 +21,8 @@ Statuses:
 | Interactive TUI | planned | Placeholder exits with explanation |
 | Non-interactive run | partial | Executes a bounded tool-using streaming-wire coder loop, persists intermediate transcript events, and can resume by explicit or latest session; incremental output rendering, exact upstream continuation semantics, and full permissions missing |
 | Session persistence | partial | JSONL bootstrap persists user, assistant tool-call, tool-result, and final-assistant messages with resumable metadata; list/show exist; SQLite parity pending |
-| Built-in tools | partial | Ten core local/network tools exist; registry coverage, upstream edge semantics, comprehensive capping, file tracking, and remaining tool families pending |
-| Permissions | partial | Read-only tools are allowed in normal mode while write/edit/bash require yolo/sysadmin; basic credential-path protection exists; interactive prompts, allowlists, dangerous-command classification, and audit state pending |
+| Built-in tools | partial | Ten core local/network tools exist; file-mutating and view/download schemas now use upstream file_path names with legacy path input accepted internally; registry coverage, upstream edge semantics, comprehensive capping, file tracking, and remaining tool families pending |
+| Permissions | partial | Read-only tools are allowed in normal mode; safe shell subset, configured command/write allowlists, credential-path protection, yolo dangerous-command blocking, and sysadmin override exist; interactive prompts, full rules, persistence, and audit state pending |
 | MCP | planned | Blood `mcp` packages exist; integration pending |
 | LSP | planned | Client, discovery, lifecycle, tools pending |
 | Server/client mode | planned | HTTP API and workspace sharing pending |

@@ -24,16 +24,16 @@ priv fn spec(name: str, description: str, parameters: str) -> provider.ChatTool 
 /// descriptions are intentionally concise because every request carries them.
 pub fn tool_specs() -> Vec<provider.ChatTool> {
     [
-        spec("view", "Read part of a UTF-8 project file with line numbers. Use offset and limit for large files.", r#"{"type":"object","properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":0}},"required":["path"],"additionalProperties":false}"#),
-        spec("write", "Create or replace a project file with exact UTF-8 content.", r#"{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}"#),
-        spec("edit", "Replace an exact string in a project file. The match must be unique unless replace_all is true.", r#"{"type":"object","properties":{"path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["path","old_string","new_string"],"additionalProperties":false}"#),
-        spec("multiedit", "Apply a batch of exact string edits to one project file atomically.", r#"{"type":"object","properties":{"path":{"type":"string"},"edits":{"type":"array","items":{"type":"object","properties":{"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["old_string","new_string"],"additionalProperties":false}}},"required":["path","edits"],"additionalProperties":false}"#),
+        spec("view", "Read part of a UTF-8 project file with line numbers. Use offset and limit for large files.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":0}},"required":["file_path"],"additionalProperties":false}"#),
+        spec("write", "Create or replace a project file with exact UTF-8 content.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"content":{"type":"string"}},"required":["file_path","content"],"additionalProperties":false}"#),
+        spec("edit", "Replace an exact string in a project file. The match must be unique unless replace_all is true.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["file_path","old_string","new_string"],"additionalProperties":false}"#),
+        spec("multiedit", "Apply a batch of exact string edits to one project file atomically.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"edits":{"type":"array","items":{"type":"object","properties":{"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["old_string","new_string"],"additionalProperties":false}}},"required":["file_path","edits"],"additionalProperties":false}"#),
         spec("ls", "List a project directory. Directory names end with a slash.", r#"{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}"#),
         spec("grep", "Find regex matches in a project file or recursively in a directory. Non-UTF-8 files are skipped.", r#"{"type":"object","properties":{"path":{"type":"string"},"pattern":{"type":"string"},"max_results":{"type":"integer","minimum":1}},"required":["pattern"],"additionalProperties":false}"#),
         spec("glob", "Find project files by relative-path glob. Supports *, **, and ?.", r#"{"type":"object","properties":{"pattern":{"type":"string"}},"required":["pattern"],"additionalProperties":false}"#),
         spec("bash", "Run a shell command in the project and return captured stdout and stderr.", r#"{"type":"object","properties":{"command":{"type":"string"},"timeout_ms":{"type":"integer","minimum":1}},"required":["command"],"additionalProperties":false}"#),
         spec("fetch", "Retrieve an HTTP or HTTPS URL as UTF-8 text. Large responses are truncated.", r#"{"type":"object","properties":{"url":{"type":"string"},"max_bytes":{"type":"integer","minimum":1}},"required":["url"],"additionalProperties":false}"#),
-        spec("download", "Download an HTTP or HTTPS URL into a project-relative file.", r#"{"type":"object","properties":{"url":{"type":"string"},"path":{"type":"string"}},"required":["url","path"],"additionalProperties":false}"#),
+        spec("download", "Download an HTTP or HTTPS URL into a project-relative file.", r#"{"type":"object","properties":{"url":{"type":"string"},"file_path":{"type":"string"}},"required":["url","file_path"],"additionalProperties":false}"#),
     ]
 }
 
@@ -82,6 +82,15 @@ pub fn bool_field(args: std.json.Value, key: str) -> Option<bool> {
         value.as_bool()
     } else {
         .None
+    }
+}
+
+
+pub fn file_path_field(args: std.json.Value) -> Option<str> {
+    if string_field(args, "file_path") is .Some(path) {
+        .Some(path)
+    } else {
+        string_field(args, "path")
     }
 }
 
@@ -648,7 +657,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
             }
         } else {
             let permitted = if write_capable(name) {
-                if string_field(args, "path") is .Some(path) {
+                if file_path_field(args) is .Some(path) {
                     explicitly_allowed_path(path, allowed_write_paths)
                 } else {
                     false
@@ -661,27 +670,27 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
             }
         }
     }
-    if string_field(args, "path") is .Some(path) {
+    if file_path_field(args) is .Some(path) {
         if protected_path(path) { return err("refusing protected credential path: $path") }
     }
     match name {
         "view" => {
-            let .Some(path) = string_field(args, "path") else { return err("view requires path") }
-            view_file(root, path, u64_field(args, "offset") ?? 1, u64_field(args, "limit") ?? 0)
+            let .Some(path) = file_path_field(args) else { return err("view requires file_path") }
+            view_file(root, path, (u64_field(args, "offset") ?? 0) + 1, u64_field(args, "limit") ?? 0)
         },
         "write" => {
-            let .Some(path) = string_field(args, "path") else { return err("write requires path") }
+            let .Some(path) = file_path_field(args) else { return err("write requires file_path") }
             let .Some(content) = string_field(args, "content") else { return err("write requires content") }
             write_file(root, path, content)
         },
         "edit" => {
-            let .Some(path) = string_field(args, "path") else { return err("edit requires path") }
+            let .Some(path) = file_path_field(args) else { return err("edit requires file_path") }
             let .Some(old) = string_field(args, "old_string") else { return err("edit requires old_string") }
             let .Some(new) = string_field(args, "new_string") else { return err("edit requires new_string") }
             edit_file(EditInput { root: root.clone(), path, old_string: old, new_string: new, replace_all: bool_field(args, "replace_all") ?? false })
         },
         "multiedit" => {
-            let .Some(path) = string_field(args, "path") else { return err("multiedit requires path") }
+            let .Some(path) = file_path_field(args) else { return err("multiedit requires file_path") }
             let edits = args.get("edits") ?? std.json.Value.Null
             multiedit_file(root, path, edits)
         },
@@ -709,7 +718,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
         },
         "download" => {
             let .Some(url) = string_field(args, "url") else { return err("download requires url") }
-            let .Some(path) = string_field(args, "path") else { return err("download requires path") }
+            let .Some(path) = file_path_field(args) else { return err("download requires file_path") }
             download_file(url, root, path)
         },
         _ => err("unknown tool: $name"),
