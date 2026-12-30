@@ -168,7 +168,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | message compaction | planned | Token-aware summaries and continuation |
 | cancellation/interruption | planned | Ctrl-C/ACP/server cancellation semantics |
 | parallel tool execution | planned | Upstream semantics need mirror tests |
-| permission prompts | partial | Interactive line prompts can approve one otherwise-denied bash/write/download/fetch-save call for that call only; session/persistent approvals, rich dialogs, diffs, command previews, per-tool choices, audit state, cancellation, and ACP forms pending |
+| permission prompts | partial | Interactive line prompts can approve once, persist exact session grants, and persist conservative simple-command program grants; rich dialogs, upstream analyzer breadth, diffs, audit state, cancellation, and ACP forms pending |
 | hook pre-tool decisions | partial | Allow/deny plus shallow updated_input rewriting implemented; rich ask flow, halt propagation, exact Claude compatibility, and non-string output rewriting pending |
 | file tracking | planned | Files touched per session |
 | usage tracking | planned | Token/cost aggregation |
@@ -219,6 +219,10 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | server HTTP API | planned | Shared project backend |
 | ACP stdio protocol | planned | Zed/JetBrains editor integration |
 | machine-readable logs/events | planned | Client and debugging support |
+
+## Provider transport hardening
+
+Provider chat, Responses, Anthropic, and model-discovery calls now share bounded response limits (16 MiB provider bodies, 4 MiB catalogs) and a bounded transient retry wrapper (four attempts, exponential backoff, 10 second deadline, including deliberate retry of interrupted POST streams). Scripted loopback evidence for oversized bodies, transient status retries, key pairing, traversal, symlink escape, credential canaries, and process-group cleanup is stored in `docs/security/adversarial-blood-2026-12-30.json`. These are bootstrap safety controls, not proof of exact upstream policy parity.
 
 ## Immediate milestone sequence
 

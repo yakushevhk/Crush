@@ -1,5 +1,11 @@
 namespace provider
 
+/// Buffered provider responses are capped because this bootstrap runtime
+/// accumulates SSE before parsing. Incremental streaming can relax this once
+/// backpressure is truly incremental.
+pub const PROVIDER_MAX_RESPONSE_BYTES: u64 = 16u64 * 1024u64 * 1024u64
+pub const MODELS_MAX_RESPONSE_BYTES: u64 = 4u64 * 1024u64 * 1024u64
+
 @derive(std.Eq, std.Show, std.Json)
 pub struct ToolCallFunction {
     pub name: str = "",
@@ -650,7 +656,7 @@ pub struct Selection {
 /// non-fatal: unreachable or nonstandard endpoints simply yield no discovered
 /// models and normal configuration validation decides whether the provider is
 /// usable.
-pub fn discover_model_ids(base_url: str, api_key: str, extra_headers: Map<str, str>) -> Vec<str> needs { http.Client } {
+pub fn discover_model_ids(base_url: str, api_key: str, provider_type: str, extra_headers: Map<str, str>) -> Vec<str> needs { http.Client, std.sys.Clock } {
     let out: Vec<str> = []
     if base_url.is_empty() { return out }
     let headers: Vec<(str, str)> = []
@@ -659,14 +665,24 @@ pub fn discover_model_ids(base_url: str, api_key: str, extra_headers: Map<str, s
             headers.push((name.clone(), value.clone()))
         }
     }
+    let bearer: Option<str> = .None
+    if !api_key.is_empty() {
+        if provider_type == "anthropic" {
+            headers.push(("x-api-key", api_key.clone()))
+            headers.push(("anthropic-version", "2023-06-01"))
+        } else {
+            bearer = .Some(api_key.clone())
+        }
+    }
     let options = http.RequestOptions {
-        bearer: if api_key.is_empty() { .None } else { .Some(api_key.clone()) },
+        bearer,
         headers,
         timeout: .Some(http.ClientTimeout {}),
+        max_response_bytes: .Some(MODELS_MAX_RESPONSE_BYTES),
     }
-    let response = try { http.Client.get(endpoint(base_url, "/models"), options)? }
-    if response is .Err { return out }
-    if response is .Ok(resp) {
+    let response: Option<http.ClientResponse> = try { execute_provider_request(endpoint(base_url, "/models"), "", options, false)? }
+    if response is .None { return out }
+    if response is .Some(resp) {
         if resp.status < 200 || resp.status >= 300 { return out }
         let text = try { resp.text()? }
         if text is .Err { return out }
@@ -701,7 +717,7 @@ priv fn configured_model(cfg: config.CrushConfig, key: str, provider: config.Pro
     }
 }
 
-priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.ProviderConfig, role: str) -> Option<Selection> needs { std.sys.Env, http.Client } {
+priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.ProviderConfig, role: str) -> Option<Selection> needs { std.sys.Env, http.Client, std.sys.Clock } {
     if p.disable || p.base_url.is_empty() { return .None }
     let normalized_type = config.normalize_provider_type(p.type)
     if !(normalized_type == "openai" || normalized_type == "anthropic" || normalized_type == "responses") { return .None }
@@ -709,7 +725,7 @@ priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.
     if !p.api_key.is_empty() && api_key.is_empty() { return .None }
     let model = configured_model(cfg, key, p, role)
     if model.is_empty() && p.discover_models {
-        let discovered = discover_model_ids(p.base_url, api_key, p.extra_headers)
+        let discovered = discover_model_ids(p.base_url, api_key, normalized_type, p.extra_headers)
         if discovered.len() > 0 { model = discovered[0].clone() }
     }
     if model.is_empty() { return .None }
@@ -742,7 +758,7 @@ priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.
 /// models.large gets first precedence; remaining providers follow JSON map
 /// insertion order. Exact upstream catalog/default semantics arrive with the
 /// catalog milestone.
-pub fn resolve_configured_role(cfg: config.CrushConfig, role: str) -> Option<Selection> needs { std.sys.Env, http.Client } {
+pub fn resolve_configured_role(cfg: config.CrushConfig, role: str) -> Option<Selection> needs { std.sys.Env, http.Client, std.sys.Clock } {
     let preferred = ""
     if cfg.models.lookup(role) is .Some(selected) {
         preferred = selected.provider.clone()
@@ -765,21 +781,21 @@ pub fn resolve_configured_role(cfg: config.CrushConfig, role: str) -> Option<Sel
     .None
 }
 
-pub fn resolve_configured(cfg: config.CrushConfig) -> Option<Selection> needs { std.sys.Env, http.Client } {
+pub fn resolve_configured(cfg: config.CrushConfig) -> Option<Selection> needs { std.sys.Env, http.Client, std.sys.Clock } {
     resolve_configured_role(cfg, "large")
 }
 
 /// Resolve one configured model role. Explicit roles are used for small-model
 /// subagents; callers fall back to the large selection when the role is not
 /// configured, matching upstream's degraded behavior.
-pub fn resolve_role(cfg: config.CrushConfig, role: str) -> Option<Selection> needs { std.sys.Env, http.Client } {
+pub fn resolve_role(cfg: config.CrushConfig, role: str) -> Option<Selection> needs { std.sys.Env, http.Client, std.sys.Clock } {
     resolve_configured_role(cfg, role)
 }
 
 /// Resolve a provider from explicit configuration, then conventional OpenAI
 /// environment variables, then test-only loopback variables. No provider is
 /// fabricated when credentials are absent.
-pub fn resolve(cfg: config.CrushConfig) -> Option<Selection> needs { std.sys.Env, http.Client } {
+pub fn resolve(cfg: config.CrushConfig) -> Option<Selection> needs { std.sys.Env, http.Client, std.sys.Clock } {
     if resolve_configured(cfg) is .Some(selection) {
         return .Some(selection)
     }
@@ -841,6 +857,35 @@ pub fn encode_chat_payload(selection: Selection, request: ChatRequest) -> str fa
     merge_extra_body(selection, std.json.encode(request))?
 }
 
+/// Execute one provider HTTP request with bounded upstream-style transient
+/// retries. POSTs are retried deliberately because Crush's oracle retries
+/// interrupted completion streams; the deadline and attempt budget prevent an
+/// unavailable provider from hanging a session indefinitely.
+priv fn execute_provider_request(url: str, payload: str, options: http.RequestOptions, is_post: bool) -> http.ClientResponse
+    needs { http.Client, std.sys.Clock }
+    fails { ProviderError, http.ClientError }
+{
+    let req0 = if is_post {
+        http.ClientRequest.post(url).with_json_body(payload)
+    } else {
+        http.ClientRequest.get(url)
+    }
+    let req = try {
+        req0.with_options(options)?
+    } catch {
+        err => fail ProviderError { message: "invalid provider HTTP header" },
+    }
+    let retry = http.RetryConfig.backoff(http.BackoffOptions {
+        attempts: 4,
+        base_ms: 200,
+        max_delay_ms: 2_000,
+        deadline_ms: .Some(10_000),
+        jitter: false,
+        retry_non_idempotent: true,
+    })
+    http.execute_with_retry(req, move retry)?
+}
+
 priv fn provider_headers(selection: Selection) -> Vec<(str, str)> {
     let headers: Vec<(str, str)> = []
     for name in selection.extra_headers.keys_view() {
@@ -859,7 +904,7 @@ priv fn provider_headers(selection: Selection) -> Vec<(str, str)> {
 }
 
 priv fn post_chat(selection: Selection, payload: str) -> str
-    needs { http.Client }
+    needs { http.Client, std.sys.Clock }
     fails { ProviderError, http.ClientError }
 {
     if selection.base_url.is_empty() {
@@ -870,8 +915,9 @@ priv fn post_chat(selection: Selection, payload: str) -> str
         bearer: if selection.api_key.is_empty() { .None } else { .Some(selection.api_key.clone()) },
         headers,
         timeout: .Some(http.ClientTimeout.streaming()),
+        max_response_bytes: .Some(PROVIDER_MAX_RESPONSE_BYTES),
     }
-    let response = http.Client.post(endpoint(selection.base_url, "/chat/completions"), http.ClientBody.Json { data: payload.clone() }, options)?
+    let response = execute_provider_request(endpoint(selection.base_url, "/chat/completions"), payload, options, true)?
     let text = response.text()?
     if response.status < 200 || response.status >= 300 {
         fail ProviderError { message: text, status: response.status }
@@ -909,7 +955,7 @@ priv fn process_stream_chunk(chunk: StreamChunk, mut content: str, mut builders:
 
 
 priv fn post_responses(selection: Selection, payload: str) -> str
-    needs { http.Client }
+    needs { http.Client, std.sys.Clock }
     fails { ProviderError, http.ClientError }
 {
     if selection.base_url.is_empty() {
@@ -920,8 +966,9 @@ priv fn post_responses(selection: Selection, payload: str) -> str
         bearer: if selection.api_key.is_empty() { .None } else { .Some(selection.api_key.clone()) },
         headers,
         timeout: .Some(http.ClientTimeout.streaming()),
+        max_response_bytes: .Some(PROVIDER_MAX_RESPONSE_BYTES),
     }
-    let response = http.Client.post(endpoint(selection.base_url, "/responses"), http.ClientBody.Json { data: payload.clone() }, options)?
+    let response = execute_provider_request(endpoint(selection.base_url, "/responses"), payload, options, true)?
     let text = response.text()?
     if response.status < 200 || response.status >= 300 {
         fail ProviderError { message: text, status: response.status }
@@ -1091,7 +1138,7 @@ pub fn parse_responses_sse(text: str) -> ChatResponse fails { std.json.Bad } {
 /// metadata are real protocol events. Buffered non-streaming replies remain an
 /// interoperability fallback for simple compatible servers.
 pub fn complete_responses(selection: Selection, move request: ChatRequest) -> ChatResponse
-    needs { http.Client }
+    needs { http.Client, std.sys.Clock }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
     if selection.model.is_empty() || request.model.is_empty() {
@@ -1109,7 +1156,7 @@ pub fn complete_responses(selection: Selection, move request: ChatRequest) -> Ch
 }
 
 priv fn post_anthropic(selection: Selection, payload: str) -> str
-    needs { http.Client }
+    needs { http.Client, std.sys.Clock }
     fails { ProviderError, http.ClientError }
 {
     if selection.base_url.is_empty() {
@@ -1123,8 +1170,9 @@ priv fn post_anthropic(selection: Selection, payload: str) -> str
     let options = http.RequestOptions {
         headers,
         timeout: .Some(http.ClientTimeout.streaming()),
+        max_response_bytes: .Some(PROVIDER_MAX_RESPONSE_BYTES),
     }
-    let response = http.Client.post(endpoint(selection.base_url, "/messages"), http.ClientBody.Json { data: payload.clone() }, options)?
+    let response = execute_provider_request(endpoint(selection.base_url, "/messages"), payload, options, true)?
     let text = response.text()?
     if response.status < 200 || response.status >= 300 {
         fail ProviderError { message: text, status: response.status }
@@ -1281,7 +1329,7 @@ pub fn parse_anthropic_sse(text: str) -> ChatResponse fails { std.json.Bad } {
 /// chat response shape. Servers that ignore `stream` and return a normal JSON
 /// response remain accepted as an interoperability fallback.
 pub fn complete_anthropic(selection: Selection, move request: ChatRequest) -> ChatResponse
-    needs { http.Client }
+    needs { http.Client, std.sys.Clock }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
     if selection.model.is_empty() {
@@ -1303,7 +1351,7 @@ pub fn complete_anthropic(selection: Selection, move request: ChatRequest) -> Ch
 
 /// Dispatch one agent completion through the selected provider protocol.
 pub fn complete_chat_streaming(selection: Selection, move request: ChatRequest) -> ChatResponse
-    needs { http.Client }
+    needs { http.Client, std.sys.Clock }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
     if selection.provider_type == "anthropic" {
@@ -1341,7 +1389,7 @@ pub fn apply_model_override(selection: Selection, override: str) -> Result<Selec
 /// the first provider-runtime milestone and is the shared base for OpenAI,
 /// OpenRouter, local OpenAI-compatible servers, and custom compatible endpoints.
 pub fn complete_openai(selection: Selection, request: ChatRequest) -> ChatResponse
-    needs { http.Client }
+    needs { http.Client, std.sys.Clock }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
     if selection.base_url.is_empty() {
@@ -1421,7 +1469,7 @@ pub fn parse_sse_chat(text: str) -> ChatResponse fails { std.json.Bad } {
 /// The transport is the streaming wire protocol; callback-based incremental
 /// rendering is intentionally separate future work.
 pub fn complete_openai_streaming(selection: Selection, move request: ChatRequest) -> ChatResponse
-    needs { http.Client }
+    needs { http.Client, std.sys.Clock }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
     if selection.model.is_empty() || request.model.is_empty() {

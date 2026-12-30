@@ -1102,6 +1102,28 @@ priv struct PermissionGrantStore {
     pub grants: Vec<str> = [],
 }
 
+/// Extract the executable from a conservative simple shell command. Commands
+/// containing shell syntax are intentionally not eligible for program-wide
+/// grants; they can only be approved exactly or denied.
+priv fn simple_shell_program(command: str) -> str {
+    let trimmed = command.trim()
+    if trimmed.is_empty() { return "" }
+    for ch in ["|", "&", ";", "<", ">", "(", ")", "`", "\"", "'"] {
+        if trimmed.contains(ch) { return "" }
+    }
+    let first = trimmed.split(" ")[0]
+    if first.contains("=") || first.is_empty() { return "" }
+    for ch in std.bytes.of_str(first) {
+        if !(std.text.is_ascii_alnum(ch) || ch == '/' || ch == '_' || ch == '-' || ch == '+' || ch == '.') { return "" }
+    }
+    first.clone()
+}
+
+priv fn program_permission_key(command: str) -> str {
+    let program = simple_shell_program(command)
+    if program.is_empty() { "" } else { "bash-program:$program" }
+}
+
 priv fn permission_key(name: str, args: std.json.Value) -> str {
     if name == "bash" {
         if string_field(args, "command") is .Some(command) && !command.is_empty() { return "bash:$command" }
@@ -1173,6 +1195,8 @@ priv fn confirm_permission(name: str, args: std.json.Value) -> str needs { std.s
     }
     if detail.is_empty() {
         if !permission_write("\nPermission required: allow $name? [y]es once/[s]ession/[N]o ") { return "no" }
+    } else if name == "bash" && !program_permission_key(detail).is_empty() {
+        if !permission_write("\nPermission required: allow $name `$detail`? [y]es once/[s]ession exact/[p]rogram/[N]o ") { return "no" }
     } else {
         if !permission_write("\nPermission required: allow $name `$detail`? [y]es once/[s]ession/[N]o ") { return "no" }
     }
@@ -1184,6 +1208,7 @@ priv fn confirm_permission(name: str, args: std.json.Value) -> str needs { std.s
     if answer is .Some(text) {
         let lower = text.trim().lower()
         if lower == "s" || lower == "session" { return "session" }
+        if lower == "p" || lower == "program" { return "program" }
         if lower == "y" || lower == "yes" { return "once" }
     }
     "no"
@@ -1195,11 +1220,25 @@ priv fn confirm_permission(name: str, args: std.json.Value) -> str needs { std.s
 pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root: str, interactive: bool) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     let grant_key = permission_key(name, args)
     if permission_granted(job_root, grant_key) { return true }
+    if name == "bash" {
+        if string_field(args, "command") is .Some(command) {
+            let program_key = program_permission_key(command)
+            if !program_key.is_empty() && permission_granted(job_root, program_key) { return true }
+        }
+    }
     if !interactive { return false }
     let decision = confirm_permission(name, args)
     if decision == "session" {
         let _ = save_permission_grant(job_root, grant_key)
         true
+    } else if decision == "program" {
+        if name == "bash" && string_field(args, "command") is .Some(command) {
+            let program_key = program_permission_key(command)
+            if program_key.is_empty() { return false }
+            let _ = save_permission_grant(job_root, program_key)
+            return true
+        }
+        false
     } else {
         decision == "once"
     }
@@ -1332,6 +1371,16 @@ test "session permission grants persist exact keys" {
         assert !permission_granted(job_root, "bash:echo other")
         let args = std.json.Value.parse(r#"{"command":"echo hi"}"#)?
         assert permission_key("bash", args) == "bash:echo hi"
+    }
+}
+
+test "program permission keys are conservative and simple" {
+    provide { std.sys.Host } {
+        assert program_permission_key("python3 app.py") == "bash-program:python3"
+        assert program_permission_key("/usr/bin/python3 app.py") == "bash-program:/usr/bin/python3"
+        assert program_permission_key("python3 app.py && rm x").is_empty()
+        assert program_permission_key("sh -c 'echo hi'").is_empty()
+        assert simple_shell_program("cargo test") == "cargo"
     }
 }
 

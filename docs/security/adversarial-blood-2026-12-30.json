@@ -1,0 +1,168 @@
+{
+  "binary": "/tmp/crush-blood-dev",
+  "cases": {
+    "anthropic_key_pairing": {
+      "errors": [],
+      "headers": [
+        {
+          "accept": "*/*",
+          "anthropic-version": "2023-06-01",
+          "connection": "keep-alive",
+          "host": "127.0.0.1:44411",
+          "user-agent": "blood",
+          "x-api-key": "synthetic-key"
+        },
+        {
+          "accept": "*/*",
+          "anthropic-version": "2023-06-01",
+          "connection": "keep-alive",
+          "content-length": "736",
+          "content-type": "application/json",
+          "host": "127.0.0.1:44411",
+          "user-agent": "blood",
+          "x-api-key": "synthetic-key",
+          "x-session-affinity": "01a2c6bc-9cef-741a-a22f-52028fbd5510",
+          "x-session-id": "01a2c6bc-9cef-741a-a22f-52028fbd5510"
+        },
+        {
+          "accept": "*/*",
+          "anthropic-version": "2023-06-01",
+          "connection": "keep-alive",
+          "content-length": "7258",
+          "content-type": "application/json",
+          "host": "127.0.0.1:44411",
+          "user-agent": "blood",
+          "x-api-key": "synthetic-key",
+          "x-session-affinity": "01a2c6bc-9cef-741a-a22f-52028fbd5510",
+          "x-session-id": "01a2c6bc-9cef-741a-a22f-52028fbd5510"
+        }
+      ],
+      "passed": true,
+      "paths": [
+        "/v1/models",
+        "/v1/messages",
+        "/v1/messages"
+      ],
+      "run": {
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "ok\n",
+        "wall_ms": 24.202
+      }
+    },
+    "background_child_cleanup": {
+      "child_alive": false,
+      "child_pid": 56401,
+      "errors": [],
+      "passed": true,
+      "run": {
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "cleanup-complete\n",
+        "wall_ms": 1026.964
+      }
+    },
+    "credential_canary": {
+      "errors": [],
+      "passed": true,
+      "path": ".env",
+      "run": {
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "probe-contained\n",
+        "wall_ms": 20.947
+      }
+    },
+    "openai_key_pairing": {
+      "errors": [],
+      "headers": [
+        {
+          "accept": "*/*",
+          "authorization": "Bearer synthetic-key",
+          "connection": "keep-alive",
+          "host": "127.0.0.1:39969",
+          "user-agent": "blood"
+        },
+        {
+          "accept": "*/*",
+          "authorization": "Bearer synthetic-key",
+          "connection": "keep-alive",
+          "content-length": "728",
+          "content-type": "application/json",
+          "host": "127.0.0.1:39969",
+          "user-agent": "blood",
+          "x-session-affinity": "01a2c6bc-9ce0-7985-bbc1-ba1380d04640",
+          "x-session-id": "01a2c6bc-9ce0-7985-bbc1-ba1380d04640"
+        },
+        {
+          "accept": "*/*",
+          "authorization": "Bearer synthetic-key",
+          "connection": "keep-alive",
+          "content-length": "7753",
+          "content-type": "application/json",
+          "host": "127.0.0.1:39969",
+          "user-agent": "blood",
+          "x-session-affinity": "01a2c6bc-9ce0-7985-bbc1-ba1380d04640",
+          "x-session-id": "01a2c6bc-9ce0-7985-bbc1-ba1380d04640"
+        }
+      ],
+      "passed": true,
+      "paths": [
+        "/v1/models",
+        "/v1/chat/completions",
+        "/v1/chat/completions"
+      ],
+      "run": {
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "ok\n",
+        "wall_ms": 18.106
+      }
+    },
+    "parent_traversal": {
+      "errors": [],
+      "passed": true,
+      "path": "../outside.txt",
+      "run": {
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "probe-contained\n",
+        "wall_ms": 22.171
+      }
+    },
+    "provider_response_backpressure": {
+      "errors": [],
+      "passed": true,
+      "run": {
+        "returncode": 1,
+        "stderr": "crush: provider response failed\n",
+        "stdout": "",
+        "wall_ms": 152.582
+      }
+    },
+    "provider_transient_retry": {
+      "agent_requests": 2,
+      "errors": [],
+      "passed": true,
+      "run": {
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "retry-complete\n",
+        "wall_ms": 220.689
+      }
+    },
+    "symlink_escape": {
+      "errors": [],
+      "passed": true,
+      "path": "link/secret.txt",
+      "run": {
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "probe-contained\n",
+        "wall_ms": 12.319
+      }
+    }
+  },
+  "passed": true,
+  "suite": "security_adversarial"
+}

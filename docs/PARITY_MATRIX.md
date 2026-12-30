@@ -15,7 +15,7 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 | P0-CLI-04 | session switch/resume by id/prefix/latest | Exact ID/prefix resolution and continuation semantics | partial | Scripted synthetic edit/test/resume passes against both Blood and exact upstream binary; `--session`/`--continue` mock-provider paths | Prefix ambiguity/errors exactness, server notifications, SQLite |
 | P0-CLI-05 | session show/last/rename/delete | Detailed typed messages, JSON, exact resolution | partial | list/show/last/rename/delete implemented on JSONL | JSON shapes, pager behavior, vacuum, SQLite |
 | P0-CLI-06 | compaction/resume compacted session | Automatic/manual compaction with summaries and state | missing | none | Compaction model, prompts, token thresholds, resume state |
-| P0-CLI-07 | permissions ask/deny/once | Rich permission dialog, exact command analysis, persistent rules | partial | Interactive once/session prompts and exact grants tested | Rich UI, deny/program rules, persistent audit, cancellation |
+| P0-CLI-07 | permissions ask/deny/once | Rich permission dialog, exact command analysis, persistent rules | partial | Interactive once/session exact grants plus conservative simple-command program grants tested | Rich UI, upstream command analyzer breadth, persistent audit, cancellation |
 | P0-CLI-08 | model switching in session | Interactive model picker plus role aliases and catalog | partial | `--model`, `--small-model`, config roles, subagent small-model test | Interactive picker, catalog, provider metadata, live switching |
 | P0-CLI-09 | streaming text/diff/tool/code blocks | Incremental rendered markdown/code/diff/tool state in TUI | missing | Provider SSE parsers buffer complete body | Incremental callbacks, renderer, diffs, code blocks, width tests |
 | P0-CLI-10 | file mentions and fuzzy search | `@` file mention completion/fuzzy picker | missing | none | TUI completion index, ignore rules, fuzzing, width tests |
@@ -82,12 +82,12 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 
 | Surface | Status | Evidence | Missing exactness |
 |---|---|---|---|
-| OpenAI-compatible completions | partial | live mock tool loops and fragmented SSE unit tests | incremental callbacks/retry/backpressure/cost caps |
+| OpenAI-compatible completions | partial | live mock tool loops, fragmented SSE, bounded bodies, transient-retry integration | incremental callbacks/cost caps/exact upstream retry policy |
 | OpenAI Responses | partial | typed input/output, tools, streaming SSE accumulation tests | store/conversation/files/images/built-in tools/service tier |
 | Anthropic messages | partial | block conversion, grouped tool results, SSE accumulation live mock | thinking/images/cache/betas/OAuth/incremental callbacks |
 | `/models` discovery | partial | live mock discovery test | provider-specific enrichment/catalog programs/caching |
 | provider key/session pairing | partial | bearer/x-api-key plus session affinity headers | adversarial matrix for cross-provider leakage/proxy behavior |
-| retry/rate-limit/backoff | missing | none | typed retry tests |
+| retry/rate-limit/backoff | partial | scripted mock-provider 500-then-success case passes in `tests/security_adversarial.py`; bounded shared retry wrapper uses 4 attempts/10s deadline | exact upstream provider-specific policy, Retry-After matrix, cancellation tests |
 | cost limits | missing | token accounting only | pricing catalog, budget enforcement |
 | other providers | missing | — | Gemini/Bedrock/Copilot/Hyper/MiniMax/Vercel/etc. |
 
@@ -95,16 +95,16 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 
 | Threat | Required oracle test | Status | Evidence / honest gap |
 |---|---|---|---|
-| tool argument path traversal | `../`, absolute, home paths rejected in every file-capable tool | partial | centralized rejection; matrix not exhaustive across custom/MCP paths |
+| tool argument path traversal | `../`, absolute, home paths rejected in every file-capable tool | partial | scripted adversarial parent-traversal case passes; centralized rejection exists | matrix not exhaustive across custom/MCP paths |
 | symlink escape | symlinked dirs/files cannot escape project | pass for direct file tools | `project paths reject symlink escapes...` Blood test; race/hardlink coverage pending |
-| protected credential paths | `.env`, SSH keys, credentials blocked | partial | string heuristic test coverage exists; symlink/encoding bypass review pending |
+| protected credential paths | `.env`, SSH keys, credentials blocked | partial | scripted `.env` canary case passes and exact protected-path wording is asserted | symlink/encoding bypass review pending |
 | shell timeout | command terminates within timeout and child processes cleaned | partial | auto-background behavior intentionally changes semantics; process-group cleanup not fully adversarially proven |
-| child cleanup | MCP/plugin/custom/shell children reaped/killed on error | partial | MCP close/abort linear ownership; broad fault-injection matrix missing |
+| child cleanup | MCP/plugin/custom/shell children reaped/killed on error | partial | MCP close/abort linear ownership; scripted detached-shell process-group kill case passes | broad fault-injection matrix missing |
 | partial SSE | fragmented text/tool arguments across all provider protocols | partial | unit fragmented OpenAI/Anthropic/Responses fixtures; malformed/truncated stream tests pending |
-| HTTP backpressure/size caps | huge SSE/fetch bodies bounded without memory blowup | missing | providers buffer entire body; no hard model-input caps |
-| provider retries/rate limiting | bounded retry, no credential leakage, no infinite loop | missing | no retry engine |
+| HTTP backpressure/size caps | huge SSE/fetch bodies bounded without memory blowup | partial | provider responses capped at 16 MiB and `/models` at 4 MiB; scripted oversized-body case passes | true incremental backpressure and broader fetch/input caps pending |
+| provider retries/rate limiting | bounded retry, no credential leakage, no infinite loop | partial | scripted 500-then-success retry passes with exactly two agent requests; credential-bearing requests are zeroized by Blood HTTP retry middleware | exact retry statuses, Retry-After, provider-specific attempts, cancellation matrix pending |
 | cost/token limits | configured spend/token caps stop run | missing | usage tracked only |
-| key/provider pairing | Anthropic x-api-key vs OpenAI bearer never mixed; extra headers cannot silently override critical auth incorrectly | partial | protocol construction tests; no adversarial duplicate-header matrix |
+| key/provider pairing | Anthropic x-api-key vs OpenAI bearer never mixed; extra headers cannot silently override critical auth incorrectly | partial | scripted exact-header adversarial checks pass for `/models` and message endpoints in `docs/security/adversarial-blood-2026-12-30.json` | duplicate/extra-header override matrix and upstream differential evidence pending |
 | tool-injection resistance | untrusted file/web/MCP text cannot rewrite tool behavior or exfiltrate secrets | partial | prompt separation exists conceptually; no adversarial corpus or canary tests |
 | shell dangerous commands | destructive commands blocked in yolo unless sysadmin | partial | heuristic tests; upstream parser parity incomplete |
 | SSRF/network egress | fetch/download allowlists and local network policy | missing | broad HTTP access currently allowed when tool invoked |
