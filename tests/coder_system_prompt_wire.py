@@ -39,7 +39,7 @@ def run_one(binary, project, data):
         "NO_PROXY": "127.0.0.1,localhost",
     })
     before = len(bp.BenchHandler.chat_payloads)
-    result = subprocess.run([str(binary), "--cwd", str(project), "--data-dir", str(data), "run", "-q", "hello"], cwd=project, env=env, capture_output=True, text=True, timeout=20)
+    result = subprocess.run([str(binary), "--cwd", str(project), "--data-dir", str(data), "run", "-q", "hello"], cwd=project, env=env, capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
     payloads = [payload for payload in bp.BenchHandler.chat_payloads[before:] if payload.get("tools")]
     return result, payloads
 

@@ -40,6 +40,7 @@ pub struct ChatToolFunction {
     pub name: str = "",
     pub description: str = "",
     pub parameters: std.json.Value = .Null,
+    pub strict: bool = false,
 }
 
 @derive(std.Eq, std.Show, std.Json)
@@ -63,6 +64,8 @@ pub struct ChatRequest {
     pub stream: bool = false,
     @std.Json(omit_empty: true)
     pub stream_options: Option<ChatStreamOptions>,
+    @std.Json(omit_empty: true)
+    pub tool_choice: str = "",
     @std.Json(omit_empty: true)
     pub temperature: Option<f64>,
     @std.Json(omit_empty: true)
@@ -222,12 +225,14 @@ pub fn assistant_message(move message: ChatChoiceMessage) -> ChatMessage {
 }
 
 pub fn chat_request(model: str, move messages: Vec<ChatMessage>, move tools: Vec<ChatTool>) -> ChatRequest {
+    let tool_choice = if tools.len() > 0 { "auto" } else { "" }
     ChatRequest {
         model: model.clone(),
         messages,
         tools,
         stream: false,
         stream_options: .None,
+        tool_choice,
         temperature: .None,
         max_tokens: .None,
         reasoning_effort: .None,

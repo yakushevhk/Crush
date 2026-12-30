@@ -658,32 +658,43 @@ priv fn read_subagent_builtin(name: str) -> bool {
 }
 
 priv fn plan_builtin_tool(name: str) -> bool {
-    name == "glob" || name == "grep" || name == "ls" || name == "lsp_call_hierarchy" || name == "lsp_definition" || name == "lsp_symbols" || name == "question" || name == "view"
+    name == "agent" || name == "agent_dispatch" || name == "agent_send" || name == "agent_status" || name == "agent_stop" || name == "glob" || name == "grep" || name == "ls" || name == "lsp_call_hierarchy" || name == "lsp_definition" || name == "lsp_symbols" || name == "question" || name == "sourcegraph" || name == "view"
+}
+
+priv fn subagent_lifecycle_tool(name: str) -> bool {
+    name == "agent" || name == "agent_dispatch" || name == "agent_send" || name == "agent_status" || name == "agent_stop" || name == "agentic_fetch"
+}
+
+
+priv fn compact_window_omitted_tool(name: str) -> bool {
+    name == "sourcegraph" || name == "terminal" || opt_in_tool(name)
 }
 
 priv fn opt_in_tool(name: str) -> bool {
     name == "lsp_call_hierarchy" || name == "lsp_definition" || name == "lsp_references" || name == "lsp_rename" || name == "lsp_replace_symbol" || name == "lsp_restart" || name == "lsp_symbols"
 }
 
-priv fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>, include_agent: bool, read_only: bool, plan_mode: bool, disabled_tools: Vec<str>, enabled_tools: Vec<str>, mcp_tools: Vec<mcp_client.RemoteTool>) -> Vec<provider.ChatTool> {
+priv fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>, include_agent: bool, read_only: bool, plan_mode: bool, disabled_tools: Vec<str>, enabled_tools: Vec<str>, mcp_tools: Vec<mcp_client.RemoteTool>, interactive: bool, context_window: u64) -> Vec<provider.ChatTool> {
     let specs: Vec<provider.ChatTool> = []
+    let upstream_specs = if interactive { upstream_tool_specs.interactive() } else { upstream_tool_specs.noninteractive() }
+    let upstream_names: Vec<str> = []
+    for builtin in upstream_specs {
+        upstream_names.push(builtin.function.name.clone())
+        if !include_agent && subagent_lifecycle_tool(builtin.function.name) { continue }
+        if plan_mode && !plan_builtin_tool(builtin.function.name) { continue }
+        if read_only && !read_subagent_builtin(builtin.function.name) { continue }
+        if context_window > 0u64 && context_window <= 65536u64 && compact_window_omitted_tool(builtin.function.name) { continue }
+        if disabled_tools.contains(builtin.function.name) { continue }
+        specs.push(builtin.clone())
+    }
     for builtin in tools.tool_specs() {
+        if upstream_names.contains(builtin.function.name) || builtin.function.name == "question" { continue }
         if plan_mode && !plan_builtin_tool(builtin.function.name) { continue }
         if read_only && !read_subagent_builtin(builtin.function.name) { continue }
         if opt_in_tool(builtin.function.name) && !enabled_tools.contains(builtin.function.name) { continue }
         if mcp_tools.len() == 0u64 && (builtin.function.name == "list_mcp_resources" || builtin.function.name == "read_mcp_resource" || builtin.function.name == "list_mcp_prompts" || builtin.function.name == "get_mcp_prompt") { continue }
         if disabled_tools.contains(builtin.function.name) { continue }
         specs.push(builtin.clone())
-    }
-    if include_agent {
-        specs.push(provider.ChatTool {
-            type: "function",
-            function: provider.ChatToolFunction {
-                name: "agent",
-                description: "Run a self-contained subagent task and wait for its final answer. Use access read for inspection/research and write when the subagent may modify files.",
-                parameters: std.json.Value.parse(r#"{"type":"object","properties":{"prompt":{"type":"string","description":"Self-contained task brief"},"access":{"type":"string","enum":["read","write"],"description":"read (default) or write"}},"required":["prompt"],"additionalProperties":false}"#) ?? std.json.Value.Null,
-            },
-        })
     }
     if !read_only && !plan_mode {
         for remote in mcp_tools {
@@ -1563,7 +1574,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, error)) }
             return failure(error, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
         }
-        let request = provider.chat_request(selection.model, messages.clone(), agent_tool_specs(input.custom_tools, input.depth == 0, input.agent_access == "read", mode == "plan", input.disabled_tools, input.enabled_tools, input.mcp_tools))
+        let request = provider.chat_request(selection.model, messages.clone(), agent_tool_specs(input.custom_tools, input.depth == 0, input.agent_access == "read", mode == "plan", input.disabled_tools, input.enabled_tools, input.mcp_tools, input.interactive, selection.context_window))
         let effective_effort = if reasoning_effort.is_empty() { selection.reasoning_effort.clone() } else { reasoning_effort.clone() }
         if !effective_effort.is_empty() { request.reasoning_effort = .Some(effective_effort) }
         if selection.max_tokens > 0 { request.max_tokens = .Some(selection.max_tokens) }
@@ -1668,6 +1679,8 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                         run_agent_tool(input, effective_arguments)
                     } else if input.agent_access == "read" && !read_subagent_builtin(call.function.name) {
                         tools.ToolResult { content: "tool ${call.function.name} is unavailable to a read-only subagent", is_error: true }
+                    } else if call.function.name == "agent_dispatch" || call.function.name == "agent_send" || call.function.name == "agent_status" || call.function.name == "agent_stop" || call.function.name == "agentic_fetch" || call.function.name == "sourcegraph" || call.function.name == "terminal" {
+                        tools.ToolResult { content: "tool ${call.function.name} is exposed for upstream wire compatibility but its execution lifecycle is not implemented in the Blood port yet", is_error: true }
                     } else if call.function.name == "question" {
                         question_result(input, effective_arguments)
                     } else if call.function.name == "todos" {
@@ -1845,10 +1858,11 @@ test "system prompt uses upstream compact coder shape" {
 }
 
 test "plan mode uses read-only tools and plan-specific prompt" {
-    let specs = agent_tool_specs([], true, false, true, [], [], [])
+    let specs = agent_tool_specs([], true, false, true, [], [], [], true, 0u64)
     let names: Vec<str> = []
     for spec in specs { names.push(spec.function.name.clone()) }
-    assert names.contains("agent")
+    assert names.contains("agent_dispatch")
+    assert names.contains("agent_send")
     assert names.contains("view")
     assert names.contains("grep")
     assert names.contains("question")
@@ -1857,7 +1871,7 @@ test "plan mode uses read-only tools and plan-specific prompt" {
     assert !names.contains("edit")
     assert !names.contains("job_output")
     assert !names.contains("lsp_definition")
-    let enabled_specs = agent_tool_specs([], true, false, true, [], ["lsp_definition"], [])
+    let enabled_specs = agent_tool_specs([], true, false, true, [], ["lsp_definition"], [], true, 0u64)
     let enabled_names: Vec<str> = []
     for spec in enabled_specs { enabled_names.push(spec.function.name.clone()) }
     assert enabled_names.contains("lsp_definition")
@@ -1870,7 +1884,7 @@ test "plan mode uses read-only tools and plan-specific prompt" {
 }
 
 test "mcp meta tools are hidden without mcp servers" {
-    let specs = agent_tool_specs([], true, false, false, [], [], [])
+    let specs = agent_tool_specs([], true, false, false, [], [], [], false, 0u64)
     let names: Vec<str> = []
     for spec in specs { names.push(spec.function.name.clone()) }
     assert names.contains("bash")
