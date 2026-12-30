@@ -16,13 +16,13 @@ Statuses:
 | Blood package scaffold | partial | Package, CLI entry, smoke test, initial command dispatch |
 | CLI surface | partial | Persistent global flag parser, mutual-exclusion validation, `help`, `version`, `dirs`, `models`, `schema`, placeholder `run`, and initial `session list/show`; many subcommands still missing |
 | Directory resolution | partial | XDG/data/config/cache resolution without full upstream compatibility or `--data-dir` merging |
-| Agent runtime | partial | Bounded non-streaming coder loop exists with OpenAI-compatible function calling and six local tools; no retries, compaction, cancellation, subagents, or multi-agent orchestration |
+| Agent runtime | partial | Bounded non-streaming coder loop exists with OpenAI-compatible function calling and eight local tools; no retries, compaction, cancellation, subagents, or multi-agent orchestration |
 | Provider runtime | partial | HTTP/TLS dependencies locked; non-streaming OpenAI-compatible chat completions, env/config provider selection, response decoding, and usage model bootstrap implemented |
 | Interactive TUI | planned | Placeholder exits with explanation |
 | Non-interactive run | partial | Executes a bounded tool-using non-streaming coder loop, persists intermediate transcript events, and can resume by explicit or latest session; streaming, exact upstream continuation semantics, and full permissions missing |
-| Session persistence | partial | JSONL bootstrap store creates session metadata and user-message journals; list/show commands exist; SQLite parity pending |
-| Built-in tools | planned | Registry and implementations pending |
-| Permissions | planned | Modes and shell/write safety rules pending |
+| Session persistence | partial | JSONL bootstrap persists user, assistant tool-call, tool-result, and final-assistant messages with resumable metadata; list/show exist; SQLite parity pending |
+| Built-in tools | partial | Eight core local tools exist; registry coverage, upstream edge semantics, capping, file tracking, and remaining tool families pending |
+| Permissions | partial | Read-only tools are allowed in normal mode while write/edit/bash require yolo/sysadmin; basic credential-path protection exists; interactive prompts, allowlists, dangerous-command classification, and audit state pending |
 | MCP | planned | Blood `mcp` packages exist; integration pending |
 | LSP | planned | Client, discovery, lifecycle, tools pending |
 | Server/client mode | planned | HTTP API and workspace sharing pending |
@@ -39,19 +39,19 @@ Statuses:
 | Upstream command/flag | Status | Blood implementation notes |
 | --- | --- | --- |
 | `crush` interactive root | planned | Placeholder currently returns a clear error |
-| `crush run PROMPT` | partial | Parses positional prompt; no agent/provider execution |
-| `crush --cwd/-c` | planned | Accepted neither globally nor per-command yet |
-| `crush --data-dir/-D` | planned | Environment-based directory resolution exists only |
+| `crush run PROMPT` | partial | Executes a bounded tool-using coder loop when a provider is configured |
+| `crush --cwd/-c` | partial | Parsed globally before or after subcommands and used as the project root |
+| `crush --data-dir/-D` | partial | Parsed globally and used for session storage; full upstream merging semantics missing |
 | `crush --debug/-d` | planned | Debug logging pipeline missing |
 | `crush --host/-H` | planned | Client/server connection missing |
-| `crush --yolo/-y`, `-yy` | partial | CLI parsing and mode derivation implemented; enforcement pending |
-| `crush --sysadmin` | partial | CLI parsing and mode derivation implemented; enforcement pending |
-| `crush --normal` | partial | CLI parsing and mode derivation implemented; enforcement pending |
+| `crush --yolo/-y`, `-yy` | partial | CLI parsing, mode derivation, and first non-interactive enforcement rules implemented |
+| `crush --sysadmin` | partial | CLI parsing, mode derivation, and first non-interactive enforcement rules implemented |
+| `crush --normal` | partial | CLI parsing, mode derivation, and first non-interactive enforcement rules implemented |
 | `crush --clean` | planned | Clean-state isolation missing |
 | `crush --channels` | planned | MCP channels missing |
 | `crush --prompt` | planned | Prompt flag injection missing |
-| `crush --session/-s` | partial | Global flag parses and validates; resume behavior missing |
-| `crush --continue/-C` | partial | Global flag parses and validates; resume behavior missing |
+| `crush --session/-s` | partial | Parsed and implemented for transcript reconstruction in `run` |
+| `crush --continue/-C` | partial | Parsed and implemented for transcript reconstruction in `run` |
 | `crush run --quiet` | planned | Spinner/output mode missing |
 | `crush run --verbose` | planned | Log streaming missing |
 | `crush run --model/-m` | planned | Model selection missing |
@@ -77,13 +77,13 @@ Each row corresponds to a tool implementation or closely related tool family in 
 
 | Tool/family | Status | Required behavior |
 | --- | --- | --- |
-| `bash` | planned | Safe shell execution, timeout, output truncation, background jobs, approval integration |
-| `view` | planned | Read files with line numbers/ranges, binary/image handling, path validation |
-| `write` | planned | Create/overwrite files, permission checks, mkdir behavior, file tracking |
-| `edit` / `edit_batch` | planned | Exact replacement, whitespace-insensitive matching, line-ending preservation, batch edits |
-| `ls` | planned | Directory listing, ignore handling, metadata formatting |
-| `glob` | planned | Pattern matching and deterministic ordering |
-| `grep` / ripgrep integration | planned | Regex search, context, pagination, binary behavior, external rg fallback/parity |
+| `bash` | partial | Synchronous shell execution, cwd, timeout, captured output, nonzero propagation; output capping and background jobs pending |
+| `view` | partial | UTF-8 line-numbered reads with offset/limit and strict project-path validation; binary/image handling pending |
+| `write` | partial | Create/overwrite UTF-8 files with parent creation, project confinement, and first permission checks; file tracking pending |
+| `edit` / `edit_batch` | partial | Exact replacement and atomic `multiedit` batch exist; whitespace-insensitive matching and line-ending preservation pending |
+| `ls` | partial | Sorted recursive-independent directory listing with directory markers; ignore handling and metadata formatting pending |
+| `glob` | partial | Deterministic recursive matching for `*`, `**`, and `?`; bracket classes and full glob edge semantics pending |
+| `grep` / ripgrep integration | partial | Recursive regex search using Blood regex with result limits and non-UTF-8 skipping; context, binary behavior, ignore files, and rg parity pending |
 | `fetch` / `web_fetch` | planned | HTTP retrieval, redirects, content extraction, caching/security rules |
 | `web_search` | planned | Search provider integration and result formatting |
 | `download` | planned | Download URL to file with safety and progress |
@@ -220,7 +220,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 1. Establish repo scaffold, parity ledger, architecture, and testable CLI skeleton. **(this commit)**
 2. Implement config model/discovery/merge for `crush.json`, context-file discovery, and global flag parsing. **(partially landed)**
 3. Implement session/message domain types and JSONL journal persistence behind a storage trait/layer. **(bootstrap landed)**
-4. Implement local file tools (`view`, `write`, `edit`, `ls`, `glob`, `grep`) with permission hooks.
+4. Implement local file tools (`view`, `write`, `edit`, `ls`, `glob`, `grep`) with permission hooks. **(first recursive/atomic versions landed)**
 5. Implement shell execution and background jobs. **(synchronous shell execution landed; jobs pending)**
 6. Add HTTP/TLS dependencies and implement OpenAI-compatible non-streaming then streaming calls.
 7. Implement a minimal coder agent loop using tool schemas and OpenAI-compatible providers. **(bounded function-calling loop landed)**

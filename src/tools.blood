@@ -27,14 +27,16 @@ pub fn tool_specs() -> Vec<provider.ChatTool> {
         spec("view", "Read part of a UTF-8 project file with line numbers. Use offset and limit for large files.", r#"{"type":"object","properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":0}},"required":["path"],"additionalProperties":false}"#),
         spec("write", "Create or replace a project file with exact UTF-8 content.", r#"{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}"#),
         spec("edit", "Replace an exact string in a project file. The match must be unique unless replace_all is true.", r#"{"type":"object","properties":{"path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["path","old_string","new_string"],"additionalProperties":false}"#),
+        spec("multiedit", "Apply a batch of exact string edits to one project file atomically.", r#"{"type":"object","properties":{"path":{"type":"string"},"edits":{"type":"array","items":{"type":"object","properties":{"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["old_string","new_string"],"additionalProperties":false}}},"required":["path","edits"],"additionalProperties":false}"#),
         spec("ls", "List a project directory. Directory names end with a slash.", r#"{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}"#),
-        spec("grep", "Find case-sensitive substring matches in one UTF-8 project file and return matching lines.", r#"{"type":"object","properties":{"path":{"type":"string"},"pattern":{"type":"string"}},"required":["path","pattern"],"additionalProperties":false}"#),
+        spec("grep", "Find regex matches in a project file or recursively in a directory. Non-UTF-8 files are skipped.", r#"{"type":"object","properties":{"path":{"type":"string"},"pattern":{"type":"string"},"max_results":{"type":"integer","minimum":1}},"required":["pattern"],"additionalProperties":false}"#),
+        spec("glob", "Find project files by relative-path glob. Supports *, **, and ?.", r#"{"type":"object","properties":{"pattern":{"type":"string"}},"required":["pattern"],"additionalProperties":false}"#),
         spec("bash", "Run a shell command in the project and return captured stdout and stderr.", r#"{"type":"object","properties":{"command":{"type":"string"},"timeout_ms":{"type":"integer","minimum":1}},"required":["command"],"additionalProperties":false}"#),
     ]
 }
 
 priv fn read_only(name: str) -> bool {
-    name == "view" || name == "ls" || name == "grep"
+    name == "view" || name == "ls" || name == "grep" || name == "glob"
 }
 
 priv fn protected_path(path: str) -> bool {
@@ -169,6 +171,23 @@ priv fn occurrence_count(text: str, needle: str) -> u64 {
     count
 }
 
+priv fn apply_edit_text(text: str, old: str, new: str, replace_all: bool) -> Result<(str, u64), str> {
+    if old.is_empty() { return Result<(str, u64), str>.Err("old_string must not be empty") }
+    let count = occurrence_count(text, old)
+    if count == 0 { return Result<(str, u64), str>.Err("old_string was not found") }
+    if count > 1 && !replace_all { return Result<(str, u64), str>.Err("old_string occurs $count times; use replace_all or a more specific string") }
+    let updated = if replace_all {
+        text.replace(old, new)
+    } else {
+        let at = text.find(old) ?? 0
+        let out = text[..at].clone()
+        out.push(new)
+        out.push(text[at + old.len()..text.len()])
+        out
+    }
+    Result<(str, u64), str>.Ok((updated, count))
+}
+
 @derive(std.Eq, std.Show)
 pub struct EditInput {
     pub root: str = "",
@@ -192,24 +211,48 @@ pub fn edit_file(input: EditInput) -> ToolResult needs { std.sys.Fs } {
     }
     try {
         let text = std.sys.Fs.read_text(full)?
-        let count = occurrence_count(text, old)
-        if count == 0 { return err("old_string was not found in $path") }
-        if count > 1 && !replace_all { return err("old_string occurs $count times in $path; use replace_all or a more specific string") }
-        let updated = if replace_all {
-            text.replace(old, new)
-        } else {
-            let at = text.find(old)?
-            let out = text[..at].clone()
-            out.push(new)
-            out.push(text[at + old.len()..text.len()])
-            out
+        match apply_edit_text(text, old, new, replace_all) {
+            .Ok((updated, count)) => {
+                std.sys.write_text(full, updated)?
+                ok("edited $path ($count replacement(s))\n")
+            },
+            .Err(message) => err("$message in $path"),
         }
-        std.sys.write_text(full, updated)?
-        ok("edited $path ($count replacement(s))\n")
     } catch {
         std.sys.IoError { .. } => io_error_text("edit", path),
         std.Malformed { .. } => err("file is not valid UTF-8: $path"),
-        NotFound { .. } => err("old_string was not found in $path"),
+    }
+}
+
+/// Apply a batch of exact edits atomically: either every edit validates and
+/// the file is written once, or no bytes are changed.
+pub fn multiedit_file(root: str, path: str, edits: std.json.Value) -> ToolResult needs { std.sys.Fs } {
+    if !edits.is_array() { return err("edits must be an array") }
+    if edits.len() == 0 { return err("edits must not be empty") }
+    let full = try { project_path(root, path)? } catch {
+        std.Malformed { .. } => return err("unsafe path: $path"),
+    }
+    try {
+        let text = std.sys.Fs.read_text(full)?
+        let total: u64 = 0
+        for i in 0..edits.len() {
+            let item = edits.at(i) ?? std.json.Value.Null
+            let .Some(old) = string_field(item, "old_string") else { return err("each edit requires old_string") }
+            let .Some(new) = string_field(item, "new_string") else { return err("each edit requires new_string") }
+            let replace_all = bool_field(item, "replace_all") ?? false
+            match apply_edit_text(text, old, new, replace_all) {
+                .Ok((updated, count)) => {
+                    text = updated
+                    total += count
+                },
+                .Err(message) => return err("edit ${i + 1}: $message; no changes written"),
+            }
+        }
+        std.sys.write_text(full, text)?
+        ok("edited $path ($total replacement(s) across ${edits.len()} edit(s))\n")
+    } catch {
+        std.sys.IoError { .. } => io_error_text("edit", path),
+        std.Malformed { .. } => err("file is not valid UTF-8: $path"),
     }
 }
 
@@ -234,6 +277,136 @@ pub fn list_dir(root: str, path: str) -> ToolResult needs { std.sys.Fs } {
     } catch {
         std.sys.IoError { .. } => io_error_text("list", rel),
     }
+}
+
+
+priv fn walk_files(root: str, rel: str, mut out: Vec<str>, depth: u64) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if depth > 32 { return }
+    let dir = std.path.join(root, rel)
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.name == ".git" { continue }
+        let child = if rel == "." { entry.name.clone() } else { "$rel/${entry.name}" }
+        match entry.kind {
+            std.sys.FileKind.Dir => walk_files(root, child, mut out, depth + 1)?,
+            std.sys.FileKind.File => out.push(child),
+            _ => {},
+        }
+    }
+}
+
+/// Convert the practical glob subset (`*`, `**`, and `?`) to a regex. Full
+/// bracket-class glob semantics are deliberately left for a later milestone.
+pub fn glob_to_regex(pattern: str) -> str {
+    let out = "^"
+    let i: u64 = 0
+    while i < pattern.len() {
+        let b = pattern.byte(i)
+        if b == '*' {
+            if i + 1 < pattern.len() && pattern.byte(i + 1) == '*' {
+                if i + 2 < pattern.len() && pattern.byte(i + 2) == '/' {
+                    out.push("(?:.*/)?")
+                    i += 3
+                } else {
+                    out.push(".*")
+                    i += 2
+                }
+            } else {
+                out.push("[^/]*")
+                i += 1
+            }
+            continue
+        }
+        if b == '?' {
+            out.push("[^/]")
+            i += 1
+            continue
+        }
+        if "\\.^$+{}()|[]".contains(pattern[i..i + 1]) {
+            out.push("\\")
+        }
+        out.push(pattern[i..i + 1])
+        i += 1
+    }
+    out.push("$")
+    out
+}
+
+priv fn append_grep_file(matcher: regex.Matcher, root: str, rel: str, mut out: str, mut count: u64, max: u64) needs { std.sys.Fs } {
+    if count >= max || protected_path(rel) { return }
+    let maybe_text: Option<str> = try { std.sys.Fs.read_text(std.path.join(root, rel))? }
+    if maybe_text is .Some(text) {
+        let number: u64 = 1
+        for line in text.lines() {
+            if count >= max { return }
+            if regex.is_match(matcher, line) {
+                out.push(rel)
+                out.push(":")
+                std.text.push_u64(mut out, number)
+                out.push(":")
+                out.push(line)
+                out.push("\n")
+                count += 1
+            }
+            number += 1
+        }
+    }
+}
+
+/// Regex search over one file or recursively over a project directory. Binary
+/// and non-UTF-8 files are skipped in this bootstrap.
+pub fn grep_path(root: str, path: str, pattern: str, max_results: u64) -> ToolResult needs { std.sys.Fs } {
+    if pattern.is_empty() { return err("pattern must not be empty") }
+    let rel = if path.is_empty() { "." } else { path }
+    let matcher = try { regex.Matcher.compile(pattern, regex.CompileOptions {})? } catch {
+        regex.Refused { .. } => return err("invalid regex pattern"),
+    }
+    let full = try { project_path(root, rel)? } catch {
+        std.Malformed { .. } => return err("unsafe path: $path"),
+    }
+    let stat = try { std.sys.Fs.lstat(full)? } catch {
+        std.sys.IoError { .. } => return io_error_text("grep", rel),
+    }
+    let out = ""
+    let count: u64 = 0
+    let max = if max_results == 0 { 100 } else { max_results }
+    if stat.kind is std.sys.FileKind.File {
+        append_grep_file(matcher, root, rel, mut out, mut count, max)
+    } else if stat.kind is std.sys.FileKind.Dir {
+        let files: Vec<str> = []
+        let walked: Option<()> = try { walk_files(root, rel, mut files, 0)? }
+        if !(walked is .Some(_)) { return io_error_text("grep", rel) }
+        files.sort()
+        for file in files {
+            if count >= max { break }
+            append_grep_file(matcher, root, file, mut out, mut count, max)
+        }
+    } else {
+        return err("grep path is not a regular file or directory: $rel")
+    }
+    if out.is_empty() { ok("no matches\n") } else { ok(out) }
+}
+
+/// Find project files whose relative path matches a glob subset.
+pub fn glob_files(root: str, pattern: str) -> ToolResult needs { std.sys.Fs } {
+    if pattern.is_empty() { return err("pattern must not be empty") }
+    let matcher = try { regex.Matcher.compile(glob_to_regex(pattern), regex.CompileOptions {})? } catch {
+        regex.Refused { .. } => return err("invalid glob pattern"),
+    }
+    let files: Vec<str> = []
+    let walked: Option<()> = try { walk_files(root, ".", mut files, 0)? }
+    if !(walked is .Some(_)) { return err("could not walk project directory") }
+    files.sort()
+    let out = ""
+    let count: u64 = 0
+    for file in files {
+        if count >= 200 { break }
+        if matcher.matches(file) {
+            out.push(file)
+            out.push("\n")
+            count += 1
+        }
+    }
+    if out.is_empty() { ok("no matches\n") } else { ok(out) }
 }
 
 /// Case-sensitive substring search over one UTF-8 file. This is the first
@@ -316,11 +489,19 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str) -> ToolRes
             let .Some(new) = string_field(args, "new_string") else { return err("edit requires new_string") }
             edit_file(EditInput { root: root.clone(), path, old_string: old, new_string: new, replace_all: bool_field(args, "replace_all") ?? false })
         },
+        "multiedit" => {
+            let .Some(path) = string_field(args, "path") else { return err("multiedit requires path") }
+            let edits = args.get("edits") ?? std.json.Value.Null
+            multiedit_file(root, path, edits)
+        },
         "ls" => list_dir(root, string_field(args, "path") ?? "."),
         "grep" => {
-            let .Some(path) = string_field(args, "path") else { return err("grep requires path") }
             let .Some(pattern) = string_field(args, "pattern") else { return err("grep requires pattern") }
-            grep_file(root, path, pattern)
+            grep_path(root, string_field(args, "path") ?? ".", pattern, u64_field(args, "max_results") ?? 100)
+        },
+        "glob" => {
+            let .Some(pattern) = string_field(args, "pattern") else { return err("glob requires pattern") }
+            glob_files(root, pattern)
         },
         "bash" => {
             let .Some(command) = string_field(args, "command") else { return err("bash requires command") }
@@ -352,8 +533,16 @@ test "json field extraction reads scalars" {
 
 test "tool schemas are valid JSON objects" {
     let specs = tool_specs()
-    assert specs.len() == 6
+    assert specs.len() == 8
     assert specs[0].function.parameters.is_object()
     let encoded = std.json.encode(specs[0])
     assert encoded.contains("\"name\":\"view\"")
+}
+
+test "glob conversion matches path boundaries" {
+    let single = regex.Matcher.compile(glob_to_regex("src/*.blood"), regex.CompileOptions {})?
+    assert single.matches("src/main.blood")
+    assert !single.matches("src/x/main.blood")
+    let recursive = regex.Matcher.compile(glob_to_regex("**/*.md"), regex.CompileOptions {})?
+    assert recursive.matches("docs/PARITY.md")
 }
