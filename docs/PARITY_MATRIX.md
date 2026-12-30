@@ -88,7 +88,7 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 | `/models` discovery | partial | live mock discovery test | provider-specific enrichment/catalog programs/caching |
 | provider key/session pairing | partial | bearer/x-api-key plus session affinity headers | adversarial matrix for cross-provider leakage/proxy behavior |
 | retry/rate-limit/backoff | partial | scripted mock-provider 500-then-success case passes in `tests/security_adversarial.py`; bounded shared retry wrapper uses 4 attempts/10s deadline | exact upstream provider-specific policy, Retry-After matrix, cancellation tests |
-| cost limits | partial | upstream input/output cost formula persists per response/session; bootstrap `options.max_cost_usd` hard-stops later provider requests; loopback proof passes in `docs/security/adversarial-blood-2026-12-30.json` | cache-token/provider-reported costs, exact config/UX parity, preflight estimates, utility-request accounting |
+| cost limits | partial | upstream input/output/cache-create/cache-read cost formula persists per response/session; bootstrap `options.max_cost_usd` hard-stops later provider requests; loopback proof passes in `docs/security/adversarial-blood-2026-12-30.json` | provider-reported cost precedence, exact config/UX parity, preflight estimates, utility-request accounting, persisted cache-token breakdown |
 | other providers | missing | — | Gemini/Bedrock/Copilot/Hyper/MiniMax/Vercel/etc. |
 
 ## Security adversarial matrix
