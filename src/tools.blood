@@ -24,7 +24,7 @@ priv fn spec(name: str, description: str, parameters: str) -> provider.ChatTool 
 /// descriptions are intentionally concise because every request carries them.
 pub fn tool_specs() -> Vec<provider.ChatTool> {
     [
-        spec("view", "Read part of a UTF-8 project file with line numbers. Use offset and limit for large files.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":0}},"additionalProperties":false}"#),
+        spec("view", "Read part of a UTF-8 project file in upstream numbered-file format. Reads default to 200 lines; use offset and limit for large files.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":0}},"additionalProperties":false}"#),
         spec("write", "Create or replace a project file with exact UTF-8 content.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"content":{"type":"string"}},"required":["file_path","content"],"additionalProperties":false}"#),
         spec("edit", "Replace exact text in a project file, create it when the first old_string is empty, or apply an atomic edits batch.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"},"edits":{"type":"array","items":{"type":"object","properties":{"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"additionalProperties":false}}},"required":["file_path"],"additionalProperties":false}"#),
         spec("multiedit", "Apply a batch of exact string edits to one project file atomically.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"edits":{"type":"array","items":{"type":"object","properties":{"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["old_string","new_string"],"additionalProperties":false}}},"required":["file_path","edits"],"additionalProperties":false}"#),
@@ -143,29 +143,70 @@ priv fn io_error_text(action: str, path: str) -> ToolResult {
     err("$action failed for $path")
 }
 
-/// Read a UTF-8 file with one-based line numbers. `offset` is the first line
-/// to include, and `limit == 0` means the rest of the file.
+priv fn push_padded_line_number(mut out: str, number: u64) {
+    let digits = ""
+    digits.push_u64(number)
+    if digits.len() < 6 { for _i in digits.len()..6 { out.push(" ") } }
+    out.push(digits)
+    out.push("|")
+}
+
+priv fn view_line_text(line: str) -> str {
+    let text = if line.ends_with("\r") { line[..line.len() - 1].clone() } else { line.clone() }
+    if text.len() > 2_000 {
+        let truncated = truncate_bytes_boundary(text, 2_000)
+        truncated.push("...")
+        return truncated
+    }
+    text
+}
+
+/// Read a UTF-8 file in upstream's `<file>` shape: six-column line numbers,
+/// a default 200-line window, 2000-byte line truncation, a 200 KiB section
+/// cap, and an explicit more-lines hint.
 pub fn view_file(root: str, path: str, offset: u64, limit: u64) -> ToolResult needs { std.sys.Fs } {
     let full = try { project_path(root, path)? } catch {
         std.Malformed { .. } => return err("unsafe path: $path"),
     }
     let start = if offset == 0 { 1 } else { offset }
+    let effective_limit = if limit == 0 { 200 } else { limit }
     try {
         let text = std.sys.Fs.read_text(full)?
         let lines = text.lines()
-        let out = ""
+        let body = ""
         let number: u64 = 1
         let written: u64 = 0
+        let content_size: u64 = 0
+        let projected_size: u64 = 0
+        let too_large = false
         for line in lines {
-            if number >= start && (limit == 0 || written < limit) {
-                std.text.push_u64(mut out, number)
-                out.push("\t")
-                out.push(line)
-                out.push("\n")
+            if written >= effective_limit { break }
+            if number >= start {
+                let shown = view_line_text(line)
+                let projected = content_size + shown.len() + if written == 0 { 0 } else { 1 }
+                projected_size = projected
+                if projected > 204_800 {
+                    too_large = true
+                    break
+                }
+                content_size = projected
+                if written > 0 { body.push("\n") }
+                push_padded_line_number(mut body, number)
+                body.push(shown)
                 written += 1
             }
             number += 1
         }
+        if too_large { return err("Content section is too large ($projected_size bytes). Maximum size is 204800 bytes") }
+        let out = "<file>\n"
+        out.push(body)
+        let has_more = written == effective_limit && number <= lines.len()
+        if has_more {
+            out.push("\n\n(File has more lines. Use 'offset' parameter to read beyond line ")
+            out.push_u64(start + written - 1)
+            out.push(")")
+        }
+        out.push("\n</file>\n")
         ok(out)
     } catch {
         std.sys.IoError { .. } => io_error_text("read", path),
@@ -2011,6 +2052,37 @@ test "session file tracker requires fresh reads before modification" {
         std.sys.Fs.set_times(full, std.sys.FileTime.Omit, std.sys.FileTime.At { value: std.time.Timestamp { ns: std.time.wall_ns() + 5_000_000_000i64 } })?
         assert file_freshness_error(job_root, root, "tracked.txt", true).contains("modified since")
         assert file_freshness_error(job_root, root, "missing.txt", true).is_empty()
+    }
+}
+
+test "view emits upstream numbered file format and limits" {
+    provide { std.sys.Host } {
+        let root = "/tmp/crush-view-format-test"
+        let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
+        std.sys.Fs.make_dir_all(root)?
+        let content = "one
+two
+three
+"
+        std.sys.write_text(std.path.join(root, "sample.txt"), content)?
+        let result = view_file(root, "sample.txt", 1, 2)
+        assert !result.is_error
+        assert result.content == "<file>
+     1|one
+     2|two
+
+(File has more lines. Use 'offset' parameter to read beyond line 2)
+</file>
+"
+        let rest = view_file(root, "sample.txt", 3, 0)
+        assert rest.content == "<file>
+     3|three
+</file>
+"
+        std.sys.write_text(std.path.join(root, "long.txt"), repeat_text("x", 2_005))?
+        let long = view_file(root, "long.txt", 1, 1)
+        assert long.content.contains("...")
+        assert long.content.len() < 2_100
     }
 }
 
