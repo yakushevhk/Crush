@@ -669,7 +669,7 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
         "models" => models_cmd(effective_root(parsed.cwd)),
         "schema" => schema_cmd(),
         "run" => run_cmd(RunOptions { words: parsed.args.clone(), custom_data_dir: parsed.data_dir.clone(), flag_cwd: parsed.cwd.clone(), mode: cli_parse.permission_mode(parsed), requested_session: parsed.session.clone(), continue_recent: parsed.continue_recent, model: parsed.model.clone(), small_model: parsed.small_model.clone(), reasoning_effort: parsed.reasoning_effort.clone() }),
-        "session" => session_cmd(parsed.args, parsed.data_dir),
+        "session" | "sessions" | "s" => session_cmd(parsed.args, parsed.data_dir),
         "stats" => stats_cmd(parsed.data_dir),
         "projects" => projects_cmd(parsed.data_dir, parsed.json),
         "acp" | "login" | "logout" | "logs" | "server" | "usage" | "update-providers" | "plugin" => unimplemented_cmd(parsed.command),
