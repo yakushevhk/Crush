@@ -266,6 +266,19 @@ This milestone now covers upstream source-shaped responsive permission behavior 
 
 This is only the core architecture milestone. The fullscreen TUI still uses the child-process bridge by default because per-job cancellation, compact execution, event forwarding, and exact lifecycle semantics are not yet wired without regressing the proven workflows. The stdout usage sentinel and bracket-encoded permission description remain transitional compatibility for that bridge and are still not accepted as final parity.
 
+## Experimental in-process fullscreen agent events, 2026-12-30
+
+The fullscreen shell now has an opt-in native in-process execution path behind `CRUSH_TUI_INPROCESS=1` (the default remains the proven child-process bridge until cancellation and compaction are fully migrated). In this mode a persistent worker task calls `run_cmd` directly in the same process. A separate forwarder task consumes typed `AgentEvent` values and translates them into fullscreen UI messages, so streaming text, usage, structured tool-start cards, permission requests, and final `Done` metadata no longer traverse stdout sentinel scraping. Permission answers are typed `PermissionDecision` values (`Once`, `SessionExact`, `SessionProgram`, `Deny`) rather than child stdin characters. `main` now serves environment lookups through `std.sys.Env.Snapshot`, matching the intended thread-safe startup-environment semantics required for in-process worker execution.
+
+Measured paired oracle proof at the exact upstream reference revision (`b97e2cce1646ced0bcce9429ddc1ac8035cd56e9`), 80×24, synthetic fragmented-SSE permission workflow, with `BLOOD_INPROCESS=1`:
+
+- pending permission frame: **0 canonical visually significant cell+SGR row mismatches / 0 cell mismatches**
+- post-completion frame: **0 canonical visually significant row mismatches / 0 cell mismatches**
+- provider request counts match upstream: 3 total provider requests, 2 agent requests on each side
+- raw byte/SGR mismatch remains nonzero (pending 17 rows / 69 cells, final 15 rows / 56 cells) because terminal blank-cell/state encoding differs; this is still documented separately from canonical visual equality
+
+This is a real in-process workflow proof, not a shell-wrapper result. It is still experimental rather than final parity: cancellation does not yet have complete in-process tool/provider semantics, `/compact` intentionally remains on the child command path, and other sizes/tools/workflows require their own measured rows.
+
 ## Provider transport hardening
 
 Provider chat, Responses, Anthropic, and model-discovery calls now share bounded response limits (16 MiB provider bodies, 4 MiB catalogs) and a bounded transient retry wrapper (four attempts, exponential backoff, 10 second deadline, including deliberate retry of interrupted POST streams). OpenAI-compatible SSE parsing preserves complete events before a syntactically truncated final event while malformed complete events fail closed, preventing a partial tail from erasing valid prior output or becoming an injected tool call. Scripted loopback evidence for that truncation case, oversized bodies, the upstream retry status matrix 408/429/500/502/503/504 with 400/401/425 deliberately non-retried plus Retry-After coverage, key pairing and critical-header override containment, traversal, symlink escape, credential canaries, and process-group cleanup, and hard-timeout child cleanup is stored in `docs/integrations/security-adversarial-blood-2026-12-30.json`; the refreshed 2026-12-30 run passes 17/17 cases for the Blood binary. These are bootstrap safety controls, not proof of exact upstream policy parity.

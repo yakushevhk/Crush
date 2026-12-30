@@ -1877,7 +1877,7 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
-    provide { http.DnsLookup, std.tasks.PoolTasks, tls.Unaudited } {
+    provide { std.sys.Env.Snapshot, http.DnsLookup, std.tasks.PoolTasks, tls.Unaudited } {
         let client_config = http.ClientReactorConfig.default()
             .with_allow_http(true)
             .with_allow_private_ips(true)

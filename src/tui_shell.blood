@@ -17,12 +17,20 @@ pub struct TuiAgentJob {
     pub root: str = ".",
     pub cancel_file: str = "",
     pub meta: bool = false,
+    pub inprocess: bool = false,
+    pub prompt: str = "",
+    pub data_dir: str = "",
+    pub requested_session: str = "",
+    pub continue_recent: bool = false,
+    pub model: str = "",
+    pub mode: str = "normal",
 }
 
 pub enum TuiShellMsg {
     AgentDelta { text: str },
     AgentUsage { prompt_tokens: u64, completion_tokens: u64 },
     PermissionPrompt { tool: str, detail: str, description: str },
+    ToolStart { id: str, name: str, arguments_json: str },
     AgentOutput { text: str, failed: bool, cancelled: bool, meta: bool = false, elapsed_seconds: u64 = 0, finished_hhmm: str = "", },
 }
 
@@ -58,6 +66,7 @@ priv struct TuiShellState {
     permission_tool: str = "",
     permission_detail: str = "",
     permission_description: str = "",
+    inprocess: bool = false,
 }
 
 priv fn tui_push_line(mut state: TuiShellState, move line: str) {
@@ -1345,6 +1354,14 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg) -> tu
             state.total_tokens = prompt_tokens + completion_tokens
             .Redraw
         },
+        .ToolStart { id, name, arguments_json } => {
+            if state.lines.len() > 0 && !state.lines[state.lines.len() - 1].is_empty() {
+                state.lines.push("")
+            }
+            let no_messages: Vec<session.Message> = []
+            tui_push_tool_card_lines(mut state.lines, no_messages, name, id, arguments_json, false)
+            .Redraw
+        },
         .PermissionPrompt { tool, detail, description } => {
             state.permission_pending = true
             state.permission_selected = 0u64
@@ -1663,11 +1680,67 @@ priv fn utf8_complete_prefix_len(bytes: std.bytes.Bytes) -> u64 {
     incomplete
 }
 
-priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.Channel<str>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Clock, terminal.TermWakeSys } {
+priv fn release_agent_sink_send(move res: Result<(), std.sync.SendError<std.sync.Sink<agent_events.AgentEvent>>>) {
+    match move res {
+        .Ok { .. } => (),
+        .Err(.Full { item }) => std.sync.Sink.release<agent_events.AgentEvent>(move item),
+        .Err(.Closed { item }) => std.sync.Sink.release<agent_events.AgentEvent>(move item),
+    }
+}
+
+priv fn agent_event_forwarder(events_channel: std.sync.Channel<agent_events.AgentEvent>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { terminal.TermWakeSys } {
     let out_sink = inbox.sink()
     defer std.sync.Sink.release<TuiShellMsg>(move out_sink)
     loop {
+        let ev = try { events_channel.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+        let msg: Option<TuiShellMsg> = match ev {
+            .TextDelta { text } => .Some(TuiShellMsg.AgentDelta { text: text.clone() }),
+            .Usage { prompt_tokens, completion_tokens } => .Some(TuiShellMsg.AgentUsage { prompt_tokens, completion_tokens }),
+            .PermissionRequest { tool, detail, description } => .Some(TuiShellMsg.PermissionPrompt { tool: tool.clone(), detail: detail.clone(), description: description.clone() }),
+            .Done { text, failed, cancelled, elapsed_seconds, finished_hhmm } => .Some(TuiShellMsg.AgentOutput { text: text.clone(), failed, cancelled, meta: true, elapsed_seconds, finished_hhmm: finished_hhmm.clone() }),
+            .Error { text } => .Some(TuiShellMsg.AgentOutput { text: text.clone(), failed: true, cancelled: false, meta: true, elapsed_seconds: 0u64, finished_hhmm: "00:00" }),
+            .ToolStart { id, name, arguments_json } => .Some(TuiShellMsg.ToolStart { id: id.clone(), name: name.clone(), arguments_json: arguments_json.clone() }),
+            .ToolEnd { .. } => .None,
+        }
+        if msg is .Some(value) {
+            if std.sync.Sink.send<TuiShellMsg>(out_sink, value) is .Ok {
+                let _ = waker.wake()
+            } else {
+                break
+            }
+        }
+    }
+    0
+}
+
+priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.Channel<str>, decisions: std.sync.Channel<agent_events.PermissionDecision>, event_transfer: std.sync.Channel<std.sync.Sink<agent_events.AgentEvent>>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, http.Client, terminal.TermWakeSys } {
+    let out_sink = inbox.sink()
+    defer std.sync.Sink.release<TuiShellMsg>(move out_sink)
+    let event_sink = try { event_transfer.recv()? } catch { std.sync.ChannelClosed { .. } => return 0 }
+    defer std.sync.Sink.release<agent_events.AgentEvent>(move event_sink)
+    let decision_receiver = decisions.with_receiver(|r: std.sync.Receiver<agent_events.PermissionDecision>| -> std.sync.Receiver<agent_events.PermissionDecision> { r.share() })
+    defer std.sync.Receiver.release<agent_events.PermissionDecision>(move decision_receiver)
+    loop {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+        if job.inprocess {
+            let bridge = agent_events.AgentBridge {
+                events: .Some(event_sink.share()),
+                permission_decisions: .Some(decision_receiver.share()),
+            }
+            let _ = run_cmd(RunOptions {
+                words: [job.prompt.clone()],
+                custom_data_dir: job.data_dir.clone(),
+                flag_cwd: job.root.clone(),
+                mode: job.mode.clone(),
+                requested_session: job.requested_session.clone(),
+                continue_recent: job.continue_recent,
+                model: job.model.clone(),
+                read_stdin: false,
+                interactive: true,
+                fire_session_start: true,
+            }, move bridge)
+            continue
+        }
         let started_ns = std.time.wall_ns()
         let failed = false
         let cancelled = false
@@ -1815,7 +1888,24 @@ priv fn randomize_tui_placeholders(mut state: TuiShellState) needs { std.sys.Ran
     state.ready_placeholder = ready[ri].clone()
 }
 
-priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>) -> tui.Action needs { std.sys.Fs, std.sys.Random } {
+priv fn tui_send_permission_answer(state: TuiShellState, move answer: str, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<agent_events.PermissionDecision>) -> bool {
+    if state.inprocess {
+        let decision = if answer == "y" || answer == "a" {
+            agent_events.PermissionDecision.Once
+        } else if answer == "s" {
+            agent_events.PermissionDecision.SessionExact
+        } else if answer == "p" {
+            agent_events.PermissionDecision.SessionProgram
+        } else {
+            agent_events.PermissionDecision.Deny
+        }
+        std.sync.Sink.send<agent_events.PermissionDecision>(decision_sink, decision) is .Ok
+    } else {
+        std.sync.Sink.send<str>(answer_sink, move answer) is .Ok
+    }
+}
+
+priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<agent_events.PermissionDecision>) -> tui.Action needs { std.sys.Fs, std.sys.Random } {
     if ev is .Key { code, mods, kind, .. } {
         if kind != terminal.KEY_RELEASE && state.permission_pending {
             let answer = ""
@@ -1837,7 +1927,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             }
             if navigate { return .Redraw }
             if !answer.is_empty() {
-                if std.sync.Sink.send<str>(answer_sink, answer) is .Ok {
+                if tui_send_permission_answer(state, move answer, answer_sink, decision_sink) {
                     state.permission_pending = false
                     state.status = "running child agent"
                 } else {
@@ -1860,7 +1950,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                         state.status = "cancel request failed"
                     } else {
                         if state.permission_pending {
-                            let _ = std.sync.Sink.send<str>(answer_sink, "n")
+                            let _ = tui_send_permission_answer(state, "n", answer_sink, decision_sink)
                             state.permission_pending = false
                         }
                         state.status = "cancelling child agent"
@@ -1882,7 +1972,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             tui_push_line(mut state, "┃USER┃$prompt")
             if state.permission_pending {
                 let answer = if prompt.is_empty() { "n" } else { prompt.clone() }
-                if std.sync.Sink.send<str>(answer_sink, answer) is .Ok {
+                if tui_send_permission_answer(state, move answer, answer_sink, decision_sink) {
                     state.permission_pending = false
                     state.status = "running child agent"
                 } else {
@@ -1934,9 +2024,13 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 return .Redraw
             }
             if state.agent_enabled {
+                let inprocess = state.inprocess && prompt != "/compact"
                 let command = if prompt == "/compact" { tui_child_compact_command(state) } else { tui_child_command(state, prompt) }
-                if state.session == "-" { state.session = "" }
-                if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone(), meta: prompt != "/compact" }) is .Ok {
+                let fresh_session = state.session == "-"
+                let requested_session = if fresh_session || state.session.is_empty() { "" } else { state.session.clone() }
+                let continue_recent = state.session.is_empty()
+                if fresh_session { state.session = "" }
+                if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone(), meta: prompt != "/compact", inprocess, prompt: prompt.clone(), data_dir: state.data_dir.clone(), requested_session, continue_recent, model: state.model.clone(), mode: state.mode.clone() }) is .Ok {
                     randomize_tui_placeholders(mut state)
                     state.status = "running child agent"
                 } else {
@@ -1953,7 +2047,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
 /// Run the bootstrapped full-screen shell. It currently proves native
 /// terminal rendering, resize handling, keyboard editing, scroll layout, and
 /// submission state without replacing the proven line-oriented agent path.
-pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.Tasks } {
+pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.sys.Stdio, http.Client, std.tasks.Tasks } {
     let run_config = tui.RunConfig { title: "Crush" }
     let rt = tui.Runtime.new<TuiShellMsg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), run_config)
     let upstream_theme = rt.theme()
@@ -1992,17 +2086,27 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let logo_index = try { std.rand.below(5)? } catch { std.os.Errno { .. } => 0u64 }
     let logo_step5 = logo_index
     let logo_step4 = try { std.rand.below(4)? } catch { std.os.Errno { .. } => 0u64 }
-    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model, provider, model_id, cancel_file, logo_index, logo_step5, logo_step4 }
+    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model, provider, model_id, cancel_file, logo_index, logo_step5, logo_step4, inprocess: std.sys.Env.var("CRUSH_TUI_INPROCESS") is .Some(flag) && flag == "1" }
     randomize_tui_placeholders(mut state)
     let jobs = std.sync.Channel.new<TuiAgentJob>(16)
     defer std.sync.Channel.release(jobs)
     let answers = std.sync.Channel.new<str>(16)
     defer std.sync.Channel.release(answers)
+    let decisions = std.sync.Channel.new<agent_events.PermissionDecision>(16)
+    defer std.sync.Channel.release(decisions)
+    let agent_events_channel = std.sync.Channel.new<agent_events.AgentEvent>(64)
+    defer std.sync.Channel.release(agent_events_channel)
+    let event_transfer = std.sync.Channel.new<std.sync.Sink<agent_events.AgentEvent>>(1)
+    let event_transfer_sink = event_transfer.sink()
     let job_sink = jobs.sink()
     let answer_sink = answers.sink()
+    let decision_sink = decisions.sink()
+    let agent_event_sink = agent_events_channel.sink()
     let status = scope {
         let waker = wake.waker()
-        let worker = fork { tui_agent_worker(jobs, answers, inbox, waker) }
+        let worker = fork { tui_agent_worker(jobs, answers, decisions, event_transfer, inbox, waker) }
+        let forwarder = fork { agent_event_forwarder(agent_events_channel, inbox, waker) }
+        release_agent_sink_send(std.sync.Sink.send<std.sync.Sink<agent_events.AgentEvent>>(event_transfer_sink, move agent_event_sink))
         let run_status = tui.run(
             mut rt,
             mut state,
@@ -2011,16 +2115,23 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
             inbox,
             { mut s, mut v => tui_shell_draw(mut s, mut v) },
             { mut s, move msg => tui_shell_message(mut s, msg) },
-            { mut s, ev, rx => tui_shell_event(mut s, ev, rx, job_sink, answer_sink) },
+            { mut s, ev, rx => tui_shell_event(mut s, ev, rx, job_sink, answer_sink, decision_sink) },
         )
         std.sync.Channel.close(jobs)
         std.sync.Channel.close(answers)
+        std.sync.Channel.close(decisions)
+        std.sync.Channel.close(agent_events_channel)
+        std.sync.Channel.close(event_transfer)
         std.sync.Channel.close(inbox)
         std.sync.Sink.release<TuiAgentJob>(move job_sink)
         std.sync.Sink.release<str>(move answer_sink)
+        std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
+        std.sync.Sink.release<std.sync.Sink<agent_events.AgentEvent>>(move event_transfer_sink)
         let _ = std.tasks.Task.join_ok<u8>(move worker)
+        let _ = std.tasks.Task.join_ok<u8>(move forwarder)
         run_status
     }
+    event_transfer.close_drain(|move leftover: std.sync.Sink<agent_events.AgentEvent>| { std.sync.Sink.release<agent_events.AgentEvent>(move leftover) })
     if status == 0 { 0 } else { 1 }
 }
 
@@ -2058,7 +2169,11 @@ test "tui shell enter records a submission" {
         defer std.sync.Channel.release(answers)
         let answer_sink = answers.sink()
         defer std.sync.Sink.release<str>(move answer_sink)
-        let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink)
+        let decisions = std.sync.Channel.new<agent_events.PermissionDecision>(1)
+        defer std.sync.Channel.release(decisions)
+        let decision_sink = decisions.sink()
+        defer std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
+        let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink)
         assert action is .Redraw
     }
     assert state.input.is_empty()
@@ -2099,13 +2214,17 @@ test "double escape arms then requests child cancellation" {
         defer std.sync.Channel.release(answers)
         let answer_sink = answers.sink()
         defer std.sync.Sink.release<str>(move answer_sink)
+        let decisions = std.sync.Channel.new<agent_events.PermissionDecision>(1)
+        defer std.sync.Channel.release(decisions)
+        let decision_sink = decisions.sink()
+        defer std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
         let path = "/tmp/crush-tui-cancel-unit-${std.os.current_pid()}"
         let state = TuiShellState { input: tui.TextInputState.single_line(), agent_enabled: true, status: "running child agent", cancel_file: path.clone() }
-        let first = tui_shell_event(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink)
+        let first = tui_shell_event(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink)
         assert first is .Redraw
         assert state.cancel_armed
         assert state.status == "press esc again to cancel"
-        let second = tui_shell_event(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink)
+        let second = tui_shell_event(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink)
         assert second is .Redraw
         assert !state.cancel_armed
         assert state.cancel_requested
@@ -2124,8 +2243,12 @@ test "ctrl c remains the fullscreen quit key" {
         defer std.sync.Channel.release(answers)
         let answer_sink = answers.sink()
         defer std.sync.Sink.release<str>(move answer_sink)
+        let decisions = std.sync.Channel.new<agent_events.PermissionDecision>(1)
+        defer std.sync.Channel.release(decisions)
+        let decision_sink = decisions.sink()
+        defer std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
         let state = TuiShellState { input: tui.TextInputState.single_line() }
-        let action = tui_shell_event(mut state, .Key { code: 'c', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink)
+        let action = tui_shell_event(mut state, .Key { code: 'c', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink)
         assert action is .Quit
     }
 }
@@ -2156,9 +2279,13 @@ test "fullscreen session slash commands list switch and restore transcript" {
         defer std.sync.Channel.release(answers)
         let answer_sink = answers.sink()
         defer std.sync.Sink.release<str>(move answer_sink)
+        let decisions = std.sync.Channel.new<agent_events.PermissionDecision>(1)
+        defer std.sync.Channel.release(decisions)
+        let decision_sink = decisions.sink()
+        defer std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
         let prefix = session.hash_id(id)[..7]
         let state = TuiShellState { input: tui.TextInputState.single_line().with_text("/session $prefix"), data_dir: data_dir.clone(), agent_enabled: true }
-        let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink)
+        let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink)
         assert action is .Redraw
         assert state.session == id
         assert state.lines.len() == 4
@@ -2192,8 +2319,12 @@ test "fullscreen permission enter confirms the selected allow action" {
         defer std.sync.Channel.release(answers)
         let answer_sink = answers.sink()
         defer std.sync.Sink.release<str>(move answer_sink)
+        let decisions = std.sync.Channel.new<agent_events.PermissionDecision>(1)
+        defer std.sync.Channel.release(decisions)
+        let decision_sink = decisions.sink()
+        defer std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
         let state = TuiShellState { input: tui.TextInputState.single_line().with_text("s"), agent_enabled: true, permission_pending: true, status: "permission required" }
-        let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink)
+        let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink)
         assert action is .Redraw
         assert !state.permission_pending
         assert state.status == "running child agent"

@@ -108,7 +108,8 @@ def run_side(side, binary, project, root, out_dir, width, height):
         if side == "upstream":
             command = f"cd '{project}' && exec env TERM=xterm-256color CRUSH_DISABLE_METRICS=1 CRUSH_DISABLE_PROVIDER_AUTO_UPDATE=1 HTTPS_PROXY=http://127.0.0.1:1 NO_PROXY=127.0.0.1,localhost '{binary}' --cwd '{project}' --data-dir '{data}'"
         else:
-            command = f"cd '{project}' && exec env TERM=xterm-256color CRUSH_TUI=1 '{binary}' --cwd '{project}' --data-dir '{data}' --normal interactive"
+            inprocess = " CRUSH_TUI_INPROCESS=1" if os.environ.get("BLOOD_INPROCESS") == "1" else ""
+            command = f"cd '{project}' && exec env TERM=xterm-256color CRUSH_TUI=1{inprocess} '{binary}' --cwd '{project}' --data-dir '{data}' --normal interactive"
         tmux("new-session", "-d", "-s", session, "-x", width, "-y", height, command + "; printf '\\n[exit]\\n'; sleep 3600")
         time.sleep(2.0)
         tmux("send-keys", "-t", session, "hello")
