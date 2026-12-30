@@ -259,6 +259,17 @@ class BenchHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
                 return
+            if text.startswith("lines_"):
+                count = int(text.strip().split("_")[1])
+                self.send_headers()
+                self.write(base.sse_chunk({"role": "assistant"}))
+                for item in range(count):
+                    piece = f"line{item:03d}\n\n"
+                    self.write(base.sse_chunk({"content": piece}))
+                self.write(base.sse_chunk({}, "stop"))
+                self.write(base.sse_chunk({}, usage={"prompt_tokens": 4, "completion_tokens": count, "total_tokens": count + 4}))
+                self.write("data: [DONE]\n\n")
+                return
             if text.startswith("big_"):
                 parts = text.strip().split("_")
                 count = int(parts[1])

@@ -126,6 +126,8 @@ priv struct TuiShellState {
     models_scroll_offset: u64 = 0,
     models_type_small: bool = false,
     help_expanded: bool = false,
+    transcript_scrollback: u32 = 0u32,
+    transcript_scrollbar_seen: bool = false,
     models_items: Vec<ModelPickerItem> = [],
     animation_active: bool = false,
     animation_frame: u64 = 0,
@@ -707,6 +709,21 @@ priv fn transcript_follow_offset(state: TuiShellState, root_height: u16, termina
     let follow_height = visual_rows + 2u64
     if follow_height <= viewport_rows { return 0u32 }
     (follow_height - viewport_rows).to_u32()
+}
+
+priv fn transcript_render_offset(state: TuiShellState, root_height: u16, terminal_width: u16, transcript_width: u16) -> u32 {
+    let follow = transcript_follow_offset(state, root_height, terminal_width, transcript_width)
+    if state.transcript_scrollback >= follow { return 0u32 }
+    follow - state.transcript_scrollback
+}
+
+priv fn transcript_container_height(window_height: u16) -> u16 {
+    if window_height > 2u16 { window_height - 2u16 } else { 1u16 }
+}
+
+priv fn transcript_max_scrollback(state: TuiShellState) -> u32 {
+    let wrap_width = transcript_wrap_width(state.window_width, state.window_height, state.lines.len() > 0)
+    transcript_follow_offset(state, transcript_container_height(state.window_height), state.window_width, wrap_width.to_u16())
 }
 
 priv fn render_upstream_header<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16) {
@@ -2395,15 +2412,61 @@ priv fn render_compact_preview_prompt<Msg>(mut v: tui.View<Msg>, state: TuiShell
     v.text("")
 }
 
+priv fn transcript_scroll_geometry(state: TuiShellState, width: u16, height: u16) -> (u16, u16, u16, u64, u64) {
+    let wide = state.lines.len() > 0u64 && width >= 120u16 && height >= 30u16 && !state.force_compact_mode
+    let x = if wide { if width > 35u16 { width - 35u16 } else { 0u16 } } else { if width > 3u16 { width - 3u16 } else { 0u16 } }
+    let y = if wide { 1u16 } else { 3u16 }
+    let chrome = if wide { 10u16 } else { 12u16 }
+    let track = if height > chrome { height - chrome } else { 1u16 }
+    let wrap_width = transcript_wrap_width(width, height, state.lines.len() > 0)
+    let total = 0u64
+    for line in state.lines {
+        total += transcript_visual_line_rows(line, wrap_width)
+    }
+    let max_scroll = transcript_max_scrollback(state).to_u64()
+    (x, y, track, total, max_scroll)
+}
+
+priv fn render_transcript_scrollbar<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
+    if !state.transcript_scrollbar_seen || state.lines.len() == 0u64 { return }
+    let (x, y, track, total, max_scroll) = transcript_scroll_geometry(state, width, height)
+    if track == 0u16 || max_scroll == 0u64 { return }
+    let viewport = track.to_u64() + 1u64
+    let raw_thumb = if total == 0u64 { track.to_u64() } else { (track.to_u64() * viewport) / total }
+    let thumb = if raw_thumb < 1u64 { 1u64 } else if raw_thumb > track.to_u64() { track.to_u64() } else { raw_thumb }
+    let span = track.to_u64() - thumb
+    let current_offset = if state.transcript_scrollback.to_u64() >= max_scroll { 0u64 } else { max_scroll - state.transcript_scrollback.to_u64() }
+    let thumb_top = if max_scroll == 0u64 || span == 0u64 { 0u64 } else { (current_offset * span) / max_scroll }
+    v.overlay("transcript-scrollbar",
+        width: .fixed(1),
+        height: .fixed(track),
+        border: .None,
+        padding: .all(0),
+        backdrop: false,
+        trap_focus: false,
+        anchor: .Absolute,
+        offset_x: x.to_i16(),
+        offset_y: y.to_i16(),
+    ) { mut v =>
+        for row in 0u64..track.to_u64() {
+            let active = row >= thumb_top && row < thumb_top + thumb
+            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                v.span(if active { "┃" } else { "│" }, ansi_style(if active { 63u8 } else { 59u8 }))
+            }
+        }
+    }
+}
+
 priv fn compact_inline_active(state: TuiShellState) -> bool {
     state.compact_preview_pending && state.compact_preview_inline_open
 }
 
 priv fn render_chat_main<Msg>(mut v: tui.View<Msg>, state: TuiShellState, theme: tui.Theme, terminal_width: u16, terminal_height: u16) {
     let wrap_width = transcript_wrap_width(terminal_width, terminal_height, state.lines.len() > 0)
-    v.scroll("transcript", width: .Fill, height: .Fill, focusable: false, scrollbar: false, offset_y: transcript_follow_offset(state, v.height(), terminal_width, wrap_width.to_u16())) { mut v =>
+    v.scroll("transcript", width: .Fill, height: .Fill, focusable: false, scrollbar: false, offset_y: transcript_render_offset(state, v.height(), terminal_width, wrap_width.to_u16())) { mut v =>
         render_transcript_lines(mut v, state, theme, terminal_width, wrap_width)
     }
+    v.text("")
     render_queue_pills(mut v, state, terminal_width, terminal_height)
     render_compact_preview_prompt(mut v, state)
     if !compact_inline_active(state) {
@@ -2438,6 +2501,7 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
             render_chat_main(mut v, state, theme, width, height)
         }
     }
+    render_transcript_scrollbar(mut v, state, width, height)
     if state.models_dialog_open {
         render_models_dialog(mut v, state, width, height)
     }
@@ -4060,6 +4124,22 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
         }
         return .None
     }
+    if ev is .Mouse { kind, .. } {
+        if !state.mouse_enabled || state.lines.len() == 0u64 { return .None }
+        if kind == terminal.MOUSE_SCROLL_UP {
+            let max_scroll = transcript_max_scrollback(state)
+            if state.transcript_scrollback < max_scroll {
+                state.transcript_scrollback += 1u32
+                state.transcript_scrollbar_seen = true
+            }
+            return .Redraw
+        }
+        if kind == terminal.MOUSE_SCROLL_DOWN && state.transcript_scrollback > 0u32 {
+            state.transcript_scrollback -= 1u32
+            return .Redraw
+        }
+        return .None
+    }
     if ev is .Key { code, mods, kind, .. } {
         if kind != terminal.KEY_RELEASE && !state.commands_dialog_open && ((code == '/' && state.input.is_empty() && (mods & terminal.MOD_CTRL) == 0) || (code == 'p' && (mods & terminal.MOD_CTRL) != 0)) {
             state.commands_dialog_open = true
@@ -4570,6 +4650,8 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             let prompt = state.input.text().trim()
             if prompt.is_empty() { return .Redraw }
             state.input.clear()
+            state.transcript_scrollback = 0u32
+            state.transcript_scrollbar_seen = false
             state.stream_open = false
             state.cancel_armed = false
             if prompt == "/compact" && state.agent_enabled && !state.agent_busy {
@@ -4610,6 +4692,8 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 state.session = "-"
                 state.lines = []
                 state.stream_open = false
+                state.transcript_scrollback = 0u32
+                state.transcript_scrollbar_seen = false
                 state.compact_preview_pending = false
                 state.compact_preview_inline_open = false
                 state.compact_preview_focused = false
@@ -4642,6 +4726,8 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                         state.compact_preview_focused = state.compact_preview_pending
                         state.has_checkpoint = tui_compaction_checkpoint_present(state.data_dir, id)
                         state.stream_open = false
+                        state.transcript_scrollback = 0u32
+                        state.transcript_scrollbar_seen = false
                         let hashed = session.hash_id(id)
                         tui_push_line(mut state, "switched to session ${hashed[..7]}")
                     },
