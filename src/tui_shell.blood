@@ -162,6 +162,11 @@ priv struct TuiShellState {
     transparent: bool = false,
     mouse_enabled: bool = true,
     mouse_mode_initialized: bool = false,
+    completions_open: bool = false,
+    completions_start: u64 = 0,
+    completions_selected: u64 = 0,
+    completion_items: Vec<str> = [],
+    attachments: Vec<str> = [],
 }
 
 
@@ -1219,6 +1224,167 @@ priv fn mode_menu_option_desc(index: u64, selected: u64) -> str {
     mode_menu_frame_line(content)
 }
 
+
+priv fn completion_lower(text: str) -> str {
+    let out = ""
+    for c: u32 in text.chars() {
+        if c >= 65u32 && c <= 90u32 { out.push_char(std.text.Char(c + 32u32)) } else { out.push_char(std.text.Char(c)) }
+    }
+    out
+}
+
+priv fn completion_subsequence(query: str, path: str) -> bool {
+    if query.is_empty() { return true }
+    let qchars: Vec<u32> = []
+    for c: u32 in completion_lower(query).chars() { qchars.push(c) }
+    let at = 0u64
+    for c: u32 in completion_lower(path).chars() {
+        if at < qchars.len() && c == qchars[at] { at += 1u64 }
+    }
+    at == qchars.len()
+}
+
+priv fn completion_basename(path: str) -> str {
+    let at = path.len()
+    while at > 0u64 {
+        at -= 1u64
+        if path[at..at + 1u64] == "/" || path[at..at + 1u64] == "\\" { return path[at + 1u64..path.len()].clone() }
+    }
+    path.clone()
+}
+
+priv fn completion_tier(path: str, query_lower: str) -> u64 {
+    if query_lower.is_empty() { return 3u64 }
+    let path_lower = completion_lower(path)
+    let base = completion_lower(completion_basename(path))
+    let stem = if base.contains(".") {
+        let dot = base.len()
+        while dot > 0u64 {
+            dot -= 1u64
+            if base[dot..dot + 1u64] == "." { break }
+        }
+        base[..dot].clone()
+    } else { base.clone() }
+    if base == query_lower || stem == query_lower { return 0u64 }
+    if base.starts_with(query_lower) { return 1u64 }
+    for segment in path_lower.split("/") {
+        if segment == query_lower { return 2u64 }
+    }
+    3u64
+}
+
+priv fn completion_filter(all: Vec<str>, query: str) -> Vec<str> {
+    if query.is_empty() { return all.clone() }
+    let query_lower = completion_lower(query)
+    let out: Vec<str> = []
+    for tier in 0u64..4u64 {
+        for item in all {
+            if completion_subsequence(query, item) && completion_tier(item, query_lower) == tier { out.push(item.clone()) }
+        }
+    }
+    out
+}
+
+priv fn completion_walk(root: str, rel: str, mut out: Vec<str>, depth: u64) needs { std.sys.Fs } {
+    if depth > 16u64 || out.len() >= 10000u64 { return }
+    let entries = try { std.sys.Fs.list(if rel == "." { root.clone() } else { std.path.join(root, rel) })? } catch {
+        std.sys.IoError { .. } => return,
+    }
+    for entry in entries {
+        if entry.name.starts_with(".") { continue }
+        let child = if rel == "." { entry.name.clone() } else { "$rel/${entry.name}" }
+        if entry.kind is std.sys.FileKind.Dir {
+            out.push(child.clone())
+            completion_walk(root, child, mut out, depth + 1u64)
+        } else if entry.kind is std.sys.FileKind.File {
+            out.push(child)
+        }
+    }
+}
+
+priv fn completion_project_items(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    completion_walk(root, ".", mut out, 0u64)
+    out.sort()
+    out
+}
+
+priv fn completion_span(text: str, start: u64) -> (u64, u64, bool) {
+    if start >= text.len() || text[start..start + 1u64] != "@" { return (0u64, 0u64, false) }
+    let end = text.len()
+    let at = start
+    while at < text.len() {
+        let ch = text[at..at + 1u64]
+        if ch == " " || ch == "\t" || ch == "\n" || ch == "\r" { end = at; break }
+        at += 1u64
+    }
+    (start, end, true)
+}
+
+priv fn completion_current_query(state: TuiShellState) -> str {
+    let text = state.input.text()
+    let (start, end, ok) = completion_span(text, state.completions_start)
+    if !ok || end <= start + 1u64 { return "" }
+    text[start + 1u64..end].clone()
+}
+
+priv fn completion_matches(state: TuiShellState) -> Vec<str> {
+    completion_filter(state.completion_items, completion_current_query(state))
+}
+
+priv fn completion_select_current(mut state: TuiShellState, keep_open: bool) {
+    let matches = completion_matches(state)
+    if matches.len() == 0u64 { return }
+    if state.completions_selected >= matches.len() { state.completions_selected = 0u64 }
+    let picked = matches[state.completions_selected].clone()
+    let text = state.input.text()
+    let (start, end, ok) = completion_span(text, state.completions_start)
+    if !ok {
+        state.completions_open = false
+        return
+    }
+    let rest = text[end..text.len()].clone()
+    let spacer = if rest.starts_with(" ") { "" } else { " " }
+    state.input.set_text("${text[..start]}$picked$spacer$rest")
+    if !state.attachments.contains(picked) { state.attachments.push(picked.clone()) }
+    if !keep_open { state.completions_open = false }
+}
+
+priv fn render_completions_popup<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
+    if !state.completions_open { return }
+    let matches = completion_matches(state)
+    if matches.len() == 0u64 { return }
+    let shown = if matches.len() > 10u64 { 10u64 } else { matches.len() }
+    let longest = 0u64
+    for item in matches { if item.len() > longest { longest = item.len() } }
+    let popup_width = if longest + 2u64 < 10u64 { 10u64 } else if longest + 2u64 > 100u64 { 100u64 } else { longest + 2u64 }
+    let editor_y = if height > 6u16 { height - 6u16 } else { 0u16 }
+    let y = if editor_y.to_u64() > shown { editor_y - shown.to_u16() } else { 0u16 }
+    v.overlay("file-completions",
+        width: .fixed(popup_width.to_u16()),
+        height: .fixed(shown.to_u16()),
+        border: .None,
+        padding: .all(0),
+        backdrop: false,
+        trap_focus: false,
+        anchor: .Absolute,
+        offset_x: 5i16,
+        offset_y: y.to_i16(),
+    ) { mut v =>
+        let index = shown
+        while index > 0u64 {
+            index -= 1u64
+            let item = matches[index].clone()
+            let focused = index == state.completions_selected
+            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                let style = if focused { tui.Style { foreground: ansi256(235u8), background: ansi256(255u8) } } else { ansi_style(251u8) }
+                v.span(" ", style)
+                v.span(item, style)
+            }
+        }
+    }
+}
+
 priv fn render_mode_menu<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
     if width < 66u16 || height < 17u16 { return }
     let frame_width = 64u16
@@ -1260,7 +1426,15 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
     let plan_mode = state.mode == "plan"
     let sysadmin_mode = state.mode == "sysadmin"
     let running = state.agent_busy || state.permission_pending
-    v.text("")
+    if state.attachments.len() > 0u64 {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span(" ≡  ", ansi_style(102u8))
+            v.span(state.attachments[0], ansi_style(251u8))
+            v.span("  ✕", ansi_style(102u8))
+        }
+    } else {
+        v.text("")
+    }
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         if plan_mode {
             v.span(" ⏸ ", ansi_style(102u8))
@@ -1277,8 +1451,10 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
             }
             if running {
                 v.span(state.working_placeholder, ansi_style(59u8))
-            } else {
+            } else if state.input.text().is_empty() {
                 v.span(state.ready_placeholder, ansi_style(59u8))
+            } else {
+                v.span(state.input.text(), ansi_style(255u8))
             }
         } else if sysadmin_mode {
             v.span(" # ", tui.Style { foreground: ansi256(235u8), background: ansi256(196u8), bold: true })
@@ -1288,20 +1464,11 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
             v.span(" Go crazy", ansi_style(59u8))
         }
     }
-    let text = state.input.text()
     for row in 0u64..2u64 {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span(":::", ansi_style(if normal_mode { 42u8 } else if plan_mode { 102u8 } else { 192u8 }))
             v.span(" ", tui.Style {})
-            if row == 0u64 {
-                if text.is_empty() {
-                    v.span(" ", ansi_style(255u8))
-                } else {
-                    v.span(text, ansi_style(255u8))
-                }
-            } else {
-                v.span(" ", ansi_style(255u8))
-            }
+            v.span(" ", ansi_style(255u8))
         }
     }
     v.text("")
@@ -1356,7 +1523,7 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
         if normal_mode && running { hints.push(("esc", if state.queued_prompts.len() > 0u64 { "clear queue" } else { "cancel" })) }
         if state.lines.len() == 0u64 {
             hints.push(("tab", "change focus"))
-            hints.push(("/ or ctrl+p", "commands"))
+            hints.push((if state.completions_open || !state.input.text().is_empty() { "ctrl+p" } else { "/ or ctrl+p" }, "commands"))
             hints.push(("shift+tab", "mode"))
             hints.push(("ctrl+l", "models"))
             hints.push(("ctrl+j", "newline"))
@@ -2770,6 +2937,7 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
         }
     }
     render_transcript_scrollbar(mut v, state, width, height)
+    render_completions_popup(mut v, state, width, height)
     if state.api_key_dialog_open {
         render_api_key_dialog(mut v, state, width, height)
     }
@@ -5141,7 +5309,47 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
         if kind != terminal.KEY_RELEASE && compact_inline_active(state) && !state.compact_preview_focused {
             return .Redraw
         }
+        if kind != terminal.KEY_RELEASE && state.completions_open {
+            if code == terminal.KEY_ESCAPE {
+                state.completions_open = false
+                return .Redraw
+            }
+            let matches = completion_matches(state)
+            if matches.len() > 0u64 && code == terminal.KEY_UP {
+                if state.completions_selected == 0u64 { state.completions_selected = matches.len() - 1u64 } else { state.completions_selected -= 1u64 }
+                return .Redraw
+            }
+            if matches.len() > 0u64 && code == terminal.KEY_DOWN {
+                state.completions_selected += 1u64
+                if state.completions_selected >= matches.len() { state.completions_selected = 0u64 }
+                return .Redraw
+            }
+            if matches.len() > 0u64 && (code == terminal.KEY_ENTER || code == terminal.KEY_TAB || (code == 'y' && (mods & terminal.MOD_CTRL) != 0)) {
+                completion_select_current(mut state, false)
+                return .Redraw
+            }
+        }
         let action = state.input.handle_key(tui.KeyEvent { code, mods, kind })
+        if kind != terminal.KEY_RELEASE && code == '@' && (mods & terminal.MOD_CTRL) == 0 && (mods & terminal.MOD_ALT) == 0 && !state.completions_open {
+            let text = state.input.text()
+            if !text.is_empty() {
+                state.completions_start = text.len() - 1u64
+                state.completion_items = completion_project_items(state.root)
+                state.completions_selected = 0u64
+                state.completions_open = state.completion_items.len() > 0u64
+                return .Redraw
+            }
+        }
+        if state.completions_open {
+            let (_, _, completion_ok) = completion_span(state.input.text(), state.completions_start)
+            let query = completion_current_query(state)
+            if !completion_ok || query.contains(" ") {
+                state.completions_open = false
+            } else {
+                let matches = completion_matches(state)
+                if state.completions_selected >= matches.len() { state.completions_selected = 0u64 }
+            }
+        }
         if action is .Submit {
             let prompt = state.input.text().trim()
             if prompt.is_empty() { return .Redraw }
