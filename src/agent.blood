@@ -42,6 +42,7 @@ pub struct SystemPromptInput {
     pub mode: str = "",
     pub prefix: str = "",
     pub project_context: str = "",
+    pub global_context: str = "",
 }
 
 pub fn system_prompt(input: SystemPromptInput) -> str {
@@ -50,6 +51,11 @@ pub fn system_prompt(input: SystemPromptInput) -> str {
         base.push("\n\n# Project-Specific Context\nMake sure to follow the instructions in the context below.\n<project_context>\n")
         base.push(input.project_context)
         base.push("</project_context>\n")
+    }
+    if !input.global_context.is_empty() {
+        base.push("\n# User context\nThe following is personal content added by the user that they'd like you to follow no matter what project you're working in.\n<user_preferences>\n")
+        base.push(input.global_context)
+        base.push("</user_preferences>\n")
     }
     if input.prefix.is_empty() { base } else { "${input.prefix}\n\n$base" }
 }
@@ -60,6 +66,26 @@ pub fn system_prompt(input: SystemPromptInput) -> str {
 pub fn project_context(root: str, extra_paths: Vec<str>) -> str needs { std.sys.Fs } {
     let out = ""
     let paths = try { config.discover_context_files_with(root, extra_paths)? } catch {
+        std.sys.IoError { .. } => return out,
+    }
+    for path in paths {
+        let maybe_text: Option<str> = try { std.sys.Fs.read_text(path)? }
+        if maybe_text is .Some(text) {
+            out.push("<file path=\"$path\">\n")
+            out.push(text)
+            if !text.ends_with("\n") { out.push("\n") }
+            out.push("</file>\n")
+        }
+    }
+    out
+}
+
+
+/// Read global user context files into upstream's user_preferences file-tag
+/// shape. Missing or unreadable files are skipped.
+pub fn global_context(extra_paths: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs } {
+    let out = ""
+    let paths = try { config.discover_global_context_files(extra_paths)? } catch {
         std.sys.IoError { .. } => return out,
     }
     for path in paths {
@@ -119,6 +145,7 @@ pub struct RunInput {
     pub allowed_commands: Vec<str> = [],
     pub allowed_write_paths: Vec<str> = [],
     pub context_paths: Vec<str> = [],
+    pub global_context_paths: Vec<str> = [],
 }
 
 /// Execute the first bounded coder-agent loop. It is intentionally small: one
@@ -135,7 +162,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
     let verbose = input.verbose
     let allowed_commands = input.allowed_commands
     let allowed_write_paths = input.allowed_write_paths
-    let messages: Vec<provider.ChatMessage> = [provider.system_message(system_prompt(SystemPromptInput { root: root.clone(), mode: mode.clone(), prefix: selection.system_prompt_prefix.clone(), project_context: project_context(root, input.context_paths) }))]
+    let messages: Vec<provider.ChatMessage> = [provider.system_message(system_prompt(SystemPromptInput { root: root.clone(), mode: mode.clone(), prefix: selection.system_prompt_prefix.clone(), project_context: project_context(root, input.context_paths), global_context: global_context(input.global_context_paths) }))]
     for message in history {
         messages.push(message.clone())
     }

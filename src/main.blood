@@ -485,7 +485,7 @@ $arg_prompt" }
         } else {
             prompt.clone()
         }
-        let outcome = agent.run_coder(agent.RunInput { selection: selection.clone(), prompt: effective_prompt, root: root.clone(), mode: mode.clone(), reasoning_effort, verbose: options.verbose, allowed_commands: cfg.permissions.allowed_commands.clone(), allowed_write_paths: cfg.permissions.allowed_write_paths.clone(), context_paths: cfg.options.context_paths.clone() }, move agent.transcript_history(prior))
+        let outcome = agent.run_coder(agent.RunInput { selection: selection.clone(), prompt: effective_prompt, root: root.clone(), mode: mode.clone(), reasoning_effort, verbose: options.verbose, allowed_commands: cfg.permissions.allowed_commands.clone(), allowed_write_paths: cfg.permissions.allowed_write_paths.clone(), context_paths: cfg.options.context_paths.clone(), global_context_paths: cfg.options.global_context_paths.clone() }, move agent.transcript_history(prior))
         if outcome.failed {
             print_err("crush: ${outcome.error}")
             return 1

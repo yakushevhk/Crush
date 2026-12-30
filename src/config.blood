@@ -135,6 +135,35 @@ pub fn discover_context_files_with(root: str, extra_paths: Vec<str>) -> Vec<str>
     found
 }
 
+
+priv fn expand_home(path: str, home: str) -> str {
+    if path == "~" { return home.clone() }
+    if path.starts_with("~/") { return std.path.join(home, path[2..path.len()].clone()) }
+    path.clone()
+}
+
+/// Existing global context files. Upstream defaults are the user's crush
+/// CRUSH.md and the sibling AGENTS.md; configured paths are merged and sorted
+/// with them. Relative configured paths are currently interpreted literally,
+/// while ~/ expands to the user's home.
+pub fn discover_global_context_files(extra_paths: Vec<str>) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let home = std.sys.Env.var("HOME") ?? "."
+    let config_home = std.sys.Env.var("XDG_CONFIG_HOME") ?? std.path.join(home, ".config")
+    let candidates: Vec<str> = [
+        std.path.join(std.path.join(config_home, "crush"), "CRUSH.md"),
+        std.path.join(config_home, "AGENTS.md"),
+    ]
+    for extra in extra_paths {
+        candidates.push(expand_home(extra, home))
+    }
+    candidates.sort()
+    let found: Vec<str> = []
+    for path in candidates {
+        if std.sys.Fs.exists(path)? && !found.contains(path) { found.push(path.clone()) }
+    }
+    found
+}
+
 /// Candidate project-level config files in the order tried by the bootstrap
 /// loader. User config and deep merging are separate parity milestones.
 pub fn project_config_candidates(root: str) -> Vec<str> {
