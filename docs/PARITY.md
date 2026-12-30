@@ -93,7 +93,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | `web_search` | planned | Search provider integration and result formatting |
 | `download` | partial | Downloads HTTP(S) bytes into a canonical-confined project path with symlink-escape rejection, parent creation, and write-permission gating; progress, resume, size limits, and richer safety pending |
 | `diagnostics` | planned | LSP diagnostic aggregation |
-| `lsp_definition` | planned | Go-to-definition through active language servers |
+| `lsp_definition` | partial | Grep-candidate symbol resolution plus framed one-shot LSP definition with source context; persistent server lifecycle, multi-candidate validation, and exact upstream coordinate behavior pending |
 | `lsp_symbols` | planned | Workspace/document symbols |
 | `lsp_rename` | planned | Workspace edits and preview/apply behavior |
 | `lsp_replace_symbol` | planned | Symbol-scoped textual replacement |
@@ -105,6 +105,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | `todos` | partial | Full-list replacement validates statuses, persists per session, and returns upstream-style progress summary; metadata transitions, one-in-progress enforcement, and TUI rendering pending |
 | `question` | partial | Interactive line-oriented structured questions support 1-5 yes_no/single_choice/multi_choice/free_text entries, numbered choice mapping, cancellation, and answer feedback; tabbed TUI confirmation, rich markdown, keyboard multi-select, metadata, cancellation propagation, and ACP forms pending |
 | `recall` | planned | Prior-session/context recall |
+| `lsp_references` | partial | Grep-candidate symbol resolution plus framed one-shot LSP references grouped by file; persistent lifecycle and candidate iteration pending |
 | `references` | planned | Context reference insertion |
 | `sourcegraph` | planned | Remote code search integration |
 | `terminal` | planned | Terminal/session interaction support |

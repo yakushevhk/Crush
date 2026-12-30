@@ -414,6 +414,374 @@ pub fn project_diagnostics(root: str, servers: Vec<config.NamedLspServer>) -> Di
     DiagnosticsResult { output: out }
 }
 
+/// Inputs for one position request; grouping prevents transposing adjacent
+/// path/text/method strings at call sites.
+pub struct PositionRequestInput {
+    pub server_name: str = "",
+    pub server: config.LspConfig = config.LspConfig {},
+    pub project_root: str = "",
+    pub path: str = "",
+    pub text: str = "",
+    pub method: str = "",
+    pub line: u64 = 0,
+    pub character: u64 = 0,
+}
+
+/// Raw response payload for one position-based LSP request.
+@derive(std.Eq, std.Show)
+pub struct PositionResult {
+    pub value: std.json.Value = std.json.Value.Null,
+    pub error: str = "",
+}
+
+priv fn position_params_full(path: str, line: u64, character: u64, method: str) -> str {
+    let params = "{\"textDocument\":{\"uri\":"
+    params.push(json_quote(file_uri(path)))
+    params.push("},\"position\":{\"line\":")
+    std.text.push_u64(mut params, line)
+    params.push(",\"character\":")
+    std.text.push_u64(mut params, character)
+    params.push("}")
+    if method == "textDocument/references" {
+        params.push(",\"context\":{\"includeDeclaration\":true}")
+    }
+    params.push("}")
+    params
+}
+
+/// Execute one position request (definition/references) against a one-shot
+/// initialized server. This reuses the same bounded lifecycle discipline as
+/// diagnostics while persistent server management is absent.
+pub fn position_request(input: PositionRequestInput) -> PositionResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let server = input.server
+    let project_root = input.project_root
+    let path = input.path
+    let text = input.text
+    let method = input.method
+    let line = input.line
+    let character = input.character
+    if server.disabled { return PositionResult { error: "LSP server is disabled" } }
+    let cmd = std.sys.command(server.command)
+    for arg in server.args { std.sys.arg(mut cmd, arg) }
+    let root = workspace_root(server, project_root, path)
+    cmd.cwd = root.clone()
+    if server.env.len() > 0 {
+        let entries: Vec<str> = []
+        for pair in std.sys.Env.vars() {
+            let (key, value) = pair
+            if !server.env.contains(key) { entries.push("$key=$value") }
+        }
+        for key in server.env.keys_view() {
+            if server.env.lookup(key) is .Some(value) { entries.push("$key=$value") }
+        }
+        cmd.env = .Some(entries)
+    }
+    let timeout = if server.timeout == 0 { 10 } else { server.timeout }
+    cmd.timeout_ns = (timeout + 2) * 1_000_000_000
+    let child = try {
+        std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    } catch {
+        std.sys.IoError { .. } => return PositionResult { error: "could not start LSP server: ${server.command}" },
+    }
+    let pending = std.bytes.Bytes.new()
+    let timer = std.time.Timer.start()
+    let deadline = timeout_ms(timeout)
+    if !write_message(mut child, initialize_payload(server, root)) {
+        child.abort()
+        return PositionResult { error: "could not write LSP initialize request" }
+    }
+    let saw_initialize = false
+    while !saw_initialize && timer.elapsed_ms() < deadline {
+        let message = read_message(mut child, mut pending, timer, deadline)
+        if message is .Some(value) {
+            if message_id_is(value, 1) { saw_initialize = true }
+        } else {
+            break
+        }
+    }
+    if !saw_initialize {
+        child.abort()
+        return PositionResult { error: "LSP server did not answer initialize" }
+    }
+    let _ = write_message(mut child, initialized_payload(server))
+    let _ = write_message(mut child, did_open_payload(server, path, text))
+    let _ = write_message(mut child, request_payload(3, method, position_params_full(path, line, character, method)))
+    let result = PositionResult { error: "LSP server did not answer $method" }
+    while timer.elapsed_ms() < deadline {
+        let message = read_message(mut child, mut pending, timer, deadline)
+        if message is .Some(value) {
+            if message_id_is(value, 3) {
+                if (try value.get("result")) is .Ok(raw) {
+                    result.value = raw
+                    result.error = ""
+                } else if (try value.get("error")) is .Ok(raw) {
+                    result.error = std.json.encode(raw)
+                } else {
+                    result.error = "LSP response had neither result nor error"
+                }
+                break
+            }
+        } else {
+            break
+        }
+    }
+    shutdown_and_exit(move child, mut pending, timer, deadline)
+    result
+}
+
+priv fn hex_value(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - '0') }
+    if b >= 'a' && b <= 'f' { return .Some(b - 'a' + 10u8) }
+    if b >= 'A' && b <= 'F' { return .Some(b - 'A' + 10u8) }
+    .None
+}
+
+pub fn uri_path(uri: str) -> str {
+    if !uri.starts_with("file://") { return uri.clone() }
+    let encoded = uri[7..uri.len()]
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < encoded.len() {
+        if encoded.byte(i) == '%' && i + 2 < encoded.len() {
+            if hex_value(encoded.byte(i + 1)) is .Some(hi) {
+                if hex_value(encoded.byte(i + 2)) is .Some(lo) {
+                    out.push_byte(hi * 16u8 + lo)
+                    i += 3
+                    continue
+                }
+            }
+        }
+        out.push_byte(encoded.byte(i))
+        i += 1
+    }
+    out.into_str_lossy()
+}
+
+priv fn location_tuple(value: std.json.Value) -> Option<(str, u64, u64)> {
+    let uri = value_string(value, "uri")
+    if uri.is_empty() { return .None }
+    if (try value.get("range")) is .Ok(range) {
+        if (try range.get("start")) is .Ok(start) {
+            let line = if (try start.get("line")) is .Ok(raw) { raw.as_u64() ?? 0 } else { 0 }
+            let character = if (try start.get("character")) is .Ok(raw) { raw.as_u64() ?? 0 } else { 0 }
+            return .Some((uri_path(uri), line, character))
+        }
+    }
+    .None
+}
+
+priv fn location_values(value: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if value.is_null() { return out }
+    if value is .List { items } {
+        for i in 0..items.len() { out.push(items[i].clone()) }
+    } else {
+        out.push(value.clone())
+    }
+    out
+}
+
+priv fn location_key(path: str, line: u64, character: u64) -> str {
+    "$path:$line:$character"
+}
+
+priv fn append_location(mut lines: Vec<str>, mut seen: Vec<str>, path: str, line: u64, character: u64) {
+    let key = location_key(path, line, character)
+    if !seen.contains(key) {
+        seen.push(key)
+        lines.push("$path:${line + 1}")
+    }
+}
+
+priv fn source_context(path: str, line: u64) -> str needs { std.sys.Fs } {
+    let maybe_text: Option<str> = try { std.sys.Fs.read_text(path)? }
+    if maybe_text is .Some(text) {
+        let lines = text.lines()
+        if line >= lines.len() { return "" }
+        let start = if line > 3 { line - 3 } else { 0 }
+        let end = std.num.min(lines.len(), line + 4)
+        let out = ""
+        for i in start..end {
+            let marker = if i == line { ">" } else { " " }
+            out.push("$marker ${i + 1} | ${lines[i]}\n")
+        }
+        return out
+    }
+    ""
+}
+
+pub fn locations_output(value: std.json.Value, kind: str) -> str needs { std.sys.Fs } {
+    let locations: Vec<(str, u64, u64)> = []
+    let seen: Vec<str> = []
+    for item in location_values(value) {
+        if location_tuple(item) is .Some(tuple) {
+            let (path, line, character) = tuple
+            let key = location_key(path, line, character)
+            if !seen.contains(key) {
+                seen.push(key)
+                locations.push((path.clone(), line, character))
+            }
+        }
+    }
+    if locations.len() == 0 { return "" }
+    if kind == "definition" {
+        let out = "Found ${locations.len()} definition(s):\n\n"
+        for location in locations {
+            let (path, line, character) = location
+            out.push("$path:${line + 1}\n")
+            let context = source_context(path, line)
+            if !context.is_empty() { out.push(context); out.push("\n") }
+        }
+        return out
+    }
+    let files: Vec<str> = []
+    for location in locations {
+        let (path, _line, _character) = location
+        if !files.contains(path) { files.push(path.clone()) }
+    }
+    files.sort()
+    let out = "Found ${locations.len()} reference(s) in ${files.len()} file(s):\n\n"
+    for file in files {
+        let count: u64 = 0
+        for location in locations {
+            let (path, _line, _character) = location
+            if path == file { count += 1 }
+        }
+        out.push("$file ($count reference(s)):\n")
+        for location in locations {
+            let (path, line, character) = location
+            if path == file {
+                out.push("  Line ${line + 1}, Column ${character + 1}\n")
+            }
+        }
+        out.push("\n")
+    }
+    out
+}
+
+priv fn identifier_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+priv fn symbol_occurrence(line: str, symbol: str) -> Option<u64> {
+    let offset: u64 = 0
+    while offset + symbol.len() <= line.len() {
+        if (try line[offset..line.len()].find(symbol)) is .Ok(pos) {
+            let at = offset + pos
+            let before_ok = at == 0 || !identifier_byte(line.byte(at - 1))
+            let end = at + symbol.len()
+            let after_ok = end >= line.len() || !identifier_byte(line.byte(end))
+            if before_ok && after_ok { return .Some(at) }
+            offset = at + 1
+        } else {
+            break
+        }
+    }
+    .None
+}
+
+priv struct SymbolScanInput {
+    root: str = "",
+    full: str = "",
+    rel: str = "",
+    symbol: str = "",
+    servers: Vec<config.NamedLspServer> = [],
+}
+
+priv struct SymbolCandidate {
+    server_name: str = "",
+    server: config.LspConfig = config.LspConfig {},
+    path: str = "",
+    text: str = "",
+    line: u64 = 0,
+    character: u64 = 0,
+}
+
+priv fn scan_symbol_in_file(input: SymbolScanInput) -> Option<SymbolCandidate> needs { std.sys.Fs } {
+    let full = input.full
+    let rel = input.rel
+    let symbol = input.symbol
+    let servers = input.servers
+    for named in servers {
+        if !server_handles_file(named.config, rel) { continue }
+        let maybe_text: Option<str> = try { std.sys.Fs.read_text(full)? }
+        if maybe_text is .Some(text) {
+            let line_index: u64 = 0
+            for line in text.lines() {
+                if symbol_occurrence(line, symbol) is .Some(character) {
+                    return .Some(SymbolCandidate { server_name: named.name.clone(), server: named.config.clone(), path: full.clone(), text: text.clone(), line: line_index, character })
+                }
+                line_index += 1
+            }
+        }
+        return .None
+    }
+    .None
+}
+
+priv fn find_symbol_candidate(root: str, search_path: str, symbol: str, servers: Vec<config.NamedLspServer>) -> Option<SymbolCandidate> needs { std.sys.Fs } {
+    let base_full = try {
+        tools.project_path(root, if search_path.is_empty() { "." } else { search_path })?
+    } catch {
+        std.Malformed { .. } => return .None,
+    }
+    if scan_symbol_in_file(SymbolScanInput { root: root.clone(), full: base_full.clone(), rel: if search_path.is_empty() { "." } else { search_path.clone() }, symbol: symbol.clone(), servers: servers.clone() }) is .Some(found) {
+        return .Some(found)
+    }
+    let files: Vec<str> = []
+    let walked: Option<()> = try { tools.walk_files(base_full, ".", mut files, 0)? }
+    if walked.is_none() { return .None }
+    let scanned: u64 = 0
+    for rel in files {
+        if scanned >= 100 { break }
+        scanned += 1
+        let full = std.path.join(base_full, rel)
+        if scan_symbol_in_file(SymbolScanInput { root: root.clone(), full: full.clone(), rel: rel.clone(), symbol: symbol.clone(), servers: servers.clone() }) is .Some(found) {
+            return .Some(found)
+        }
+    }
+    .None
+}
+
+/// Find a symbol by the same grep-then-LSP strategy as upstream, then ask the
+/// language server for its definition. Grep remains the candidate finder; like
+/// the upstream oracle, grep's one-based match coordinates are passed through
+/// to powernap rather than re-normalized here.
+pub fn definition(root: str, symbol: str, search_path: str, servers: Vec<config.NamedLspServer>) -> DiagnosticsResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if symbol.trim().is_empty() { return DiagnosticsResult { error: "symbol is required" } }
+    if find_symbol_candidate(root, search_path, symbol, servers) is .Some(candidate) {
+        let result = position_request(PositionRequestInput { server_name: candidate.server_name.clone(), server: candidate.server.clone(), project_root: root.clone(), path: candidate.path.clone(), text: candidate.text.clone(), method: "textDocument/definition", line: candidate.line + 1, character: candidate.character + 1 })
+        if !result.error.is_empty() { return DiagnosticsResult { error: result.error.clone() } }
+        let output = locations_output(result.value, "definition")
+        if output.is_empty() { return DiagnosticsResult { output: "No definition found for symbol '$symbol'" } }
+        return DiagnosticsResult { output }
+    }
+    DiagnosticsResult { output: "Symbol '$symbol' not found" }
+}
+
+/// Find references for a symbol through the first viable grep candidate.
+pub fn references(root: str, symbol: str, search_path: str, servers: Vec<config.NamedLspServer>) -> DiagnosticsResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if symbol.trim().is_empty() { return DiagnosticsResult { error: "symbol is required" } }
+    if find_symbol_candidate(root, search_path, symbol, servers) is .Some(candidate) {
+        let result = position_request(PositionRequestInput { server_name: candidate.server_name.clone(), server: candidate.server.clone(), project_root: root.clone(), path: candidate.path.clone(), text: candidate.text.clone(), method: "textDocument/references", line: candidate.line + 1, character: candidate.character + 1 })
+        if !result.error.is_empty() { return DiagnosticsResult { error: result.error.clone() } }
+        let output = locations_output(result.value, "reference")
+        if output.is_empty() { return DiagnosticsResult { output: "No references found for symbol '$symbol'" } }
+        return DiagnosticsResult { output }
+    }
+    DiagnosticsResult { output: "Symbol '$symbol' not found" }
+}
+
+test "position request params are valid LSP json" {
+    let params = std.json.Value.parse(position_params_full("/tmp/a b.py", 3, 7, "textDocument/references"))?
+    assert value_string(params.get("textDocument")?, "uri") == "file:///tmp/a%20b.py"
+    let position = params.get("position")?
+    assert ((position.get("line") ?? std.json.Value.Null).as_u64() ?? 0) == 3
+    assert ((position.get("character") ?? std.json.Value.Null).as_u64() ?? 0) == 7
+    assert (try params.get("context")).is_ok()
+    assert uri_path("file:///tmp/a%20b.py") == "/tmp/a b.py"
+}
+
 test "content length framing parses split json messages" {
     let pending = std.bytes.Bytes.new()
     pending.push_str("Content-Length: 2\r\n\r\n{}")

@@ -34,6 +34,12 @@ while True:
     elif method == "textDocument/didOpen":
         uri = msg["params"]["textDocument"]["uri"]
         write_message({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"diagnostics":[{"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":5}},"severity":1,"source":"fake-lsp","message":"synthetic semantic error " + os.environ.get("FAKE_LSP_ENV", "missing") + " cwd " + os.getcwd()}]}})
+    elif method == "textDocument/definition":
+        uri = "file://" + os.path.join(os.getcwd(), "pkg", "target.py")
+        write_message({"jsonrpc":"2.0","id":msg["id"],"result":[{"uri":uri,"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":20}}}]})
+    elif method == "textDocument/references":
+        uri = "file://" + os.path.join(os.getcwd(), "pkg", "target.py")
+        write_message({"jsonrpc":"2.0","id":msg["id"],"result":[{"uri":uri,"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":20}}},{"uri":uri,"range":{"start":{"line":2,"character":8},"end":{"line":2,"character":20}}}]})
     elif method == "shutdown":
         write_message({"jsonrpc":"2.0","id":msg["id"],"result":None})
     elif method == "exit":
@@ -69,14 +75,23 @@ class MockProvider:
                             assert 'synthetic semantic error' in json.dumps(body), json.dumps(body)
                             assert 'fake-lsp' in json.dumps(body), json.dumps(body)
                             assert 'synthetic semantic error injected' in json.dumps(body), json.dumps(body)
-                            assert 'sample.py' in json.dumps(body), json.dumps(body)
+                            assert 'pkg/sample.py' in json.dumps(body), json.dumps(body)
+                            msg=tool_message('call_lsp_definition','lsp_definition',{'symbol':'synthetic_symbol','path':'pkg'})
+                        elif count == 4:
+                            assert 'Found 1 definition(s)' in json.dumps(body), json.dumps(body)
+                            assert 'pkg/target.py:1' in json.dumps(body), json.dumps(body)
+                            msg=tool_message('call_lsp_references','lsp_references',{'symbol':'synthetic_symbol','path':'pkg'})
+                        elif count == 5:
+                            assert 'Found 2 reference(s) in 1 file(s)' in json.dumps(body), json.dumps(body)
+                            assert 'Line 1, Column 5' in json.dumps(body), json.dumps(body)
+                            assert 'Line 3, Column 9' in json.dumps(body), json.dumps(body)
                             msg={"role":"assistant","content":"lsp-complete"}
                         else:
                             raise AssertionError('unexpected request')
                     response={"id":"chatcmpl-x","object":"chat.completion","created":1,"model":body['model'],"choices":[{"index":0,"message":msg,"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}
                     raw=json.dumps(response).encode()
                     self.send_response(200); self.send_header('content-type','application/json'); self.send_header('content-length',str(len(raw))); self.end_headers(); self.wfile.write(raw)
-                    if body.get('tools') and count == 3: outer.done.set()
+                    if body.get('tools') and count == 5: outer.done.set()
                 except Exception as exc:
                     outer.errors.append(repr(exc)); outer.done.set()
                     raw=json.dumps({'error':{'message':repr(exc)}}).encode()
@@ -92,7 +107,8 @@ def main():
     try:
         project,data,config=tmp/'project',tmp/'data',tmp/'config'
         project.mkdir(); data.mkdir(); config.mkdir()
-        (project/'pkg').mkdir(); (project/'pkg'/'sample.py').write_text('def broken(:\n    pass\n')
+        (project/'pkg').mkdir(); (project/'pkg'/'sample.py').write_text('def broken(:\n    synthetic_symbol = 1\n')
+        (project/'pkg'/'target.py').write_text('def synthetic_symbol():\n    pass\n\nuse = synthetic_symbol\n')
         fake=project/'fake_lsp.py'; fake.write_text(FAKE_LSP); fake.chmod(0o755)
         provider=MockProvider(); thread=threading.Thread(target=provider.serve,daemon=True); thread.start(); provider.ready.wait(5)
         (project/'lsp-root.marker').write_text('root')
@@ -110,7 +126,7 @@ def main():
             'root_marker_workspace':str(project) in json.dumps(provider.requests),
             'exit_zero':proc.returncode==0,
             'final_answer':'lsp-complete' in proc.stdout,
-            'three_agent_requests':provider.agent_requests==3,
+            'five_agent_requests':provider.agent_requests==5,
             'mock_errors_empty':not provider.errors,
         }
         report={'scenario':'lsp_diagnostics','passed':all(checks.values()),'checks':checks,'raw':{'wall_ms':wall_ms,'stdout':proc.stdout,'stderr':proc.stderr,'provider_errors':provider.errors,'agent_requests':provider.agent_requests,'request_count':len(provider.requests),'final_wire_messages':provider.requests[-1].get('messages',[]) if provider.requests else []}}
