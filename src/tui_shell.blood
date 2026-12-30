@@ -99,6 +99,9 @@ priv struct TuiShellState {
     total_tokens: u64 = 0,
     cost: f64 = 0.0,
     stream_open: bool = false,
+    stream_raw: str = "",
+    stream_start_index: u64 = 0,
+    stream_plan_card: bool = false,
     cancel_file: str = "",
     cancel_armed: bool = false,
     cancel_requested: bool = false,
@@ -1593,7 +1596,7 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
         if plan_mode {
             v.span(" ⏸ ", ansi_style(102u8))
             if running {
-                v.span(state.working_placeholder, ansi_style(59u8))
+                v.span(" ${state.working_placeholder}", ansi_style(59u8))
             } else {
                 v.span(" Let's plan", ansi_style(59u8))
             }
@@ -3476,6 +3479,8 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 tui_push_line(mut state, "┃META┃$model┃$provider┃$elapsed_seconds┃$finished_hhmm")
             }
             state.stream_open = false
+            state.stream_raw = ""
+            state.stream_plan_card = false
             state.cancel_armed = false
             let was_cancelled = cancelled || (failed && state.cancel_requested)
             state.status = if was_cancelled { "cancelled" } else if failed { "child agent failed" } else { "ready" }
@@ -4096,20 +4101,20 @@ priv fn plan_marker_line(line: str, marker: str) -> bool {
     trimmed.trim() == marker
 }
 
-priv fn plan_ready_marker_present(text: str) -> bool {
-    if !text.contains("<!-- CRUSH_PLAN_READY -->") { return false }
+priv fn plan_exact_marker_present(text: str, marker: str) -> bool {
+    if !text.contains(marker) { return false }
     for line in text.lines() {
-        if plan_marker_line(line, "<!-- CRUSH_PLAN_READY -->") { return true }
+        if plan_marker_line(line, marker) { return true }
     }
     false
 }
 
+priv fn plan_ready_marker_present(text: str) -> bool {
+    plan_exact_marker_present(text, "<!-- CRUSH_PLAN_READY -->")
+}
+
 priv fn plan_start_marker_present(text: str) -> bool {
-    if !text.contains("<!-- CRUSH_PLAN_START -->") { return false }
-    for line in text.lines() {
-        if plan_marker_line(line, "<!-- CRUSH_PLAN_START -->") { return true }
-    }
-    false
+    plan_exact_marker_present(text, "<!-- CRUSH_PLAN_START -->")
 }
 
 priv fn strip_plan_marker_lines(text: str) -> str {
@@ -4125,6 +4130,10 @@ priv fn strip_plan_marker_lines(text: str) -> str {
 }
 
 priv fn plan_card_content_lines(text: str) -> Vec<str> {
+    plan_card_content_lines_open(text, true)
+}
+
+priv fn plan_card_content_lines_open(text: str, closed: bool) -> Vec<str> {
     let stripped = strip_plan_marker_lines(text).trim()
     let out: Vec<str> = []
     out.push("┃PLANTOP┃")
@@ -4148,7 +4157,7 @@ priv fn plan_card_content_lines(text: str) -> Vec<str> {
         }
     }
     out.push("┃PLANBLANK┃")
-    out.push("┃PLANBOTTOM┃")
+    if closed { out.push("┃PLANBOTTOM┃") }
     out
 }
 
@@ -4414,19 +4423,63 @@ priv fn strip_usage_sentinels(text: str) -> str {
     out
 }
 
+priv fn rebuild_plan_stream_lines(mut state: TuiShellState) {
+    let content_start = state.stream_start_index
+    while state.lines.len() > content_start {
+        let _ = state.lines.remove(state.lines.len() - 1) ?? ""
+    }
+    let closed = plan_ready_marker_present(state.stream_raw)
+    for line in plan_card_content_lines_open(state.stream_raw, closed) {
+        state.lines.push(line.clone())
+    }
+}
+
 priv fn append_stream_text(mut state: TuiShellState, text: str) {
     if text.is_empty() { return }
+    let had_animation = state.animation_active
+    let prior_animation_label = state.animation_label.clone()
     clear_animation_line(mut state)
     if state.lines.len() == 0 || !state.stream_open {
+        state.stream_start_index = state.lines.len()
+        state.stream_raw = ""
+        state.stream_plan_card = false
         state.lines.push("")
         state.lines.push("")
         state.stream_open = true
+    }
+    state.stream_raw.push(text)
+    if state.mode == "plan" && plan_start_marker_present(state.stream_raw) {
+        state.stream_plan_card = true
+        rebuild_plan_stream_lines(mut state)
+        if had_animation {
+            state.lines.push("")
+            state.lines.push("┃ANIM┃")
+            state.animation_active = true
+            state.animation_label = prior_animation_label.clone()
+        }
+        return
+    }
+    if state.stream_plan_card {
+        rebuild_plan_stream_lines(mut state)
+        if had_animation {
+            state.lines.push("")
+            state.lines.push("┃ANIM┃")
+            state.animation_active = true
+            state.animation_label = prior_animation_label.clone()
+        }
+        return
     }
     let parts = text.split("\n")
     for i in 0u64..parts.len() {
         if i > 0u64 { state.lines.push("") }
         let last = state.lines.len() - 1
         state.lines[last].push(parts[i])
+    }
+    if had_animation {
+        state.lines.push("")
+        state.lines.push("┃ANIM┃")
+        state.animation_active = true
+        state.animation_label = prior_animation_label.clone()
     }
 }
 
@@ -6156,6 +6209,20 @@ test "plan card encoding strips exact markers" {
     assert plan_ready_marker_present("plan
 <!-- CRUSH_PLAN_READY -->")
     assert !plan_ready_marker_present("mention <!-- CRUSH_PLAN_READY --> inline")
+}
+
+test "streaming plan response renders open card then closes on ready marker" {
+    let state = TuiShellState { input: tui.TextInputState.single_line(), mode: "plan", animation_active: true, animation_label: "" }
+    append_stream_text(mut state, "<!-- CRUSH_PLAN_START -->\n\n# Plan\n\n## Critical Files\n\n- src/example.py")
+    assert state.lines.contains("┃PLANTOP┃")
+    assert state.lines.contains("┃PLANH1┃Plan")
+    assert state.lines.contains("┃PLANBULLET┃src/example.py")
+    assert !state.lines.contains("┃PLANBOTTOM┃")
+    assert state.lines[state.lines.len() - 1] == "┃ANIM┃"
+    assert state.animation_active
+    append_stream_text(mut state, "\n\nImplementation steps are deterministic.\n\n<!-- CRUSH_PLAN_READY -->")
+    assert state.lines.contains("┃PLANBOTTOM┃")
+    for line in state.lines { assert !line.contains("CRUSH_PLAN") || line.starts_with("┃PLAN") }
 }
 
 test "streaming text appends partial lines and utf8 boundaries" {
