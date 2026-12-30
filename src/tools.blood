@@ -28,7 +28,7 @@ pub fn tool_specs() -> Vec<provider.ChatTool> {
         spec("write", "Create or replace a project file with exact UTF-8 content.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"content":{"type":"string"}},"required":["file_path","content"],"additionalProperties":false}"#),
         spec("edit", "Replace exact text in a project file, create it when the first old_string is empty, or apply an atomic edits batch.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"},"edits":{"type":"array","items":{"type":"object","properties":{"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"additionalProperties":false}}},"required":["file_path"],"additionalProperties":false}"#),
         spec("ls", "List files and directories as a tree; skips hidden files and common system dirs; max 1000 files. Use glob to find files by pattern, grep to search contents.", r#"{"type":"object","properties":{"path":{"type":"string"},"ignore":{"type":"array","items":{"type":"string"}},"depth":{"type":"integer","minimum":0}},"additionalProperties":false}"#),
-        spec("grep", "Find regex matches in a project file or recursively in a directory. Non-UTF-8 files are skipped.", r#"{"type":"object","properties":{"path":{"type":"string"},"pattern":{"type":"string"},"include":{"type":"string"},"literal_text":{"type":"boolean"},"max_results":{"type":"integer","minimum":1}},"required":["pattern"],"additionalProperties":false}"#),
+        spec("grep", "Find regex matches in a project file or recursively in a directory. Non-UTF-8 files are skipped.", r#"{"type":"object","properties":{"path":{"type":"string"},"pattern":{"type":"string"},"include":{"type":"string"},"literal_text":{"type":"boolean"}},"required":["pattern"],"additionalProperties":false}"#),
         spec("glob", "Find files by glob pattern; skips hidden files and common ignored paths; max 100 files. Use grep to search contents.", r#"{"type":"object","properties":{"pattern":{"type":"string"},"path":{"type":"string"}},"required":["pattern"],"additionalProperties":false}"#),
         spec("bash", "Run a shell command in the project and return captured stdout and stderr.", r#"{"type":"object","properties":{"description":{"type":"string"},"command":{"type":"string"},"working_dir":{"type":"string"},"run_in_background":{"type":"boolean"},"auto_background_after":{"type":"integer","minimum":0},"timeout_ms":{"type":"integer","minimum":1}},"required":["description","command"],"additionalProperties":false}"#),
         spec("fetch", "Retrieve an HTTP or HTTPS URL as UTF-8 text. Large responses are truncated.", r#"{"type":"object","properties":{"url":{"type":"string"},"file_path":{"type":"string"},"timeout":{"type":"integer","minimum":1},"max_bytes":{"type":"integer","minimum":1}},"required":["url"],"additionalProperties":false}"#),
@@ -781,6 +781,67 @@ pub fn glob_to_regex(pattern: str) -> str {
     out
 }
 
+priv struct GrepMatch {
+    path: str = "",
+    modified_ns: i64 = 0,
+    line_num: u64 = 0,
+    char_num: u64 = 0,
+    line_text: str = "",
+}
+
+priv fn collect_grep_file(matcher: regex.Matcher, full: str, mut matches: Vec<GrepMatch>) needs { std.sys.Fs } {
+    let maybe_text: Option<str> = try { std.sys.Fs.read_text(full)? }
+    let .Some(text) = maybe_text else { return }
+    let modified_ns: i64 = 0
+    modified_ns = try { (std.sys.Fs.stat(full)?).modified.ns } catch { std.sys.IoError { .. } => 0 }
+    let number: u64 = 1
+    for line in text.lines() {
+        let clean = if line.ends_with("\r") { line[..line.len() - 1].clone() } else { line.clone() }
+        if regex.find(matcher, clean) is .Some(span) {
+            matches.push(GrepMatch { path: full.clone(), modified_ns, line_num: number, char_num: span.lo + 1, line_text: clean.clone() })
+        }
+        number += 1
+    }
+}
+
+priv fn grep_include_to_regex(glob: str) -> str {
+    let escaped = ""
+    for c: u32 in glob.chars() {
+        if c == '.' { escaped.push("\\") }
+        escaped.push_scalar(c)
+    }
+    let out = ""
+    let i: u64 = 0
+    while i < escaped.len() {
+        let b = escaped.byte(i)
+        if b == '*' { out.push(".*"); i += 1; continue }
+        if b == '?' { out.push("."); i += 1; continue }
+        if b == '{' {
+            if (try escaped[i + 1..escaped.len()].find("}")) is .Ok(close_rel) {
+                let close = i + 1 + close_rel
+                let inner = escaped[i + 1..close]
+                out.push("(")
+                for part_char: u32 in inner.chars() {
+                    if part_char == ',' { out.push("|") } else { out.push_scalar(part_char) }
+                }
+                out.push(")")
+                i = close + 1
+                continue
+            }
+        }
+        out.push(escaped[i..i + 1])
+        i += 1
+    }
+    out
+}
+
+priv fn truncate_grep_line(line: str) -> str {
+    if line.len() <= 500 { return line.clone() }
+    let out = truncate_bytes_boundary(line, 497)
+    out.push("...")
+    out
+}
+
 priv fn append_grep_file(matcher: regex.Matcher, root: str, rel: str, mut out: str, mut count: u64, max: u64) needs { std.sys.Fs } {
     if count >= max || protected_path(rel) { return }
     let maybe_text: Option<str> = try { std.sys.Fs.read_text(std.path.join(root, rel))? }
@@ -824,8 +885,8 @@ pub struct GrepInput {
     pub max_results: u64 = 100,
 }
 
-/// Regex search over one file or recursively over a project directory. Binary
-/// and non-UTF-8 files are skipped in this bootstrap.
+/// Regex search over one file or recursively over a project directory in
+/// upstream's grouped newest-first match format. Binary/non-UTF-8 files skip.
 pub fn grep_path(input: GrepInput) -> ToolResult needs { std.sys.Fs } {
     let root = input.root
     let path = input.path
@@ -833,44 +894,73 @@ pub fn grep_path(input: GrepInput) -> ToolResult needs { std.sys.Fs } {
     let include = input.include
     let literal_text = input.literal_text
     let max_results = input.max_results
-    if pattern.is_empty() { return err("pattern must not be empty") }
+    if pattern.is_empty() { return err("pattern is required") }
     let rel = if path.is_empty() { "." } else { path }
     let effective_pattern = if literal_text { regex_escape_literal(pattern) } else { pattern.clone() }
     let matcher = try { regex.Matcher.compile(effective_pattern, regex.CompileOptions {})? } catch {
         regex.Refused { .. } => return err("invalid regex pattern"),
     }
-    let full = try { project_path(root, rel)? } catch {
-        std.Malformed { .. } => return err("unsafe path: $path"),
+    let full = if rel == "." { root.clone() } else {
+        try { project_path(root, rel)? } catch {
+            std.Malformed { .. } => return err("unsafe path: $path"),
+        }
     }
     let stat = try { std.sys.Fs.lstat(full)? } catch {
         std.sys.IoError { .. } => return io_error_text("grep", rel),
     }
-    let out = ""
-    let count: u64 = 0
     let max = if max_results == 0 { 100 } else { max_results }
     let include_matcher: Option<regex.Matcher> = .None
     if !include.is_empty() {
-        include_matcher = try { .Some(regex.Matcher.compile(glob_to_regex(include), regex.CompileOptions {})?) } catch {
+        include_matcher = try { .Some(regex.Matcher.compile(grep_include_to_regex(include), regex.CompileOptions {})?) } catch {
             regex.Refused { .. } => return err("invalid include glob"),
         }
     }
+    let matches: Vec<GrepMatch> = []
     if stat.kind is std.sys.FileKind.File {
-        let include_file = if include_matcher is .Some(im) { im.matches(rel) } else { true }
-        if include_file { append_grep_file(matcher, root, rel, mut out, mut count, max) }
+        let include_file = if include_matcher is .Some(im) { regex.is_match(im, full) } else { true }
+        if include_file { collect_grep_file(matcher, full, mut matches) }
     } else if stat.kind is std.sys.FileKind.Dir {
         let files: Vec<str> = []
-        let walked: Option<()> = try { walk_files(root, rel, mut files, 0)? }
+        let walked: Option<()> = try { walk_files(full, ".", mut files, 0)? }
         if !(walked is .Some(_)) { return io_error_text("grep", rel) }
         files.sort()
         for file in files {
-            if count >= max { break }
-            let include_file = if include_matcher is .Some(im) { im.matches(file) } else { true }
-            if include_file { append_grep_file(matcher, root, file, mut out, mut count, max) }
+            if hidden_or_common_ignored_path(file) { continue }
+            let file_full = std.path.join(full, file)
+            let include_file = if include_matcher is .Some(im) { regex.is_match(im, file_full) } else { true }
+            if include_file { collect_grep_file(matcher, file_full, mut matches) }
         }
     } else {
         return err("grep path is not a regular file or directory: $rel")
     }
-    if out.is_empty() { ok("no matches\n") } else { ok(out) }
+    matches.sort_by(|a: GrepMatch, b: GrepMatch| -> std.Ordering { b.modified_ns.cmp(a.modified_ns) })
+    let truncated = matches.len() > max
+    if truncated {
+        matches.truncate(max)
+    }
+    if matches.len() == 0 { return ok("No files found") }
+    let out = "Found "
+    out.push_u64(matches.len())
+    out.push(" matches\n")
+    let current_file = ""
+    for item in matches {
+        if current_file != item.path {
+            if !current_file.is_empty() { out.push("\n") }
+            current_file = item.path.clone()
+            out.push(item.path)
+            out.push(":\n")
+        }
+        let line = truncate_grep_line(item.line_text)
+        out.push("  Line ")
+        out.push_u64(item.line_num)
+        out.push(", Char ")
+        out.push_u64(item.char_num)
+        out.push(": ")
+        out.push(line)
+        out.push("\n")
+    }
+    if truncated { out.push("\n(Results are truncated. Consider using a more specific path or pattern.)") }
+    ok(out)
 }
 
 priv fn hidden_or_common_ignored_path(path: str) -> bool {
@@ -2185,6 +2275,26 @@ test "ls emits upstream recursive tree shape with depth and ignores" {
         let ignored = list_dir(root, ".", ["zdir"], 0)
         assert !ignored.content.contains("zdir/")
         assert list_dir(root, "missing", [], 0).is_error
+    }
+}
+
+test "grep emits upstream grouped newest-first match format" {
+    provide { std.sys.Host } {
+        let root = "/tmp/crush-grep-shape-test"
+        let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
+        std.sys.Fs.make_dir_all(std.path.join(root, "nested"))?
+        let older = std.path.join(root, "nested/old.ts")
+        let newer = std.path.join(root, "new.tsx")
+        std.sys.write_text(older, "alpha needle omega\nsecond needle\n")?
+        std.sys.write_text(newer, "first\nneedle here\n")?
+        std.sys.Fs.set_times(older, std.sys.FileTime.Omit, std.sys.FileTime.At { value: std.time.Timestamp { ns: 1_000_000_000i64 } })?
+        std.sys.Fs.set_times(newer, std.sys.FileTime.Omit, std.sys.FileTime.At { value: std.time.Timestamp { ns: 2_000_000_000i64 } })?
+        let result = grep_path(GrepInput { root: root.clone(), path: ".", pattern: "needle", include: "*.{ts,tsx}" })
+        let expected = "Found 3 matches\n$newer:\n  Line 2, Char 1: needle here\n\n$older:\n  Line 1, Char 7: alpha needle omega\n  Line 2, Char 8: second needle\n"
+        assert result.content == expected
+        assert grep_path(GrepInput { root: root.clone(), path: ".", pattern: "missing" }).content == "No files found"
+        assert grep_path(GrepInput { root: root.clone(), path: ".", pattern: "" }).is_error
+        assert grep_path(GrepInput { root: root.clone(), path: ".", pattern: "needle.omega", literal_text: true }).content == "No files found"
     }
 }
 
