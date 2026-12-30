@@ -179,6 +179,26 @@ pub fn sync_meta(store: Store, id: str) needs { std.sys.Fs, std.sys.Clock } fail
 }
 
 
+
+/// Delete one validated session directory. This uses argv rather than a shell
+/// so custom data roots cannot inject shell syntax; id itself is restricted to
+/// UUID-safe characters.
+pub fn delete(store: Store, id: str) -> bool needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let dir = session_dir(store, id)?
+    if !(std.sys.Fs.exists(dir)?) { return false }
+    let cmd = std.sys.command("rm")
+    cmd.args.push("-rf")
+    cmd.args.push("--")
+    cmd.args.push(dir)
+    try {
+        let _ = std.sys.Process.run(cmd)?
+        true
+    } catch {
+        std.sys.Nonzero { .. } => false,
+        _ => ?,
+    }
+}
+
 /// Add token usage from one completed agent run to session metadata.
 pub fn add_usage(store: Store, id: str, prompt: u64, completion: u64, total: u64) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let meta = load_meta(store, id)?
