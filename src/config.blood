@@ -85,6 +85,9 @@ pub struct OptionsConfig {
     pub data_directory: str = "",
     pub context_paths: Vec<str> = [],
     pub global_context_paths: Vec<str> = [],
+    pub skills_paths: Vec<str> = [],
+    pub global_skills_paths: Vec<str> = [],
+    pub disabled_skills: Vec<str> = [],
     pub attribution: bool = true,
     pub auto_lsp: bool = true,
     pub debug: bool = false,
@@ -246,6 +249,21 @@ priv fn merge_config(base: CrushConfig, overlay: CrushConfig) -> CrushConfig {
         if !global_context_paths.contains(path) { global_context_paths.push(path.clone()) }
     }
     out.options.global_context_paths = global_context_paths
+    let skills_paths = base.options.skills_paths.clone()
+    for path in overlay.options.skills_paths {
+        if !skills_paths.contains(path) { skills_paths.push(path.clone()) }
+    }
+    out.options.skills_paths = skills_paths
+    let global_skills_paths = base.options.global_skills_paths.clone()
+    for path in overlay.options.global_skills_paths {
+        if !global_skills_paths.contains(path) { global_skills_paths.push(path.clone()) }
+    }
+    out.options.global_skills_paths = global_skills_paths
+    let disabled_skills = base.options.disabled_skills.clone()
+    for name in overlay.options.disabled_skills {
+        if !disabled_skills.contains(name) { disabled_skills.push(name.clone()) }
+    }
+    out.options.disabled_skills = disabled_skills
     let hooks = base.hooks.clone()
     for key in overlay.hooks.keys_view() {
         if overlay.hooks.lookup(key) is .Some(value) {

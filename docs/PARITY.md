@@ -29,7 +29,7 @@ Statuses:
 | ACP | planned | Editor protocol pending |
 | Hooks | partial | PreToolUse/PostToolUse/PostToolUseFailure matcher/command execution, stdin payload, allow/deny decisions, exit 2/49 handling, timeout, and on_error=deny implemented; parallel execution, halt propagation, non-string output rewriting, hookSpecificOutput compatibility, and other hook events pending |
 | Plugins | planned | Install/update/lock/digest behavior pending |
-| Skills/custom commands | planned | Discovery and prompt injection pending |
+| Skills/custom commands | partial | Agent Skill discovery in conventional project/global roots, metadata parsing, deduplication, disabled filtering, and available_skills prompt injection implemented; full YAML validation, builtins, tracking, invocation, and instructions loading pending |
 | OAuth/login | planned | Provider-specific flows pending |
 | Stats/logs/history | planned | Storage and commands pending |
 | Cross-platform packaging | planned | Native Linux/macOS/Windows builds and installers pending |
@@ -195,7 +195,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | LSP auto-discovery | planned | Per-language server detection |
 | LSP document synchronization | planned | Open/change/save and workspace state |
 | hooks | partial | Sequential tool-lifecycle stdin payloads and first decision parsing implemented; parallel execution, halt propagation, non-string output rewrites, and remaining events pending |
-| skills | planned | Discovery and context injection |
+| skills | partial | Project/global recursive discovery and prompt metadata injection implemented; full spec validation, builtin catalog, repo toggles, tracking, and invocation pending |
 | custom commands | planned | Markdown/command definitions and execution |
 | plugins | planned | GitHub fetch, commit pinning, digest locks, updates |
 | clipboard/terminal hyperlinks | planned | Platform terminal integration |

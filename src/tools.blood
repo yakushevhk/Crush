@@ -291,7 +291,7 @@ pub fn list_dir(root: str, path: str) -> ToolResult needs { std.sys.Fs } {
 }
 
 
-priv fn walk_files(root: str, rel: str, mut out: Vec<str>, depth: u64) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+pub fn walk_files(root: str, rel: str, mut out: Vec<str>, depth: u64) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     if depth > 32 { return }
     let dir = std.path.join(root, rel)
     for entry in std.sys.Fs.list(dir)? {

@@ -1,0 +1,156 @@
+namespace skills
+
+/// Metadata parsed from one Agent Skills SKILL.md file.
+@derive(std.Eq, std.Show)
+pub struct Skill {
+    pub name: str = "",
+    pub description: str = "",
+    pub location: str = "",
+}
+
+priv fn trim_yaml_scalar(text: str) -> str {
+    let value = text.trim()
+    if value.len() >= 2 && value.starts_with("\"") && value.ends_with("\"") {
+        return value[1..value.len() - 1].clone()
+    }
+    if value.len() >= 2 && value.starts_with("'") && value.ends_with("'") {
+        return value[1..value.len() - 1].clone()
+    }
+    value.clone()
+}
+
+/// Parse the small YAML-frontmatter subset needed for skill metadata. Full
+/// YAML compatibility, validation, instructions, compatibility fields, and
+/// user invocation metadata are later parity work.
+pub fn parse_skill(path: str, text: str) -> Option<Skill> {
+    let lines = text.lines()
+    if lines.len() < 3 || lines[0].trim() != "---" { return .None }
+    let skill = Skill { location: path.clone() }
+    let end: u64 = 0
+    for i in 1..lines.len() {
+        if lines[i].trim() == "---" {
+            end = i
+            break
+        }
+    }
+    if end == 0 { return .None }
+    for i in 1..end {
+        let line = lines[i]
+        if line.starts_with("name:") {
+            skill.name = trim_yaml_scalar(line[5..line.len()].clone())
+        } else if line.starts_with("description:") {
+            skill.description = trim_yaml_scalar(line[12..line.len()].clone())
+        }
+    }
+    if skill.name.is_empty() || skill.description.is_empty() { return .None }
+    .Some(skill)
+}
+
+pub fn scan_root(root: str, mut out: Vec<Skill>) needs { std.sys.Fs } {
+    if !(try { std.sys.Fs.exists(root)? } catch { std.sys.IoError { .. } => false }) { return }
+    let files: Vec<str> = []
+    let _ = try { tools.walk_files(root, ".", mut files, 0)? } catch {
+        std.sys.IoError { .. } => return,
+        std.Malformed { .. } => return,
+    }
+    for rel in files {
+        if rel.ends_with("/SKILL.md") || rel == "SKILL.md" {
+            let path = std.path.join(root, rel)
+            let maybe_text: Option<str> = try { std.sys.Fs.read_text(path)? }
+            if maybe_text is .Some(text) {
+                if parse_skill(path, text) is .Some(skill) { out.push(skill) }
+            }
+        }
+    }
+}
+
+priv fn push_unique_name(mut skills: Vec<Skill>, skill: Skill) {
+    for i in 0..skills.len() {
+        if skills[i].name == skill.name {
+            skills[i] = skill.clone()
+            return
+        }
+    }
+    skills.push(skill.clone())
+}
+
+/// Discover project skills in upstream's conventional project directories.
+/// Discovery is recursive, deterministic enough for prompt construction, and
+/// deduplicated by name with later directories replacing earlier ones.
+pub fn discover_project(root: str) -> Vec<Skill> needs { std.sys.Fs } {
+    let skills: Vec<Skill> = []
+    for dir in [".agents/skills", ".crush/skills", ".claude/skills", ".cursor/skills"] {
+        let found: Vec<Skill> = []
+        scan_root(std.path.join(root, dir), mut found)
+        for skill in found { push_unique_name(mut skills, skill) }
+    }
+    skills
+}
+
+/// Discover global skills in upstream's conventional user directories.
+pub fn discover_global(extra_paths: Vec<str>) -> Vec<Skill> needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var("HOME") ?? "."
+    let config_home = std.sys.Env.var("XDG_CONFIG_HOME") ?? std.path.join(home, ".config")
+    let roots: Vec<str> = [
+        std.path.join(std.path.join(config_home, "crush"), "skills"),
+        std.path.join(std.path.join(config_home, "agents"), "skills"),
+        std.path.join(std.path.join(home, ".agents"), "skills"),
+        std.path.join(std.path.join(home, ".claude"), "skills"),
+    ]
+    for extra in extra_paths { roots.push(extra.clone()) }
+    let skills: Vec<Skill> = []
+    for root in roots {
+        let found: Vec<Skill> = []
+        scan_root(root, mut found)
+        for skill in found { push_unique_name(mut skills, skill) }
+    }
+    skills
+}
+
+priv fn xml_escape(text: str) -> str {
+    let out = ""
+    for c: u32 in text.chars() {
+        match c {
+            '&' => out.push("&amp;"),
+            '<' => out.push("&lt;"),
+            '>' => out.push("&gt;"),
+            '"' => out.push("&quot;"),
+            '\'' => out.push("&apos;"),
+            _ => out.push_scalar(c),
+        }
+    }
+    out
+}
+
+/// upstream-compatible available_skills XML for active model-invocable skills.
+pub fn prompt_xml(skills: Vec<Skill>, disabled: Vec<str>) -> str {
+    let out = ""
+    for skill in skills {
+        if disabled.contains(skill.name) { continue }
+        if out.is_empty() { out.push("<available_skills>\n") }
+        out.push("  <skill>\n    <name>")
+        out.push(xml_escape(skill.name))
+        out.push("</name>\n    <description>")
+        out.push(xml_escape(skill.description))
+        out.push("</description>\n    <location>")
+        out.push(xml_escape(skill.location))
+        out.push("</location>\n  </skill>\n")
+    }
+    if !out.is_empty() { out.push("</available_skills>") }
+    out
+}
+
+test "skill frontmatter metadata parses" {
+    let skill = parse_skill("/x/SKILL.md", "---\nname: test-skill\ndescription: Does tests\n---\nbody\n")
+    assert skill is .Some(_)
+    if skill is .Some(s) {
+        assert s.name == "test-skill"
+        assert s.description == "Does tests"
+    }
+}
+
+test "skill xml escapes metadata" {
+    let xml = prompt_xml([Skill { name: "a", description: "x<y", location: "/SKILL.md" }], [])
+    assert xml.contains("x&lt;y")
+    assert xml.contains("<available_skills>")
+}

@@ -43,6 +43,7 @@ pub struct SystemPromptInput {
     pub prefix: str = "",
     pub project_context: str = "",
     pub global_context: str = "",
+    pub skills_xml: str = "",
 }
 
 pub fn system_prompt(input: SystemPromptInput) -> str {
@@ -56,6 +57,11 @@ pub fn system_prompt(input: SystemPromptInput) -> str {
         base.push("\n# User context\nThe following is personal content added by the user that they'd like you to follow no matter what project you're working in.\n<user_preferences>\n")
         base.push(input.global_context)
         base.push("</user_preferences>\n")
+    }
+    if !input.skills_xml.is_empty() {
+        base.push("\n<skills_usage>\nThe description of each skill is a trigger. When a skill matches the current task, read its SKILL.md location before acting and follow its instructions.\n</skills_usage>\n")
+        base.push(input.skills_xml)
+        base.push("\n")
     }
     if input.prefix.is_empty() { base } else { "${input.prefix}\n\n$base" }
 }
@@ -150,9 +156,46 @@ pub struct RunInput {
     pub post_tool_hooks: Vec<config.HookConfig> = [],
     pub post_tool_failure_hooks: Vec<config.HookConfig> = [],
     pub custom_tools: Vec<config.NamedCustomTool> = [],
+    pub skills_paths: Vec<str> = [],
+    pub global_skills_paths: Vec<str> = [],
+    pub disabled_skills: Vec<str> = [],
     pub session_id: str = "",
 }
 
+
+
+/// Discover active project and global skills and render their prompt XML.
+/// Global skills are lower precedence; project skills with the same name
+/// replace them before disabled names are filtered.
+pub fn skills_prompt_xml(root: str, project_paths: Vec<str>, global_paths: Vec<str>, disabled: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs } {
+    let all: Vec<skills.Skill> = []
+    for skill in skills.discover_global(global_paths) { all.push(skill.clone()) }
+    for skill in skills.discover_project(root) {
+        let replaced: bool = for i in 0..all.len() {
+            if all[i].name == skill.name {
+                all[i] = skill.clone()
+                break true
+            }
+        } else { false }
+        if !replaced { all.push(skill.clone()) }
+    }
+    for path in project_paths {
+        let extra: Vec<skills.Skill> = []
+        // Configured project skill paths are project-relative when not absolute.
+        let scan = if path.starts_with("/") { path.clone() } else { std.path.join(root, path) }
+        skills.scan_root(scan, mut extra)
+        for skill in extra {
+            let replaced_extra: bool = for i in 0..all.len() {
+                if all[i].name == skill.name {
+                    all[i] = skill.clone()
+                    break true
+                }
+            } else { false }
+            if !replaced_extra { all.push(skill.clone()) }
+        }
+    }
+    skills.prompt_xml(all, disabled)
+}
 
 priv struct HookDecision {
     allow: bool = false,
@@ -523,7 +566,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
     let verbose = input.verbose
     let allowed_commands = input.allowed_commands
     let allowed_write_paths = input.allowed_write_paths
-    let messages: Vec<provider.ChatMessage> = [provider.system_message(system_prompt(SystemPromptInput { root: root.clone(), mode: mode.clone(), prefix: selection.system_prompt_prefix.clone(), project_context: project_context(root, input.context_paths), global_context: global_context(input.global_context_paths) }))]
+    let messages: Vec<provider.ChatMessage> = [provider.system_message(system_prompt(SystemPromptInput { root: root.clone(), mode: mode.clone(), prefix: selection.system_prompt_prefix.clone(), project_context: project_context(root, input.context_paths), global_context: global_context(input.global_context_paths), skills_xml: skills_prompt_xml(root, input.skills_paths, input.global_skills_paths, input.disabled_skills) }))]
     for message in history {
         messages.push(message.clone())
     }
