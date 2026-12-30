@@ -58,8 +58,20 @@ pub struct HookConfig {
 }
 
 
-/// A shell-backed custom tool declaration. Actions, templates, and full
-/// upstream schema merging are later parity work.
+/// One named operation of a shell-backed custom tool.
+@derive(std.Json, std.Eq, std.Show)
+pub struct CustomToolAction {
+    pub description: str = "",
+    pub command: str = "",
+    pub params: Map<str, str> = Map.new(),
+    pub required: Vec<str> = [],
+    pub skip_permission: bool = false,
+    pub title: str = "",
+    pub summary: str = "",
+}
+
+/// A shell-backed custom tool declaration. Full upstream validation, display
+/// templates, and exact deep-merge semantics are later parity work.
 @derive(std.Json, std.Eq, std.Show)
 pub struct CustomToolConfig {
     pub description: str = "",
@@ -71,6 +83,9 @@ pub struct CustomToolConfig {
     pub env: Map<str, str> = Map.new(),
     pub disabled: bool = false,
     pub skip_permission: bool = false,
+    pub title: str = "",
+    pub summary: str = "",
+    pub actions: Map<str, CustomToolAction> = Map.new(),
 }
 
 /// A custom tool plus the key under which configuration declared it.
@@ -569,6 +584,24 @@ priv fn apply_shell_tool(mut cfg: CrushConfig, args: Vec<str>) {
         let _ = cfg.custom_tools.remove(name)
         return
     }
+    if verb == "action" {
+        if args.len() < 3 { return }
+        let action_name = args[2]
+        let tool = if cfg.custom_tools.lookup(name) is .Some(existing) { existing.clone() } else { CustomToolConfig {} }
+        let action = if tool.actions.lookup(action_name) is .Some(existing) { existing.clone() } else { CustomToolAction {} }
+        if shell_flag_value(args, "--description") is .Some(value) { action.description = value.clone() }
+        if shell_flag_value(args, "--command") is .Some(value) { action.command = value.clone() }
+        if shell_flag_value(args, "--skip-permission") is .Some(value) { action.skip_permission = shell_bool(value) }
+        if shell_flag_value(args, "--title") is .Some(value) { action.title = value.clone() }
+        if shell_flag_value(args, "--summary") is .Some(value) { action.summary = value.clone() }
+        shell_insert_pairs(mut action.params, args, "--param")
+        for value in shell_flag_values(args, "--required") {
+            if !action.required.contains(value) { action.required.push(value.clone()) }
+        }
+        tool.actions.insert(action_name.clone(), action)
+        cfg.custom_tools.insert(name.clone(), tool)
+        return
+    }
     if verb != "add" { return }
     let tool = if cfg.custom_tools.lookup(name) is .Some(existing) { existing.clone() } else { CustomToolConfig {} }
     if shell_flag_value(args, "--description") is .Some(value) { tool.description = value.clone() }
@@ -577,6 +610,8 @@ priv fn apply_shell_tool(mut cfg: CrushConfig, args: Vec<str>) {
     if shell_flag_value(args, "--timeout") is .Some(value) { tool.timeout = shell_u64(value, 0) }
     if shell_flag_value(args, "--disabled") is .Some(value) { tool.disabled = shell_bool(value) }
     if shell_flag_value(args, "--skip-permission") is .Some(value) { tool.skip_permission = shell_bool(value) }
+    if shell_flag_value(args, "--title") is .Some(value) { tool.title = value.clone() }
+    if shell_flag_value(args, "--summary") is .Some(value) { tool.summary = value.clone() }
     shell_insert_pairs(mut tool.params, args, "--param")
     shell_insert_pairs(mut tool.env, args, "--env")
     for value in shell_flag_values(args, "--required") {
@@ -667,6 +702,60 @@ priv fn merge_models(base: Map<str, SelectedModel>, overlay: Map<str, SelectedMo
     out
 }
 
+
+priv fn merge_string_map(base: Map<str, str>, overlay: Map<str, str>) -> Map<str, str> {
+    let out = base.clone()
+    for key in overlay.keys_view() {
+        if overlay.lookup(key) is .Some(value) { out.insert(key.clone(), value.clone()) }
+    }
+    out
+}
+
+priv fn merge_required(base: Vec<str>, overlay: Vec<str>) -> Vec<str> {
+    let out = base.clone()
+    for name in overlay {
+        if !out.contains(name) { out.push(name.clone()) }
+    }
+    out
+}
+
+priv fn merge_custom_action(base: CustomToolAction, overlay: CustomToolAction) -> CustomToolAction {
+    let out = overlay.clone()
+    if out.description.is_empty() { out.description = base.description.clone() }
+    if out.command.is_empty() { out.command = base.command.clone() }
+    if out.title.is_empty() { out.title = base.title.clone() }
+    if out.summary.is_empty() { out.summary = base.summary.clone() }
+    out.params = merge_string_map(base.params, overlay.params)
+    out.required = merge_required(base.required, overlay.required)
+    out.skip_permission = base.skip_permission || overlay.skip_permission
+    out
+}
+
+/// Deep-merge one custom tool so a later config can tune a plugin tool without
+/// repeating its command, parameters, environment, or actions.
+priv fn merge_custom_tool(base: CustomToolConfig, overlay: CustomToolConfig) -> CustomToolConfig {
+    let out = overlay.clone()
+    if out.description.is_empty() { out.description = base.description.clone() }
+    if out.command.is_empty() { out.command = base.command.clone() }
+    if out.schema is .Null { out.schema = base.schema.clone() }
+    if out.timeout == 0 { out.timeout = base.timeout }
+    if out.title.is_empty() { out.title = base.title.clone() }
+    if out.summary.is_empty() { out.summary = base.summary.clone() }
+    out.params = merge_string_map(base.params, overlay.params)
+    out.required = merge_required(base.required, overlay.required)
+    out.env = merge_string_map(base.env, overlay.env)
+    out.skip_permission = base.skip_permission || overlay.skip_permission
+    let actions = base.actions.clone()
+    for key in overlay.actions.keys_view() {
+        if overlay.actions.lookup(key) is .Some(action) {
+            let merged = if base.actions.lookup(key) is .Some(existing) { merge_custom_action(existing, action) } else { action.clone() }
+            actions.insert(key.clone(), merged)
+        }
+    }
+    out.actions = actions
+    out
+}
+
 priv fn merge_config(base: CrushConfig, overlay: CrushConfig) -> CrushConfig {
     let out = overlay.clone()
     out.providers = merge_providers(base.providers, overlay.providers)
@@ -716,7 +805,8 @@ priv fn merge_config(base: CrushConfig, overlay: CrushConfig) -> CrushConfig {
     let custom_tools = base.custom_tools.clone()
     for key in overlay.custom_tools.keys_view() {
         if overlay.custom_tools.lookup(key) is .Some(value) {
-            custom_tools.insert(key.clone(), value.clone())
+            let merged = if base.custom_tools.lookup(key) is .Some(existing) { merge_custom_tool(existing, value) } else { value.clone() }
+            custom_tools.insert(key.clone(), merged)
         }
     }
     out.custom_tools = custom_tools
@@ -971,6 +1061,7 @@ permissions safe "go build"
 mcp add filesystem --command node --args /x --args "--flag with space" --env A "b c"
 hook add PreToolUse --matcher '^bash$' --command 'echo hook' --name no-test
 tool add jira_search --description 'Search Jira' --param jql 'JQL query' --required jql --command 'echo "$jql"'
+tool action jira_search exact --description 'Exact search' --param key 'Issue key' --required key --skip-permission true --command 'echo "$key"'
 option context-path ./EXTRA.md
 option default-mode yolo
 "##)?
@@ -996,9 +1087,37 @@ option default-mode yolo
     let tool = cfg.custom_tools.get("jira_search")?
     assert tool.params.get("jql")? == "JQL query"
     assert tool.required.contains("jql")
+    let action = tool.actions.get("exact")?
+    assert action.description == "Exact search"
+    assert action.params.get("key")? == "Issue key"
+    assert action.required.contains("key")
+    assert action.skip_permission
     assert cfg.options.context_paths.contains("./EXTRA.md")
     assert cfg.permissions.default_mode == "yolo"
     }
+}
+
+
+test "custom tool merging preserves plugin commands and merges actions" {
+    let base_action = CustomToolAction { description: "Read", command: "echo read" }
+    base_action.params.insert("id", "Identifier")
+    let base_tool = CustomToolConfig { description: "Demo", command: "echo base", timeout: 30 }
+    base_tool.env.insert("A", "base")
+    base_tool.actions.insert("read", base_action)
+    let overlay_action = CustomToolAction { description: "Read override" }
+    overlay_action.required.push("id")
+    let overlay_tool = CustomToolConfig { timeout: 90 }
+    overlay_tool.actions.insert("read", overlay_action)
+    let merged = merge_custom_tool(base_tool, overlay_tool)
+    assert merged.description == "Demo"
+    assert merged.command == "echo base"
+    assert merged.timeout == 90
+    assert merged.env.get("A")? == "base"
+    let action = merged.actions.get("read")?
+    assert action.description == "Read override"
+    assert action.command == "echo read"
+    assert action.params.get("id")? == "Identifier"
+    assert action.required.contains("id")
 }
 
 test "json config decodes defaults and provider map" {

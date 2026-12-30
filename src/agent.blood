@@ -447,27 +447,99 @@ priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { st
 }
 
 
-/// Build the schema exposed for one custom tool. A full schema object wins;
-/// otherwise params shorthand becomes string properties.
+/// Sorted keys of one string-keyed map.
+priv fn sorted_action_names(actions: Map<str, config.CustomToolAction>) -> Vec<str> {
+    let names: Vec<str> = []
+    for name in actions.keys_view() { names.push(name.clone()) }
+    names.sort()
+    names
+}
+
+priv fn sorted_param_names(params: Map<str, str>) -> Vec<str> {
+    let names: Vec<str> = []
+    for name in params.keys_view() { names.push(name.clone()) }
+    names.sort()
+    names
+}
+
+/// Build the schema exposed for one custom tool. Params shorthand becomes
+/// string properties; actions add a required action enum and their own params.
 pub fn custom_tool_schema(tool: config.NamedCustomTool) -> std.json.Value {
-    if !(tool.config.schema is .Null) { return tool.config.schema.clone() }
+    if !(tool.config.schema is .Null) && tool.config.actions.len() == 0 { return tool.config.schema.clone() }
     let text = "{\"type\":\"object\",\"properties\":{"
     let first = true
-    for name in tool.config.params.keys_view() {
+    let seen: Vec<str> = []
+    for name in sorted_param_names(tool.config.params) {
         if tool.config.params.lookup(name) is .Some(description) {
             if !first { text.push(",") }
             first = false
+            seen.push(name.clone())
             text.push(std.json.encode(name))
             text.push(":{\"type\":\"string\",\"description\":${std.json.encode(description)}}")
         }
     }
+    let action_names = sorted_action_names(tool.config.actions)
+    if action_names.len() > 0 {
+        if !first { text.push(",") }
+        first = false
+        text.push("\"action\":{\"type\":\"string\",\"enum\":[")
+        for i in 0..action_names.len() {
+            if i > 0 { text.push(",") }
+            text.push(std.json.encode(action_names[i]))
+        }
+        text.push("],\"description\":\"The operation to run, from the list in the tool description\"}")
+        for action_name in action_names {
+            if tool.config.actions.lookup(action_name) is .Some(action) {
+                for param_name in sorted_param_names(action.params) {
+                    if seen.contains(param_name) { continue }
+                    if action.params.lookup(param_name) is .Some(description) {
+                        if !first { text.push(",") }
+                        first = false
+                        seen.push(param_name.clone())
+                        text.push(std.json.encode(param_name))
+                        text.push(":{\"type\":\"string\",\"description\":${std.json.encode(description)}}")
+                    }
+                }
+            }
+        }
+    }
     text.push("},\"required\":[")
+    let required_index: u64 = 0
+    if action_names.len() > 0 {
+        text.push("\"action\"")
+        required_index = 1
+    }
     for i in 0..tool.config.required.len() {
-        if i > 0 { text.push(",") }
+        if required_index > 0 || i > 0 { text.push(",") }
         text.push(std.json.encode(tool.config.required[i]))
+        required_index += 1
     }
     text.push("],\"additionalProperties\":false}")
     if (try std.json.Value.parse(text)) is .Ok(value) { value } else { std.json.Value.Null }
+}
+
+/// Build the model-facing custom tool description, including its action menu.
+pub fn custom_tool_description(tool: config.NamedCustomTool) -> str {
+    let out = tool.config.description.clone()
+    let action_names = sorted_action_names(tool.config.actions)
+    if action_names.len() == 0 { return out }
+    out.push("\n\nSet \"action\" to one of:")
+    for action_name in action_names {
+        if tool.config.actions.lookup(action_name) is .Some(action) {
+            out.push("\n- $action_name: ${action.description}")
+            let params = sorted_param_names(action.params)
+            if params.len() > 0 {
+                out.push(" (")
+                for i in 0..params.len() {
+                    if i > 0 { out.push(", ") }
+                    out.push(params[i])
+                    if action.required.contains(params[i]) { out.push(" required") }
+                }
+                out.push(")")
+            }
+        }
+    }
+    out
 }
 
 /// Built-in tools plus enabled configured custom tools.
@@ -505,12 +577,12 @@ priv fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>, include_agen
             })
         }
         for tool in custom_tools {
-            if tool.config.disabled || tool.config.command.trim().is_empty() || disabled_tools.contains(tool.name) { continue }
+            if tool.config.disabled || (tool.config.command.trim().is_empty() && tool.config.actions.len() == 0) || disabled_tools.contains(tool.name) { continue }
             specs.push(provider.ChatTool {
                 type: "function",
                 function: provider.ChatToolFunction {
                     name: tool.name.clone(),
-                    description: tool.config.description.clone(),
+                    description: custom_tool_description(tool),
                     parameters: custom_tool_schema(tool),
                 },
             })
@@ -529,9 +601,24 @@ priv fn shell_identifier(name: str) -> bool {
     true
 }
 
-priv fn custom_prelude(tool: config.NamedCustomTool, args: std.json.Value) -> str {
+priv struct CustomToolCallContext {
+    args_json: str = "",
+    root: str = "",
+    session_id: str = "",
+    action_name: str = "",
+}
+
+priv fn custom_prelude(tool: config.NamedCustomTool, args: std.json.Value, context: CustomToolCallContext) -> str {
+    let params = tool.config.params.clone()
+    if tool.config.actions.lookup(context.action_name) is .Some(action) {
+        for name in action.params.keys_view() {
+            if action.params.lookup(name) is .Some(description) && !params.contains(name) {
+                params.insert(name.clone(), description.clone())
+            }
+        }
+    }
     let out = ""
-    for name in tool.config.params.keys_view() {
+    for name in params.keys_view() {
         if !shell_identifier(name) { continue }
         let value = ""
         if (try args.get(name)) is .Ok(raw) {
@@ -546,6 +633,11 @@ priv fn custom_prelude(tool: config.NamedCustomTool, args: std.json.Value) -> st
         out.push(shell_single_quote(value))
         out.push("\n")
     }
+    if tool.config.actions.len() > 0 {
+        out.push("action=")
+        out.push(shell_single_quote(context.action_name))
+        out.push("\n")
+    }
     for name in tool.config.env.keys_view() {
         if tool.config.env.lookup(name) is .Some(value) && shell_identifier(name) {
             out.push("export ")
@@ -555,25 +647,82 @@ priv fn custom_prelude(tool: config.NamedCustomTool, args: std.json.Value) -> st
             out.push("\n")
         }
     }
+    out.push("export CRUSH_TOOL_NAME=")
+    out.push(shell_single_quote(tool.name))
+    out.push("\nexport CRUSH_TOOL_INPUT=")
+    out.push(shell_single_quote(context.args_json))
+    out.push("\nexport CRUSH_SESSION_ID=")
+    out.push(shell_single_quote(context.session_id))
+    out.push("\nexport CRUSH_PROJECT_DIR=")
+    out.push(shell_single_quote(context.root))
+    out.push("\nexport CRUSH_VERSION='0.1.0-blood.1'\n")
+    if tool.config.actions.len() > 0 {
+        out.push("export CRUSH_TOOL_ACTION=")
+        out.push(shell_single_quote(context.action_name))
+        out.push("\n")
+    }
     out
 }
 
-priv fn missing_required(tool: config.NamedCustomTool, args: std.json.Value) -> str {
-    for name in tool.config.required {
-        if !((try args.get(name)) is .Ok(_)) { return "missing required parameter \"$name\"" }
+priv fn missing_named_required(required: Vec<str>, args: std.json.Value) -> str {
+    for name in required {
+        let missing = true
+        if (try args.get(name)) is .Ok(raw) {
+            if raw.as_str() is .Some(text) {
+                missing = text.is_empty()
+            } else if !(raw is .Null) {
+                missing = false
+            }
+        }
+        if missing { return "missing required parameter \"$name\"" }
     }
     ""
 }
 
-priv fn execute_custom_tool(tool: config.NamedCustomTool, args: std.json.Value, args_json: str, root: str) -> tools.ToolResult needs { std.sys.Env, std.sys.Process } {
-    let missing = missing_required(tool, args)
-    if !missing.is_empty() { return tools.ToolResult { content: "${tool.name}: $missing", is_error: true } }
-    if tool.config.command.trim().is_empty() {
+priv struct ResolvedCustomTool {
+    command: str = "",
+    action: str = "execute",
+    skip_permission: bool = false,
+    problem: str = "",
+}
+
+/// Resolve the action, command, permission policy, and required parameters
+/// for one custom-tool invocation.
+priv fn resolve_custom_tool(tool: config.NamedCustomTool, args: std.json.Value) -> ResolvedCustomTool {
+    if tool.config.actions.len() == 0 {
+        return ResolvedCustomTool {
+            command: tool.config.command.clone(),
+            action: "execute",
+            skip_permission: tool.config.skip_permission,
+            problem: missing_named_required(tool.config.required, args),
+        }
+    }
+    let action_name = tools.string_field(args, "action") ?? ""
+    if tool.config.actions.lookup(action_name) is .Some(action) {
+        let required = tool.config.required.clone()
+        for name in action.required {
+            if !required.contains(name) { required.push(name.clone()) }
+        }
+        return ResolvedCustomTool {
+            command: if action.command.is_empty() { tool.config.command.clone() } else { action.command.clone() },
+            action: action_name.clone(),
+            skip_permission: tool.config.skip_permission || action.skip_permission,
+            problem: missing_named_required(required, args),
+        }
+    }
+    let names = sorted_action_names(tool.config.actions)
+    let expected = std.text.join(names, ", ")
+    ResolvedCustomTool { problem: "unknown action \"$action_name\", expected one of: $expected" }
+}
+
+priv fn execute_custom_tool(tool: config.NamedCustomTool, args: std.json.Value, args_json: str, root: str, session_id: str, resolved: ResolvedCustomTool) -> tools.ToolResult needs { std.sys.Env, std.sys.Process } {
+    if !resolved.problem.is_empty() { return tools.ToolResult { content: "${tool.name}: ${resolved.problem}", is_error: true } }
+    if resolved.command.trim().is_empty() {
         return tools.ToolResult { content: "${tool.name}: custom tool has no command", is_error: true }
     }
     try {
-        let script = custom_prelude(tool, args)
-        script.push(tool.config.command)
+        let script = custom_prelude(tool, args, CustomToolCallContext { args_json: args_json.clone(), root: root.clone(), session_id: session_id.clone(), action_name: resolved.action.clone() })
+        script.push(resolved.command)
         let cmd = std.sys.shell_command(script)
         cmd.cwd = root.clone()
         cmd.timeout_ns = (if tool.config.timeout == 0 { 60 } else { tool.config.timeout }) * 1_000_000_000
@@ -1015,10 +1164,12 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
                             tools.ToolResult { content: "MCP server not found: ${remote_tool.server}", is_error: true }
                         }
                     } else if find_custom_tool(input.custom_tools, call.function.name) is .Some(custom_tool) {
-                        if mode == "normal" && !custom_tool.config.skip_permission && !hook_outcome.allow && !allowed_tools.contains(call.function.name) {
-                            tools.ToolResult { content: "permission denied in normal mode; configure skip_permission, use a PreToolUse allow hook, or use the interactive permission flow when implemented", is_error: true }
+                        let resolved_custom = resolve_custom_tool(custom_tool, effective_arguments)
+                        let action_allow_key = "${call.function.name}:${resolved_custom.action}"
+                        if mode == "normal" && !resolved_custom.skip_permission && resolved_custom.problem.is_empty() && !hook_outcome.allow && !allowed_tools.contains(call.function.name) && !allowed_tools.contains(action_allow_key) {
+                            tools.ToolResult { content: "permission denied in normal mode; configure skip_permission, allow ${call.function.name} or $action_allow_key, or use a PreToolUse allow hook", is_error: true }
                         } else {
-                            execute_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root)
+                            execute_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root, input.session_id, resolved_custom)
                         }
                     } else {
                         tools.execute(call.function.name, effective_arguments, root, if (hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal" { "sysadmin" } else { mode }, allowed_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive)
@@ -1078,6 +1229,54 @@ test "turn hook payloads omit tool fields and include the assistant reply" {
         assert payload.contains("\"event\":\"TurnEnd\"")
         assert payload.contains("\"last_assistant_message\":\"done\"")
         assert !payload.contains("tool_name")
+    }
+}
+
+
+test "custom action schemas expose action enum and action parameters" {
+    let action = config.CustomToolAction { description: "Show a pull request" }
+    action.params.insert("number", "Pull request number")
+    action.required.push("number")
+    let tool_config = config.CustomToolConfig { description: "Work with GitHub" }
+    tool_config.params.insert("repo", "Repository")
+    tool_config.actions.insert("pr_view", action)
+    let tool = config.NamedCustomTool { name: "GitHub", config: tool_config }
+    let encoded = std.json.encode(custom_tool_schema(tool))
+    assert encoded.contains("\"action\"")
+    assert encoded.contains("pr_view")
+    assert encoded.contains("number")
+    assert custom_tool_description(tool).contains("pr_view: Show a pull request")
+}
+
+test "custom action resolution merges required parameters and command overrides" {
+    let action = config.CustomToolAction { command: "echo action", skip_permission: true }
+    action.required.push("number")
+    let tool_config = config.CustomToolConfig { command: "echo tool" }
+    tool_config.required.push("repo")
+    tool_config.actions.insert("pr_view", action)
+    let tool = config.NamedCustomTool { name: "GitHub", config: tool_config }
+    let args = std.json.Value.parse(r#"{"action":"pr_view","repo":"x","number":"1"}"#)?
+    let resolved = resolve_custom_tool(tool, args)
+    assert resolved.problem.is_empty()
+    assert resolved.command == "echo action"
+    assert resolved.action == "pr_view"
+    assert resolved.skip_permission
+    let bad = std.json.Value.parse(r#"{"action":"nope"}"#)?
+    assert resolve_custom_tool(tool, bad).problem.contains("expected one of")
+}
+
+test "custom action execution sets parameters and context environment" {
+    provide { std.sys.Host } {
+        let action = config.CustomToolAction { command: "printf '%s|%s|%s' \"$$action\" \"$$number\" \"$$CRUSH_TOOL_ACTION\"" }
+        action.params.insert("number", "Pull request number")
+        let tool_config = config.CustomToolConfig { command: "printf tool" }
+        tool_config.actions.insert("pr_view", action)
+        let tool = config.NamedCustomTool { name: "GitHub", config: tool_config }
+        let args = std.json.Value.parse(r#"{"action":"pr_view","number":"42"}"#)?
+        let resolved = resolve_custom_tool(tool, args)
+        let result = execute_custom_tool(tool, args, "{\"action\":\"pr_view\",\"number\":\"42\"}", "/tmp", "session-1", resolved)
+        assert !result.is_error
+        assert result.content == "pr_view|42|pr_view"
     }
 }
 
