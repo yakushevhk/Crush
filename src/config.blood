@@ -56,6 +56,29 @@ pub struct HookConfig {
     pub on_error: str = "allow",
 }
 
+
+/// A shell-backed custom tool declaration. Actions, templates, and full
+/// upstream schema merging are later parity work.
+@derive(std.Json, std.Eq, std.Show)
+pub struct CustomToolConfig {
+    pub description: str = "",
+    pub command: str = "",
+    pub schema: std.json.Value = std.json.Value.Null,
+    pub params: Map<str, str> = Map.new(),
+    pub required: Vec<str> = [],
+    pub timeout: u64 = 0,
+    pub env: Map<str, str> = Map.new(),
+    pub disabled: bool = false,
+    pub skip_permission: bool = false,
+}
+
+/// A custom tool plus the key under which configuration declared it.
+@derive(std.Eq, std.Show)
+pub struct NamedCustomTool {
+    pub name: str = "",
+    pub config: CustomToolConfig = CustomToolConfig {},
+}
+
 /// Miscellaneous upstream options that are independent of the TUI.
 @derive(std.Json, std.Eq, std.Show)
 pub struct OptionsConfig {
@@ -76,6 +99,7 @@ pub struct CrushConfig {
     pub permissions: PermissionConfig = PermissionConfig {},
     pub options: OptionsConfig = OptionsConfig {},
     pub hooks: Map<str, Vec<HookConfig>> = Map.new(),
+    pub custom_tools: Map<str, CustomToolConfig> = Map.new(),
 }
 
 pub fn CrushConfig.empty() -> CrushConfig {
@@ -229,6 +253,13 @@ priv fn merge_config(base: CrushConfig, overlay: CrushConfig) -> CrushConfig {
         }
     }
     out.hooks = hooks
+    let custom_tools = base.custom_tools.clone()
+    for key in overlay.custom_tools.keys_view() {
+        if overlay.custom_tools.lookup(key) is .Some(value) {
+            custom_tools.insert(key.clone(), value.clone())
+        }
+    }
+    out.custom_tools = custom_tools
     out
 }
 

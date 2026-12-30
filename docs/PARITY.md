@@ -106,7 +106,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | `crush_info` | planned | Runtime/environment info tool |
 | `crush_logs` | planned | Log retrieval tool |
 | `job_output`, `job_kill` | planned | Background process inspection and termination |
-| custom configured tools | planned | User-defined shell/MCP-like custom commands |
+| custom configured tools | partial | Shell-backed custom_tools decode, expose dynamic schemas to the model, pass params as shell variables and JSON stdin, honor required/timeout/env/skip_permission basics; actions, templates, full schema merging, and exact permission prompts pending |
 
 ## Configuration parity
 

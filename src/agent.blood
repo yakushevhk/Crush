@@ -149,6 +149,7 @@ pub struct RunInput {
     pub pre_tool_hooks: Vec<config.HookConfig> = [],
     pub post_tool_hooks: Vec<config.HookConfig> = [],
     pub post_tool_failure_hooks: Vec<config.HookConfig> = [],
+    pub custom_tools: Vec<config.NamedCustomTool> = [],
     pub session_id: str = "",
 }
 
@@ -375,6 +376,139 @@ priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { st
     outcome
 }
 
+
+/// Build the schema exposed for one custom tool. A full schema object wins;
+/// otherwise params shorthand becomes string properties.
+pub fn custom_tool_schema(tool: config.NamedCustomTool) -> std.json.Value {
+    if !(tool.config.schema is .Null) { return tool.config.schema.clone() }
+    let text = "{\"type\":\"object\",\"properties\":{"
+    let first = true
+    for name in tool.config.params.keys_view() {
+        if tool.config.params.lookup(name) is .Some(description) {
+            if !first { text.push(",") }
+            first = false
+            text.push(std.json.encode(name))
+            text.push(":{\"type\":\"string\",\"description\":${std.json.encode(description)}}")
+        }
+    }
+    text.push("},\"required\":[")
+    for i in 0..tool.config.required.len() {
+        if i > 0 { text.push(",") }
+        text.push(std.json.encode(tool.config.required[i]))
+    }
+    text.push("],\"additionalProperties\":false}")
+    if (try std.json.Value.parse(text)) is .Ok(value) { value } else { std.json.Value.Null }
+}
+
+/// Built-in tools plus enabled configured custom tools.
+pub fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>) -> Vec<provider.ChatTool> {
+    let specs = tools.tool_specs()
+    for tool in custom_tools {
+        if tool.config.disabled || tool.config.command.trim().is_empty() { continue }
+        specs.push(provider.ChatTool {
+            type: "function",
+            function: provider.ChatToolFunction {
+                name: tool.name.clone(),
+                description: tool.config.description.clone(),
+                parameters: custom_tool_schema(tool),
+            },
+        })
+    }
+    specs
+}
+
+priv fn shell_identifier(name: str) -> bool {
+    if name.is_empty() { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9' && i > 0) || b == '_'
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn custom_prelude(tool: config.NamedCustomTool, args: std.json.Value) -> str {
+    let out = ""
+    for name in tool.config.params.keys_view() {
+        if !shell_identifier(name) { continue }
+        let value = ""
+        if (try args.get(name)) is .Ok(raw) {
+            if raw.as_str() is .Some(text) {
+                value = text
+            } else {
+                value = std.json.encode(raw)
+            }
+        }
+        out.push(name)
+        out.push("=")
+        out.push(shell_single_quote(value))
+        out.push("\n")
+    }
+    for name in tool.config.env.keys_view() {
+        if tool.config.env.lookup(name) is .Some(value) && shell_identifier(name) {
+            out.push("export ")
+            out.push(name)
+            out.push("=")
+            out.push(shell_single_quote(value))
+            out.push("\n")
+        }
+    }
+    out
+}
+
+priv fn missing_required(tool: config.NamedCustomTool, args: std.json.Value) -> str {
+    for name in tool.config.required {
+        if !((try args.get(name)) is .Ok(_)) { return "missing required parameter \"$name\"" }
+    }
+    ""
+}
+
+priv fn execute_custom_tool(tool: config.NamedCustomTool, args: std.json.Value, args_json: str, root: str) -> tools.ToolResult needs { std.sys.Env, std.sys.Process } {
+    let missing = missing_required(tool, args)
+    if !missing.is_empty() { return tools.ToolResult { content: "${tool.name}: $missing", is_error: true } }
+    if tool.config.command.trim().is_empty() {
+        return tools.ToolResult { content: "${tool.name}: custom tool has no command", is_error: true }
+    }
+    try {
+        let script = custom_prelude(tool, args)
+        script.push(tool.config.command)
+        let cmd = std.sys.shell_command(script)
+        cmd.cwd = root.clone()
+        cmd.timeout_ns = (if tool.config.timeout == 0 { 60 } else { tool.config.timeout }) * 1_000_000_000
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        let write_failed = try {
+            child.write_all(args_json)?
+            false
+        } catch {
+            std.sys.IoError { .. } => true,
+        }
+        if write_failed {
+            child.abort()
+            return tools.ToolResult { content: "${tool.name}: could not write tool input", is_error: true }
+        }
+        let output = child.close()?
+        let text = output.stdout
+        if !output.stderr.is_empty() {
+            text.push("\n[stderr]\n")
+            text.push(output.stderr)
+        }
+        if !(output.status is .Code { code: 0u8 }) {
+            text.push("\n[command exited nonzero]\n")
+            return tools.ToolResult { content: text, is_error: true }
+        }
+        tools.ToolResult { content: text }
+    } catch {
+        std.sys.IoError { .. } => tools.ToolResult { content: "${tool.name}: command failed to start or timed out", is_error: true },
+    }
+}
+
+priv fn find_custom_tool(custom_tools: Vec<config.NamedCustomTool>, name: str) -> Option<config.NamedCustomTool> {
+    for tool in custom_tools {
+        if tool.name == name && !tool.config.disabled { return .Some(tool.clone()) }
+    }
+    .None
+}
+
 /// Execute the first bounded coder-agent loop. It is intentionally small: one
 /// agent, one model, non-streaming requests, and a fixed step ceiling. It is
 /// nevertheless a real tool-use loop rather than a provider-only completion.
@@ -402,7 +536,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
     let total_tokens: u64 = 0
     while steps < MAX_STEPS {
         steps += 1
-        let request = provider.chat_request(selection.model, messages.clone(), tools.tool_specs())
+        let request = provider.chat_request(selection.model, messages.clone(), agent_tool_specs(input.custom_tools))
         let effective_effort = if reasoning_effort.is_empty() { selection.reasoning_effort.clone() } else { reasoning_effort.clone() }
         if !effective_effort.is_empty() { request.reasoning_effort = .Some(effective_effort) }
         if selection.max_tokens > 0 { request.max_tokens = .Some(selection.max_tokens) }
@@ -450,7 +584,15 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
                 let effective_arguments = if (try std.json.Value.parse(hook_outcome.updated_input)) is .Ok(rewritten) { rewritten } else { arguments }
                 if hook_outcome.deny_reason.is_empty() {
                     ran_tool = true
-                    tools.execute(call.function.name, effective_arguments, root, if hook_outcome.allow && mode == "normal" { "sysadmin" } else { mode }, allowed_commands, allowed_write_paths)
+                    if find_custom_tool(input.custom_tools, call.function.name) is .Some(custom_tool) {
+                        if mode == "normal" && !custom_tool.config.skip_permission && !hook_outcome.allow {
+                            tools.ToolResult { content: "permission denied in normal mode; configure skip_permission, use a PreToolUse allow hook, or use the interactive permission flow when implemented", is_error: true }
+                        } else {
+                            execute_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root)
+                        }
+                    } else {
+                        tools.execute(call.function.name, effective_arguments, root, if hook_outcome.allow && mode == "normal" { "sysadmin" } else { mode }, allowed_commands, allowed_write_paths)
+                    }
                 } else {
                     tools.ToolResult { content: "PreToolUse hook denied the tool call: ${hook_outcome.deny_reason}", is_error: true }
                 }

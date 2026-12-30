@@ -488,7 +488,13 @@ $arg_prompt" }
         let pre_tool_hooks = cfg.hooks.lookup("PreToolUse") ?? []
         let post_tool_hooks = cfg.hooks.lookup("PostToolUse") ?? []
         let post_tool_failure_hooks = cfg.hooks.lookup("PostToolUseFailure") ?? []
-        let outcome = agent.run_coder(agent.RunInput { selection: selection.clone(), prompt: effective_prompt, root: root.clone(), mode: mode.clone(), reasoning_effort, verbose: options.verbose, allowed_commands: cfg.permissions.allowed_commands.clone(), allowed_write_paths: cfg.permissions.allowed_write_paths.clone(), context_paths: cfg.options.context_paths.clone(), global_context_paths: cfg.options.global_context_paths.clone(), pre_tool_hooks, post_tool_hooks, post_tool_failure_hooks, session_id: session_id.clone() }, move agent.transcript_history(prior))
+        let custom_tools: Vec<config.NamedCustomTool> = []
+        for name in cfg.custom_tools.keys_view() {
+            if cfg.custom_tools.lookup(name) is .Some(tool_config) {
+                custom_tools.push(config.NamedCustomTool { name: name.clone(), config: tool_config.clone() })
+            }
+        }
+        let outcome = agent.run_coder(agent.RunInput { selection: selection.clone(), prompt: effective_prompt, root: root.clone(), mode: mode.clone(), reasoning_effort, verbose: options.verbose, allowed_commands: cfg.permissions.allowed_commands.clone(), allowed_write_paths: cfg.permissions.allowed_write_paths.clone(), context_paths: cfg.options.context_paths.clone(), global_context_paths: cfg.options.global_context_paths.clone(), pre_tool_hooks, post_tool_hooks, post_tool_failure_hooks, custom_tools, session_id: session_id.clone() }, move agent.transcript_history(prior))
         if outcome.failed {
             print_err("crush: ${outcome.error}")
             return 1
