@@ -31,6 +31,7 @@ pub enum TuiShellMsg {
     AgentUsage { prompt_tokens: u64, completion_tokens: u64 },
     PermissionPrompt { tool: str, detail: str, description: str },
     ToolStart { id: str, name: str, arguments_json: str },
+    ToolEnd { id: str, name: str, content: str, is_error: bool },
     Warning { text: str },
     AgentOutput { text: str, failed: bool, cancelled: bool, meta: bool = false, elapsed_seconds: u64 = 0, finished_hhmm: str = "", },
 }
@@ -74,6 +75,9 @@ priv struct TuiShellState {
     terminal_bg_enabled: bool = true,
     terminal_bg_owned: bool = false,
     original_bg_rgb: Option<u32> = .None,
+    active_tool_call_id: str = "",
+    active_tool_marker_line: u64 = 0,
+    active_tool_wait_line: u64 = 0,
 }
 
 
@@ -257,22 +261,68 @@ priv fn permission_program(detail: str) -> str {
     trimmed[..end].clone()
 }
 
+priv fn ascii_alnum_byte(byte: u8) -> bool {
+    (byte >= 48u8 && byte <= 57u8) || (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8)
+}
+
+/// CommonMark underscore emphasis is disabled intraword. This deliberately
+/// applies the word boundary rule only to `_`/`__`; asterisks may emphasize
+/// inside words.
+priv fn underscore_intraword(line: str, at: u64, marker_len: u64) -> bool {
+    if at == 0u64 || at + marker_len >= line.len() { return false }
+    ascii_alnum_byte(line.byte(at - 1u64)) && ascii_alnum_byte(line.byte(at + marker_len))
+}
+
+priv fn find_underscore_close(line: str, marker: str, start: u64) -> Option<u64> {
+    let marker_len = marker.len()
+    let scan = start
+    while scan < line.len() {
+        if find_substr_from(line, marker, scan) is .Some(found) {
+            if !underscore_intraword(line, found, marker_len) { return .Some(found) }
+            scan = found + 1u64
+        } else {
+            return .None
+        }
+    }
+    .None
+}
+
 priv fn inline_markup_at(line: str, at: u64) -> Option<InlineMarkupKind> {
     let rest = line[at..line.len()]
-    if rest.starts_with("**") || rest.starts_with("__") { return .Some(.Bold) }
+    if rest.starts_with("**") { return .Some(.Bold) }
+    if rest.starts_with("__") {
+        if underscore_intraword(line, at, 2u64) { return .None }
+        return .Some(.Bold)
+    }
     if rest.starts_with("~~") { return .Some(.Strike) }
     if rest.starts_with("`") { return .Some(.Code) }
     if rest.starts_with("[") { return .Some(.Link) }
-    if rest.starts_with("*") || rest.starts_with("_") { return .Some(.Italic) }
+    if rest.starts_with("*") { return .Some(.Italic) }
+    if rest.starts_with("_") {
+        let part_of_double = (at + 1u64 < line.len() && line.byte(at + 1u64) == 95u8) || (at > 0u64 && line.byte(at - 1u64) == 95u8)
+        if !part_of_double && !underscore_intraword(line, at, 1u64) { return .Some(.Italic) }
+    }
     .None
 }
 
 priv fn inline_markup_close(line: str, start: u64, kind: InlineMarkupKind) -> Option<u64> {
     match kind {
-        .Bold => find_substr_from(line, if line[start..line.len()].starts_with("**") { "**" } else { "__" }, start + 2),
+        .Bold => {
+            if line[start..line.len()].starts_with("**") {
+                find_substr_from(line, "**", start + 2)
+            } else {
+                find_underscore_close(line, "__", start + 2)
+            }
+        },
         .Strike => find_substr_from(line, "~~", start + 2),
         .Code => find_substr_from(line, "`", start + 1),
-        .Italic => find_substr_from(line, if line[start..line.len()].starts_with("*") { "*" } else { "_" }, start + 1),
+        .Italic => {
+            if line[start..line.len()].starts_with("*") {
+                find_substr_from(line, "*", start + 1)
+            } else {
+                find_underscore_close(line, "_", start + 1)
+            }
+        },
         .Link => find_substr_from(line, "](", start + 1),
     }
 }
@@ -544,11 +594,33 @@ priv fn render_markup_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Them
 }
 
 
-priv fn transcript_follow_offset(state: TuiShellState, root_height: u16, terminal_width: u16) -> u32 {
+priv fn transcript_wrap_width(terminal_width: u16, terminal_height: u16, has_lines: bool) -> u64 {
+    if has_lines && terminal_width >= 120u16 && terminal_height >= 30u16 {
+        if terminal_width > 38u16 { return (terminal_width - 38u16).to_u64() }
+        return 1u64
+    }
+    if terminal_width > 6u16 { return (terminal_width - 6u16).to_u64() }
+    terminal_width.to_u64()
+}
+
+priv fn transcript_visual_line_rows(line: str, width: u64) -> u64 {
+    if width == 0u64 { return 1u64 }
+    if line.is_empty() { return 1u64 }
+    if line.starts_with("┃") || line.starts_with("@@") || line.starts_with("- ") || line.starts_with("> ") || line.starts_with("#") || line.starts_with("```") { return 1u64 }
+    let plain = inline_plain_text(line)
+    if plain.len() <= width { return 1u64 }
+    wrap_ascii_text(plain, width).len()
+}
+
+priv fn transcript_follow_offset(state: TuiShellState, root_height: u16, terminal_width: u16, transcript_width: u16) -> u32 {
     let root_rows = root_height.to_u64()
     let chrome_rows = if terminal_width >= 120u16 && root_rows >= 30u64 { 7u64 } else { 9u64 }
     let viewport_rows = if root_rows > chrome_rows { root_rows - chrome_rows } else { 1u64 }
-    let follow_height = state.lines.len() + 2u64
+    let visual_rows = 0u64
+    for line in state.lines {
+        visual_rows += transcript_visual_line_rows(line, transcript_width.to_u64())
+    }
+    let follow_height = visual_rows + 2u64
     if follow_height <= viewport_rows { return 0u32 }
     (follow_height - viewport_rows).to_u32()
 }
@@ -1014,7 +1086,7 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
     }
 }
 
-priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme, terminal_width: u16) {
+priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme, terminal_width: u16, wrap_width: u64) {
     if line.is_empty() {
         v.text("")
     } else if line.starts_with("┃TOOLDONE┃") {
@@ -1042,6 +1114,35 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             v.span(shown, output_style)
             let used = shown.len() + 1u64
             if bg_width > used { v.span(repeat_piece(" ", bg_width - used), fill_style) }
+        }
+    } else if line.starts_with("┃TOOLINT┃") {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("  ", tui.Style {})
+            v.span("×", ansi_style(203u8))
+            v.span(" ", tui.Style {})
+            v.span("Bash", ansi_style(39u8))
+            v.span(" ", tui.Style {})
+            v.span(line[13u64..line.len()], ansi_style(255u8))
+        }
+    } else if line.starts_with("┃TOOLERROR┃") {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("  ", tui.Style {})
+            v.span("×", ansi_style(204u8))
+            v.span(" ", tui.Style {})
+            v.span("Bash", ansi_style(39u8))
+            v.span(" ", tui.Style {})
+            v.span(line[15u64..line.len()], ansi_style(255u8))
+        }
+    } else if line.starts_with("┃TOOLWARN┃") {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            let warn_bg = tui.Style { foreground: ansi256(235u8), background: ansi256(209u8), bold: true }
+            let warn_space = tui.Style { background: ansi256(209u8) }
+            v.span("   ", tui.Style {})
+            v.span(" ", warn_space)
+            v.span("WARN", warn_bg)
+            v.span(" ", warn_space)
+            v.span(" ", tui.Style {})
+            v.span(line[14u64..line.len()], ansi_style(251u8))
         }
     } else if line.starts_with("┃TOOLBASH┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -1114,8 +1215,8 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
         }
     } else {
         let plain = inline_plain_text(line)
-        let narrow_width = if terminal_width > 6u16 { (terminal_width - 6u16).to_u64() } else { terminal_width.to_u64() }
-        if terminal_width < 80u16 && plain.len() > narrow_width {
+        let narrow_width = wrap_width
+        if plain.len() > narrow_width {
             if ascii_only(line) {
                 push_wrapped_inline_segments(mut v, inline_markup_segments(line, theme), narrow_width)
             } else {
@@ -1398,7 +1499,7 @@ priv fn render_sidebar<Msg>(mut v: tui.View<Msg>, state: TuiShellState, height: 
     }
 }
 
-priv fn render_transcript_lines<Msg>(mut v: tui.View<Msg>, state: TuiShellState, theme: tui.Theme, terminal_width: u16) {
+priv fn render_transcript_lines<Msg>(mut v: tui.View<Msg>, state: TuiShellState, theme: tui.Theme, terminal_width: u16, wrap_width: u64) {
     let in_code = false
     let lexer = syntax.start("")
     let spans: Vec<syntax.Span> = []
@@ -1416,14 +1517,15 @@ priv fn render_transcript_lines<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
             }
             render_code_line(mut v, line, theme, mut lexer, mut spans)
         } else {
-            render_transcript_markup_line(mut v, line, theme, terminal_width)
+            render_transcript_markup_line(mut v, line, theme, terminal_width, wrap_width)
         }
     }
 }
 
 priv fn render_chat_main<Msg>(mut v: tui.View<Msg>, state: TuiShellState, theme: tui.Theme, terminal_width: u16, terminal_height: u16) {
-    v.scroll("transcript", width: .Fill, height: .Fill, focusable: false, scrollbar: false, offset_y: transcript_follow_offset(state, v.height(), terminal_width)) { mut v =>
-        render_transcript_lines(mut v, state, theme, terminal_width)
+    let wrap_width = transcript_wrap_width(terminal_width, terminal_height, state.lines.len() > 0)
+    v.scroll("transcript", width: .Fill, height: .Fill, focusable: false, scrollbar: false, offset_y: transcript_follow_offset(state, v.height(), terminal_width, wrap_width.to_u16())) { mut v =>
+        render_transcript_lines(mut v, state, theme, terminal_width, wrap_width)
     }
     render_queue_pills(mut v, state, terminal_width, terminal_height)
     render_upstream_editor(mut v, state, terminal_width)
@@ -1504,6 +1606,49 @@ priv fn replace_permission_prompt_with_tool_card(mut state: TuiShellState, detai
     }
 }
 
+priv fn tool_wait_line(lines: Vec<str>, marker_line: u64) -> u64 {
+    let at = marker_line
+    while at < lines.len() {
+        if lines[at].starts_with("┃TOOLWAIT┃") { return at }
+        at += 1u64
+    }
+    marker_line
+}
+
+priv fn tool_output_sentinel_lines(content: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if content.trim().is_empty() {
+        out.push("┃TOOLOUT┃")
+    } else {
+        for line in content.trim_end().lines() {
+            out.push("┃TOOLOUT┃$line")
+        }
+    }
+    out
+}
+
+priv fn replace_tool_wait_lines(lines: Vec<str>, wait_line: u64, replacement: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0u64..lines.len() {
+        if i == wait_line {
+            for line in replacement { out.push(line.clone()) }
+        } else {
+            out.push(lines[i].clone())
+        }
+    }
+    out
+}
+
+priv fn finish_active_tool_line(mut state: TuiShellState, marker: str, replacement: Vec<str>) {
+    if state.active_tool_marker_line >= state.lines.len() { return }
+    let current = state.lines[state.active_tool_marker_line].clone()
+    if current.starts_with("┃TOOLBASH┃") {
+        state.lines[state.active_tool_marker_line] = "$marker${current[14u64..current.len()]}"
+    }
+    state.lines = replace_tool_wait_lines(state.lines, state.active_tool_wait_line, replacement)
+    state.active_tool_call_id = ""
+}
+
 priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>) -> tui.Action needs { std.sys.Fs, std.sys.Random } {
     match msg {
         .AgentDelta { text } => {
@@ -1514,14 +1659,29 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             state.prompt_tokens = prompt_tokens
             state.completion_tokens = completion_tokens
             state.total_tokens = prompt_tokens + completion_tokens
+            if tui_latest_session_meta(state.data_dir) is .Some(latest) {
+                state.session_title = latest.title.clone()
+                state.cost = latest.cost
+                if state.session.is_empty() { state.session = latest.id.clone() }
+            }
             .Redraw
         },
         .ToolStart { id, name, arguments_json } => {
             if state.lines.len() > 0 && !state.lines[state.lines.len() - 1].is_empty() {
                 state.lines.push("")
             }
+            let marker_line = state.lines.len()
             let no_messages: Vec<session.Message> = []
             tui_push_tool_card_lines(mut state.lines, no_messages, name, id, arguments_json, false)
+            state.active_tool_call_id = id.clone()
+            state.active_tool_marker_line = marker_line
+            state.active_tool_wait_line = tool_wait_line(state.lines, marker_line)
+            .Redraw
+        },
+        .ToolEnd { id, name, content, is_error } => {
+            if state.active_tool_call_id == id {
+                finish_active_tool_line(mut state, if is_error { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" }, tool_output_sentinel_lines(content))
+            }
             .Redraw
         },
         .PermissionPrompt { tool, detail, description } => {
@@ -1543,6 +1703,10 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             .Redraw
         },
         .AgentOutput { text, failed, cancelled, meta, elapsed_seconds, finished_hhmm } => {
+            let cancelling_turn = cancelled || (failed && state.cancel_requested)
+            if cancelling_turn && !state.active_tool_call_id.is_empty() {
+                finish_active_tool_line(mut state, "┃TOOLINT┃", ["┃TOOLWARN┃Tool call interrupted."])
+            }
             let rebuilt_transcript = false
             if meta && !failed && !cancelled && tui_latest_session_meta(state.data_dir) is .Some(latest) {
                 state.lines = tui_transcript_lines(state.data_dir, latest.id)
@@ -1865,34 +2029,85 @@ priv fn release_agent_sink_send(move res: Result<(), std.sync.SendError<std.sync
     }
 }
 
+priv enum ForwardedAgentEvent {
+    Text { text: str },
+    Msg { msg: TuiShellMsg },
+    Drop,
+}
+
+priv fn agent_event_to_forwarded(move ev: agent_events.AgentEvent) -> ForwardedAgentEvent {
+    match move ev {
+        .TextDelta { text } => ForwardedAgentEvent.Text { text: move text },
+        .Usage { prompt_tokens, completion_tokens } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentUsage { prompt_tokens, completion_tokens } },
+        .PermissionRequest { tool, detail, description } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.PermissionPrompt { tool: move tool, detail: move detail, description: move description } },
+        .Done { text, failed, cancelled, elapsed_seconds, finished_hhmm } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentOutput { text: move text, failed, cancelled, meta: true, elapsed_seconds, finished_hhmm: move finished_hhmm } },
+        .CompactDone { text, failed, cancelled, elapsed_seconds, finished_hhmm } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentOutput { text: move text, failed, cancelled, meta: false, elapsed_seconds, finished_hhmm: move finished_hhmm } },
+        .Error { text } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentOutput { text: move text, failed: true, cancelled: false, meta: true, elapsed_seconds: 0u64, finished_hhmm: "00:00" } },
+        .Warning { text } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.Warning { text: move text } },
+        .ToolStart { id, name, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolStart { id: move id, name: move name, arguments_json: move arguments_json } },
+        .ToolEnd { id, name, content, is_error } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolEnd { id: move id, name: move name, content: move content, is_error } },
+    }
+}
+
+priv fn send_pending_delta(pending_delta: str, out_sink: std.sync.Sink<TuiShellMsg>) -> bool {
+    if pending_delta.is_empty() { return false }
+    std.sync.Sink.send<TuiShellMsg>(out_sink, .AgentDelta { text: pending_delta.clone() }) is .Ok
+}
+
+/// Forward structured agent events in small ready batches. The terminal wake is
+/// coalesced, but the channel and wake syscall are not: one wake per streamed
+/// token made high-rate streams spend most of their time in synchronization
+/// rather than rendering. Batching preserves every event and ordering while
+/// letting the TUI drain up to its own runtime batch before painting.
 priv fn agent_event_forwarder(events_channel: std.sync.Channel<agent_events.AgentEvent>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { terminal.TermWakeSys } {
     let out_sink = inbox.sink()
     defer std.sync.Sink.release<TuiShellMsg>(move out_sink)
     loop {
-        let ev = try { events_channel.recv()? } catch { std.sync.ChannelClosed { .. } => break }
-        let msg: Option<TuiShellMsg> = match ev {
-            .TextDelta { text } => .Some(TuiShellMsg.AgentDelta { text: text.clone() }),
-            .Usage { prompt_tokens, completion_tokens } => .Some(TuiShellMsg.AgentUsage { prompt_tokens, completion_tokens }),
-            .PermissionRequest { tool, detail, description } => .Some(TuiShellMsg.PermissionPrompt { tool: tool.clone(), detail: detail.clone(), description: description.clone() }),
-            .Done { text, failed, cancelled, elapsed_seconds, finished_hhmm } => .Some(TuiShellMsg.AgentOutput { text: text.clone(), failed, cancelled, meta: true, elapsed_seconds, finished_hhmm: finished_hhmm.clone() }),
-            .CompactDone { text, failed, cancelled, elapsed_seconds, finished_hhmm } => .Some(TuiShellMsg.AgentOutput { text: text.clone(), failed, cancelled, meta: false, elapsed_seconds, finished_hhmm: finished_hhmm.clone() }),
-            .Error { text } => .Some(TuiShellMsg.AgentOutput { text: text.clone(), failed: true, cancelled: false, meta: true, elapsed_seconds: 0u64, finished_hhmm: "00:00" }),
-            .Warning { text } => .Some(TuiShellMsg.Warning { text: text.clone() }),
-            .ToolStart { id, name, arguments_json } => .Some(TuiShellMsg.ToolStart { id: id.clone(), name: name.clone(), arguments_json: arguments_json.clone() }),
-            .ToolEnd { .. } => .None,
-        }
-        if msg is .Some(value) {
-            if std.sync.Sink.send<TuiShellMsg>(out_sink, value) is .Ok {
-                let _ = waker.wake()
-            } else {
-                break
+        let first = try { events_channel.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+        let batch = Vec.with_capacity<agent_events.AgentEvent>(256u64)
+        batch.push(first)
+        while batch.len() < 256u64 {
+            match events_channel.try_recv() {
+                .Ok(ev) => batch.push(ev),
+                .Err(_) => break,
             }
         }
+        let sent = false
+        let pending_delta = ""
+        let failed = for ev in move batch {
+            match agent_event_to_forwarded(move ev) {
+                .Text { text } => pending_delta.push(text),
+                .Msg { msg } => {
+                    if send_pending_delta(pending_delta, out_sink) {
+                        sent = true
+                        pending_delta = ""
+                    } else if !pending_delta.is_empty() {
+                        break true
+                    }
+                    if std.sync.Sink.send<TuiShellMsg>(out_sink, move msg) is .Ok {
+                        sent = true
+                    } else {
+                        break true
+                    }
+                },
+                .Drop => {},
+            }
+        } else { false }
+        let final_pending_failed = false
+        if !failed && !pending_delta.is_empty() {
+            if send_pending_delta(pending_delta, out_sink) {
+                sent = true
+            } else {
+                final_pending_failed = true
+            }
+        }
+        if failed || final_pending_failed { break }
+        if sent { let _ = waker.wake() }
     }
     0
 }
 
-priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.Channel<str>, decisions: std.sync.Channel<agent_events.PermissionDecision>, event_transfer: std.sync.Channel<std.sync.Sink<agent_events.AgentEvent>>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, http.Client, terminal.TermWakeSys, std.tasks.Tasks } {
+priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.Channel<str>, decisions: std.sync.Channel<agent_events.PermissionDecision>, event_transfer: std.sync.Channel<std.sync.Sink<agent_events.AgentEvent>>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, http.Client, terminal.TermWakeSys, std.tasks.Tasks } {
     let out_sink = inbox.sink()
     defer std.sync.Sink.release<TuiShellMsg>(move out_sink)
     let event_sink = try { event_transfer.recv()? } catch { std.sync.ChannelClosed { .. } => return 0 }
@@ -2284,7 +2499,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
 /// Run the bootstrapped full-screen shell. It currently proves native
 /// terminal rendering, resize handling, keyboard editing, scroll layout, and
 /// submission state without replacing the proven line-oriented agent path.
-pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.sys.Stdio, http.Client, std.tasks.Tasks } {
+pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.sys.Stdio, http.Client, std.tasks.Tasks } {
     let run_config = tui.RunConfig { title: "Crush" }
     let rt = tui.Runtime.new<TuiShellMsg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), run_config)
     let upstream_theme = rt.theme()
@@ -2331,7 +2546,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     defer std.sync.Channel.release(answers)
     let decisions = std.sync.Channel.new<agent_events.PermissionDecision>(16)
     defer std.sync.Channel.release(decisions)
-    let agent_events_channel = std.sync.Channel.new<agent_events.AgentEvent>(64)
+    let agent_events_channel = std.sync.Channel.new<agent_events.AgentEvent>(1024)
     defer std.sync.Channel.release(agent_events_channel)
     let event_transfer = std.sync.Channel.new<std.sync.Sink<agent_events.AgentEvent>>(1)
     let event_transfer_sink = event_transfer.sink()
@@ -2440,6 +2655,19 @@ test "streaming text appends partial lines and utf8 boundaries" {
     assert utf8_complete_prefix_len(emoji) == 0u64
     emoji.push_byte(0x80u8)
     assert utf8_complete_prefix_len(emoji) == 4u64
+}
+
+test "wide transcript wraps unbroken lines at upstream content width" {
+    assert transcript_wrap_width(120u16, 30u16, true) == 82u64
+    assert transcript_visual_line_rows(repeat_piece("x", 500u64), 82u64) == 7u64
+    assert transcript_wrap_width(80u16, 24u16, true) == 74u64
+}
+
+test "markdown intraword underscores stay literal" {
+    assert inline_plain_text("drop_blood_x") == "drop_blood_x"
+    assert inline_plain_text("drop__blood__x") == "drop__blood__x"
+    assert inline_plain_text("_drop_") == "drop"
+    assert inline_plain_text("__drop__") == "drop"
 }
 
 test "double escape arms then requests child cancellation" {
@@ -2573,4 +2801,5 @@ test "fullscreen permission enter confirms the selected allow action" {
         assert jobs.try_recv() is .Err(_)
     }
 }
+
 

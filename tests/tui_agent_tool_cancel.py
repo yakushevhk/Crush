@@ -56,6 +56,17 @@ def sleep_pids(marker):
     return [int(x) for x in proc.stdout.split() if x.strip().isdigit()] if proc.returncode == 0 else []
 
 
+def pid_states(pids):
+    rows = {}
+    for pid in pids:
+        try:
+            stat = pathlib.Path(f"/proc/{pid}/stat").read_text()
+            rows[pid] = stat[stat.rfind(")") + 2:].split()[0]
+        except OSError:
+            pass
+    return rows
+
+
 def main():
     binary = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/crush-blood-dev").resolve()
     out_dir = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else "docs/ux").resolve()
@@ -116,6 +127,9 @@ def main():
         process_gone_seconds = time.time() - cancel_started if not sleep_pids(marker) else None
         time.sleep(0.35)
         leftovers = sleep_pids(marker)
+        observed_states = pid_states(running_before_cancel)
+        zombie_pids = [pid for pid, state in observed_states.items() if state == "Z"]
+        surviving_tracked_pids = sorted(observed_states)
         png = out_dir / "tui-agent-tool-cancel-proof.png"
         if not capture_window(window, png):
             raise RuntimeError("tool-cancel screenshot capture failed; window may have exited")
@@ -133,6 +147,9 @@ def main():
             "shell_started": shell_started,
             "running_before_cancel": running_before_cancel,
             "leftover_processes_after_cancel": leftovers,
+            "tracked_process_states_after_cancel": observed_states,
+            "surviving_tracked_pids_after_cancel": surviving_tracked_pids,
+            "unreaped_zombie_pids_after_cancel": zombie_pids,
             "process_gone_seconds_after_cancel": process_gone_seconds,
             "provider_requests": ToolCancelHandler.request_count,
             "agent_requests": ToolCancelHandler.agent_count,
@@ -141,12 +158,14 @@ def main():
             "screenshot": str(png),
             "screenshot_sha256": hashlib.sha256(png.read_bytes()).hexdigest(),
             "screenshot_bytes": png.stat().st_size,
-            "scope": "double-Escape cancellation while an in-process bash tool subprocess is running; PASS requires the tool process group to disappear promptly, no second agent step, and no completed reply",
+            "scope": "double-Escape cancellation while an in-process bash tool subprocess is running; PASS requires the tool process group to disappear promptly, no second agent step, no completed reply, and no surviving/unreaped tracked child process",
         }
         report["passed"] = (
             shell_started
             and bool(running_before_cancel)
             and not leftovers
+            and not surviving_tracked_pids
+            and not zombie_pids
             and process_gone_seconds is not None
             and ToolCancelHandler.agent_count == 1
             and not finished.exists()

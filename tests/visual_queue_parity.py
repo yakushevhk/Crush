@@ -171,7 +171,7 @@ def main():
             "behavior_queue_cleared_before_second_agent_request": behavior,
             "scoped_queue_pill_passed": behavior and pill_compare["rows"] == 0 and pill_compare["cells"] == 0 and rows["final"]["canonical"]["rows"] == 0 and rows["final"]["canonical"]["cells"] == 0,
             "passed": pass_all and behavior,
-            "scope": "paired deterministic queued-prompt workflow capture; scoped_queue_pill_passed means the queue pill region and final frame match and the first Escape clears the queued prompt before a second agent request. Full transient queue/cleared frames remain measured in phases but are not yet PASS because upstream animated response shimmer and title-generation usage accounting are open parity gaps; random placeholders, elapsed digits, and clock digits are normalized as in the permission harness",
+            "scope": "paired deterministic queued-prompt workflow capture; scoped_queue_pill_passed means the queue pill region and final frame match and the first Escape clears the queued prompt before a second agent request. Full transient queue/cleared frames remain measured in phases but are not yet PASS because upstream animated response shimmer/scramble is an open parity gap; random placeholders, elapsed digits, and clock digits are normalized as in the permission harness",
         }
         (out_dir / f"visual-queue-parity-{width}x{height}.json").write_text(json.dumps(report, indent=2, sort_keys=True))
         print(json.dumps(report, indent=2, sort_keys=True))

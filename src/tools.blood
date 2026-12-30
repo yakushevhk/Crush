@@ -1195,6 +1195,55 @@ pub fn explicitly_allowed_command(command: str, allowed: Vec<str>) -> bool {
     false
 }
 
+priv fn normalized_command_basename(word: str) -> str {
+    let trimmed = word.trim().lower()
+    let base = std.path.file_name(trimmed) ?? trimmed
+    if base.ends_with(".exe") || base.ends_with(".bat") || base.ends_with(".cmd") { return base[..base.len() - 4].clone() }
+    base
+}
+
+/// Resolve only the transparent no-flag wrapper forms used by upstream's
+/// safe-command analyzer. Wrapper flags, env assignments, and opaque shapes are
+/// deliberately not peeled: they fall back to a prompt rather than widening a
+/// configured exact command.
+priv fn transparent_wrapper_words(move words: Vec<str>) -> Vec<str> {
+    if words.len() == 0 { return words }
+    if words[0] == "env" && words.len() > 1 && !words[1].starts_with("-") && !words[1].contains("=") { return words[1..].to_vec() }
+    if words[0] == "nohup" && words.len() > 1 && !words[1].starts_with("-") { return words[1..].to_vec() }
+    if words[0] == "nice" && words.len() > 1 && !words[1].starts_with("-") { return words[1..].to_vec() }
+    if words[0] == "timeout" && words.len() > 2 && !words[1].starts_with("-") && !words[2].starts_with("-") { return words[2..].to_vec() }
+    words
+}
+
+priv fn normalized_shell_line(command: str) -> str {
+    std.text.join(shell_words(command), " ")
+}
+
+priv fn normalized_safe_rule(command: str) -> str {
+    let words = transparent_wrapper_words(move shell_words(command))
+    if words.len() == 0 { return "" }
+    words[0] = normalized_command_basename(words[0])
+    std.text.join(words, " ")
+}
+
+priv fn normalized_actual_command(command: str) -> str {
+    std.text.join(transparent_wrapper_words(move shell_words(command)), " ")
+}
+
+/// User-configured safe commands are exact simple command lines after
+/// whitespace normalization and transparent no-flag wrapper resolution.
+/// Upstream additionally composes them across shell chains and parses the full
+/// shell AST; this deliberately stays narrower until that parser reaches
+/// parity. Actual commands keep path spelling significant, as upstream does.
+pub fn explicitly_safe_command(command: str, safe: Vec<str>) -> bool {
+    let normalized = normalized_actual_command(command)
+    if normalized.is_empty() { return false }
+    for rule in safe {
+        if !rule.trim().is_empty() && normalized == normalized_safe_rule(rule) { return true }
+    }
+    false
+}
+
 /// Conservative read-only shell subset that may run in normal mode without an
 /// interactive prompt. Chaining, substitution, redirection, dangerous words,
 /// and protected credential paths are all excluded.
@@ -1474,7 +1523,7 @@ priv fn list_background_jobs(job_root: str) -> ToolResult needs { std.sys.Fs } {
 }
 
 /// Read one background job's current output, optionally waiting briefly for completion.
-pub fn background_job_output(job_root: str, shell_id: str, wait_for_finish: bool) -> ToolResult needs { std.sys.Fs, std.sys.Clock } {
+pub fn background_job_output(job_root: str, shell_id: str, wait_for_finish: bool) -> ToolResult needs { std.sys.Fs, std.sys.ProcSys, std.sys.Clock } {
     if shell_id.is_empty() { return list_background_jobs(job_root) }
     if load_job_meta(job_root, shell_id) is .None { return err("background shell not found: $shell_id") }
     let waited: u64 = 0
@@ -1482,8 +1531,11 @@ pub fn background_job_output(job_root: str, shell_id: str, wait_for_finish: bool
         std.sys.Clock.sleep(std.time.millis(250))
         waited += 250
     }
-    let output = truncate_shell_output(job_log_text(job_root, shell_id), job_root, shell_id)
     let done_code: Option<str> = job_exit_text(job_root, shell_id)
+    if done_code.is_some() && load_job_meta(job_root, shell_id) is .Some(meta) {
+        let _ = reap_detached_job_pid(meta.pid)
+    }
+    let output = truncate_shell_output(job_log_text(job_root, shell_id), job_root, shell_id)
     let status = if done_code.is_some() { "completed" } else { "running" }
     let text = output
     if done_code is .Some(code) && code != "0" {
@@ -1494,8 +1546,38 @@ pub fn background_job_output(job_root: str, shell_id: str, wait_for_finish: bool
     ok("Status: $status\n\n$text")
 }
 
+
+/// Reap one intentionally detached direct child after its filesystem-backed job
+/// finishes. `IoChild.detach` deliberately does not reap; without this bounded
+/// wait the shell leader remains as a zombie while the long-lived TUI process
+/// stays alive. `ECHILD` is success because another waiter may already have
+/// reaped the pid.
+priv fn reap_detached_job_pid(pid: i64) -> bool needs { std.sys.ProcSys, std.sys.Clock } {
+    if pid <= 0i64 { return true }
+    if std.os.target() is .Windows || std.os.target() is .Wasm { return true }
+    let raw_pid = pid.to_u32()
+    let attempt: u64 = 0
+    while attempt < 50u64 {
+        let info: std.sys.WaitSigInfo = std.sys.WaitSigInfo.zero()
+        let errno: i32 = try {
+            std.sys.ProcSys.waitid(std.sys.P_PID, raw_pid, mut info, std.sys.WEXITED | std.sys.WNOHANG)?
+            0i32
+        } catch {
+            std.os.Errno { code, .. } => code,
+        }
+        if errno == std.os.ECHILD { return true }
+        if errno != 0i32 && errno != std.os.EINTR { return false }
+        if errno == 0i32 && std.sys.decode_waitid_siginfo(std.os.linux(), info) is .Some(matched) && matched.pid.to_i64() == pid {
+            return true
+        }
+        std.sys.Clock.sleep(std.time.millis(10))
+        attempt += 1u64
+    }
+    false
+}
+
 /// Terminate the process group of one session-owned background job.
-pub fn kill_background_job(job_root: str, shell_id: str) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn kill_background_job(job_root: str, shell_id: str) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock } {
     if shell_id.is_empty() { return err("missing shell_id") }
     if load_job_meta(job_root, shell_id) is .Some(meta) {
         if job_exit_text(job_root, shell_id).is_none() {
@@ -1507,6 +1589,7 @@ pub fn kill_background_job(job_root: str, shell_id: str) -> ToolResult needs { s
                 std.sys.IoError { .. } => false,
             }
         }
+        let _ = reap_detached_job_pid(meta.pid)
         ok("Background shell $shell_id terminated successfully")
     } else {
         err("background shell not found: $shell_id")
@@ -1729,7 +1812,7 @@ priv fn cancel_file_requested(path: str) -> bool needs { std.sys.Fs } {
 /// returned synchronously; longer commands remain detached and report their
 /// shell_id. This intentionally mirrors upstream's default 60-second
 /// auto-background behavior.
-priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, auto_background_after: u64, timeout_ms: u64) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, auto_background_after: u64, timeout_ms: u64) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock } {
     if input.command.trim().is_empty() { return err("command must not be empty") }
     if input.job_root.is_empty() { return run_shell(input.working_root, input.command, 120_000) }
     let id = next_job_id(input.job_root)
@@ -1752,6 +1835,9 @@ priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, au
         return err("command timed out after $timeout_ms ms and its process group was terminated")
     }
     if job_exit_text(input.job_root, id) is .Some(code) {
+        if load_job_meta(input.job_root, id) is .Some(meta) {
+            let _ = reap_detached_job_pid(meta.pid)
+        }
         let output = job_log_text(input.job_root, id)
         let text = truncate_shell_output(output, input.job_root, id)
         if code != "0" {
@@ -1947,14 +2033,14 @@ pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root:
 }
 
 /// Execute one built-in tool call by name with a JSON object argument.
-pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>, move bridge: agent_events.AgentBridge) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, http.Client } {
+pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, safe_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>, move bridge: agent_events.AgentBridge) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, http.Client } {
     let cancel_file = bridge.cancel_file.clone()
     let saving_fetch = name == "fetch" && file_path_field(args).is_some()
     if (!read_only(name) || saving_fetch) && mode == "normal" {
         let denied = false
         if name == "bash" {
             if string_field(args, "command") is .Some(command) {
-                denied = !safe_read_only_shell(command) && !explicitly_allowed_command(command, allowed_commands)
+                denied = !safe_read_only_shell(command) && !explicitly_allowed_command(command, allowed_commands) && !explicitly_safe_command(command, safe_commands)
             }
         } else {
             let permitted = if write_capable(name) {
@@ -2165,7 +2251,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
 }
 
 test "managed shell returns quick output synchronously" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.sys.ProcSys } {
         let root = "/tmp/crush-managed-shell-test"
         assert remove_tree_if_present(root)
         std.sys.Fs.make_dir_all(root)?
@@ -2176,7 +2262,7 @@ test "managed shell returns quick output synchronously" {
 }
 
 test "managed shell migrates slow commands to background" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.sys.ProcSys } {
         let root = "/tmp/crush-managed-shell-bg-test"
         assert remove_tree_if_present(root)
         std.sys.Fs.make_dir_all(root)?
@@ -2189,7 +2275,7 @@ test "managed shell migrates slow commands to background" {
 
 
 test "managed shell hard timeout terminates a process instead of backgrounding it" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.sys.ProcSys } {
         let root = "/tmp/crush-managed-shell-timeout-test"
         assert remove_tree_if_present(root)
         std.sys.Fs.make_dir_all(root)?
@@ -2201,7 +2287,7 @@ test "managed shell hard timeout terminates a process instead of backgrounding i
 }
 
 test "session permission grants persist exact keys" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.sys.ProcSys } {
         let root = "/tmp/crush-permission-grants-test"
         assert remove_tree_if_present(root)
         let job_root = std.path.join(std.path.join(root, "jobs"), "session-1")
@@ -2215,7 +2301,7 @@ test "session permission grants persist exact keys" {
 }
 
 test "program permission keys are conservative and simple" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.sys.ProcSys } {
         assert program_permission_key("python3 app.py") == "bash-program:python3"
         assert program_permission_key("/usr/bin/python3 app.py") == "bash-program:/usr/bin/python3"
         assert program_permission_key("python3 app.py && rm x").is_empty()
@@ -2238,7 +2324,7 @@ test "occurrence counting handles overlaps" {
 }
 
 test "edit empty old string creates files and batches atomically" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.sys.ProcSys } {
         let root = "/tmp/crush-edit-create-test"
         let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
         std.sys.Fs.make_dir_all(root)?
@@ -2273,7 +2359,7 @@ test "whitespace normalization collapses runs only within whole lines" {
 }
 
 test "edit fallback preserves uniform CRLF line endings" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.sys.ProcSys } {
         let root = "/tmp/crush-edit-crlf-test"
         let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
         std.sys.Fs.make_dir_all(root)?
@@ -2292,7 +2378,7 @@ test "line ending restoration uses CRLF only for CRLF-majority inputs" {
 }
 
 test "session file tracker requires fresh reads before modification" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.sys.ProcSys } {
         let root = "/tmp/crush-file-tracker-test"
         let job_root = "/tmp/crush-file-tracker-test-state/jobs/session1"
         let _ = try { std.sys.Fs.remove_tree("/tmp/crush-file-tracker-test-state")?; true } catch { std.sys.IoError { .. } => false }
@@ -2312,7 +2398,7 @@ test "session file tracker requires fresh reads before modification" {
 }
 
 test "view emits upstream numbered file format and limits" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.sys.ProcSys } {
         let root = "/tmp/crush-view-format-test"
         let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
         std.sys.Fs.make_dir_all(root)?
@@ -2331,7 +2417,7 @@ test "view emits upstream numbered file format and limits" {
 }
 
 test "write and edit success output use upstream result framing" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.sys.ProcSys } {
         let root = "/tmp/crush-write-result-test"
         let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
         std.sys.Fs.make_dir_all(root)?
@@ -2348,7 +2434,7 @@ test "write and edit success output use upstream result framing" {
 }
 
 test "glob uses upstream result shape limits and basename matching" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.sys.ProcSys } {
         let root = "/tmp/crush-glob-shape-test"
         let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
         std.sys.Fs.make_dir_all(std.path.join(root, "nested"))?
@@ -2368,7 +2454,7 @@ test "glob uses upstream result shape limits and basename matching" {
 }
 
 test "ls emits upstream recursive tree shape with depth and ignores" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.sys.ProcSys } {
         let root = "/tmp/crush-ls-tree-test"
         let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
         std.sys.Fs.make_dir_all(std.path.join(root, "zdir/inner"))?
@@ -2394,7 +2480,7 @@ test "ls emits upstream recursive tree shape with depth and ignores" {
 }
 
 test "grep emits upstream grouped newest-first match format" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.sys.ProcSys } {
         let root = "/tmp/crush-grep-shape-test"
         let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
         std.sys.Fs.make_dir_all(std.path.join(root, "nested"))?
@@ -2414,7 +2500,7 @@ test "grep emits upstream grouped newest-first match format" {
 }
 
 test "bash foreground output uses upstream cwd framing exit status and sequential ids" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.sys.ProcSys } {
         let root = "/tmp/crush-bash-shape-test"
         let jobs = std.path.join(root, "jobs")
         let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
@@ -2492,6 +2578,23 @@ test "explicit allowed command prefixes match command boundaries" {
     assert !explicitly_allowed_command("rm x", ["make"])
 }
 
+test "configured safe commands are exact after whitespace normalization" {
+    assert explicitly_safe_command("sleep 3", ["sleep 3"])
+    assert explicitly_safe_command("sleep   3", ["  sleep 3  "])
+    assert !explicitly_safe_command("sleep 3 extra", ["sleep 3"])
+    assert !explicitly_safe_command("sleep", ["sleep 3"])
+    assert !explicitly_safe_command("sleep 3 && rm x", ["sleep 3"])
+    // Upstream normalizes configured command names, but deliberately keeps
+    // actual path spelling significant: a configured `/bin/sleep` cannot bless
+    // an arbitrary same-basename executable reached through a different path.
+    assert !explicitly_safe_command("/bin/sleep 3", ["/bin/sleep 3"])
+    assert explicitly_safe_command("env sleep 3", ["sleep 3"])
+    assert explicitly_safe_command("nohup sleep 3", ["sleep 3"])
+    assert explicitly_safe_command("timeout 5 sleep 3", ["sleep 3"])
+    assert !explicitly_safe_command("env -i sleep 3", ["sleep 3"])
+    assert !explicitly_safe_command("env A=1 sleep 3", ["sleep 3"])
+}
+
 test "explicit allowed write paths use directory boundaries" {
     assert explicitly_allowed_path("src/a.txt", ["src"])
     assert explicitly_allowed_path("src", ["src"])
@@ -2504,7 +2607,7 @@ test "literal grep patterns escape regex metacharacters" {
 }
 
 test "shell output truncation keeps both ends and spills complete plain output" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.sys.ProcSys } {
         let root = "/tmp/crush-shell-truncate-test"
         assert remove_tree_if_present(root)
         let output = ""
@@ -2529,7 +2632,7 @@ test "ansi stripping removes csi and osc sequences" {
 }
 
 test "project paths reject symlink escapes but keep normal files usable" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.sys.ProcSys } {
         let base = "/tmp/crush-symlink-security-test"
         let root = std.path.join(base, "project")
         let outside = std.path.join(base, "outside")
@@ -2554,7 +2657,7 @@ test "project paths reject symlink escapes but keep normal files usable" {
 
 
 test "lsp restart reports one-shot lifecycle honestly" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.sys.ProcSys } {
         provide { http.DnsLookup, std.tasks.PoolTasks, tls.Unaudited } {
             let client_config = http.ClientReactorConfig.default()
                 .with_allow_http(true)
@@ -2562,12 +2665,12 @@ test "lsp restart reports one-shot lifecycle honestly" {
             provide { http.Client.Reactor(client_config) } {
             let missing_args = std.json.Value.parse(r#"{"name":"typescript"}"#)?
             let missing_bridge = agent_events.AgentBridge {}
-            let missing = execute("lsp_restart", missing_args, "", "yolo", [], [], "", false, [], move missing_bridge)
+            let missing = execute("lsp_restart", missing_args, "", "yolo", [], [], [], "", false, [], move missing_bridge)
             assert !missing.is_error
             assert missing.content == "LSP client 'typescript' is not running. It will be started again the next time a file it handles is used."
             let all_args = std.json.Value.parse(r#"{}"#)?
             let all_bridge = agent_events.AgentBridge {}
-            let all = execute("lsp_restart", all_args, "", "yolo", [], [], "", false, [], move all_bridge)
+            let all = execute("lsp_restart", all_args, "", "yolo", [], [], [], "", false, [], move all_bridge)
             assert all.content == "No LSP clients to restart. Servers that failed to start will be tried again on next use."
             }
         }

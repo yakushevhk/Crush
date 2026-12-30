@@ -173,6 +173,7 @@ pub struct RunInput {
     pub reasoning_effort: str = "",
     pub verbose: bool = false,
     pub allowed_commands: Vec<str> = [],
+    pub safe_commands: Vec<str> = [],
     pub allowed_write_paths: Vec<str> = [],
     pub allowed_tools: Vec<str> = [],
     pub disabled_tools: Vec<str> = [],
@@ -1003,11 +1004,23 @@ priv fn todos_result(input: RunInput, args: std.json.Value) -> tools.ToolResult 
     tools.ToolResult { content: "Todo list updated successfully.\n\nStatus: $pending pending, $progressing in progress, $completed completed\nTodos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable." }
 }
 
+/// Result of one small-model session-title generation. Usage is returned
+/// separately because upstream atomically adds title-generation tokens and
+/// cost to the session even though the title is not a transcript message.
+pub struct GeneratedTitle {
+    pub title: str = "",
+    pub prompt_tokens: u64 = 0,
+    pub completion_tokens: u64 = 0,
+    pub total_tokens: u64 = 0,
+    pub cost: f64 = 0.0,
+}
+
 /// Generate the concise session title upstream requests from the small model.
 /// Failure deliberately falls back to the user's prompt so a title subsystem
 /// outage never blocks the coding agent itself.
-pub fn generate_session_title(selection: provider.Selection, prompt: str) -> str needs { http.Client, std.sys.Clock } {
+pub fn generate_session_title(selection: provider.Selection, prompt: str) -> GeneratedTitle needs { http.Client, std.sys.Clock } {
     let fallback = prompt[..std.num.min(prompt.len(), 80u64)].trim()
+    let result = GeneratedTitle { title: fallback.clone() }
     let system = "You will generate a short title based on the first message a user begins a conversation with.
 
 <rules>
@@ -1033,18 +1046,24 @@ $prompt
     ], [])
     request.max_tokens = .Some(40)
     let response: Option<provider.ChatResponse> = try { provider.complete_chat_streaming(selection, move request)? }
-    if response is .Some(chat) && chat.choices.len() > 0 {
-        if chat.choices[0].message.content is .Some(raw) {
+    if response is .Some(chat) {
+        if chat.usage is .Some(usage) {
+            result.prompt_tokens = usage.prompt_tokens
+            result.completion_tokens = usage.completion_tokens
+            result.total_tokens = usage.total_tokens
+            result.cost = provider.usage_cost(selection, usage)
+        }
+        if chat.choices.len() > 0 && chat.choices[0].message.content is .Some(raw) {
             let title = raw.trim()
             for line in raw.lines() {
                 title = line.trim()
                 break
             }
             if title.len() > 50 { title = title[..50].trim_end() }
-            if !title.is_empty() { return title }
+            if !title.is_empty() { result.title = title }
         }
     }
-    fallback
+    result
 }
 
 /// Generate a compaction summary with the configured small-model selection.
@@ -1231,6 +1250,7 @@ priv fn subagent_input(input: RunInput, prompt: str, access: str) -> RunInput {
         reasoning_effort: input.reasoning_effort.clone(),
         verbose: input.verbose,
         allowed_commands: input.allowed_commands.clone(),
+        safe_commands: input.safe_commands.clone(),
         allowed_write_paths: input.allowed_write_paths.clone(),
         allowed_tools: input.allowed_tools.clone(),
         disabled_tools: input.disabled_tools.clone(),
@@ -1263,7 +1283,7 @@ priv fn subagent_input(input: RunInput, prompt: str, access: str) -> RunInput {
 
 /// Run a bounded synchronous subagent and return only its final answer to the parent.
 priv fn run_agent_tool(input: RunInput, args: std.json.Value) -> tools.ToolResult
-    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     if input.depth >= 1 {
         return tools.ToolResult { content: "subagents cannot delegate to nested subagents", is_error: true }
@@ -1433,7 +1453,7 @@ priv fn bridge_cancel_requested(bridge: view agent_events.AgentBridge) -> bool n
 /// agent, one model, non-streaming requests, and a fixed step ceiling. It is
 /// nevertheless a real tool-use loop rather than a provider-only completion.
 pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move bridge: agent_events.AgentBridge) -> AgentOutcome
-    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     defer agent_events.AgentBridge.release(move bridge)
     let selection = input.selection
@@ -1443,6 +1463,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
     let reasoning_effort = input.reasoning_effort
     let verbose = input.verbose
     let allowed_commands = input.allowed_commands
+    let safe_commands = input.safe_commands
     let allowed_write_paths = input.allowed_write_paths
     let allowed_tools = input.allowed_tools
     let messages: Vec<provider.ChatMessage> = [provider.system_message(system_prompt(SystemPromptInput { root: root.clone(), mode: mode.clone(), prefix: selection.system_prompt_prefix.clone(), project_context: project_context(root, input.context_paths), global_context: global_context(input.global_context_paths), skills_xml: skills_prompt_xml(root, input.skills_paths, input.global_skills_paths, input.disabled_skills) }))]
@@ -1614,7 +1635,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                         }
                     } else {
                         let tool_bridge = agent_events.AgentBridge.share(bridge)
-                        tools.execute(call.function.name, effective_arguments, root, if (hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal" { "sysadmin" } else { mode }, allowed_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, input.lsp_servers, move tool_bridge)
+                        provide { std.sys.ProcSys } { tools.execute(call.function.name, effective_arguments, root, if (hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal" { "sysadmin" } else { mode }, allowed_commands, safe_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, input.lsp_servers, move tool_bridge) }
                     }
                 } else {
                     tools.ToolResult { content: "PreToolUse hook denied the tool call: ${hook_outcome.deny_reason}", is_error: true }

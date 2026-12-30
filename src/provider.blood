@@ -1836,11 +1836,42 @@ priv fn open_provider_post(url: str, payload: str, options: http.RequestOptions)
         } catch {
             err => fail ProviderError { message: "invalid provider HTTP header", status: 0 },
         }
+        if attempt < 3 {
+            try {
+                let opened = http.Client.open(req)?
+                if retryable_provider_status(opened.status) {
+                    let (_, _, body): (u16, http.ClientHeaders, http.BodyHandle) = http.OpenedResponse.into_parts(move opened)
+                    discard_open_body(move body)
+                    std.sys.Clock.sleep(std.time.nanos(if attempt == 0 { 5_000_000_000 } else if attempt == 1 { 10_000_000_000 } else { 20_000_000_000 }))
+                    continue
+                }
+                return opened
+            } catch {
+                // `open` fails before a response exists. Repeating the bounded
+                // completion request here matches upstream's retry of an
+                // interrupted completion stream; permanent variants and
+                // deliberate cancellation propagate immediately.
+                err => {
+                    let permanent = (err is http.ClientError.Request { kind: http.RequestError.Cancelled, .. })
+                        || (err is http.ClientError.Request { kind: http.RequestError.InvalidUrl { .. }, .. })
+                        || (err is http.ClientError.Request { kind: http.RequestError.InvalidHeader { .. }, .. })
+                        || (err is http.ClientError.Request { kind: http.RequestError.Insecure, .. })
+                        || (err is http.ClientError.Request { kind: http.RequestError.PrivateAddress { .. }, .. })
+                        || (err is http.ClientError.Request { kind: http.RequestError.Downgrade { .. }, .. })
+                        || (err is http.ClientError.Request { kind: http.RequestError.BadRedirect { .. }, .. })
+                        || (err is http.ClientError.Request { kind: http.RequestError.TooManyRedirects { .. }, .. })
+                        || (err is http.ClientError.Request { kind: http.RequestError.Tls { .. }, .. })
+                        || (err is http.ClientError.Response { .. })
+                    if permanent { fail err }
+                    std.sys.Clock.sleep(std.time.nanos(if attempt == 0 { 5_000_000_000 } else if attempt == 1 { 10_000_000_000 } else { 20_000_000_000 }))
+                    continue
+                },
+            }
+        }
         let opened = http.Client.open(req)?
-        if retryable_provider_status(opened.status) && attempt < 3 {
+        if retryable_provider_status(opened.status) {
             let (_, _, body): (u16, http.ClientHeaders, http.BodyHandle) = http.OpenedResponse.into_parts(move opened)
             discard_open_body(move body)
-            std.sys.Clock.sleep(std.time.nanos(100_000_000 * (attempt + 1)))
             continue
         }
         return opened

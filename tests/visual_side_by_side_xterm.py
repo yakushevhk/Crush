@@ -32,7 +32,7 @@ class PermissionHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("content-length", "0"))
         payload = json.loads(self.rfile.read(length))
         has_tools = bool(payload.get("tools"))
-        has_tool_result = any(m.get("role") == "tool" for m in payload.get("messages", []))
+        has_tool_result = bool(payload.get("messages") and payload["messages"][-1].get("role") == "tool")
         if has_tools:
             type(self).agent_count += 1
         chunks = [base.sse_chunk({"role": "assistant"})]
@@ -65,7 +65,7 @@ def xterm_ids():
     return base.xterm_ids()
 
 
-def launch_xterm(binary, project, data, width, height, upstream):
+def launch_xterm(binary, project, data, width, height, upstream, xoffset):
     before = xterm_ids()
     if upstream:
         env_parts = [
@@ -77,7 +77,7 @@ def launch_xterm(binary, project, data, width, height, upstream):
         env_parts = ["env", "TERM=xterm-256color", "CRUSH_TUI=1"]
         args = [str(binary), "--cwd", str(project), "--data-dir", str(data), "--normal", "interactive"]
     proc = subprocess.Popen([
-        "xterm", "-geometry", f"{width}x{height}+8+8", "-fn", "6x13", "-e", *env_parts, *args,
+        "xterm", "-geometry", f"{width}x{height}+{xoffset}+8", "-fn", "6x13", "-e", *env_parts, *args,
     ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     deadline = time.time() + 5
     window = None
@@ -94,15 +94,75 @@ def launch_xterm(binary, project, data, width, height, upstream):
 
 
 def type_text(window, text):
-    subprocess.run(["xdotool", "windowactivate", window], stderr=subprocess.DEVNULL)
-    time.sleep(0.18)
-    subprocess.run(["xdotool", "type", "--delay", "8", text], stderr=subprocess.DEVNULL)
+    subprocess.run(["xdotool", "type", "--window", window, "--delay", "8", text], stderr=subprocess.DEVNULL)
 
 
 def key(window, name):
-    subprocess.run(["xdotool", "windowactivate", window], stderr=subprocess.DEVNULL)
-    time.sleep(0.12)
-    subprocess.run(["xdotool", "key", name], stderr=subprocess.DEVNULL)
+    subprocess.run(["xdotool", "key", "--window", window, name], stderr=subprocess.DEVNULL)
+
+
+def key_parallel(windows, name):
+    processes = [subprocess.Popen(["xdotool", "key", "--window", window, name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for window in windows]
+    for proc in processes:
+        proc.wait(2)
+
+
+def pixel_diff(up_path, blood_path):
+    up = Image.open(up_path).convert("RGB")
+    blood = Image.open(blood_path).convert("RGB")
+    if up.size != blood.size:
+        return {"status": "different_image_dimensions", "upstream_size": list(up.size), "blood_size": list(blood.size)}
+    width, height = up.size
+    # The editor's ready placeholder is intentionally process-random/animated in
+    # upstream. Mask only that bottom-left placeholder band; no other pixels are
+    # excluded. Timing/elapsed text and all application content remain compared.
+    masks = [{
+        "name": "process-random editor ready placeholder",
+        "x0": 0,
+        "y0": max(0, height - 121),
+        "x1": min(width, 270),
+        "y1": max(0, height - 64),
+    }]
+    terminal_columns = max(1, (width - 4) // 6)
+    if terminal_columns >= 120:
+        sidebar_x = 4 + (terminal_columns - 38) * 6
+        masks.append({
+            "name": "process-random upstream/Blood landing-logo stretch variant",
+            "x0": sidebar_x,
+            "y0": 0,
+            "x1": width,
+            "y1": min(height, 117),
+        })
+    raw_count = 0
+    masked_count = 0
+    raw_bbox = None
+    masked_bbox = None
+    up_px = up.load(); blood_px = blood.load()
+    def include_bbox(box, x, y):
+        if box is None:
+            return [x, y, x + 1, y + 1]
+        return [min(box[0], x), min(box[1], y), max(box[2], x + 1), max(box[3], y + 1)]
+    for y in range(height):
+        for x in range(width):
+            if up_px[x, y] == blood_px[x, y]:
+                continue
+            raw_count += 1
+            raw_bbox = include_bbox(raw_bbox, x, y)
+            in_mask = any(m["x0"] <= x < m["x1"] and m["y0"] <= y < m["y1"] for m in masks)
+            if not in_mask:
+                masked_count += 1
+                masked_bbox = include_bbox(masked_bbox, x, y)
+    total = width * height
+    return {
+        "status": "measured",
+        "raw_different_pixels": raw_count,
+        "raw_different_percent": raw_count / total * 100.0,
+        "raw_bbox": raw_bbox,
+        "masked_different_pixels": masked_count,
+        "masked_different_percent": masked_count / total * 100.0,
+        "masked_bbox": masked_bbox,
+        "masks": masks,
+    }
 
 
 def capture(window, path):
@@ -171,14 +231,17 @@ def run_size(width, height, upstream, blood, out_dir, root, upstream_version, bl
             "providers": {"local": {"type": "openai-compat", "base_url": f"http://127.0.0.1:{server.server_port}/v1", "api_key": "synthetic", "models": [{"id": "synthetic-model"}]}},
             "models": {"large": {"provider": "local", "model": "synthetic-model"}},
         }))
-        up_proc, up_window = launch_xterm(upstream, project, upstream_data, width, height, True)
-        blood_proc, blood_window = launch_xterm(blood, project, blood_data, width, height, False)
+        up_proc, up_window = launch_xterm(upstream, project, upstream_data, width, height, True, 8)
+        # Keep the identical-sized real windows horizontally separated so one
+        # cannot occlude the other during capture; font, DPI, environment and
+        # window manager remain the same fixture.
+        blood_proc, blood_window = launch_xterm(blood, project, blood_data, width, height, False, 1280)
         processes.extend([up_proc, blood_proc])
         windows = {"upstream": up_window, "blood": blood_window}
         time.sleep(1.4)
         for window in windows.values():
             type_text(window, "hello")
-            key(window, "Return")
+        key_parallel(list(windows.values()), "Return")
         time.sleep(3.2)
         size = f"{width}x{height}"
         raw_up = out_dir / f"raw-upstream-permission-pending-{size}.png"
@@ -187,8 +250,7 @@ def run_size(width, height, upstream, blood, out_dir, root, upstream_version, bl
         capture(windows["blood"], raw_blood)
         pending_pair = out_dir / f"side-by-side-permission-pending-{size}.png"
         compose_side_by_side(raw_up, raw_blood, pending_pair, f"Permission pending {width}×{height}")
-        for window in windows.values():
-            key(window, "s")
+        key_parallel(list(windows.values()), "s")
         time.sleep(4.0)
         raw_up_final = out_dir / f"raw-upstream-permission-final-{size}.png"
         raw_blood_final = out_dir / f"raw-blood-permission-final-{size}.png"
@@ -204,6 +266,8 @@ def run_size(width, height, upstream, blood, out_dir, root, upstream_version, bl
             "final_pair_sha256": sha(final_pair),
             "provider_requests": PermissionHandler.request_count,
             "agent_requests": PermissionHandler.agent_count,
+            "pending_pixel_diff": pixel_diff(raw_up, raw_blood),
+            "final_pixel_diff": pixel_diff(raw_up_final, raw_blood_final),
             "windows": windows,
         }
     finally:

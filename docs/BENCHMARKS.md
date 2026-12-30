@@ -2,6 +2,10 @@
 
 Date: 2026-12-30. Host: Linux `devin-box` 6.8.0-1060-aws, x86_64, 8 online CPUs, Intel Xeon. All scenario data is synthetic and all provider traffic is a loopback mock. These measurements compare the current incomplete Blood implementation with the exact upstream oracle; they are not a claim of feature parity.
 
+## Paired interactive TUI benchmark, 2026-12-30
+
+The current primary performance evidence is the committed paired upstream/Blood report in [benchmarks/paired-2026-12-30/report.md](benchmarks/paired-2026-12-30/report.md), with raw before/after JSON beside it. It uses the exact upstream revision `b97e2cce1646ced0bcce9429ddc1ac8035cd56e9`, a deterministic loopback provider, identical terminal geometry, 15 interleaved repeats, behavior/output-count equivalence before timing, cancellation/reconnect rows, stream-rate rows, and explicit negative results. The older microbenchmarks below remain historical context and are not the current interactive-performance verdict.
+
 ## Binaries
 
 | Binary | Source | Size | SHA-256 |
@@ -52,4 +56,4 @@ Interpretation limits: this is one refreshed run each on one host, not a statist
 - TTY interactive frame rendering at 80/120/160 columns for the full-screen TUI: blocked because that TUI is missing. Real xterm screenshots of the current line-oriented bootstrap exist in `docs/ux/width-screenshots-2026-12-30.json` and adjacent PNGs.
 - RSS/CPU scaling over 10/100/1000-message transcripts; single-scenario RSS/CPU now exists, but transcript-size scaling is pending.
 - Full statistical streaming-latency scaling across providers and transcript sizes; initial incremental loopback first-output evidence exists in `docs/integrations/streaming-incremental-blood-2026-12-30.json`.
-- Cancellation cleanup latency: blocked because cancellation is missing.
+- Cancellation cleanup latency: superseded by the paired interactive benchmark above; provider and managed bash cancellation are now measured there.

@@ -88,6 +88,7 @@ pub struct ProviderConfig {
 pub struct PermissionConfig {
     pub default_mode: str = "normal",
     pub allowed_commands: Vec<str> = [],
+    pub safe_commands: Vec<str> = [],
     pub allowed_write_paths: Vec<str> = [],
     pub allowed_tools: Vec<str> = [],
 }
@@ -898,7 +899,7 @@ priv fn apply_shell_permissions(mut cfg: CrushConfig, args: Vec<str>) {
         } else if verb == "deny" {
             if !cfg.options.disabled_tools.contains(value) { cfg.options.disabled_tools.push(value.clone()) }
         } else if verb == "safe" {
-            if !cfg.permissions.allowed_commands.contains(value) { cfg.permissions.allowed_commands.push(value.clone()) }
+            if !cfg.permissions.safe_commands.contains(value) { cfg.permissions.safe_commands.push(value.clone()) }
         }
         i += 1
     }
@@ -1504,7 +1505,7 @@ option default-mode yolo
     assert large.provider == "local" && large.model == "m" && large.max_tokens == 123
     assert cfg.permissions.allowed_tools.contains("view")
     assert cfg.permissions.allowed_tools.contains("ls")
-    assert cfg.permissions.allowed_commands.contains("go build")
+    assert cfg.permissions.safe_commands.contains("go build")
     assert cfg.options.disabled_tools.contains("deploy")
     let server = cfg.mcp.get("filesystem")?
     assert server.command == "node"
