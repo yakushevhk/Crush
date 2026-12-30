@@ -136,6 +136,8 @@ priv struct TuiShellState {
     compact_preview_notes: str = "",
     has_checkpoint: bool = false,
     window_width: u16 = 0,
+    window_height: u16 = 0,
+    force_compact_mode: bool = false,
 }
 
 
@@ -1036,7 +1038,7 @@ priv fn render_queue_pills<Msg>(mut v: tui.View<Msg>, state: TuiShellState, term
     }
 }
 
-priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, terminal_width: u16) {
+priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, terminal_width: u16, terminal_height: u16) {
     let normal_mode = state.mode == "normal"
     let running = state.agent_busy || state.permission_pending
     v.text("")
@@ -1097,7 +1099,8 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
             v.span("shift+tab", ansi_style(102u8))
             v.span(" mode", ansi_style(59u8))
         } else {
-            let main_width = if terminal_width >= 120u16 { terminal_width.to_u64() - 32u64 } else { terminal_width.to_u64() }
+            let sidebar_visible = state.lines.len() > 0u64 && terminal_width >= 120u16 && terminal_height >= 30u16 && !state.force_compact_mode
+            let main_width = if sidebar_visible { terminal_width.to_u64() - 32u64 } else { terminal_width.to_u64() }
             let help_width = if main_width > 15u64 { main_width - 15u64 } else { 0u64 }
             let hints: Vec<(str, str)> = []
             if normal_mode && running { hints.push(("esc", if state.queued_prompts.len() > 0u64 { "clear queue" } else { "cancel" })) }
@@ -2294,7 +2297,7 @@ priv fn render_chat_main<Msg>(mut v: tui.View<Msg>, state: TuiShellState, theme:
     render_queue_pills(mut v, state, terminal_width, terminal_height)
     render_compact_preview_prompt(mut v, state)
     if !compact_inline_active(state) {
-        render_upstream_editor(mut v, state, terminal_width)
+        render_upstream_editor(mut v, state, terminal_width, terminal_height)
     }
 }
 
@@ -2303,7 +2306,8 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
     let width = v.width()
     let height = v.height()
     state.window_width = width
-    let wide_chat = state.lines.len() > 0 && width >= 120u16 && height >= 30u16
+    state.window_height = height
+    let wide_chat = state.lines.len() > 0 && width >= 120u16 && height >= 30u16 && !state.force_compact_mode
     v.col_keyed("root", width: .Fill, height: .Fill, gap: 0, padding: .all(1)) { mut v =>
         if wide_chat {
             v.row(width: .Fill, height: .Fill) { mut v =>
@@ -3805,7 +3809,7 @@ priv fn tui_send_permission_answer(state: TuiShellState, move answer: str, answe
     }
 }
 
-priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Fs, std.sys.Clock } {
+priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let matches = filtered_command_palette_items(state)
     if matches.len() == 0u64 { return .Redraw }
     let index = if state.commands_selected >= matches.len() { 0u64 } else { state.commands_selected }
@@ -3858,6 +3862,18 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
             state.status = "models"
         } else {
             state.status = "could not list models"
+        }
+        return .Redraw
+    }
+    if item.id == "toggle_sidebar" {
+        state.force_compact_mode = !state.force_compact_mode
+        let _saved = try {
+            config.save_tui_compact_mode(state.force_compact_mode)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+            std.Malformed { .. } => false,
+            std.json.Bad { .. } => false,
         }
         return .Redraw
     }
@@ -4312,6 +4328,20 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             }
             return .Redraw
         }
+        if kind != terminal.KEY_RELEASE && code == 'b' && (mods & terminal.MOD_CTRL) != 0 {
+            if state.window_width >= 120u16 && state.window_height >= 30u16 && !state.session.is_empty() && state.session != "-" {
+                state.force_compact_mode = !state.force_compact_mode
+                let _saved = try {
+                    config.save_tui_compact_mode(state.force_compact_mode)?
+                    true
+                } catch {
+                    std.sys.IoError { .. } => false,
+                    std.Malformed { .. } => false,
+                    std.json.Bad { .. } => false,
+                }
+            }
+            return .Redraw
+        }
         if kind != terminal.KEY_RELEASE && code == 'l' && (mods & terminal.MOD_CTRL) != 0 {
             if tui_load_models_picker(mut state) {
                 state.status = "models"
@@ -4520,12 +4550,14 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let inbox = std.sync.Channel.new<TuiShellMsg>(16)
     defer std.sync.Channel.release(inbox)
     let provider = ""
+    let initial_force_compact_mode = false
     let model_id = options.model.clone()
     let small_provider = ""
     let small_model_id = ""
     let configured_models: Vec<ModelPickerItem> = []
     try {
         let cfg = config.load_project_config(options.root)?
+        initial_force_compact_mode = if cfg.options.tui.compact_mode is .Some(enabled) { enabled } else { false }
         if cfg.models.lookup("large") is .Some(selected) {
             provider = selected.provider.clone()
             if model_id.is_empty() { model_id = selected.model.clone() }
@@ -4594,7 +4626,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let logo_index = try { std.rand.below(5)? } catch { std.os.Errno { .. } => 0u64 }
     let logo_step5 = logo_index
     let logo_step4 = try { std.rand.below(4)? } catch { std.os.Errno { .. } => 0u64 }
-    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model, provider: provider.clone(), model_id: model_id.clone(), small_provider, small_model_id, small_model_title, global_provider: provider.clone(), global_model_id: model_id.clone(), global_model_title: model_title.clone(), configured_models, recent_large_models, recent_small_models, model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") }
+    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model, provider: provider.clone(), model_id: model_id.clone(), small_provider, small_model_id, small_model_title, global_provider: provider.clone(), global_model_id: model_id.clone(), global_model_title: model_title.clone(), configured_models, recent_large_models, recent_small_models, model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal"), force_compact_mode: initial_force_compact_mode }
     randomize_tui_placeholders(mut state)
     let jobs = std.sync.Channel.new<TuiAgentJob>(16)
     defer std.sync.Channel.release(jobs)

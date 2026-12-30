@@ -201,7 +201,15 @@ pub struct CompactionConfig {
     pub observe_memory: bool = false,
 }
 
-/// Miscellaneous upstream options that are independent of the TUI.
+/// TUI display options persisted in `options.tui`.
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub struct TuiConfig {
+    pub compact_mode: Option<bool> = .None,
+    pub transparent: Option<bool> = .None,
+    pub mouse: Option<bool> = .None,
+}
+
+/// Miscellaneous upstream options.
 @derive(std.Json, std.Eq, std.Show)
 pub struct OptionsConfig {
     pub data_directory: str = "",
@@ -217,6 +225,7 @@ pub struct OptionsConfig {
     pub max_background_jobs: u64 = 0,
     pub max_cost_usd: f64 = 0.0,
     pub compaction: CompactionConfig = CompactionConfig {},
+    pub tui: TuiConfig = TuiConfig {},
 }
 
 /// Top-level `crush.json` shape implemented so far.
@@ -1154,6 +1163,9 @@ priv fn merge_config(base: CrushConfig, overlay: CrushConfig) -> CrushConfig {
         if !disabled_skills.contains(name) { disabled_skills.push(name.clone()) }
     }
     out.options.disabled_skills = disabled_skills
+    if overlay.options.tui.compact_mode is .None { out.options.tui.compact_mode = base.options.tui.compact_mode }
+    if overlay.options.tui.transparent is .None { out.options.tui.transparent = base.options.tui.transparent }
+    if overlay.options.tui.mouse is .None { out.options.tui.mouse = base.options.tui.mouse }
     let disabled_tools = base.options.disabled_tools.clone()
     for name in overlay.options.disabled_tools {
         if !disabled_tools.contains(name) { disabled_tools.push(name.clone()) }
@@ -1314,6 +1326,25 @@ pub fn save_preferred_model(model_type: str, selected: SelectedModel) needs { st
         let recents_obj = json_object_set(move recents_base, model_type, recents_json)
         root = json_object_set(move root, "recent_models", recents_obj)
     }
+    let parent = std.path.parent(path) ?? ""
+    if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }
+    std.sys.write_text(path, std.json.encode(root))?
+}
+
+/// Persist the machine-owned compact-sidebar preference exactly at
+/// `options.tui.compact_mode`, preserving unrelated global config keys.
+pub fn save_tui_compact_mode(enabled: bool) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let path = global_data_config_path()
+    let root = if std.sys.Fs.exists(path)? {
+        std.json.Value.parse(std.sys.Fs.read_text(path)?)?
+    } else {
+        json_object([])
+    }
+    let options_base = json_object_get(root, "options") ?? json_object([])
+    let tui_base = json_object_get(options_base, "tui") ?? json_object([])
+    let tui_obj = json_object_set(move tui_base, "compact_mode", std.json.Value.Bool { value: enabled })
+    let options_obj = json_object_set(move options_base, "tui", tui_obj)
+    root = json_object_set(move root, "options", options_obj)
     let parent = std.path.parent(path) ?? ""
     if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }
     std.sys.write_text(path, std.json.encode(root))?
