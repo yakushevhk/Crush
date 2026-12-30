@@ -555,6 +555,53 @@ priv fn find_custom_tool(custom_tools: Vec<config.NamedCustomTool>, name: str) -
 }
 
 
+
+/// Validate, persist, and summarize one full todo-list replacement.
+priv fn todos_result(input: RunInput, args: std.json.Value) -> tools.ToolResult needs { std.sys.Fs } {
+    let list_value = if (try args.get("todos")) is .Ok(value) { value } else {
+        return tools.ToolResult { content: "todos requires a todos array", is_error: true }
+    }
+    if !(list_value is .List { .. }) {
+        return tools.ToolResult { content: "todos must be an array", is_error: true }
+    }
+    let todos: Vec<session.Todo> = []
+    if list_value is .List { items } {
+        for item_index in 0..items.len() {
+            let item = items[item_index]
+            let content = tools.string_field(item, "content") ?? ""
+            let status = tools.string_field(item, "status") ?? ""
+            let active_form = tools.string_field(item, "active_form") ?? ""
+            if content.is_empty() {
+                return tools.ToolResult { content: "todo content must not be empty", is_error: true }
+            }
+            if status != "pending" && status != "in_progress" && status != "completed" {
+                return tools.ToolResult { content: "Invalid status \"$status\" for todo \"$content\" (must be pending, in_progress, or completed)", is_error: true }
+            }
+            todos.push(session.Todo { content, status, active_form })
+        }
+    }
+    let store = session.Store.at(std.path.join(input.data_dir, "sessions"))
+    let save_error = try {
+        session.save_todos(store, input.session_id, todos)?
+        false
+    } catch {
+        std.sys.IoError { .. } => true,
+        std.Malformed { .. } => true,
+    }
+    if save_error {
+        return tools.ToolResult { content: "failed to save todos", is_error: true }
+    }
+    let pending: u64 = 0
+    let progressing: u64 = 0
+    let completed: u64 = 0
+    for todo in todos {
+        if todo.status == "pending" { pending += 1 }
+        if todo.status == "in_progress" { progressing += 1 }
+        if todo.status == "completed" { completed += 1 }
+    }
+    tools.ToolResult { content: "Todo list updated successfully.\n\nStatus: $pending pending, $progressing in progress, $completed completed\nTodos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable." }
+}
+
 /// Diagnostic output for the built-in crush_info tool. This is intentionally
 /// structured like upstream's sectioned text while the backing service
 /// surfaces are still being built.
@@ -666,7 +713,9 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
                 let effective_arguments = if (try std.json.Value.parse(hook_outcome.updated_input)) is .Ok(rewritten) { rewritten } else { arguments }
                 if hook_outcome.deny_reason.is_empty() {
                     ran_tool = true
-                    if call.function.name == "crush_info" {
+                    if call.function.name == "todos" {
+                        todos_result(input, effective_arguments)
+                    } else if call.function.name == "crush_info" {
                         let discovered_count = skills.discover_project(root).len() + skills.discover_global(input.global_skills_paths).len()
                         crush_info_result(input, effective_arguments, discovered_count)
                     } else if find_custom_tool(input.custom_tools, call.function.name) is .Some(custom_tool) {

@@ -236,6 +236,15 @@ pub fn resolve_id(store: Store, prefix: str) -> Result<str, str> needs { std.sys
     Result<str, str>.Err("session id prefix is ambiguous: $prefix")
 }
 
+
+/// One structured task entry managed by the todos tool.
+@derive(std.Eq, std.Show, std.Json)
+pub struct Todo {
+    pub content: str = "",
+    pub status: str = "pending",
+    pub active_form: str = "",
+}
+
 /// Metadata and messages loaded together when resuming a session.
 @derive(std.Eq, std.Show)
 pub struct Opened {
@@ -259,6 +268,25 @@ pub fn list_ids(store: Store) -> Vec<str> needs { std.sys.Fs } fails { std.sys.I
     }
     ids.sort()
     ids
+}
+
+
+priv fn todos_path(store: Store, id: str) -> str {
+    std.path.join(std.path.join(store.root, id), "todos.json")
+}
+
+/// Load a session's structured todo list. Missing lists are empty.
+pub fn load_todos(store: Store, id: str) -> Vec<Todo> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    if !valid_id(id) { fail Malformed { at: 0 } }
+    let path = todos_path(store, id)
+    if !std.sys.Fs.exists(path)? { return [] }
+    std.json.decode<Vec<Todo>>(std.sys.Fs.read_text(path)?)?
+}
+
+/// Persist a session's structured todo list beside its transcript.
+pub fn save_todos(store: Store, id: str, todos: Vec<Todo>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if !valid_id(id) { fail Malformed { at: 0 } }
+    std.sys.write_text(todos_path(store, id), std.json.encode(todos))?
 }
 
 test "message jsonl round trips" {

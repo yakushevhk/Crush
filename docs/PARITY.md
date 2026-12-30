@@ -97,7 +97,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | `list_mcp_resources` | planned | Resource listing across connected MCP servers |
 | `read_mcp_resource` | planned | Resource content retrieval |
 | MCP dynamic tools | planned | Schema conversion, namespacing, approvals, channel events |
-| `todos` | planned | Structured task list for agent progress |
+| `todos` | partial | Full-list replacement validates statuses, persists per session, and returns upstream-style progress summary; metadata transitions, one-in-progress enforcement, and TUI rendering pending |
 | `question` | planned | User clarification flow in interactive/ACP modes |
 | `recall` | planned | Prior-session/context recall |
 | `references` | planned | Context reference insertion |
