@@ -62,7 +62,7 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 
 | Surface | Status | Evidence | Missing exactness |
 |---|---|---|---|
-| `crush.json` loading | partial | layered config plus catwalk v2 in-memory model migration tests | atomic migration persistence/deprecation diagnostics |
+| `crush.json` loading | partial | layered config plus atomic catwalk v2 migration persistence tests | deprecation diagnostics/backups/full upstream migrations |
 | `crushrc` Bash builtins | partial | real shell harness tests for provider/model/mcp/hook/permissions/option/tool/export | stateful query builtins, exact env propagation, full option surface |
 | config precedence | partial | `.crushrc`/crushrc/JSON order implemented | deep removal/merge edge cases |
 | provider definitions | partial | legacy type normalization, upstream-shaped model objects with pricing/context/capability/reasoning metadata, extra headers/body, affinity, discovery | OAuth/catalog refresh/gateway/usage meters/full v2-to-v3 persistence migration |
@@ -105,7 +105,7 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 | partial SSE | fragmented text/tool arguments across all provider protocols | partial | unit fragmented OpenAI/Anthropic/Responses fixtures plus end-to-end truncated-tail injection containment pass; malformed complete events fail closed | cross-protocol truncation matrix and exact upstream differential evidence pending |
 | HTTP backpressure/size caps | huge SSE/fetch bodies bounded without memory blowup | partial | provider responses capped at 16 MiB and `/models` at 4 MiB; scripted oversized-body case passes | true incremental backpressure and broader fetch/input caps pending |
 | provider retries/rate limiting | bounded retry, no credential leakage, no infinite loop | partial | scripted retry matrix passes for 408/425/429/500/502/503/504 with exactly two agent requests each, including a 429 Retry-After=0 case; credential-bearing requests are zeroized by Blood HTTP retry middleware | exact upstream provider-specific attempts and cancellation matrix pending |
-| cost/token limits | configured spend/token caps stop run | missing | usage tracked only |
+| cost/token limits | configured spend/token caps stop run | partial | max-cost loopback proof passes; exact token accounting/provider-reported cost/preflight utility accounting pending |
 | key/provider pairing | Anthropic x-api-key vs OpenAI bearer never mixed; extra headers cannot silently override critical auth incorrectly | partial | scripted exact-header adversarial checks pass for `/models` and message endpoints; hostile Authorization/x-api-key/session-id extra headers cannot silently replace resolved credentials or session identity while noncritical provider headers still pass | upstream differential evidence and broader proxy/header canonicalization matrix pending |
 | tool-injection resistance | untrusted file/web/MCP text cannot rewrite tool behavior or exfiltrate secrets | partial | prompt separation exists conceptually; no adversarial corpus or canary tests |
 | shell dangerous commands | destructive commands blocked in yolo unless sysadmin | partial | heuristic tests; upstream parser parity incomplete |
@@ -117,8 +117,8 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 | Metric | Oracle method | Status |
 |---|---|---|
 | startup latency | mean/median of repeated `--help` subprocesses for Blood release vs exact upstream Go binary | pass for first baseline; raw evidence in `docs/BENCHMARKS.md` |
-| CPU time | `/usr/bin/time -v` user+system CPU over scripted mock-provider edit/test/resume | partial; startup timed baseline exists, scenario CPU harness pending |
-| RSS | `/usr/bin/time -v` maximum resident set for same scripted runs | partial; startup timed baseline exists, scenario RSS harness pending |
+| CPU time | `/usr/bin/time -v` user+system CPU over scripted mock-provider edit/test/resume | partial; startup baseline plus refreshed single-scenario CPU measurements exist in `docs/BENCHMARKS.md`; distributions/scaling pending |
+| RSS | `/usr/bin/time -v` maximum resident set for same scripted runs | partial; startup baseline plus refreshed single-scenario RSS measurements exist in `docs/BENCHMARKS.md`; distributions/scaling pending |
 | provider latency overhead | scripted mock-provider edit/test/resume wall time comparison | partial; one-run baseline in `docs/BENCHMARKS.md`, repeated distribution pending |
 | interactive rendering | scripted TTY at 80/120/160 columns with screenshots and frame timing | blocked/pending: full TUI missing |
 | memory scaling | synthetic transcript sizes 10/100/1000 messages | pending |

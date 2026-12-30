@@ -6,7 +6,7 @@ Date: 2026-12-30. Host: Linux `devin-box` 6.8.0-1060-aws, x86_64, 8 online CPUs,
 
 | Binary | Source | Size | SHA-256 |
 |---|---:|---:|---|
-| Blood release | this repository, `blood build --release -o /tmp/crush-blood` | 4.6 MiB | `8e152a26ed1c2d72d88fd6d88653f7b715f7a286fec4e68fc348225f9e1b80c1` |
+| Blood release | this repository, `blood build --release -o /tmp/crush-blood` | 4.9 MiB | `3bf9ea734db9bf2f2a2854416e282eccd46f25a228cb7bbc5503553e8a4b69e0` |
 | upstream oracle | `charmbracelet/crush` `b97e2cce1646ced0bcce9429ddc1ac8035cd56e9`, Go 1.27.5, `CGO_ENABLED=0 GOEXPERIMENT=greenteagc go build` | 157 MiB | `f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f` |
 
 ## Startup `--help`
@@ -28,21 +28,28 @@ Raw data:
 - [Blood scenario JSON](benchmarks/synthetic-edit-test-resume-blood-2026-12-30.json)
 - [upstream scenario JSON](benchmarks/synthetic-edit-test-resume-upstream-2026-12-30.json)
 
-The scripted mock-provider scenario creates a clean temporary Python project, drives `view` → `edit` → `bash python3 -m unittest -v` → final answer, lists the session as JSON, resumes it, and verifies that the provider receives the prior transcript. Both binaries passed all checks. Wire responses use fragmented SSE tool-argument chunks. Upstream additionally performs its small-model title request; the harness treats title traffic separately and requires five coder-agent requests from both implementations.
+The scripted mock-provider scenario creates a clean temporary Python project, drives `view` → `edit` → `bash python3 -m unittest -v` → final answer, lists the session as JSON, resumes it, and verifies that the provider receives the prior transcript. Both binaries passed all checks. Each process was launched through `/usr/bin/time -v`, so the JSON artifacts now carry maximum RSS and user/system CPU beside wall time. Wire responses use fragmented SSE tool-argument chunks. Upstream additionally performs its small-model title request; the harness treats title traffic separately and requires five coder-agent requests from both implementations.
 
 | Metric | Blood release | upstream oracle |
 |---|---:|---:|
-| first run wall | 123.006 ms | 368.878 ms |
-| resume run wall | 10.857 ms | 295.438 ms |
+| first run wall | 120.658 ms | 419.655 ms |
+| first run maximum RSS | 6,144 KiB | 97,536 KiB |
+| first run user+system CPU | 0.00 s | 0.18 s |
+| resume run wall | 11.445 ms | 296.492 ms |
+| resume maximum RSS | 6,016 KiB | 86,400 KiB |
+| resume user+system CPU | 0.00 s | 0.13 s |
+| first/resume wall ratio, Blood/upstream | 0.2875 | 1.0 |
+| resume wall ratio, Blood/upstream | 0.0386 | 1.0 |
+| first/resume RSS ratio, Blood/upstream | 0.0630 / 0.0696 | 1.0 |
 | total HTTP requests, first run | 6 | 6 |
 | coder-agent requests across first+resume | 5 | 5 |
 | scenario checks | all passed | all passed |
 
-Interpretation limits: this is one run each on one host, not a statistically strong latency comparison. The upstream binary implements substantially more behavior, uses SQLite, injects a system-reminder user message, and emits different transcript shapes. The result is useful as a baseline regression oracle, not proof that the Blood implementation is complete or faster for equivalent feature load.
+Interpretation limits: this is one refreshed run each on one host, not a statistically strong latency comparison. The upstream binary implements substantially more behavior, uses SQLite, injects a system-reminder user message, and emits different transcript shapes. The result is useful as a baseline regression oracle, not proof that the Blood implementation is complete or faster for equivalent feature load.
 
 ## Not yet measured honestly
 
 - TTY interactive frame rendering at 80/120/160 columns for the full-screen TUI: blocked because that TUI is missing. Real xterm screenshots of the current line-oriented bootstrap exist in `docs/ux/width-screenshots-2026-12-30.json` and adjacent PNGs.
-- RSS/CPU scaling over 10/100/1000-message transcripts.
+- RSS/CPU scaling over 10/100/1000-message transcripts; single-scenario RSS/CPU now exists, but transcript-size scaling is pending.
 - Full statistical streaming-latency scaling across providers and transcript sizes; initial incremental loopback first-output evidence exists in `docs/integrations/streaming-incremental-blood-2026-12-30.json`.
 - Cancellation cleanup latency: blocked because cancellation is missing.

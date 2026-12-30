@@ -180,14 +180,21 @@ def run_command(binary, project, data, config, args):
     env["CRUSH_CONFIG_DIR"] = str(config)
     started = time.perf_counter()
     proc = subprocess.run(
-        [binary, "--cwd", str(project), "--data-dir", str(data)] + args,
+        ["/usr/bin/time", "-v", binary, "--cwd", str(project), "--data-dir", str(data)] + args,
         text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         env=env, timeout=90,
     )
+    time_fields = {}
+    for line in proc.stderr.splitlines():
+        if ":" in line:
+            key, value = line.split(":", 1)
+            if key.strip() in {"User time (seconds)", "System time (seconds)", "Maximum resident set size (kbytes)", "Elapsed (wall clock) time (h:mm:ss or m:ss)", "Percent of CPU this job got"}:
+                time_fields[key.strip()] = value.strip()
     return {
         "argv": proc.args, "returncode": proc.returncode,
         "stdout": proc.stdout, "stderr": proc.stderr,
         "wall_ms": round((time.perf_counter() - started) * 1000, 3),
+        "time": time_fields,
     }
 
 def run(binary, project, data, config, args):
