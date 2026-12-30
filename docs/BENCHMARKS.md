@@ -42,7 +42,7 @@ Interpretation limits: this is one run each on one host, not a statistically str
 
 ## Not yet measured honestly
 
-- TTY interactive frame rendering at 80/120/160 columns: blocked because the full-screen Blood TUI is missing.
+- TTY interactive frame rendering at 80/120/160 columns for the full-screen TUI: blocked because that TUI is missing. Real xterm screenshots of the current line-oriented bootstrap exist in `docs/ux/width-screenshots-2026-12-30.json` and adjacent PNGs.
 - RSS/CPU scaling over 10/100/1000-message transcripts.
-- Incremental streaming latency: blocked because Blood buffers complete SSE bodies before accumulation.
+- Full statistical streaming-latency scaling across providers and transcript sizes; initial incremental loopback first-output evidence exists in `docs/integrations/streaming-incremental-blood-2026-12-30.json`.
 - Cancellation cleanup latency: blocked because cancellation is missing.

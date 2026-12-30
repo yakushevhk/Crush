@@ -113,6 +113,10 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | `job_output`, `job_kill` | partial | Filesystem-backed session jobs can be listed/read with optional bounded wait and terminated; terminal-state reattachment, progress events, completion reports, redaction, and exact output formatting pending |
 | custom configured tools | partial | Shell-backed custom_tools decode, expose dynamic schemas to the model, support named actions with per-action commands/params/required/skip_permission, pass params as shell variables plus JSON stdin, export CRUSH_TOOL_* context, honor timeout/env, and deep-merge later overrides with plugin declarations; display templates, full schema+action merging, validation diagnostics, output spilling, and exact permission prompts pending |
 
+## Terminal evidence
+
+Real local X11 xterm screenshots at exact 80, 120, and 160 column geometry are stored in `docs/ux/` with hashes and pixel dimensions in `width-screenshots-2026-12-30.json`. They honestly capture the current line-oriented interactive bootstrap, including fuzzy `/files` output; they are not evidence of the missing full-screen upstream TUI.
+
 ## Configuration parity
 
 | Feature | Status | Notes |
