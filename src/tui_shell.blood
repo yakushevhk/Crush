@@ -3442,7 +3442,8 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
         },
         .AgentOutput { text, failed, cancelled, meta, elapsed_seconds, finished_hhmm } => {
             let cancelling_turn = cancelled || (failed && state.cancel_requested)
-            if cancelling_turn && !state.active_tool_call_id.is_empty() {
+            let had_active_tool_call = !state.active_tool_call_id.is_empty()
+            if cancelling_turn && had_active_tool_call {
                 finish_active_tool_line(mut state, "┃TOOLINT┃", ["┃TOOLWARN┃Tool call interrupted."])
             }
             let rebuilt_transcript = false
@@ -3480,10 +3481,28 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                     }
                     state.lines.push("")
                     state.lines.push("Canceled")
+                } else if cancelled && state.stream_open {
+                    while state.lines.len() > state.stream_start_index {
+                        let _ = state.lines.remove(state.lines.len() - 1) ?? ""
+                    }
+                    let partial = state.stream_raw.trim()
+                    if partial.is_empty() {
+                        append_output_lines(mut state, text)
+                    } else {
+                        append_cancelled_stream_markdown_lines(mut state, partial)
+                    }
+                    if !had_active_tool_call {
+                        state.lines.push("")
+                        state.lines.push("Canceled")
+                    }
                 } else {
                     append_output_lines(mut state, text)
                     if state.lines.len() > 0 && state.lines[state.lines.len() - 1].is_empty() {
                         let _ = state.lines.remove(state.lines.len() - 1) ?? ""
+                    }
+                    if cancelled && !had_active_tool_call {
+                        state.lines.push("")
+                        state.lines.push("Canceled")
                     }
                 }
             }
@@ -4513,6 +4532,25 @@ priv fn append_stream_text(mut state: TuiShellState, text: str) {
     }
 }
 
+priv fn append_cancelled_stream_markdown_lines(mut state: TuiShellState, text: str) {
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() {
+            state.lines.push("")
+        } else {
+            let hashes = 0u64
+            while hashes < line.len() && hashes < 6u64 && line.byte(hashes) == '#' {
+                hashes += 1u64
+            }
+            if hashes > 0u64 && hashes < line.len() && line.byte(hashes) == ' ' {
+                state.lines.push(" ${line[hashes + 1u64..line.len()]}")
+            } else {
+                state.lines.push(line.clone())
+            }
+        }
+    }
+}
+
 priv fn utf8_complete_prefix_len(bytes: std.bytes.Bytes) -> u64 {
     let len = bytes.len()
     if len == 0u64 { return 0u64 }
@@ -4698,7 +4736,20 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
                     std.sys.Clock.sleep(std.time.millis(20))
                 }
                 if inprocess_cancelled {
-                    std.tasks.Task.cancel<u8, std.tasks.NoError>(move job_task)
+                    let graceful_finish = false
+                    for _ in 0u64..8u64 {
+                        if job_task.is_finished() {
+                            graceful_finish = true
+                            break
+                        }
+                        std.sys.Clock.sleep(std.time.millis(20))
+                    }
+                    if graceful_finish {
+                        inprocess_cancelled = false
+                        let _ = std.tasks.Task.join_ok<u8>(move job_task)
+                    } else {
+                        std.tasks.Task.cancel<u8, std.tasks.NoError>(move job_task)
+                    }
                 } else {
                     let _ = std.tasks.Task.join_ok<u8>(move job_task)
                 }
@@ -6293,6 +6344,15 @@ test "wide transcript wraps unbroken lines at upstream content width" {
     assert transcript_wrap_width(120u16, 30u16, true) == 82u64
     assert transcript_visual_line_rows(repeat_piece("x", 500u64), 82u64) == 7u64
     assert transcript_wrap_width(80u16, 24u16, true) == 74u64
+}
+
+test "cancelled normal stream reconstructs rendered markdown shape" {
+    let state = TuiShellState { input: tui.TextInputState.single_line() }
+    append_cancelled_stream_markdown_lines(mut state, "# Heading\n\nPartial **bold** response with unicode ☃")
+    assert state.lines.len() == 3u64
+    assert state.lines[0] == " Heading"
+    assert state.lines[1] == ""
+    assert state.lines[2] == "Partial **bold** response with unicode ☃"
 }
 
 test "inline markdown scanner tolerates unicode text" {

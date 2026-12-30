@@ -1555,7 +1555,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
         let response = try {
             if input.depth == 0 {
                 let stream_to_stdout = !bridge.events.is_some()
-                let (live_response, did_stream) = provider.complete_chat_streaming_live(selection, request, stream_to_stdout, bridge.events)?
+                let (live_response, did_stream) = provider.complete_chat_streaming_live(selection, request, stream_to_stdout, bridge.events, bridge.cancel_file)?
                 if did_stream { streamed_output = true }
                 live_response
             } else {

@@ -374,6 +374,14 @@ Fixed the narrow metadata-separator clipping as a layout ownership bug rather th
 
 `tests/tui_plan_responsive.py` passes complete normalized-row comparisons against exact upstream at 60x20, 80x24, 120x30, and 160x40. Artifact `docs/ux/tui-plan-responsive-proof-2026-12-30.json` covers closed plan cards, metadata separator visibility/position, blank-row allocation, handoff question/buttons, and stacked narrow buttons. Resize while the handoff is open, scrolled positions, feedback mode at non-120 sizes, multiline wrapped plans, and SGR/pixel parity remain open.
 
+## Normal streaming cancellation, 2026-12-30
+
+Live provider streaming now participates in cancellation instead of relying only on outer task cancellation. OpenAI-compatible, Responses, and Anthropic SSE loops poll the same cancellation file before bounded body reads; when cancellation appears they close the provider body and fail the in-flight completion. The agent then reaches the existing cancellation classifier, while the fullscreen worker gives the natural completion path a short grace window before force-cancelling. This prevents duplicate terminal `AgentOutput` events: one came from the worker fallback and one from the agent event stream.
+
+The fullscreen transcript now reconstructs cancelled non-plan streams from the accumulated raw stream rather than leaving live raw markdown fragments in place. Heading markers are removed, inline markdown remains in the stored line for normal styled rendering, and `Canceled` is appended once unless an active tool call was interrupted. The paired physical proof at 120x30 uses a loopback provider that emits partial markdown and then keeps the SSE connection open with comments. After double-Escape, upstream and Blood have zero normalized row diffs, both show the partial response and `Canceled`, both restore the editor, and both have zero child processes. Streaming-plan cancellation and streaming-card regressions remain PASS.
+
+Candidate proof binary SHA-256: `79f6493f3fc96a68bf361ea0498ef1f8f3b5dc7d2063644d2b74a3c2d6a83f29`. Gates: 138/138 tests, `blood check`, `blood lint`. Remaining gaps include exact socket-close timing, cancellation during active/completed tool calls, all markdown constructs, restored-session rendering, narrow sizes, retry-sleep cancellation, and SGR/pixel parity.
+
 ## Permission dialog key matrix, 2026-12-30
 
 Permission keyboard handling now covers the upstream direct-key aliases (`a`/`A`/ctrl+a allow, `s`/`S`/ctrl+s allow-for-session, `d`/`D`/Escape deny) in addition to arrow/Tab selection and Enter confirmation. ctrl+a/ctrl+s were already routed through the same lowercase key branch; explicit uppercase aliases are now implemented.

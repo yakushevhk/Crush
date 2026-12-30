@@ -1460,8 +1460,8 @@ priv fn emit_stream_delta(delta: str, emit_text: bool, event_sink: Option<std.sy
     }
 }
 
-priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>) -> (ChatResponse, bool)
-    needs { http.Client, std.sys.Stdio }
+priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str) -> (ChatResponse, bool)
+    needs { http.Client, std.sys.Stdio, std.sys.Fs }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
     let parser = http.SseParser.new()
@@ -1472,6 +1472,13 @@ priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_
     let printed_len: u64 = 0
     let eof = false
     while !eof {
+        if !cancel_file.is_empty() {
+            let cancelled = try { std.sys.Fs.exists(cancel_file)? } catch { std.sys.IoError { .. } => false }
+            if cancelled {
+                http.Client.close_body_quiet(move body)
+                fail ProviderError { message: "cancelled", status: 0 }
+            }
+        }
         let chunk = match try http.Client.read_body(mut body, 16_384) {
             .Ok(value) => value,
             .Err(err) => {
@@ -1572,8 +1579,8 @@ priv fn open_protocol_stream(selection: Selection, protocol: str, payload: str) 
 }
 
 /// Execute an incremental OpenAI Responses streaming request.
-pub fn complete_responses_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>) -> (ChatResponse, bool)
-    needs { http.Client, std.sys.Clock, std.sys.Stdio }
+pub fn complete_responses_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str) -> (ChatResponse, bool)
+    needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
     if selection.model.is_empty() || request.model.is_empty() {
@@ -1588,12 +1595,12 @@ pub fn complete_responses_live(selection: Selection, move request: ChatRequest, 
         let error_text = read_open_body_text(move body, 65_536)
         fail ProviderError { message: error_text, status }
     }
-    consume_sse_incremental(move body, "responses", emit_text, event_sink)?
+    consume_sse_incremental(move body, "responses", emit_text, event_sink, cancel_file)?
 }
 
 /// Execute an incremental Anthropic messages streaming request.
-pub fn complete_anthropic_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>) -> (ChatResponse, bool)
-    needs { http.Client, std.sys.Clock, std.sys.Stdio }
+pub fn complete_anthropic_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str) -> (ChatResponse, bool)
+    needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
     if selection.model.is_empty() || request.model.is_empty() {
@@ -1608,21 +1615,21 @@ pub fn complete_anthropic_live(selection: Selection, move request: ChatRequest, 
         let error_text = read_open_body_text(move body, 65_536)
         fail ProviderError { message: error_text, status }
     }
-    consume_sse_incremental(move body, "anthropic", emit_text, event_sink)?
+    consume_sse_incremental(move body, "anthropic", emit_text, event_sink, cancel_file)?
 }
 
 /// Dispatch one incremental top-level completion through the selected provider
 /// protocol. The boolean reports whether output was emitted from SSE events.
-pub fn complete_chat_streaming_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>) -> (ChatResponse, bool)
-    needs { http.Client, std.sys.Clock, std.sys.Stdio }
+pub fn complete_chat_streaming_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str) -> (ChatResponse, bool)
+    needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
     if selection.provider_type == "anthropic" {
-        complete_anthropic_live(selection, request, emit_text, event_sink)?
+        complete_anthropic_live(selection, request, emit_text, event_sink, cancel_file)?
     } else if selection.provider_type == "responses" {
-        complete_responses_live(selection, request, emit_text, event_sink)?
+        complete_responses_live(selection, request, emit_text, event_sink, cancel_file)?
     } else {
-        complete_openai_streaming_live(selection, move request, emit_text, event_sink)?
+        complete_openai_streaming_live(selection, move request, emit_text, event_sink, cancel_file)?
     }
 }
 
@@ -1934,8 +1941,8 @@ priv fn build_stream_response(id: str, model: str, content: str, builders: Vec<T
 /// arrive; when `emit_text` is true, content deltas are written immediately.
 /// The boolean result reports whether at least one SSE event was consumed so
 /// callers can avoid duplicating already-rendered text.
-pub fn complete_openai_streaming_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>) -> (ChatResponse, bool)
-    needs { http.Client, std.sys.Clock, std.sys.Stdio }
+pub fn complete_openai_streaming_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str) -> (ChatResponse, bool)
+    needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
     if selection.base_url.is_empty() || selection.model.is_empty() || request.model.is_empty() {
@@ -1967,6 +1974,13 @@ pub fn complete_openai_streaming_live(selection: Selection, move request: ChatRe
     let saw_event = false
     let eof = false
     while !eof {
+        if !cancel_file.is_empty() {
+            let cancelled = try { std.sys.Fs.exists(cancel_file)? } catch { std.sys.IoError { .. } => false }
+            if cancelled {
+                http.Client.close_body_quiet(move body)
+                fail ProviderError { message: "cancelled", status: 0 }
+            }
+        }
         let chunk = match try http.Client.read_body(mut body, 16_384) {
             .Ok(value) => value,
             .Err(err) => {

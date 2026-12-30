@@ -211,6 +211,18 @@ class BenchHandler(BaseHTTPRequestHandler):
                 self.write(base.sse_chunk({}, usage={"prompt_tokens": 4, "completion_tokens": count, "total_tokens": count + 4}))
                 self.write("data: [DONE]\n\n")
                 return
+            if text.startswith("openpartial"):
+                self.send_headers()
+                self.write(base.sse_chunk({"role": "assistant"}))
+                self.write(base.sse_chunk({"content": "# Heading\n\nPartial **bold** response with unicode ☃"}))
+                started = time.time()
+                while time.time() - started < 3:
+                    try:
+                        self.write(": ping\n\n")
+                    except OSError:
+                        return
+                    time.sleep(0.05)
+                return
             if text.startswith("planopen"):
                 self.send_headers()
                 self.write(base.sse_chunk({"role": "assistant"}))
