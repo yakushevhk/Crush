@@ -406,6 +406,8 @@ priv fn find_underscore_close(line: str, marker: str, start: u64) -> Option<u64>
 }
 
 priv fn inline_markup_at(line: str, at: u64) -> Option<InlineMarkupKind> {
+    let first = line.byte(at)
+    if first >= 128u8 { return .None }
     let rest = line[at..line.len()]
     if rest.starts_with("**") { return .Some(.Bold) }
     if rest.starts_with("__") {
@@ -3467,9 +3469,23 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 }
             }
             if !rebuilt_transcript {
-                append_output_lines(mut state, text)
-                if state.lines.len() > 0 && state.lines[state.lines.len() - 1].is_empty() {
-                    let _ = state.lines.remove(state.lines.len() - 1) ?? ""
+                if cancelled && state.stream_plan_card {
+                    while state.lines.len() > state.stream_start_index {
+                        let _ = state.lines.remove(state.lines.len() - 1) ?? ""
+                    }
+                    let partial = strip_plan_marker_lines(state.stream_raw).trim()
+                    if partial.is_empty() {
+                        append_output_lines(mut state, text)
+                    } else {
+                        append_cancelled_plan_markdown_lines(mut state, partial)
+                    }
+                    state.lines.push("")
+                    state.lines.push("Canceled")
+                } else {
+                    append_output_lines(mut state, text)
+                    if state.lines.len() > 0 && state.lines[state.lines.len() - 1].is_empty() {
+                        let _ = state.lines.remove(state.lines.len() - 1) ?? ""
+                    }
                 }
             }
             if meta && !failed && !cancelled && !rebuilt_transcript {
@@ -4371,6 +4387,21 @@ priv fn tui_child_compact_command(state: TuiShellState) -> str needs { std.sys.F
     let command = tui_child_base_command(state)
     command.push(" compact")
     tui_wrap_child_command(state, command, false)
+}
+
+priv fn append_cancelled_plan_markdown_lines(mut state: TuiShellState, text: str) {
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() {
+            state.lines.push("")
+        } else if line.starts_with("# ") {
+            state.lines.push(" ${line[2u64..line.len()]}")
+        } else if line.starts_with("- ") {
+            state.lines.push("• ${line[2u64..line.len()]}")
+        } else {
+            state.lines.push(line.clone())
+        }
+    }
 }
 
 priv fn append_output_lines(mut state: TuiShellState, output: str) {
@@ -6211,6 +6242,17 @@ test "plan card encoding strips exact markers" {
     assert !plan_ready_marker_present("mention <!-- CRUSH_PLAN_READY --> inline")
 }
 
+test "cancelled streaming plan renders plain markdown and cancel banner shape" {
+    let state = TuiShellState { input: tui.TextInputState.single_line() }
+    append_cancelled_plan_markdown_lines(mut state, "# Plan\n\n## Critical Files\n\n- src/example.py")
+    assert state.lines.len() == 5u64
+    assert state.lines[0] == " Plan"
+    assert state.lines[1] == ""
+    assert state.lines[2] == "## Critical Files"
+    assert state.lines[3] == ""
+    assert state.lines[4] == "• src/example.py"
+}
+
 test "streaming plan response renders open card then closes on ready marker" {
     let state = TuiShellState { input: tui.TextInputState.single_line(), mode: "plan", animation_active: true, animation_label: "" }
     append_stream_text(mut state, "<!-- CRUSH_PLAN_START -->\n\n# Plan\n\n## Critical Files\n\n- src/example.py")
@@ -6252,6 +6294,11 @@ test "wide transcript wraps unbroken lines at upstream content width" {
     assert transcript_wrap_width(120u16, 30u16, true) == 82u64
     assert transcript_visual_line_rows(repeat_piece("x", 500u64), 82u64) == 7u64
     assert transcript_wrap_width(80u16, 24u16, true) == 74u64
+}
+
+test "inline markdown scanner tolerates unicode text" {
+    assert inline_plain_text("• src/example.py") == "• src/example.py"
+    assert inline_plain_text("ümlaut **bold** snow ☃") == "ümlaut bold snow ☃"
 }
 
 test "markdown intraword underscores stay literal" {

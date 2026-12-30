@@ -21,7 +21,7 @@ def normalize_capture(text):
     for line in text.splitlines():
         line = re.sub(r"\d\d:\d\d", "TIME", line)
         line = re.sub(r"0% \(\d+\)", "0% (N)", line)
-        line = re.sub(r"^   \S+ (\d+)s$", r"   <SCRAMBLE> \1s", line)
+        line = re.sub(r"^   \S+ \d+s$", "   <SCRAMBLE> <ELAPSED>", line)
         line = re.sub(r"^  ⏸  .*$", "  ⏸  <WORKING>", line)
         lines.append(line)
     while len(lines) < 30:
@@ -94,7 +94,7 @@ def main():
         "diffs": diffs,
         "upstream_rows": upstream_rows,
         "blood_rows": blood_rows,
-        "scope": "physical tmux comparison at 120x30 using a loopback provider that streams CRUSH_PLAN_START plus partial plan markdown and then keeps the SSE stream open; validates exact-line marker hiding, open card top/side borders without bottom border, streamed markdown rows, pending-turn spinner position/shape/elapsed seconds, and editor busy row. Scrambled spinner glyphs and random working-placeholder wording are masked as explicitly nondeterministic.",
+        "scope": "physical tmux comparison at 120x30 using a loopback provider that streams CRUSH_PLAN_START plus partial plan markdown and then keeps the SSE stream open; validates exact-line marker hiding, open card top/side borders without bottom border, streamed markdown rows, pending-turn spinner position/shape/elapsed-seconds presence, and editor busy row. Scrambled spinner glyphs, exact elapsed-second phase, and random working-placeholder wording are masked as explicitly nondeterministic.",
         "known_gaps": [
             "exact xxh3/Go-PCG scramble glyphs, gradient colors, birth/fade lifecycle, multi-chunk partial markdown wrapping, narrow sizes, SGR/pixel parity, and cancellation while the stream remains open remain open",
         ],
