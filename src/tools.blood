@@ -226,10 +226,20 @@ pub fn write_file(root: str, path: str, content: str) -> ToolResult needs { std.
     let full = try { project_path(root, path)? } catch {
         std.Malformed { .. } => return err("unsafe path: $path"),
     }
+    let existed = try { std.sys.Fs.exists(full)? } catch { std.sys.IoError { .. } => false }
+    if existed {
+        let existing: Option<str> = try { .Some(std.sys.Fs.read_text(full)?) } catch {
+            std.sys.IoError { .. } => return io_error_text("read", path),
+            std.Malformed { .. } => .None,
+        }
+        if existing is .Some(old_content) && old_content == content {
+            return err("File $full already contains the exact content. No changes made.")
+        }
+    }
     try {
         ensure_parent(full)?
         std.sys.write_text(full, content)?
-        ok("wrote ${content.len()} bytes to $path\n")
+        ok("<result>\nFile successfully written: $full\n</result>")
     } catch {
         std.sys.IoError { .. } => io_error_text("write", path),
         NotFound { .. } => err("path has no parent: $path"),
@@ -532,11 +542,11 @@ pub fn edit_file(input: EditInput) -> ToolResult needs { std.sys.Fs } {
         let raw = std.sys.Fs.read_text(full)?
         let text = normalize_line_endings(raw)
         match apply_edit_text(text, old, new, replace_all) {
-            .Ok((updated, count, corrected)) => {
+            .Ok((updated, _count, corrected)) => {
                 std.sys.write_text(full, restore_line_endings(raw, updated))?
-                let message = "edited $path ($count replacement(s))\n"
-                if corrected { message.push(whitespace_corrected_note()) }
-                ok(message)
+                let message = if new.is_empty() { "Content deleted from file: $full" } else { "Content replaced in file: $full" }
+                if corrected { message.push("\n"); message.push(whitespace_corrected_note()) }
+                ok("<result>\n$message\n</result>\n")
             },
             .Err(message) => err("$message in $path"),
         }
@@ -551,8 +561,8 @@ priv fn write_created_file(full: str, path: str, content: str, edit_count: u64) 
     try {
         ensure_parent(full)?
         std.sys.write_text(full, content)?
-        if edit_count > 1 { return ok("File created with $edit_count edits: $path\n") }
-        ok("File created: $path\n")
+        let message = if edit_count > 1 { "File created with $edit_count edits: $full" } else { "File created: $full" }
+        ok("<result>\n$message\n</result>\n")
     } catch {
         std.sys.IoError { .. } => io_error_text("write", path),
         NotFound { .. } => err("path has no parent: $path"),
@@ -621,10 +631,11 @@ pub fn multiedit_file(root: str, path: str, edits: std.json.Value) -> ToolResult
                 .Err(message) => return err("edit ${i + 1}: $message; no changes written"),
             }
         }
+        if text == normalize_line_endings(raw) { return err("new content is the same as old content. No changes made.") }
         std.sys.write_text(full, restore_line_endings(raw, text))?
-        let message = "edited $path ($total replacement(s) across ${edits.len()} edit(s))\n"
-        if corrected_any { message.push(whitespace_corrected_note()) }
-        ok(message)
+        let message = "Applied ${edits.len()} edits to file: $full"
+        if corrected_any { message.push("\n"); message.push(whitespace_corrected_note()) }
+        ok("<result>\n$message\n</result>\n")
     } catch {
         std.sys.IoError { .. } => io_error_text("edit", path),
         std.Malformed { .. } => err("file is not valid UTF-8: $path"),
@@ -2030,6 +2041,23 @@ test "view emits upstream numbered file format and limits" {
         let long = view_file(root, "long.txt", 1, 1)
         assert long.content.contains("...")
         assert long.content.len() < 2_100
+    }
+}
+
+test "write and edit success output use upstream result framing" {
+    provide { std.sys.Host } {
+        let root = "/tmp/crush-write-result-test"
+        let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
+        std.sys.Fs.make_dir_all(root)?
+        let full = std.path.join(root, "out.txt")
+        let written = write_file(root, "out.txt", "alpha beta")
+        assert written.content == "<result>\nFile successfully written: $full\n</result>"
+        assert write_file(root, "out.txt", "alpha beta").is_error
+        let edited = edit_file(EditInput { root: root.clone(), path: "out.txt", old_string: "beta", new_string: "gamma" })
+        assert edited.content == "<result>\nContent replaced in file: $full\n</result>\n"
+        let batch = std.json.Value.parse(r#"[{"old_string":"gamma","new_string":"delta"},{"old_string":"alpha","new_string":"omega"}]"#)?
+        let batched = multiedit_file(root, "out.txt", batch)
+        assert batched.content == "<result>\nApplied 2 edits to file: $full\n</result>\n"
     }
 }
 
