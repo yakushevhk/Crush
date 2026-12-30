@@ -162,6 +162,8 @@ pub struct RunInput {
     pub small_model: str = "",
     pub data_dir: str = "",
     pub session_id: str = "",
+    pub depth: u64 = 0,
+    pub agent_access: str = "",
 }
 
 
@@ -446,18 +448,38 @@ pub fn custom_tool_schema(tool: config.NamedCustomTool) -> std.json.Value {
 }
 
 /// Built-in tools plus enabled configured custom tools.
-pub fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>) -> Vec<provider.ChatTool> {
-    let specs = tools.tool_specs()
-    for tool in custom_tools {
-        if tool.config.disabled || tool.config.command.trim().is_empty() { continue }
+priv fn read_subagent_builtin(name: str) -> bool {
+    name == "view" || name == "ls" || name == "grep" || name == "glob" || name == "bash" || name == "job_output" || name == "crush_info"
+}
+
+priv fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>, include_agent: bool, read_only: bool) -> Vec<provider.ChatTool> {
+    let specs: Vec<provider.ChatTool> = []
+    for builtin in tools.tool_specs() {
+        if read_only && !read_subagent_builtin(builtin.function.name) { continue }
+        specs.push(builtin.clone())
+    }
+    if include_agent {
         specs.push(provider.ChatTool {
             type: "function",
             function: provider.ChatToolFunction {
-                name: tool.name.clone(),
-                description: tool.config.description.clone(),
-                parameters: custom_tool_schema(tool),
+                name: "agent",
+                description: "Run a self-contained subagent task and wait for its final answer. Use access read for inspection/research and write when the subagent may modify files.",
+                parameters: std.json.Value.parse(r#"{"type":"object","properties":{"prompt":{"type":"string","description":"Self-contained task brief"},"access":{"type":"string","enum":["read","write"],"description":"read (default) or write"}},"required":["prompt"],"additionalProperties":false}"#) ?? std.json.Value.Null,
             },
         })
+    }
+    if !read_only {
+        for tool in custom_tools {
+            if tool.config.disabled || tool.config.command.trim().is_empty() { continue }
+            specs.push(provider.ChatTool {
+                type: "function",
+                function: provider.ChatToolFunction {
+                    name: tool.name.clone(),
+                    description: tool.config.description.clone(),
+                    parameters: custom_tool_schema(tool),
+                },
+            })
+        }
     }
     specs
 }
@@ -638,6 +660,61 @@ priv fn crush_info_result(input: RunInput, args: std.json.Value, skill_count: u6
     tools.ToolResult { content: out }
 }
 
+/// Construct the child input for one synchronous subagent invocation.
+priv fn subagent_input(input: RunInput, prompt: str, access: str) -> RunInput {
+    RunInput {
+        selection: input.selection.clone(),
+        prompt: prompt.clone(),
+        root: input.root.clone(),
+        mode: input.mode.clone(),
+        reasoning_effort: input.reasoning_effort.clone(),
+        verbose: input.verbose,
+        allowed_commands: input.allowed_commands.clone(),
+        allowed_write_paths: input.allowed_write_paths.clone(),
+        context_paths: input.context_paths.clone(),
+        global_context_paths: input.global_context_paths.clone(),
+        pre_tool_hooks: input.pre_tool_hooks.clone(),
+        post_tool_hooks: input.post_tool_hooks.clone(),
+        post_tool_failure_hooks: input.post_tool_failure_hooks.clone(),
+        custom_tools: input.custom_tools.clone(),
+        skills_paths: input.skills_paths.clone(),
+        global_skills_paths: input.global_skills_paths.clone(),
+        disabled_skills: input.disabled_skills.clone(),
+        small_model: input.small_model.clone(),
+        data_dir: input.data_dir.clone(),
+        session_id: input.session_id.clone(),
+        depth: input.depth + 1,
+        agent_access: access.clone(),
+    }
+}
+
+/// Run a bounded synchronous subagent and return only its final answer to the parent.
+priv fn run_agent_tool(input: RunInput, args: std.json.Value) -> tools.ToolResult
+    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+{
+    if input.depth >= 1 {
+        return tools.ToolResult { content: "subagents cannot delegate to nested subagents", is_error: true }
+    }
+    let .Some(prompt) = tools.string_field(args, "prompt") else {
+        return tools.ToolResult { content: "prompt is required", is_error: true }
+    }
+    if prompt.trim().is_empty() {
+        return tools.ToolResult { content: "prompt is required", is_error: true }
+    }
+    let access = tools.string_field(args, "access") ?? "read"
+    if access != "read" && access != "write" {
+        return tools.ToolResult { content: "access must be \"read\" or \"write\"", is_error: true }
+    }
+    let outcome = run_coder(subagent_input(input, prompt, access), [])
+    if outcome.failed {
+        tools.ToolResult { content: "subagent failed: ${outcome.error}", is_error: true }
+    } else if outcome.text.is_empty() {
+        tools.ToolResult { content: "subagent completed without text output" }
+    } else {
+        tools.ToolResult { content: outcome.text.clone() }
+    }
+}
+
 /// Execute the first bounded coder-agent loop. It is intentionally small: one
 /// agent, one model, non-streaming requests, and a fixed step ceiling. It is
 /// nevertheless a real tool-use loop rather than a provider-only completion.
@@ -665,7 +742,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
     let total_tokens: u64 = 0
     while steps < MAX_STEPS {
         steps += 1
-        let request = provider.chat_request(selection.model, messages.clone(), agent_tool_specs(input.custom_tools))
+        let request = provider.chat_request(selection.model, messages.clone(), agent_tool_specs(input.custom_tools, input.depth == 0, input.agent_access == "read"))
         let effective_effort = if reasoning_effort.is_empty() { selection.reasoning_effort.clone() } else { reasoning_effort.clone() }
         if !effective_effort.is_empty() { request.reasoning_effort = .Some(effective_effort) }
         if selection.max_tokens > 0 { request.max_tokens = .Some(selection.max_tokens) }
@@ -713,7 +790,11 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
                 let effective_arguments = if (try std.json.Value.parse(hook_outcome.updated_input)) is .Ok(rewritten) { rewritten } else { arguments }
                 if hook_outcome.deny_reason.is_empty() {
                     ran_tool = true
-                    if call.function.name == "todos" {
+                    if call.function.name == "agent" {
+                        run_agent_tool(input, effective_arguments)
+                    } else if input.agent_access == "read" && !read_subagent_builtin(call.function.name) {
+                        tools.ToolResult { content: "tool ${call.function.name} is unavailable to a read-only subagent", is_error: true }
+                    } else if call.function.name == "todos" {
                         todos_result(input, effective_arguments)
                     } else if call.function.name == "crush_info" {
                         let discovered_count = skills.discover_project(root).len() + skills.discover_global(input.global_skills_paths).len()

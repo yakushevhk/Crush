@@ -16,7 +16,7 @@ Statuses:
 | Blood package scaffold | partial | Package, CLI entry, smoke test, initial command dispatch |
 | CLI surface | partial | Persistent global flag parser, mutual-exclusion validation, `help`, `version`, `dirs`, `models`, `schema`, placeholder `run`, and initial `session list/show`; many subcommands still missing |
 | Directory resolution | partial | XDG/data/config/cache resolution without full upstream compatibility or `--data-dir` merging |
-| Agent runtime | partial | Bounded streaming-wire coder loop exists with OpenAI-compatible function calling and ten local/network tools; no incremental rendering, retries, compaction, cancellation, subagents, or multi-agent orchestration |
+| Agent runtime | partial | Bounded streaming-wire coder loop exists with OpenAI-compatible function calling and the growing local/network/job/task tool surface plus synchronous subagents; no incremental rendering, retries, compaction, cancellation, detached subagents, or full multi-agent orchestration |
 | Provider runtime | partial | HTTP/TLS dependencies locked; OpenAI-compatible non-streaming and streaming chat-completion wire protocols, SSE accumulation, env/config provider selection, configured extra HTTP headers, large-model max_tokens/reasoning/sampling defaults, provider system_prompt_prefix, bootstrap session-affinity headers, provider extra_body merging, response decoding, and usage model bootstrap implemented; incremental streaming callbacks pending |
 | Interactive TUI | partial | Line-oriented interactive loop drives the real agent and session continuation; full Bubble Tea-style layout, rendering, editor, pickers, dialogs, mouse, and cancellation pending |
 | Non-interactive run | partial | Executes a bounded tool-using streaming-wire coder loop, persists intermediate transcript events, and can resume by explicit or latest session; incremental output rendering, exact upstream continuation semantics, and full permissions missing |
@@ -157,7 +157,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | --- | --- | --- |
 | main coder agent | planned | Core conversational coding loop |
 | plan agent/mode | planned | Read-only planning behavior and handoff |
-| task subagent | planned | Isolated delegated tasks |
+| task subagent | partial | Synchronous `agent` tool delegates a self-contained prompt to a bounded child run with read/write tool filtering and no nested delegation; separate child sessions, detached dispatch/send/status/stop lifecycle, parallel events, usage aggregation, plan-mode rules, and exact task prompt pending |
 | system prompt templates | partial | Base prompt, provider prefix, permission mode, and project context injection implemented; full Go-template environment/git/tools/skills rendering pending |
 | project context files | partial | AGENTS/CRUSH/CLAUDE/GEMINI root variants plus configured options.context_paths load into the coder prompt; global defaults/configured paths also load into user_preferences; recursive forms pending |
 | message compaction | planned | Token-aware summaries and continuation |
