@@ -793,30 +793,230 @@ priv fn projects_cmd(custom_data_dir: str, json_output: bool) -> u8 needs { std.
     }
 }
 
-priv fn stats_cmd(custom_data_dir: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let store = session.Store.at(sessions_root(custom_data_dir))
-    try {
-        let ids = session.list_ids(store)?
-        let total_sessions: u64 = 0
-        let total_messages: u64 = 0
-        let prompt_tokens: u64 = 0
-        let completion_tokens: u64 = 0
-        let total_tokens: u64 = 0
-        for id in ids {
-            let meta = session.load_meta(store, id)?
-            total_sessions += 1
-            total_messages += meta.message_count
-            prompt_tokens += meta.prompt_tokens
-            completion_tokens += meta.completion_tokens
-            total_tokens += meta.total_tokens
+priv struct CrushStats {
+    sessions: u64 = 0,
+    messages: u64 = 0,
+    prompt_tokens: u64 = 0,
+    completion_tokens: u64 = 0,
+    total_tokens: u64 = 0,
+    day_sessions: Map<str, u64> = Map.new(),
+    day_tokens: Map<str, u64> = Map.new(),
+    models: Map<str, u64> = Map.new(),
+    tools: Map<str, u64> = Map.new(),
+    hours: Vec<u64> = [],
+    weekdays: Vec<u64> = [],
+}
+
+priv fn stats_new() -> CrushStats {
+    let stats = CrushStats {}
+    for _ in 0..24 { stats.hours.push(0) }
+    for _ in 0..7 { stats.weekdays.push(0) }
+    stats
+}
+
+priv fn bump_count(mut map: Map<str, u64>, key: str, amount: u64) {
+    let current = map.lookup(key) ?? 0
+    map.insert(key.clone(), current + amount)
+}
+
+priv fn weekday_index_value(day: std.time.Weekday) -> u64 {
+    match day { .Mon => 0, .Tue => 1, .Wed => 2, .Thu => 3, .Fri => 4, .Sat => 5, .Sun => 6 }
+}
+
+priv fn stats_time_parts(unix_ms: i64) -> (str, u64, u64) {
+    let seconds = unix_ms / 1000
+    let days = seconds / 86_400
+    let rem = seconds - days * 86_400
+    let date = std.time.civil_from_days(days)
+    (std.time.format_date(date), (rem / 3_600).to_u64(), weekday_index_value(std.time.weekday(date)))
+}
+
+priv fn collect_store_stats(store: session.Store, mut stats: CrushStats) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    for id in session.list_ids(store)? {
+        let meta = session.load_meta(store, id)?
+        stats.sessions += 1
+        stats.messages += meta.message_count
+        stats.prompt_tokens += meta.prompt_tokens
+        stats.completion_tokens += meta.completion_tokens
+        stats.total_tokens += meta.total_tokens
+        let (created_day, created_hour, created_weekday) = stats_time_parts(meta.created_unix_ms)
+        bump_count(mut stats.day_sessions, created_day, 1)
+        if created_hour < 24 { stats.hours[created_hour] += 1 }
+        if created_weekday < 7 { stats.weekdays[created_weekday] += 1 }
+        let (updated_day, _, _) = stats_time_parts(meta.updated_unix_ms)
+        bump_count(mut stats.day_tokens, updated_day, meta.total_tokens)
+        for message in session.load_messages(store, id)? {
+            if message.role is session.Role.Assistant && !message.model.is_empty() {
+                let provider_name = if message.provider.is_empty() { "unknown" } else { message.provider.clone() }
+                bump_count(mut stats.models, "$provider_name/${message.model}", 1)
+            }
+            if message.role is session.Role.Tool && !message.tool_name.is_empty() {
+                bump_count(mut stats.tools, message.tool_name, 1)
+            }
         }
-        let avg_tokens = if total_sessions == 0 { 0 } else { total_tokens / total_sessions }
-        let avg_messages = if total_sessions == 0 { 0 } else { total_messages / total_sessions }
-        print_out("Crush usage statistics\n\nsessions:          $total_sessions\nmessages:          $total_messages\nprompt tokens:     $prompt_tokens\ncompletion tokens: $completion_tokens\ntotal tokens:      $total_tokens\navg tokens/session:   $avg_tokens\navg messages/session: $avg_messages\n\nCost, per-day, per-hour, per-model, response-time, and tool-use analytics are pending upstream-parity implementation.\n")?
+    }
+}
+
+priv fn collect_session_store_dirs(root: str, rel: str, mut out: Vec<str>, depth: u64) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if depth > 24 { return }
+    let dir = std.path.join(root, rel)
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.name == ".git" || entry.name == "node_modules" || entry.name == "target" || entry.name == "vendor" || entry.name == "dist" || entry.name == "build" { continue }
+        if !(entry.kind is std.sys.FileKind.Dir) { continue }
+        let child = if rel == "." { entry.name.clone() } else { "$rel/${entry.name}" }
+        if entry.name == "sessions" {
+            let candidate = std.path.join(root, child)
+            if !out.contains(candidate) { out.push(candidate.clone()) }
+            continue
+        }
+        collect_session_store_dirs(root, child, mut out, depth + 1)?
+    }
+}
+
+priv fn stats_store_roots(custom_data_dir: str, use_all: bool, crawl_dir: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let roots: Vec<str> = []
+    if !crawl_dir.is_empty() {
+        collect_session_store_dirs(crawl_dir, ".", mut roots, 0)?
+    } else {
+        roots.push(sessions_root(custom_data_dir))
+        if use_all {
+            let registered = projects.load(data_dir(custom_data_dir))?
+            for project in registered.projects {
+                let candidate = std.path.join(project.data_dir, "sessions")
+                if !roots.contains(candidate) { roots.push(candidate.clone()) }
+            }
+        }
+    }
+    roots
+}
+
+priv fn html_escape_text(text: str) -> str {
+    let out = ""
+    for ch in text.chars() {
+        if ch == '&' { out.push("&amp;") }
+        else if ch == '<' { out.push("&lt;") }
+        else if ch == '>' { out.push("&gt;") }
+        else if ch == '"' { out.push("&quot;") }
+        else { out.push_scalar(ch) }
+    }
+    out
+}
+
+priv fn push_stat_card(mut out: str, label: str, value: u64) {
+    out.push("<section class=card><span>")
+    out.push(html_escape_text(label))
+    out.push("</span><strong>")
+    out.push_u64(value)
+    out.push("</strong></section>\n")
+}
+
+priv fn sorted_map_keys(map: Map<str, u64>) -> Vec<str> {
+    let keys: Vec<str> = []
+    for key in map.keys_view() { keys.push(key.clone()) }
+    keys.sort()
+    keys
+}
+
+priv fn push_daily_table(mut out: str, stats: CrushStats) {
+    out.push("<h2>Usage by day</h2><table><tr><th>Day</th><th>Sessions</th><th>Tokens</th></tr>\n")
+    let days = sorted_map_keys(stats.day_sessions)
+    for day in days {
+        out.push("<tr><td>")
+        out.push(html_escape_text(day))
+        out.push("</td><td>")
+        out.push_u64(stats.day_sessions.lookup(day) ?? 0)
+        out.push("</td><td>")
+        out.push_u64(stats.day_tokens.lookup(day) ?? 0)
+        out.push("</td></tr>\n")
+    }
+    out.push("</table>\n")
+}
+
+priv fn push_count_table(mut out: str, title: str, first: str, counts: Map<str, u64>) {
+    out.push("<h2>")
+    out.push(html_escape_text(title))
+    out.push("</h2><table><tr><th>")
+    out.push(html_escape_text(first))
+    out.push("</th><th>Count</th></tr>\n")
+    let keys = sorted_map_keys(counts)
+    for key in keys {
+        out.push("<tr><td>")
+        out.push(html_escape_text(key))
+        out.push("</td><td>")
+        out.push_u64(counts.lookup(key) ?? 0)
+        out.push("</td></tr>\n")
+    }
+    out.push("</table>\n")
+}
+
+priv fn push_hour_chart(mut out: str, stats: CrushStats) {
+    out.push("<h2>Sessions by hour (UTC)</h2><div class=bars>\n")
+    let max: u64 = 1
+    for value in stats.hours { if value > max { max = value } }
+    for hour in 0..24 {
+        let value = stats.hours[hour]
+        let width = value * 100 / max
+        out.push("<div class=barrow><span>")
+        if hour < 10 { out.push("0") }
+        out.push_u64(hour)
+        out.push(":00</span><i style=\"width:")
+        out.push_u64(width)
+        out.push("%\"></i><b>")
+        out.push_u64(value)
+        out.push("</b></div>\n")
+    }
+    out.push("</div>\n")
+}
+
+priv fn stats_html(stats: CrushStats, scope: str, generated_unix_ms: i64) -> str {
+    let (day, hour, _) = stats_time_parts(generated_unix_ms)
+    let out = "<!doctype html><html><head><meta charset=utf-8><title>Crush statistics</title><style>body{font-family:system-ui,sans-serif;margin:2rem;background:#111318;color:#e8eaf0}a{color:#8ab4ff}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:1rem}.card{background:#1c202a;border:1px solid #343a49;border-radius:12px;padding:1rem}.card span{display:block;color:#9ba3b5}.card strong{font-size:2rem}table{border-collapse:collapse;margin-bottom:2rem;min-width:28rem}td,th{border-bottom:1px solid #343a49;padding:.45rem .8rem;text-align:left}th{color:#9ba3b5}.barrow{display:grid;grid-template-columns:4rem 1fr 3rem;gap:.7rem;align-items:center;margin:.25rem 0}.barrow i{display:block;height:.8rem;background:linear-gradient(90deg,#7c5cff,#40c4ff);border-radius:4px;min-width:2px}.note{color:#9ba3b5}</style></head><body>"
+    out.push("<h1>Crush usage statistics</h1><p class=note>Scope: ")
+    out.push(html_escape_text(scope))
+    out.push(" · Generated: ")
+    out.push(day)
+    out.push(" ")
+    if hour < 10 { out.push("0") }
+    out.push_u64(hour)
+    out.push(":00 UTC</p><div class=cards>\n")
+    push_stat_card(mut out, "Sessions", stats.sessions)
+    push_stat_card(mut out, "Messages", stats.messages)
+    push_stat_card(mut out, "Prompt tokens", stats.prompt_tokens)
+    push_stat_card(mut out, "Completion tokens", stats.completion_tokens)
+    push_stat_card(mut out, "Total tokens", stats.total_tokens)
+    out.push("</div>\n")
+    push_daily_table(mut out, stats)
+    push_count_table(mut out, "Assistant messages by model", "Model", stats.models)
+    push_hour_chart(mut out, stats)
+    push_count_table(mut out, "Tool usage", "Tool", stats.tools)
+    out.push("<p class=note>Costs, exact local-time grouping, response-time analytics, SQLite precision, and interactive upstream visualizations are pending parity work. JSONL bootstrap statistics group session creation in UTC and attribute whole-session tokens to the session's last update day.</p>")
+    out.push("</body></html>\n")
+    out
+}
+
+priv fn stats_cmd(custom_data_dir: str, use_all: bool, crawl_dir: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    try {
+        let stats = stats_new()
+        let roots = stats_store_roots(custom_data_dir, use_all, crawl_dir)?
+        for root in roots {
+            if std.sys.Fs.exists(root)? {
+                collect_store_stats(session.Store.at(root), mut stats)?
+            }
+        }
+        if stats.sessions == 0 {
+            print_err("crush: no data available: no sessions found")
+            return 1
+        }
+        let scope = if !crawl_dir.is_empty() { crawl_dir.clone() } else if use_all { "all projects" } else { "current project" }
+        let dir = std.path.join(data_dir(custom_data_dir), "stats")
+        std.sys.Fs.make_dir_all(dir)?
+        let path = std.path.join(dir, "index.html")
+        std.sys.write_text(path, stats_html(stats, scope, session.now_unix_ms()))?
+        print_out("Stats generated: $path\n")?
         0
     } catch {
         std.sys.IoError { .. } => {
-            print_err("crush: could not read session statistics")
+            print_err("crush: could not read or write session statistics")
             1
         },
         std.Malformed { .. } => {
@@ -829,7 +1029,6 @@ priv fn stats_cmd(custom_data_dir: str) -> u8 needs { std.sys.Env, std.sys.Fs, s
         },
     }
 }
-
 
 priv fn session_last_cmd(custom_data_dir: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let store = session.Store.at(sessions_root(custom_data_dir))
@@ -1276,7 +1475,7 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
         "schema" => schema_cmd(),
         "run" => run_cmd(RunOptions { words: parsed.args.clone(), custom_data_dir: parsed.data_dir.clone(), flag_cwd: parsed.cwd.clone(), mode: cli_parse.permission_mode(parsed), requested_session: parsed.session.clone(), continue_recent: parsed.continue_recent, model: parsed.model.clone(), small_model: parsed.small_model.clone(), reasoning_effort: parsed.reasoning_effort.clone(), verbose: parsed.verbose, explicit_normal: parsed.normal }),
         "session" | "sessions" | "s" => session_cmd(parsed.args, parsed.data_dir, parsed.json),
-        "stats" => stats_cmd(parsed.data_dir),
+        "stats" => stats_cmd(parsed.data_dir, parsed.all, parsed.crawl_dir),
         "projects" => projects_cmd(parsed.data_dir, parsed.json),
         "logs" => logs_cmd(parsed.data_dir, parsed.follow, parsed.tail),
         "plugin" | "plugins" => plugin_cmd(parsed.args, effective_root(parsed.cwd), parsed.project, parsed.global_scope, parsed.force, parsed.json),

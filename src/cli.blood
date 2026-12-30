@@ -31,6 +31,8 @@ pub struct ParsedCli {
     pub project: bool = false,
     pub global_scope: bool = false,
     pub force: bool = false,
+    pub all: bool = false,
+    pub crawl_dir: str = "",
 }
 
 @derive(std.Eq, std.Show)
@@ -150,6 +152,22 @@ pub fn parse(args: Vec<str>) -> ParsedCli fails { CliError } {
         }
         if word == "--force" {
             parsed.force = true
+            i += 1
+            continue
+        }
+        if word == "--all" {
+            parsed.all = true
+            i += 1
+            continue
+        }
+        if word == "--crawl-dir" {
+            let (value, next) = take_value(args, i, word)?
+            parsed.crawl_dir = value
+            i = next
+            continue
+        }
+        if inline_value(word, "--crawl-dir") is .Some(value) {
+            parsed.crawl_dir = value
             i += 1
             continue
         }

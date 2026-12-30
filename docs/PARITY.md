@@ -65,7 +65,7 @@ Statuses:
 | `crush login` | planned | OAuth/API key flow missing |
 | `crush logout` | planned | Credential removal missing |
 | `crush schema` | partial | Bootstrap schema only; complete generated schema missing |
-| `crush stats` | planned | Usage/cost aggregation missing |
+| `crush stats` | partial | Generates `<data>/stats/index.html` with total sessions/messages/token cards, UTC usage-by-day, assistant-model counts, hourly activity bars, and tool-use counts; supports `--all` project-registry aggregation and recursive `--crawl-dir` discovery of session stores; cost estimation, local-time grouping, exact SQLite/message-level token attribution, response-time analytics, heatmap/interactive upstream dashboard, browser opening, and precise project semantics pending |
 | `crush session` subcommands | partial | `list` and `show` work against the bootstrap JSONL store; delete/export/resume missing |
 | `crush server` | planned | Daemon/socket/HTTP lifecycle missing |
 | `crush plugin` subcommands | partial | install, update, list/ls, uninstall/remove/rm, and trust are implemented with GitHub commit resolution, tarball download, root-shell extraction, SHA-256 manifests, local-modification detection, scope flags, force, and JSON list output; exact output styling, update-all partial failure details, atomic rollback hardness, private-registry configurability, and every upstream edge diagnostic pending |
