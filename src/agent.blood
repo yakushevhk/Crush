@@ -34,8 +34,11 @@ priv fn success(message: str, steps: u64, tool_calls: u64, move events: Vec<Tran
     AgentOutcome { text: message.clone(), steps, tool_calls, events, prompt_tokens, completion_tokens, total_tokens }
 }
 
-pub fn system_prompt(root: str, mode: str) -> str {
-    "You are Crush, an AI coding assistant working in the project at $root. Use the provided tools to inspect and modify the project when needed. Prefer small exact edits. Do not invent file contents; inspect files before changing them. Permission mode is $mode. When the task is complete, answer concisely without calling more tools."
+pub fn system_prompt(root: str, mode: str, prefix: str) -> str {
+    let base = "You are Crush, an AI coding assistant working in the project at $root. Use the provided tools to inspect and modify the project when needed. Prefer small exact edits. Do not invent file contents; inspect files before changing them. Permission mode is $mode. When the task is complete, answer concisely without calling more tools."
+    if prefix.is_empty() { base } else { "$prefix
+
+$base" }
 }
 
 priv fn invalid_arguments_result() -> tools.ToolResult {
@@ -92,7 +95,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
     let root = input.root
     let mode = input.mode
     let reasoning_effort = input.reasoning_effort
-    let messages: Vec<provider.ChatMessage> = [provider.system_message(system_prompt(root, mode))]
+    let messages: Vec<provider.ChatMessage> = [provider.system_message(system_prompt(root, mode, selection.system_prompt_prefix))]
     for message in history {
         messages.push(message.clone())
     }
@@ -155,7 +158,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
 }
 
 test "system prompt names project and permission mode" {
-    let prompt = system_prompt("/repo", "normal")
+    let prompt = system_prompt("/repo", "normal", "")
     assert prompt.contains("/repo")
     assert prompt.contains("normal")
 }

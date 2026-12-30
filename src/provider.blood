@@ -202,6 +202,7 @@ pub struct Selection {
     pub model: str = "",
     pub reasoning_effort: str = "",
     pub max_tokens: u64 = 0,
+    pub system_prompt_prefix: str = "",
     pub extra_headers: Map<str, str> = Map.new(),
 }
 
@@ -235,6 +236,7 @@ pub fn resolve_configured(cfg: config.CrushConfig) -> Option<Selection> needs { 
                 base_url: p.base_url.clone(),
                 api_key,
                 model,
+                system_prompt_prefix: p.system_prompt_prefix.clone(),
                 extra_headers: p.extra_headers.clone(),
             }
             if cfg.models.lookup("large") is .Some(selected) {
