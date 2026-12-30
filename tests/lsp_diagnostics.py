@@ -36,6 +36,10 @@ while True:
         write_message({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"diagnostics":[{"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":5}},"severity":1,"source":"fake-lsp","message":"synthetic semantic error " + os.environ.get("FAKE_LSP_ENV", "missing") + " cwd " + os.getcwd()}]}})
     elif method == "textDocument/documentSymbol":
         write_message({"jsonrpc":"2.0","id":msg["id"],"result":[{"name":"synthetic_symbol","kind":12,"range":{"start":{"line":0,"character":0},"end":{"line":1,"character":9}},"selectionRange":{"start":{"line":0,"character":4},"end":{"line":0,"character":20}},"children":[{"name":"helper","kind":6,"range":{"start":{"line":1,"character":4},"end":{"line":1,"character":9}},"selectionRange":{"start":{"line":1,"character":4},"end":{"line":1,"character":9}},"children":[]}]}]})
+    elif method == "textDocument/rename":
+        uri = "file://" + os.path.join(os.getcwd(), "pkg", "target.py")
+        edit={"changes":{uri:[{"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":20}},"newText":msg["params"].get("newName","renamed_symbol")},{"range":{"start":{"line":3,"character":6},"end":{"line":3,"character":22}},"newText":msg["params"].get("newName","renamed_symbol")}]}}
+        write_message({"jsonrpc":"2.0","id":msg["id"],"result":edit})
     elif method == "textDocument/definition":
         uri = "file://" + os.path.join(os.getcwd(), "pkg", "target.py")
         write_message({"jsonrpc":"2.0","id":msg["id"],"result":[{"uri":uri,"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":20}}}]})
@@ -95,13 +99,16 @@ class MockProvider:
                         elif count == 7:
                             assert "Replaced symbol 'helper'" in json.dumps(body), json.dumps(body)
                             assert '(lines 2-2)' in json.dumps(body), json.dumps(body)
+                            msg=tool_message('call_lsp_rename','lsp_rename',{'symbol':'synthetic_symbol','new_name':'renamed_symbol','path':'pkg'})
+                        elif count == 8:
+                            assert "Renamed 'synthetic_symbol' to 'renamed_symbol' in 1 file(s)" in json.dumps(body), json.dumps(body)
                             msg={"role":"assistant","content":"lsp-complete"}
                         else:
                             raise AssertionError('unexpected request')
                     response={"id":"chatcmpl-x","object":"chat.completion","created":1,"model":body['model'],"choices":[{"index":0,"message":msg,"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}
                     raw=json.dumps(response).encode()
                     self.send_response(200); self.send_header('content-type','application/json'); self.send_header('content-length',str(len(raw))); self.end_headers(); self.wfile.write(raw)
-                    if body.get('tools') and count == 7: outer.done.set()
+                    if body.get('tools') and count == 8: outer.done.set()
                 except Exception as exc:
                     outer.errors.append(repr(exc)); outer.done.set()
                     raw=json.dumps({'error':{'message':repr(exc)}}).encode()
@@ -136,7 +143,8 @@ def main():
             'root_marker_workspace':str(project) in json.dumps(provider.requests),
             'exit_zero':proc.returncode==0,
             'final_answer':'lsp-complete' in proc.stdout,
-            'seven_agent_requests':provider.agent_requests==7,
+            'eight_agent_requests':provider.agent_requests==8,
+            'rename_written':'def renamed_symbol():' in (project/'pkg'/'target.py').read_text() and 'use = renamed_symbol' in (project/'pkg'/'target.py').read_text(),
             'replacement_written':'    replaced = True' in (project/'pkg'/'target.py').read_text(),
             'mock_errors_empty':not provider.errors,
         }

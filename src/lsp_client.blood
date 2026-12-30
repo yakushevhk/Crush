@@ -423,6 +423,7 @@ pub struct PositionRequestInput {
     pub path: str = "",
     pub text: str = "",
     pub method: str = "",
+    pub new_name: str = "",
     pub line: u64 = 0,
     pub character: u64 = 0,
 }
@@ -511,7 +512,15 @@ pub fn position_request(input: PositionRequestInput) -> PositionResult needs { s
     }
     let _ = write_message(mut child, initialized_payload(server))
     let _ = write_message(mut child, did_open_payload(server, path, text))
-    let _ = write_message(mut child, request_payload(3, method, position_params_full(path, line, character, method)))
+    let params = position_params_full(path, line, character, method)
+    if !input.new_name.is_empty() {
+        let with_name = params[0..params.len() - 1].clone()
+        with_name.push(",\"newName\":")
+        with_name.push(json_quote(input.new_name))
+        with_name.push("}")
+        params = with_name
+    }
+    let _ = write_message(mut child, request_payload(3, method, params))
     let result = PositionResult { error: "LSP server did not answer $method" }
     while timer.elapsed_ms() < deadline {
         let message = read_message(mut child, mut pending, timer, deadline)
@@ -821,6 +830,234 @@ priv fn document_symbols_output(value: std.json.Value) -> str {
 }
 
 
+
+priv struct WorkspaceEditSpan {
+    path: str = "",
+    start_line: u64 = 0,
+    start_character: u64 = 0,
+    end_line: u64 = 0,
+    end_character: u64 = 0,
+    new_text: str = "",
+}
+
+priv struct WorkspaceEditParse {
+    spans: Vec<WorkspaceEditSpan> = [],
+    error: str = "",
+}
+
+priv fn json_u64_field(value: std.json.Value, name: str) -> u64 {
+    if (try value.get(name)) is .Ok(raw) { return raw.as_u64() ?? 0 }
+    0
+}
+
+priv fn parse_workspace_text_edit(path: str, raw: std.json.Value) -> Option<WorkspaceEditSpan> {
+    if !(raw is .Object { .. }) { return .None }
+    if (try raw.get("range")) is .Ok(range) {
+        if (try range.get("start")) is .Ok(start) {
+            if (try range.get("end")) is .Ok(endpos) {
+                let new_text = value_string(raw, "newText")
+                return .Some(WorkspaceEditSpan {
+                    path: path.clone(),
+                    start_line: json_u64_field(start, "line"),
+                    start_character: json_u64_field(start, "character"),
+                    end_line: json_u64_field(endpos, "line"),
+                    end_character: json_u64_field(endpos, "character"),
+                    new_text,
+                })
+            }
+        }
+    }
+    .None
+}
+
+priv fn confined_workspace_path(root: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    let canonical_root: Option<str> = try { std.sys.Fs.resolve(root)? }
+    let canonical_candidate: Option<str> = try { std.sys.Fs.resolve(path)? }
+    if canonical_root is .Some(resolved_root) {
+        if canonical_candidate is .Some(resolved_candidate) {
+            let prefix = "$resolved_root/"
+            if resolved_candidate == resolved_root || resolved_candidate.starts_with(prefix) { return .Some(path.clone()) }
+        }
+    }
+    .None
+}
+
+priv fn collect_workspace_edits(path: str, edits: std.json.Value, mut spans: Vec<WorkspaceEditSpan>) -> u64 {
+    let count: u64 = 0
+    if edits is .List { items } {
+        for i in 0..items.len() {
+            if parse_workspace_text_edit(path, items[i].clone()) is .Some(span) {
+                spans.push(span)
+                count += 1
+            }
+        }
+    }
+    count
+}
+
+pub fn parse_workspace_edit(root: str, value: std.json.Value) -> WorkspaceEditParse needs { std.sys.Fs } {
+    let spans: Vec<WorkspaceEditSpan> = []
+    if (try value.get("changes")) is .Ok(changes) {
+        if changes is .Object { keys, values } {
+            for i in 0..keys.len() {
+                let path = uri_path(keys[i].clone())
+                if confined_workspace_path(root, path) is .Some(confined) {
+                    let added = collect_workspace_edits(confined, values[i].clone(), mut spans)
+                    if added == 0 && values[i] is .List { items } {
+                        if items.len() > 0 { return WorkspaceEditParse { error: "workspace edit contained malformed text edits" } }
+                    }
+                } else {
+                    return WorkspaceEditParse { error: "refusing workspace edit outside project: $path" }
+                }
+            }
+        }
+    }
+    if (try value.get("documentChanges")) is .Ok(document_changes) {
+        if document_changes is .List { items } {
+            for i in 0..items.len() {
+                let item = items[i].clone()
+                if (try item.get("textDocument")) is .Ok(document) {
+                    let path = uri_path(value_string(document, "uri"))
+                    if confined_workspace_path(root, path) is .Some(confined) {
+                        if (try item.get("edits")) is .Ok(edits) {
+                            let added = collect_workspace_edits(confined, edits, mut spans)
+                            if added == 0 { return WorkspaceEditParse { error: "workspace edit contained malformed text edits" } }
+                        }
+                    } else {
+                        return WorkspaceEditParse { error: "refusing workspace edit outside project: $path" }
+                    }
+                } else {
+                    return WorkspaceEditParse { error: "workspace edit resource operations are not supported yet" }
+                }
+            }
+        }
+    }
+    WorkspaceEditParse { spans }
+}
+
+priv fn utf16_column_to_byte(text: str, line: u64, character: u64) -> u64 {
+    let start = byte_for_line_start(text, line)
+    let end = byte_for_line_end(text, line)
+    let byte = start
+    let units: u64 = 0
+    while byte < end && units < character {
+        let b = text.byte(byte)
+        let width: u64 = if b < 128 { 1 } else if b < 224 { 2 } else if b < 240 { 3 } else { 4 }
+        let utf16_width: u64 = if width == 4 { 2 } else { 1 }
+        if units + utf16_width > character { break }
+        units += utf16_width
+        byte += width
+    }
+    byte
+}
+
+priv fn span_before(a: WorkspaceEditSpan, b: WorkspaceEditSpan) -> bool {
+    a.end_line < b.start_line || (a.end_line == b.start_line && a.end_character <= b.start_character)
+}
+
+priv fn span_starts_after(a: WorkspaceEditSpan, b: WorkspaceEditSpan) -> bool {
+    a.start_line > b.start_line || (a.start_line == b.start_line && a.start_character > b.start_character)
+}
+
+priv fn spans_overlap(a: WorkspaceEditSpan, b: WorkspaceEditSpan) -> bool {
+    !(span_before(a, b) || span_before(b, a))
+}
+
+priv fn apply_one_span(text: str, span: WorkspaceEditSpan) -> str {
+    let start = utf16_column_to_byte(text, span.start_line, span.start_character)
+    let end = utf16_column_to_byte(text, span.end_line, span.end_character)
+    if end < start { return text.clone() }
+    replace_byte_range(text, start, end, span.new_text)
+}
+
+priv fn compute_workspace_file_edit(path: str, spans: Vec<WorkspaceEditSpan>) -> DiagnosticsResult needs { std.sys.Fs } {
+    for i in 0..spans.len() {
+        for j in i + 1..spans.len() {
+            if spans_overlap(spans[i], spans[j]) {
+                return DiagnosticsResult { error: "refusing overlapping workspace edits in $path" }
+            }
+        }
+    }
+    let original = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return DiagnosticsResult { error: "could not read workspace edit file: $path" },
+        std.Malformed { .. } => return DiagnosticsResult { error: "workspace edit file is not valid UTF-8: $path" },
+    }
+    let updated = original.clone()
+    let applied: Vec<u64> = []
+    for _ in 0..spans.len() {
+        let best = spans.len()
+        for i in 0..spans.len() {
+            if applied.contains(i) { continue }
+            if best == spans.len() || span_starts_after(spans[i].clone(), spans[best].clone()) { best = i }
+        }
+        if best < spans.len() {
+            updated = apply_one_span(updated, spans[best].clone())
+            applied.push(best)
+        }
+    }
+    DiagnosticsResult { output: updated }
+}
+
+priv fn workspace_edit_files(spans: Vec<WorkspaceEditSpan>) -> Vec<str> {
+    let files: Vec<str> = []
+    for span in spans {
+        if !files.contains(span.path) { files.push(span.path.clone()) }
+    }
+    files.sort()
+    files
+}
+
+/// Inputs for a server-driven rename; grouping prevents transposing adjacent
+/// symbol/new-name/path strings.
+pub struct RenameSymbolInput {
+    pub root: str = "",
+    pub symbol: str = "",
+    pub new_name: str = "",
+    pub search_path: str = "",
+    pub servers: Vec<config.NamedLspServer> = [],
+}
+
+/// Rename a grep-resolved symbol by applying the server's WorkspaceEdit.
+pub fn rename_symbol(input: RenameSymbolInput) -> DiagnosticsResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let root = input.root
+    let symbol = input.symbol
+    let new_name = input.new_name
+    let search_path = input.search_path
+    let servers = input.servers
+    if symbol.trim().is_empty() { return DiagnosticsResult { error: "symbol is required" } }
+    if new_name.trim().is_empty() { return DiagnosticsResult { error: "new_name is required" } }
+    if find_symbol_candidate(root, search_path, symbol, servers) is .Some(candidate) {
+        let result = position_request(PositionRequestInput { server_name: candidate.server_name.clone(), server: candidate.server.clone(), project_root: root.clone(), path: candidate.path.clone(), text: candidate.text.clone(), method: "textDocument/rename", new_name: new_name.clone(), line: candidate.line + 1, character: candidate.character + 1 })
+        if !result.error.is_empty() { return DiagnosticsResult { error: "rename failed: ${result.error}" } }
+        if result.value is .Null { return DiagnosticsResult { output: "No rename edits generated for symbol '$symbol'" } }
+        let parsed = parse_workspace_edit(root, result.value)
+        if !parsed.error.is_empty() { return DiagnosticsResult { error: "refusing rename edits: ${parsed.error}" } }
+        if parsed.spans.len() == 0 { return DiagnosticsResult { output: "No rename edits generated for symbol '$symbol'" } }
+        let files = workspace_edit_files(parsed.spans)
+        let prepared: Vec<(str, str)> = []
+        for file in files {
+            let file_spans: Vec<WorkspaceEditSpan> = []
+            for span in parsed.spans {
+                if span.path == file { file_spans.push(span.clone()) }
+            }
+            let computed = compute_workspace_file_edit(file, file_spans)
+            if !computed.error.is_empty() { return DiagnosticsResult { error: "failed to compute rename edits: ${computed.error}" } }
+            prepared.push((file.clone(), computed.output.clone()))
+        }
+        for pair in prepared {
+            let (file, updated) = pair
+            let wrote: Option<()> = try { std.sys.Fs.write_durable(file, updated, std.os.SyncMode.Ordered)? }
+            if wrote.is_none() { return DiagnosticsResult { error: "failed to apply rename edits to $file" } }
+        }
+        let out = "Renamed '$symbol' to '$new_name' in ${files.len()} file(s):\n\n"
+        for file in files { out.push("  $file\n") }
+        return DiagnosticsResult { output: out }
+    }
+    DiagnosticsResult { output: "Symbol '$symbol' not found" }
+}
+
 priv fn find_named_symbol(items: buf<std.json.Value>, name: str) -> Option<std.json.Value> {
     for i in 0..items.len() {
         let item = items[i].clone()
@@ -988,6 +1225,14 @@ pub fn references(root: str, symbol: str, search_path: str, servers: Vec<config.
         return DiagnosticsResult { output }
     }
     DiagnosticsResult { output: "Symbol '$symbol' not found" }
+}
+
+test "workspace edits use utf16 columns and descending application" {
+    let text = "a😀b\nold\n"
+    let span = WorkspaceEditSpan { path: "synthetic", start_line: 0, start_character: 3, end_line: 0, end_character: 4, new_text: "X" }
+    assert apply_one_span(text, span) == "a😀X\nold\n"
+    assert spans_overlap(WorkspaceEditSpan { start_line: 0, start_character: 1, end_line: 0, end_character: 3 }, WorkspaceEditSpan { start_line: 0, start_character: 3, end_line: 0, end_character: 4 }) == false
+    assert spans_overlap(WorkspaceEditSpan { start_line: 0, start_character: 1, end_line: 0, end_character: 3 }, WorkspaceEditSpan { start_line: 0, start_character: 2, end_line: 0, end_character: 4 })
 }
 
 test "position request params are valid LSP json" {

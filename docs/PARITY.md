@@ -95,7 +95,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | `diagnostics` | planned | LSP diagnostic aggregation |
 | `lsp_definition` | partial | Grep-candidate symbol resolution plus framed one-shot LSP definition with source context; persistent server lifecycle, multi-candidate validation, and exact upstream coordinate behavior pending |
 | `lsp_symbols` | planned | Workspace/document symbols |
-| `lsp_rename` | planned | Workspace edits and preview/apply behavior |
+| `lsp_rename` | partial | Grep-candidate rename requests plus confined `changes`/TextDocumentEdit workspace edits, UTF-16 position conversion, overlap refusal, prepared multi-file contents, and durable writes; approval snapshots/diff metadata/resource operations/persistent sync pending |
 | `lsp_replace_symbol` | planned | Symbol-scoped textual replacement |
 | `lsp_call_hierarchy` | planned | Incoming/outgoing calls |
 | `lsp_restart` | planned | Server lifecycle management |
