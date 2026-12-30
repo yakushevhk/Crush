@@ -1,0 +1,27 @@
+{
+  "passed": true,
+  "width": 120,
+  "height": 30,
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "blood_binary": "/tmp/crush-blood-sysdefault",
+  "blood_sha256": "d668812d89389777873aaa4f6d2c84633f57919c380f33958f84f2369535d512",
+  "matches": {
+    "first_warning": true,
+    "first_warning_d": true,
+    "first_warning_pick": true,
+    "second_setting": true,
+    "second_pick": true,
+    "global_json": true,
+    "restart_sysadmin_mode": true
+  },
+  "global_json": {
+    "upstream": "{\"options\":{\"default_mode\":\"sysadmin\"}}",
+    "blood": "{\"options\":{\"default_mode\":\"sysadmin\"}}"
+  },
+  "scope": "physical tmux comparison at 120x30 of mode-menu sysadmin set-default confirmation flow: first numeric Sysadmin pick arms instead of writing, exact warning/again-to-confirm rows, repeated d+4 writes, visible (default) tag, exact machine-owned global JSON, and restart without an explicit mode flag entering sysadmin mode.",
+  "known_gaps": [
+    "project-level default-mode override precedence/warning, sysadmin double confirmation, shift/right-click selection, mouse behavior, invalid config values, broad sizes, async failure semantics, and SGR/pixel parity remain open",
+    "restart comparison proves the SYSADMIN badge/mode row but does not compare random logo/editor placeholder rows or full landing pixel output"
+  ]
+}

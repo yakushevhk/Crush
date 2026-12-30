@@ -66,6 +66,8 @@ priv struct TuiShellState {
     mode_menu_selected: u64 = 0,
     mode_menu_setting_default: bool = false,
     default_mode: str = "normal",
+    confirm_sysadmin_default: bool = false,
+    notice_warning: bool = false,
     agent_enabled: bool = false,
     binary: str = "",
     session: str = "",
@@ -1198,11 +1200,13 @@ priv fn mode_menu_frame_line(content: str) -> str {
     line
 }
 
-priv fn mode_menu_option_name(index: u64, selected: u64, current: u64, default_mode: str) -> str {
+priv fn mode_menu_option_name(index: u64, selected: u64, current: u64, default_mode: str, confirm_sysadmin: bool) -> str {
     let content = if index == selected { "▌ " } else { "  " }
     content.push(mode_menu_title(index))
     if index == current { content.push(" ✓") }
-    if index != 0u64 && ((index == 1u64 && default_mode == "plan") || (index == 2u64 && default_mode == "yolo") || (index == 3u64 && default_mode == "sysadmin")) { content.push(" (default)") }
+    if index == 3u64 && confirm_sysadmin {
+        content.push(" (again to confirm)")
+    } else if index != 0u64 && ((index == 1u64 && default_mode == "plan") || (index == 2u64 && default_mode == "yolo") || (index == 3u64 && default_mode == "sysadmin")) { content.push(" (default)") }
     let padded = pad_cells(content, 58u64)
     padded.push("${index + 1u64}")
     padded.push(" ")
@@ -1240,7 +1244,7 @@ priv fn render_mode_menu<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width:
         v.text_untrusted(mode_menu_frame_line(""), foreground: ansi256(63u8))
         let current = mode_menu_mode_index(state)
         for index in 0u64..4u64 {
-            v.text_untrusted(mode_menu_option_name(index, state.mode_menu_selected, current, state.default_mode), foreground: ansi256(251u8))
+            v.text_untrusted(mode_menu_option_name(index, state.mode_menu_selected, current, state.default_mode, state.confirm_sysadmin_default), foreground: ansi256(251u8))
             v.text_untrusted(mode_menu_option_desc(index, state.mode_menu_selected), foreground: ansi256(59u8))
         }
         v.text_untrusted(mode_menu_frame_line(""), foreground: ansi256(63u8))
@@ -1307,7 +1311,11 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
     }
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         if !state.notice.is_empty() {
-            v.span("OKAY!  ", tui.Style { foreground: ansi256(235u8), background: ansi256(42u8), bold: true })
+            if state.notice_warning {
+                v.span("WARNING  ", tui.Style { foreground: ansi256(235u8), background: ansi256(190u8), bold: true })
+            } else {
+                v.span("OKAY!  ", tui.Style { foreground: ansi256(235u8), background: ansi256(42u8), bold: true })
+            }
             v.span(state.notice, ansi_style(251u8))
             return
         }
@@ -4383,6 +4391,7 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
     }
     if item.id == "toggle_yolo" {
         state.notice = ""
+        state.notice_warning = false
         if state.mode != "yolo" {
             state.mode = "yolo"
             state.mode_banner = "System level commands stay blocked. The rest run unprompted."
@@ -4395,6 +4404,7 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
     }
     if item.id == "toggle_sysadmin" {
         state.notice = ""
+        state.notice_warning = false
         if state.mode == "sysadmin" {
             state.mode = "normal"
             state.mode_banner = ""
@@ -4487,7 +4497,15 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 if state.mode_menu_setting_default {
                     let picked_mode = if picked == 1u64 { "plan" } else if picked == 2u64 { "yolo" } else if picked == 3u64 { "sysadmin" } else { "normal" }
                     let picked_label = if picked == 1u64 { "Plan" } else if picked == 2u64 { "YOLO" } else if picked == 3u64 { "Sysadmin" } else { "Normal" }
+                    if picked_mode == "sysadmin" && state.default_mode != "sysadmin" && !state.confirm_sysadmin_default {
+                        state.confirm_sysadmin_default = true
+                        state.notice_warning = true
+                        state.notice = "Sysadmin never asks and blocks nothing. Do that again to start every session in it."
+                        state.mode_menu_setting_default = false
+                        return .Redraw
+                    }
                     state.default_mode = picked_mode.clone()
+                    state.confirm_sysadmin_default = false
                     let _saved = try {
                         config.save_default_mode(picked_mode)?
                         true
@@ -4496,12 +4514,15 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                         std.Malformed { .. } => false,
                         std.json.Bad { .. } => false,
                     }
+                    state.notice_warning = false
                     state.notice = "Crush now starts in ${picked_label} mode"
                     state.mode_menu_setting_default = false
                     return .Redraw
                 }
                 state.mode_menu_open = false
+                state.confirm_sysadmin_default = false
                 state.notice = ""
+                state.notice_warning = false
                 if picked == 1u64 {
                     state.mode = "plan"
                     state.mode_banner = "Plan with Crush before generating any code."
