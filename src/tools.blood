@@ -1,0 +1,359 @@
+namespace tools
+
+
+priv fn schema(text: str) -> std.json.Value {
+    if (try std.json.Value.parse(text)) is .Ok(value) {
+        value
+    } else {
+        std.json.Value.Null
+    }
+}
+
+priv fn spec(name: str, description: str, parameters: str) -> provider.ChatTool {
+    provider.ChatTool {
+        type: "function",
+        function: provider.ChatToolFunction {
+            name: name.clone(),
+            description: description.clone(),
+            parameters: schema(parameters),
+        },
+    }
+}
+
+/// Built-in tool schemas exposed to OpenAI-compatible function calling. The
+/// descriptions are intentionally concise because every request carries them.
+pub fn tool_specs() -> Vec<provider.ChatTool> {
+    [
+        spec("view", "Read part of a UTF-8 project file with line numbers. Use offset and limit for large files.", r#"{"type":"object","properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":0}},"required":["path"],"additionalProperties":false}"#),
+        spec("write", "Create or replace a project file with exact UTF-8 content.", r#"{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}"#),
+        spec("edit", "Replace an exact string in a project file. The match must be unique unless replace_all is true.", r#"{"type":"object","properties":{"path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["path","old_string","new_string"],"additionalProperties":false}"#),
+        spec("ls", "List a project directory. Directory names end with a slash.", r#"{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}"#),
+        spec("grep", "Find case-sensitive substring matches in one UTF-8 project file and return matching lines.", r#"{"type":"object","properties":{"path":{"type":"string"},"pattern":{"type":"string"}},"required":["path","pattern"],"additionalProperties":false}"#),
+        spec("bash", "Run a shell command in the project and return captured stdout and stderr.", r#"{"type":"object","properties":{"command":{"type":"string"},"timeout_ms":{"type":"integer","minimum":1}},"required":["command"],"additionalProperties":false}"#),
+    ]
+}
+
+priv fn read_only(name: str) -> bool {
+    name == "view" || name == "ls" || name == "grep"
+}
+
+priv fn protected_path(path: str) -> bool {
+    let lower = path.lower()
+    lower.ends_with(".env") || lower.contains("/.env.") || lower.ends_with("id_rsa") || lower.ends_with("id_ed25519") || lower.ends_with("credentials") || lower.contains(".ssh/")
+}
+
+/// Result text handed back to the model for one tool call.
+@derive(std.Eq, std.Show)
+pub struct ToolResult {
+    pub content: str,
+    pub is_error: bool = false,
+}
+
+priv fn ok(content: str) -> ToolResult {
+    ToolResult { content: content.clone() }
+}
+
+priv fn err(content: str) -> ToolResult {
+    ToolResult { content: content.clone(), is_error: true }
+}
+
+pub fn string_field(args: std.json.Value, key: str) -> Option<str> {
+    if (try args.get(key)) is .Ok(value) {
+        value.as_str()
+    } else {
+        .None
+    }
+}
+
+pub fn u64_field(args: std.json.Value, key: str) -> Option<u64> {
+    if (try args.get(key)) is .Ok(value) {
+        value.as_u64()
+    } else {
+        .None
+    }
+}
+
+pub fn bool_field(args: std.json.Value, key: str) -> Option<bool> {
+    if (try args.get(key)) is .Ok(value) {
+        value.as_bool()
+    } else {
+        .None
+    }
+}
+
+priv fn unsafe_path(path: str) -> bool {
+    if path.is_empty() || path.starts_with("/") || path.starts_with("~") { return true }
+    for part in path.split("/") {
+        if part == ".." { return true }
+    }
+    false
+}
+
+/// Resolve a model-supplied project-relative path. The bootstrap policy is
+/// intentionally strict: no absolute paths, home expansion, or parent traversal.
+pub fn project_path(root: str, path: str) -> str fails { std.Malformed } {
+    if unsafe_path(path) {
+        fail Malformed { at: 0 }
+    }
+    std.path.join(root, path)
+}
+
+priv fn io_error_text(action: str, path: str) -> ToolResult {
+    err("$action failed for $path")
+}
+
+/// Read a UTF-8 file with one-based line numbers. `offset` is the first line
+/// to include, and `limit == 0` means the rest of the file.
+pub fn view_file(root: str, path: str, offset: u64, limit: u64) -> ToolResult needs { std.sys.Fs } {
+    let full = try { project_path(root, path)? } catch {
+        std.Malformed { .. } => return err("unsafe path: $path"),
+    }
+    let start = if offset == 0 { 1 } else { offset }
+    try {
+        let text = std.sys.Fs.read_text(full)?
+        let lines = text.lines()
+        let out = ""
+        let number: u64 = 1
+        let written: u64 = 0
+        for line in lines {
+            if number >= start && (limit == 0 || written < limit) {
+                std.text.push_u64(mut out, number)
+                out.push("\t")
+                out.push(line)
+                out.push("\n")
+                written += 1
+            }
+            number += 1
+        }
+        ok(out)
+    } catch {
+        std.sys.IoError { .. } => io_error_text("read", path),
+        std.Malformed { .. } => err("file is not valid UTF-8: $path"),
+    }
+}
+
+priv fn ensure_parent(path: str) needs { std.sys.Fs } fails { std.sys.IoError, NotFound } {
+    let parent = std.path.parent(path)?
+    if parent.len() > 0 {
+        std.sys.Fs.make_dir_all(parent)?
+    }
+}
+
+/// Create or replace a UTF-8 file inside the project.
+pub fn write_file(root: str, path: str, content: str) -> ToolResult needs { std.sys.Fs } {
+    let full = try { project_path(root, path)? } catch {
+        std.Malformed { .. } => return err("unsafe path: $path"),
+    }
+    try {
+        ensure_parent(full)?
+        std.sys.write_text(full, content)?
+        ok("wrote ${content.len()} bytes to $path\n")
+    } catch {
+        std.sys.IoError { .. } => io_error_text("write", path),
+        NotFound { .. } => err("path has no parent: $path"),
+    }
+}
+
+priv fn occurrence_count(text: str, needle: str) -> u64 {
+    if needle.is_empty() { return 0 }
+    let count: u64 = 0
+    let at: u64 = 0
+    while at <= text.len() {
+        if (try text[at..text.len()].find(needle)) is .Ok(pos) {
+            count += 1
+            at += pos + needle.len()
+        } else {
+            break
+        }
+    }
+    count
+}
+
+@derive(std.Eq, std.Show)
+pub struct EditInput {
+    pub root: str = "",
+    pub path: str = "",
+    pub old_string: str = "",
+    pub new_string: str = "",
+    pub replace_all: bool = false,
+}
+
+/// Exact string replacement with upstream-like safety: a single edit requires
+/// exactly one match unless `replace_all` is true.
+pub fn edit_file(input: EditInput) -> ToolResult needs { std.sys.Fs } {
+    let root = input.root
+    let path = input.path
+    let old = input.old_string
+    let new = input.new_string
+    let replace_all = input.replace_all
+    if old.is_empty() { return err("old_string must not be empty") }
+    let full = try { project_path(root, path)? } catch {
+        std.Malformed { .. } => return err("unsafe path: $path"),
+    }
+    try {
+        let text = std.sys.Fs.read_text(full)?
+        let count = occurrence_count(text, old)
+        if count == 0 { return err("old_string was not found in $path") }
+        if count > 1 && !replace_all { return err("old_string occurs $count times in $path; use replace_all or a more specific string") }
+        let updated = if replace_all {
+            text.replace(old, new)
+        } else {
+            let at = text.find(old)?
+            let out = text[..at].clone()
+            out.push(new)
+            out.push(text[at + old.len()..text.len()])
+            out
+        }
+        std.sys.write_text(full, updated)?
+        ok("edited $path ($count replacement(s))\n")
+    } catch {
+        std.sys.IoError { .. } => io_error_text("edit", path),
+        std.Malformed { .. } => err("file is not valid UTF-8: $path"),
+        NotFound { .. } => err("old_string was not found in $path"),
+    }
+}
+
+/// List one project directory with trailing slashes for directories.
+pub fn list_dir(root: str, path: str) -> ToolResult needs { std.sys.Fs } {
+    let rel = if path.is_empty() { "." } else { path }
+    let full = try { project_path(root, rel)? } catch {
+        std.Malformed { .. } => return err("unsafe path: $path"),
+    }
+    try {
+        let entries = std.sys.Fs.list(full)?
+        let rows: Vec<str> = []
+        for entry in entries {
+            let row = entry.name.clone()
+            if entry.kind is std.sys.FileKind.Dir { row.push("/") }
+            rows.push(row)
+        }
+        rows.sort()
+        let text = std.text.join(rows, "\n")
+        text.push("\n")
+        ok(text)
+    } catch {
+        std.sys.IoError { .. } => io_error_text("list", rel),
+    }
+}
+
+/// Case-sensitive substring search over one UTF-8 file. This is the first
+/// grep milestone, not ripgrep regex parity.
+pub fn grep_file(root: str, path: str, pattern: str) -> ToolResult needs { std.sys.Fs } {
+    if pattern.is_empty() { return err("pattern must not be empty") }
+    let full = try { project_path(root, path)? } catch {
+        std.Malformed { .. } => return err("unsafe path: $path"),
+    }
+    try {
+        let text = std.sys.Fs.read_text(full)?
+        let out = ""
+        let number: u64 = 1
+        for line in text.lines() {
+            if line.contains(pattern) {
+                std.text.push_u64(mut out, number)
+                out.push("\t")
+                out.push(line)
+                out.push("\n")
+            }
+            number += 1
+        }
+        if out.is_empty() { ok("no matches\n") } else { ok(out) }
+    } catch {
+        std.sys.IoError { .. } => io_error_text("grep", path),
+        std.Malformed { .. } => err("file is not valid UTF-8: $path"),
+    }
+}
+
+/// Run a shell command in the project and return combined output. Non-zero
+/// exits are tool errors but still expose captured output to the model.
+pub fn run_shell(root: str, command: str, timeout_ms: u64) -> ToolResult needs { std.sys.Env, std.sys.Process } {
+    if command.trim().is_empty() { return err("command must not be empty") }
+    try {
+        let cmd = std.sys.shell_command(command)
+        cmd.cwd = root.clone()
+        if timeout_ms > 0 { cmd.timeout_ns = timeout_ms * 1_000_000 }
+        let output = std.sys.Process.run(cmd)?
+        let text = output.stdout
+        if !output.stderr.is_empty() {
+            text.push("\n[stderr]\n")
+            text.push(output.stderr)
+        }
+        ok(text)
+    } catch {
+        std.sys.Nonzero { output } => {
+            let text = output.stdout
+            if !output.stderr.is_empty() {
+                text.push("\n[stderr]\n")
+                text.push(output.stderr)
+            }
+            text.push("\n[command exited nonzero]\n")
+            err(text)
+        },
+        std.sys.IoError { .. } => err("shell command failed to start or timed out"),
+    }
+}
+
+/// Execute one built-in tool call by name with a JSON object argument.
+pub fn execute(name: str, args: std.json.Value, root: str, mode: str) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if !read_only(name) && mode == "normal" {
+        return err("permission denied in normal mode; rerun with --yolo or use the interactive permission flow when implemented")
+    }
+    if string_field(args, "path") is .Some(path) {
+        if protected_path(path) { return err("refusing protected credential path: $path") }
+    }
+    match name {
+        "view" => {
+            let .Some(path) = string_field(args, "path") else { return err("view requires path") }
+            view_file(root, path, u64_field(args, "offset") ?? 1, u64_field(args, "limit") ?? 0)
+        },
+        "write" => {
+            let .Some(path) = string_field(args, "path") else { return err("write requires path") }
+            let .Some(content) = string_field(args, "content") else { return err("write requires content") }
+            write_file(root, path, content)
+        },
+        "edit" => {
+            let .Some(path) = string_field(args, "path") else { return err("edit requires path") }
+            let .Some(old) = string_field(args, "old_string") else { return err("edit requires old_string") }
+            let .Some(new) = string_field(args, "new_string") else { return err("edit requires new_string") }
+            edit_file(EditInput { root: root.clone(), path, old_string: old, new_string: new, replace_all: bool_field(args, "replace_all") ?? false })
+        },
+        "ls" => list_dir(root, string_field(args, "path") ?? "."),
+        "grep" => {
+            let .Some(path) = string_field(args, "path") else { return err("grep requires path") }
+            let .Some(pattern) = string_field(args, "pattern") else { return err("grep requires pattern") }
+            grep_file(root, path, pattern)
+        },
+        "bash" => {
+            let .Some(command) = string_field(args, "command") else { return err("bash requires command") }
+            run_shell(root, command, u64_field(args, "timeout_ms") ?? 120_000)
+        },
+        _ => err("unknown tool: $name"),
+    }
+}
+
+test "unsafe paths are rejected" {
+    assert unsafe_path("../x")
+    assert unsafe_path("/tmp/x")
+    assert unsafe_path("a/../../x")
+    assert !unsafe_path("src/main.blood")
+}
+
+test "occurrence counting handles overlaps" {
+    assert occurrence_count("aaaa", "aa") == 2
+    assert occurrence_count("abc", "") == 0
+    assert occurrence_count("abc", "z") == 0
+}
+
+test "json field extraction reads scalars" {
+    let value = std.json.Value.parse(r#"{"path":"a.txt","limit":3,"replace_all":true}"#)?
+    assert string_field(value, "path") == .Some("a.txt")
+    assert u64_field(value, "limit") == .Some(3)
+    assert bool_field(value, "replace_all") == .Some(true)
+}
+
+test "tool schemas are valid JSON objects" {
+    let specs = tool_specs()
+    assert specs.len() == 6
+    assert specs[0].function.parameters.is_object()
+    let encoded = std.json.encode(specs[0])
+    assert encoded.contains("\"name\":\"view\"")
+}

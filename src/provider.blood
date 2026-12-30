@@ -1,11 +1,45 @@
 namespace provider
 
-/// One OpenAI-compatible chat message. Multimodal parts, tool calls, reasoning
-/// fields, and provider extensions are modeled in later milestones.
+@derive(std.Eq, std.Show, std.Json)
+pub struct ToolCallFunction {
+    pub name: str = "",
+    pub arguments: str = "",
+}
+
+/// One function/tool invocation returned by an OpenAI-compatible assistant.
+@derive(std.Eq, std.Show, std.Json)
+pub struct ChatToolCall {
+    pub id: str = "",
+    pub type: str = "function",
+    pub function: ToolCallFunction = ToolCallFunction {},
+}
+
+/// One OpenAI-compatible request message. Optional and empty fields are omitted
+/// so user, assistant, and tool-result messages can share one representation.
 @derive(std.Eq, std.Show, std.Json)
 pub struct ChatMessage {
     pub role: str = "",
-    pub content: str = "",
+    @std.Json(omit_empty: true)
+    pub content: Option<str>,
+    @std.Json(omit_empty: true)
+    pub tool_calls: Vec<ChatToolCall> = [],
+    @std.Json(omit_empty: true)
+    pub tool_call_id: str = "",
+}
+
+/// JSON Schema for one callable tool. `std.json.Value` is used deliberately:
+/// tool schemas are protocol data, not a typed Blood interface.
+@derive(std.Eq, std.Show, std.Json)
+pub struct ChatToolFunction {
+    pub name: str = "",
+    pub description: str = "",
+    pub parameters: std.json.Value = .Null,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct ChatTool {
+    pub type: str = "function",
+    pub function: ChatToolFunction = ChatToolFunction {},
 }
 
 /// Non-streaming OpenAI-compatible chat completion request.
@@ -13,6 +47,8 @@ pub struct ChatMessage {
 pub struct ChatRequest {
     pub model: str = "",
     pub messages: Vec<ChatMessage> = [],
+    @std.Json(omit_empty: true)
+    pub tools: Vec<ChatTool> = [],
     @std.Json(omit_empty: true)
     pub temperature: Option<f64>,
     @std.Json(omit_empty: true)
@@ -22,13 +58,16 @@ pub struct ChatRequest {
 @derive(std.Eq, std.Show, std.Json)
 pub struct ChatChoiceMessage {
     pub role: str = "",
-    pub content: str = "",
+    @std.Json(default: true)
+    pub content: Option<str>,
+    @std.Json(default: true)
+    pub tool_calls: Vec<ChatToolCall>,
 }
 
 @derive(std.Eq, std.Show, std.Json)
 pub struct ChatChoice {
     pub index: u64 = 0,
-    pub message: ChatChoiceMessage = ChatChoiceMessage {},
+    pub message: ChatChoiceMessage,
     pub finish_reason: str = "",
 }
 
@@ -65,10 +104,27 @@ pub fn endpoint(base_url: str, path: str) -> str {
     }
 }
 
-pub fn chat_request(model: str, prompt: str) -> ChatRequest {
+pub fn user_message(content: str) -> ChatMessage {
+    ChatMessage { role: "user", content: .Some(content.clone()), tool_calls: [], tool_call_id: "" }
+}
+
+pub fn system_message(content: str) -> ChatMessage {
+    ChatMessage { role: "system", content: .Some(content.clone()), tool_calls: [], tool_call_id: "" }
+}
+
+pub fn tool_message(call_id: str, content: str) -> ChatMessage {
+    ChatMessage { role: "tool", content: .Some(content.clone()), tool_calls: [], tool_call_id: call_id.clone() }
+}
+
+pub fn assistant_message(move message: ChatChoiceMessage) -> ChatMessage {
+    ChatMessage { role: "assistant", content: message.content, tool_calls: message.tool_calls, tool_call_id: "" }
+}
+
+pub fn chat_request(model: str, move messages: Vec<ChatMessage>, move tools: Vec<ChatTool>) -> ChatRequest {
     ChatRequest {
         model: model.clone(),
-        messages: [ChatMessage { role: "user", content: prompt.clone() }],
+        messages,
+        tools,
         temperature: .None,
         max_tokens: .None,
     }
@@ -150,7 +206,7 @@ pub fn resolve(cfg: config.CrushConfig) -> Option<Selection> needs { std.sys.Env
 /// Execute one non-streaming OpenAI-compatible chat completion. This covers
 /// the first provider-runtime milestone and is the shared base for OpenAI,
 /// OpenRouter, local OpenAI-compatible servers, and custom compatible endpoints.
-pub fn complete_openai(selection: Selection, prompt: str) -> ChatResponse
+pub fn complete_openai(selection: Selection, request: ChatRequest) -> ChatResponse
     needs { http.Client }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
@@ -160,7 +216,10 @@ pub fn complete_openai(selection: Selection, prompt: str) -> ChatResponse
     if selection.model.is_empty() {
         fail ProviderError { message: "model is empty" }
     }
-    let payload = std.json.encode(chat_request(selection.model, prompt))
+    if request.model.is_empty() {
+        fail ProviderError { message: "request model is empty" }
+    }
+    let payload = std.json.encode(request)
     let options = http.RequestOptions {
         bearer: if selection.api_key.is_empty() { .None } else { .Some(selection.api_key.clone()) },
         timeout: .Some(http.ClientTimeout.streaming()),
@@ -173,18 +232,13 @@ pub fn complete_openai(selection: Selection, prompt: str) -> ChatResponse
     std.json.decode<ChatResponse>(text)?
 }
 
-/// First text choice or an empty string when a provider returned none.
-pub fn first_text(response: ChatResponse) -> str {
-    if response.choices.len() == 0 { "" } else { response.choices[0].message.content.clone() }
-}
-
 test "endpoint joins exactly one slash" {
     assert endpoint("https://api.openai.com/v1", "/chat/completions") == "https://api.openai.com/v1/chat/completions"
     assert endpoint("https://api.openai.com/v1/", "/chat/completions") == "https://api.openai.com/v1/chat/completions"
 }
 
 test "chat request encodes OpenAI-compatible payload" {
-    let json = std.json.encode(chat_request("gpt-test", "hello"))
+    let json = std.json.encode(chat_request("gpt-test", [user_message("hello")], []))
     assert json.contains("\"model\":\"gpt-test\"")
     assert json.contains("\"role\":\"user\"")
     assert json.contains("\"content\":\"hello\"")
@@ -192,7 +246,7 @@ test "chat request encodes OpenAI-compatible payload" {
 
 test "chat response decodes first choice" {
     let response = std.json.decode<ChatResponse>(r#"{"id":"x","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}"#)?
-    assert first_text(response) == "hi"
+    assert response.choices[0].message.content == .Some("hi")
     if response.usage is .Some(usage) {
         assert usage.total_tokens == 3
     } else {

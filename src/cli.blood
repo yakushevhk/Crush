@@ -47,26 +47,30 @@ priv fn mode_conflict(parsed: ParsedCli) -> bool {
     modes > 1
 }
 
-/// Parse argv after the executable name. Persistent flags are recognized
-/// before the command; everything after the first command word belongs to that
-/// command. Command-local flag parsing is layered on top of this result.
+/// Parse argv after the executable name. Persistent flags are recognized both
+/// before and after the command, matching cobra persistent-flag behavior;
+/// positional words after the command are collected as command arguments.
 pub fn parse(args: Vec<str>) -> ParsedCli fails { CliError } {
     let parsed = ParsedCli {}
     let i: u64 = 0
+    let command_seen = false
+    let positional_only = false
     while i < args.len() {
         let word = args[i]
-        if word == "--" {
-            i += 1
-            if i < args.len() {
-                parsed.command = args[i].clone()
-                parsed.args = args.slice(i + 1, args.len())
+        if positional_only {
+            if !command_seen {
+                parsed.command = word.clone()
+                command_seen = true
+            } else {
+                parsed.args.push(word.clone())
             }
-            break
+            i += 1
+            continue
         }
-        if !word.starts_with("-") || word == "-" {
-            parsed.command = word.clone()
-            parsed.args = args.slice(i + 1, args.len())
-            break
+        if word == "--" {
+            positional_only = true
+            i += 1
+            continue
         }
         if word == "-h" || word == "--help" {
             parsed.help = true
@@ -168,7 +172,16 @@ pub fn parse(args: Vec<str>) -> ParsedCli fails { CliError } {
             i += 1
             continue
         }
-        fail CliError { message: "unknown global flag: $word" }
+        if word.starts_with("-") && word != "-" {
+            fail CliError { message: "unknown global flag: $word" }
+        }
+        if !command_seen {
+            parsed.command = word.clone()
+            command_seen = true
+        } else {
+            parsed.args.push(word.clone())
+        }
+        i += 1
     }
     if mode_conflict(parsed) {
         fail CliError { message: "--yolo, --sysadmin, and --normal are mutually exclusive" }
@@ -203,6 +216,15 @@ test "parses persistent flags before a command" {
     assert parsed.debug
     assert parsed.yolo == 1
     assert permission_mode(parsed) == "yolo"
+}
+
+
+test "persistent flags are recognized after the command" {
+    let parsed = parse(["run", "--yolo", "--cwd", "/tmp/work", "hello"])?
+    assert parsed.command == "run"
+    assert parsed.args == ["hello"]
+    assert parsed.cwd == "/tmp/work"
+    assert parsed.yolo == 1
 }
 
 test "sysadmin is equivalent to double yolo" {

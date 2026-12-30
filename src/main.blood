@@ -186,7 +186,7 @@ priv fn effective_root(flag_cwd: str) -> str needs { std.sys.Env } {
     if flag_cwd.len() > 0 { flag_cwd } else { std.sys.Env.var("PWD") ?? "." }
 }
 
-priv fn run_cmd(words: Vec<str>, custom_data_dir: str, flag_cwd: str, mode: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, http.Client } {
+priv fn run_cmd(words: Vec<str>, custom_data_dir: str, flag_cwd: str, mode: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, http.Client } {
     if words.len() == 0 {
         return usage_error("run requires a prompt")
     }
@@ -247,25 +247,12 @@ priv fn run_cmd(words: Vec<str>, custom_data_dir: str, flag_cwd: str, mode: str)
         } else {
             prompt.clone()
         }
-        let completion = try { provider.complete_openai(selection, effective_prompt)? } catch {
-            provider.ProviderError { message, status } => {
-                print_err("crush: provider returned HTTP $status: $message")
-                return 1
-            },
-            http.ClientError.Request { .. } => {
-                print_err("crush: provider request failed")
-                return 1
-            },
-            http.ClientError.Response { .. } => {
-                print_err("crush: provider response failed")
-                return 1
-            },
-            std.json.Bad { .. } => {
-                print_err("crush: provider returned invalid chat completion JSON")
-                return 1
-            },
+        let outcome = agent.run_coder(selection, effective_prompt, root, mode)
+        if outcome.failed {
+            print_err("crush: ${outcome.error}")
+            return 1
         }
-        let answer = provider.first_text(completion)
+        let answer = outcome.text
         try {
             session.append_message(store, session.make_message(session_id, session.Role.Assistant, answer)?)?
         } catch {
@@ -387,7 +374,7 @@ priv fn unimplemented_cmd(command: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, http.Client } {
+priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, http.Client } {
     let parsed = try { cli_parse.parse(args)? } catch {
         e => {
             print_err("crush: ${e.message}")

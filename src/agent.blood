@@ -1,0 +1,86 @@
+namespace agent
+
+pub const MAX_STEPS: u64 = 12
+
+/// Bounded outcome of one non-interactive coding-agent run.
+@derive(std.Eq, std.Show)
+pub struct AgentOutcome {
+    pub text: str = "",
+    pub error: str = "",
+    pub steps: u64 = 0,
+    pub tool_calls: u64 = 0,
+    pub failed: bool = false,
+}
+
+priv fn failure(message: str, steps: u64, tool_calls: u64) -> AgentOutcome {
+    AgentOutcome { error: message.clone(), steps, tool_calls, failed: true }
+}
+
+priv fn success(message: str, steps: u64, tool_calls: u64) -> AgentOutcome {
+    AgentOutcome { text: message.clone(), steps, tool_calls }
+}
+
+pub fn system_prompt(root: str, mode: str) -> str {
+    "You are Crush, an AI coding assistant working in the project at $root. Use the provided tools to inspect and modify the project when needed. Prefer small exact edits. Do not invent file contents; inspect files before changing them. Permission mode is $mode. When the task is complete, answer concisely without calling more tools."
+}
+
+priv fn invalid_arguments_result() -> tools.ToolResult {
+    tools.ToolResult { content: "tool arguments were not valid JSON", is_error: true }
+}
+
+/// Execute the first bounded coder-agent loop. It is intentionally small: one
+/// agent, one model, non-streaming requests, and a fixed step ceiling. It is
+/// nevertheless a real tool-use loop rather than a provider-only completion.
+pub fn run_coder(selection: provider.Selection, prompt: str, root: str, mode: str) -> AgentOutcome
+    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process }
+{
+    let messages: Vec<provider.ChatMessage> = [
+        provider.system_message(system_prompt(root, mode)),
+        provider.user_message(prompt),
+    ]
+    let steps: u64 = 0
+    let tool_calls: u64 = 0
+    while steps < MAX_STEPS {
+        steps += 1
+        let request = provider.chat_request(selection.model, messages.clone(), tools.tool_specs())
+        let response = try { provider.complete_openai(selection, request)? } catch {
+            provider.ProviderError { message, status } => return failure("provider returned HTTP $status: $message", steps, tool_calls),
+            http.ClientError.Request { .. } => return failure("provider request failed", steps, tool_calls),
+            http.ClientError.Response { .. } => return failure("provider response failed", steps, tool_calls),
+            std.json.Bad { .. } => return failure("provider returned invalid chat completion JSON", steps, tool_calls),
+        }
+        if response.choices.len() == 0 {
+            return failure("provider returned no choices", steps, tool_calls)
+        }
+        let message = response.choices[0].message.clone()
+        let request_message = message.clone()
+        messages.push(provider.assistant_message(move request_message))
+        if message.tool_calls.len() == 0 {
+            let text = if message.content is .Some(content) { content.clone() } else { "" }
+            return success(text, steps, tool_calls)
+        }
+        for call in message.tool_calls {
+            tool_calls += 1
+            let result = if (try std.json.Value.parse(call.function.arguments)) is .Ok(arguments) {
+                tools.execute(call.function.name, arguments, root, mode)
+            } else {
+                invalid_arguments_result()
+            }
+            messages.push(provider.tool_message(call.id, result.content))
+        }
+    }
+    failure("agent reached the maximum of 12 steps", steps, tool_calls)
+}
+
+test "system prompt names project and permission mode" {
+    let prompt = system_prompt("/repo", "normal")
+    assert prompt.contains("/repo")
+    assert prompt.contains("normal")
+}
+
+test "outcome constructors preserve counters" {
+    let bad = failure("x", 2, 3)
+    assert bad.failed
+    assert bad.steps == 2
+    assert bad.tool_calls == 3
+}
