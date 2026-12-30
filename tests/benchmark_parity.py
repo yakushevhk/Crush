@@ -139,6 +139,15 @@ class BenchHandler(BaseHTTPRequestHandler):
         # the first tool use in a long session.
         has_tool_result = bool(messages and messages[-1].get("role") == "tool")
         try:
+            if "slowcompact" in text:
+                time.sleep(1.5)
+                body = self.finish_payload("compact-token").encode()
+                self.send_response(200)
+                self.send_header("content-type", "text/event-stream")
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if text.startswith("Write a compaction summary") or text.startswith("Write the checkpoint"):
                 body = self.finish_payload("compact-token").encode()
                 self.send_response(200)

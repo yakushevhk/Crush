@@ -153,6 +153,7 @@ priv struct TuiShellState {
     animation_active: bool = false,
     animation_frame: u64 = 0,
     animation_label: str = "",
+    compaction_messages: u64 = 0,
     compact_preview_pending: bool = false,
     compact_preview_inline_open: bool = false,
     compact_preview_focused: bool = false,
@@ -1091,6 +1092,45 @@ priv fn queue_truncate_cells(text: str, max_cells: u64) -> str {
     out
 }
 
+priv fn compaction_in_progress(state: TuiShellState) -> bool {
+    state.agent_busy && state.animation_label == "Summarizing"
+}
+
+priv fn compaction_spinner(frame: u64) -> str {
+    let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+    frames[(frame / 2u64) % 10u64].clone()
+}
+
+priv fn render_compaction_pill<Msg>(mut v: tui.View<Msg>, state: TuiShellState) {
+    if !compaction_in_progress(state) { return }
+    let count = state.compaction_messages
+    let label = "Compacting"
+    let progress = "$count Messages"
+    let content_width = 2u64 + 1u64 + label.len() + 3u64 + progress.len() + 1u64
+    let horizontal = repeat_piece("─", content_width)
+    let border = ansi_style(239u8)
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span("   ", tui.Style {})
+        v.span("╭$horizontal╮", border)
+    }
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span("   ", tui.Style {})
+        v.span("│", border)
+        v.span(" ", tui.Style {})
+        v.span(compaction_spinner(state.animation_frame), ansi_style(42u8))
+        v.span(" ", tui.Style {})
+        v.span(label, ansi_style(255u8))
+        v.span(" • ", ansi_style(59u8))
+        v.span(progress, ansi_style(102u8))
+        v.span(" ", tui.Style {})
+        v.span("│", border)
+    }
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span("   ", tui.Style {})
+        v.span("╰$horizontal╯", border)
+    }
+}
+
 priv fn render_queue_pills<Msg>(mut v: tui.View<Msg>, state: TuiShellState, terminal_width: u16, terminal_height: u16) {
     let count = state.queued_prompts.len()
     if count == 0u64 { return }
@@ -1608,7 +1648,7 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
                 v.span("  > ", tui.Style { foreground: ansi256(49u8), bold: true })
             }
             if running {
-                v.span(state.working_placeholder, ansi_style(59u8))
+                v.span(if compaction_in_progress(state) { "Hang on..." } else { state.working_placeholder }, ansi_style(59u8))
             } else if state.input.text().is_empty() {
                 v.span(state.ready_placeholder, ansi_style(59u8))
             } else {
@@ -3061,7 +3101,11 @@ priv fn render_chat_main<Msg>(mut v: tui.View<Msg>, state: TuiShellState, theme:
         render_transcript_lines(mut v, state, theme, terminal_width, wrap_width)
     }
     if !state.plan_handoff_open { v.text("") }
-    render_queue_pills(mut v, state, terminal_width, terminal_height)
+    if compaction_in_progress(state) {
+        render_compaction_pill(mut v, state)
+    } else {
+        render_queue_pills(mut v, state, terminal_width, terminal_height)
+    }
     render_compact_preview_prompt(mut v, state)
     if !compact_inline_active(state) {
         render_upstream_editor(mut v, state, terminal_width, terminal_height)
@@ -3262,6 +3306,18 @@ priv fn tui_confirm_plan_handoff(mut state: TuiShellState, confirm: u64, job_sin
     true
 }
 
+priv fn tui_session_message_count(data_dir: str, session_id: str) -> u64 needs { std.sys.Fs } {
+    try {
+        let store = tui_session_store(data_dir)
+        let opened = session.open(store, session_id)?
+        opened.messages.len()
+    } catch {
+        std.sys.IoError { .. } => 0u64,
+        std.Malformed { .. } => 0u64,
+        std.json.Bad { .. } => 0u64,
+    }
+}
+
 priv fn tui_start_agent_prompt(mut state: TuiShellState, prompt: str, instructions: str, compaction_preview: bool, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> bool needs { std.sys.Fs, std.sys.Random } {
     tui_start_agent_prompt_ex(mut state, prompt, instructions, compaction_preview, false, job_sink, anim_sink)
 }
@@ -3270,11 +3326,14 @@ priv fn tui_start_agent_prompt_ex(mut state: TuiShellState, prompt: str, instruc
     if !hide_user {
         tui_push_line(mut state, "┃USER┃$prompt")
         tui_push_line(mut state, "")
+    } else if prompt == "/compact" {
+        tui_push_line(mut state, "")
     }
     tui_push_line(mut state, "┃ANIM┃")
     state.animation_active = true
     state.animation_frame = 0u64
     state.animation_label = if prompt == "/compact" { "Summarizing" } else { "" }
+    state.compaction_messages = if prompt == "/compact" { tui_session_message_count(state.data_dir, state.session) } else { 0u64 }
     let inprocess = state.inprocess
     let command = if prompt == "/compact" { tui_child_compact_command(state) } else { tui_child_command(state, prompt, hide_user) }
     let fresh_session = state.session == "-"
@@ -5554,7 +5613,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 state.compact_dialog_open = false
                 let instructions = state.compact_instructions.clone()
                 state.compact_instructions = ""
-                if tui_start_agent_prompt(mut state, "/compact", instructions, state.compact_dialog_preview, job_sink, anim_sink) {
+                if tui_start_agent_prompt_ex(mut state, "/compact", instructions, state.compact_dialog_preview, true, job_sink, anim_sink) {
                     state.status = if instructions.is_empty() { "compacting session" } else { "compacting session with instructions" }
                 }
                 return .Redraw
@@ -5591,7 +5650,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                         state.compact_preview_focused = false
                         state.compact_preview_redo_open = false
                         state.compact_preview_notes = ""
-                        if tui_start_agent_prompt(mut state, "/compact", notes, true, job_sink, anim_sink) {
+                        if tui_start_agent_prompt_ex(mut state, "/compact", notes, true, true, job_sink, anim_sink) {
                             state.status = "rewriting checkpoint"
                         }
                     }
@@ -6528,6 +6587,17 @@ test "compaction card extracts visible body and deterministic note" {
         assert compaction_attr_str("<compaction_info transcript_path=\"/tmp/full.txt\">", "transcript_path") == "/tmp/full.txt"
     let legacy = "<summary>legacy summary</summary>\n\n<compaction_info>\nThis checkpoint replaces 2 earlier messages.\n</compaction_info>"
     assert compaction_card_body(legacy) == "legacy summary"
+}
+
+test "compaction pill uses upstream braille order and active state" {
+    assert compaction_spinner(0u64) == "⠋"
+    assert compaction_spinner(2u64) == "⠙"
+    assert compaction_spinner(4u64) == "⠹"
+    assert compaction_spinner(20u64) == "⠋"
+    let idle = TuiShellState { input: tui.TextInputState.single_line() }
+    assert !compaction_in_progress(idle)
+    let compacting = TuiShellState { input: tui.TextInputState.single_line(), agent_busy: true, animation_label: "Summarizing" }
+    assert compaction_in_progress(compacting)
 }
 
 test "assistant animation has deterministic birth dots scramble and elapsed suffix shape" {
