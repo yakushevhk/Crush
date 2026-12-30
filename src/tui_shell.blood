@@ -90,6 +90,67 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg) -> tu
     }
 }
 
+
+priv fn tui_session_store(data_dir: str) -> session.Store {
+    session.Store.at(std.path.join(data_dir, "sessions"))
+}
+
+priv fn tui_session_listing(data_dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let lines: Vec<str> = []
+    try {
+        let store = tui_session_store(data_dir)
+        let ids = session.list_ids(store)?
+        if ids.len() == 0 {
+            lines.push("no sessions")
+            return lines
+        }
+        let metas: Vec<session.Meta> = []
+        for id in ids {
+            metas.push(session.load_meta(store, id)?)
+        }
+        metas.sort_by(|a: session.Meta, b: session.Meta| -> std.Ordering { b.updated_unix_ms.cmp(a.updated_unix_ms) })
+        for meta in metas {
+            let hashed = session.hash_id(meta.id)
+            lines.push("${hashed[..7]} ${session.rfc3339_unix_ms(meta.created_unix_ms)} ${meta.title.replace("\n", " ")}")
+        }
+    } catch {
+        std.sys.IoError { .. } => lines.push("could not list sessions"),
+        std.Malformed { .. } => lines.push("a session is malformed"),
+        std.json.Bad { .. } => lines.push("a session contains invalid JSON"),
+    }
+    lines
+}
+
+priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys.Fs } {
+    let lines: Vec<str> = []
+    try {
+        let store = tui_session_store(data_dir)
+        for msg in session.load_messages(store, id)? {
+            if msg.role == session.Role.User {
+                let first = true
+                for line in msg.content.lines() {
+                    lines.push(if first { "> $line" } else { line.clone() })
+                    first = false
+                }
+            } else if msg.role == session.Role.Assistant && !msg.content.trim().is_empty() {
+                for line in msg.content.lines() {
+                    lines.push(line.clone())
+                }
+            } else if msg.role == session.Role.System && msg.content.contains("checkpoint") {
+                lines.push("[compaction checkpoint]")
+            }
+        }
+    } catch {
+        std.sys.IoError { .. } => lines.push("could not load session transcript"),
+        std.Malformed { .. } => lines.push("session transcript is malformed"),
+        std.json.Bad { .. } => lines.push("session transcript contains invalid JSON"),
+    }
+    if lines.len() > 200 {
+        lines = lines[lines.len() - 200..lines.len()].to_vec()
+    }
+    lines
+}
+
 priv fn shell_quote(text: str) -> str {
     let out = "'"
     for c in text.chars() {
@@ -103,7 +164,7 @@ priv fn shell_quote(text: str) -> str {
     out
 }
 
-priv fn tui_child_command(state: TuiShellState, prompt: str) -> str {
+priv fn tui_child_base_command(state: TuiShellState) -> str {
     let command = "env -C "
     command.push(shell_quote(state.root))
     command.push(" -u CRUSH_TUI ")
@@ -114,11 +175,13 @@ priv fn tui_child_command(state: TuiShellState, prompt: str) -> str {
         command.push(" --data-dir ")
         command.push(shell_quote(state.data_dir))
     }
-    if state.session.is_empty() {
-        command.push(" --continue")
-    } else {
-        command.push(" --session ")
-        command.push(shell_quote(state.session))
+    if state.session != "-" {
+        if state.session.is_empty() {
+            command.push(" --continue")
+        } else {
+            command.push(" --session ")
+            command.push(shell_quote(state.session))
+        }
     }
     if state.mode == "yolo" { command.push(" --yolo") }
     if state.mode == "sysadmin" { command.push(" --sysadmin") }
@@ -127,8 +190,10 @@ priv fn tui_child_command(state: TuiShellState, prompt: str) -> str {
         command.push(" --model ")
         command.push(shell_quote(state.model))
     }
-    command.push(" run ")
-    command.push(shell_quote(prompt))
+    command
+}
+
+priv fn tui_wrap_child_command(state: TuiShellState, command: str) -> str {
     let wrapped = "rm -f "
     wrapped.push(shell_quote(state.cancel_file))
     wrapped.push("; ")
@@ -137,6 +202,19 @@ priv fn tui_child_command(state: TuiShellState, prompt: str) -> str {
     wrapped.push(shell_quote(state.cancel_file))
     wrapped.push("; then kill \"$$pid\" 2>/dev/null; break; fi; sleep 0.05; done) & watcher=$$!; wait \"$$pid\" 2>/dev/null; status=$?; kill \"$$watcher\" 2>/dev/null; wait \"$$watcher\" 2>/dev/null; exit \"$$status\"")
     wrapped
+}
+
+priv fn tui_child_command(state: TuiShellState, prompt: str) -> str {
+    let command = tui_child_base_command(state)
+    command.push(" run ")
+    command.push(shell_quote(prompt))
+    tui_wrap_child_command(state, command)
+}
+
+priv fn tui_child_compact_command(state: TuiShellState) -> str {
+    let command = tui_child_base_command(state)
+    command.push(" compact")
+    tui_wrap_child_command(state, command)
 }
 
 priv fn append_output_lines(mut state: TuiShellState, output: str) {
@@ -285,8 +363,48 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             if prompt == "/exit" || prompt == "/quit" {
                 return .Quit
             }
+            if prompt == "/sessions" {
+                for line in tui_session_listing(state.data_dir) {
+                    tui_push_line(mut state, line.clone())
+                }
+                return .Redraw
+            }
+            if prompt == "/new" {
+                state.session = "-"
+                state.lines = []
+                state.stream_open = false
+                tui_push_line(mut state, "new session")
+                return .Redraw
+            }
+            if prompt == "/session" || prompt.starts_with("/session ") {
+                let requested = if prompt == "/session" { "" } else { prompt["/session ".len()..prompt.len()].trim() }
+                if requested.is_empty() {
+                    if state.session.is_empty() {
+                        tui_push_line(mut state, "current session: latest")
+                    } else {
+                        let hashed = session.hash_id(state.session)
+                        tui_push_line(mut state, "current session: ${hashed[..7]}")
+                    }
+                    return .Redraw
+                }
+                let resolution = try { session.resolve_id(tui_session_store(state.data_dir), requested)? } catch {
+                    std.sys.IoError { .. } => Result<str, str>.Err("could not list sessions"),
+                }
+                match resolution {
+                    .Ok(id) => {
+                        state.session = id.clone()
+                        state.lines = tui_transcript_lines(state.data_dir, id)
+                        state.stream_open = false
+                        let hashed = session.hash_id(id)
+                        tui_push_line(mut state, "switched to session ${hashed[..7]}")
+                    },
+                    .Err(message) => tui_push_line(mut state, message.clone()),
+                }
+                return .Redraw
+            }
             if state.agent_enabled {
-                let command = tui_child_command(state, prompt)
+                let command = if prompt == "/compact" { tui_child_compact_command(state) } else { tui_child_command(state, prompt) }
+                if state.session == "-" { state.session = "" }
                 if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone() }) is .Ok {
                     state.status = "running child agent"
                 } else {
@@ -416,4 +534,48 @@ test "ctrl c remains the fullscreen quit key" {
         let action = tui_shell_event(mut state, .Key { code: 'c', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }, "", job_sink)
         assert action is .Quit
     }
+}
+
+test "fullscreen session slash commands list switch and restore transcript" {
+    provide { std.sys.Host } {
+        let data_dir = "/tmp/crush-tui-session-cmd-${std.os.current_pid()}"
+        let store = tui_session_store(data_dir)
+        let id = "01a2c766-7729-77eb-b71d-31708f862f21"
+        session.save_meta(store, session.make_meta(id, "synthetic", "/tmp/project"))?
+        session.append_message(store, session.make_message(id, session.Role.User, "hello")?)?
+        session.append_message(store, session.make_message(id, session.Role.Assistant, "reply")?)?
+        let listing = tui_session_listing(data_dir)
+        assert listing.len() == 1
+        assert listing[0].contains(session.hash_id(id)[..7])
+        assert listing[0].contains("synthetic")
+        let transcript = tui_transcript_lines(data_dir, id)
+        assert transcript.len() == 2
+        assert transcript[0] == "> hello"
+        assert transcript[1] == "reply"
+
+        let jobs = std.sync.Channel.new<TuiAgentJob>(1)
+        defer std.sync.Channel.release(jobs)
+        let job_sink = jobs.sink()
+        defer std.sync.Sink.release<TuiAgentJob>(move job_sink)
+        let prefix = session.hash_id(id)[..7]
+        let state = TuiShellState { input: tui.TextInputState.single_line().with_text("/session $prefix"), data_dir: data_dir.clone(), agent_enabled: true }
+        let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink)
+        assert action is .Redraw
+        assert state.session == id
+        assert state.lines.len() == 3
+        assert state.lines[0] == "> hello"
+        assert state.lines[1] == "reply"
+        assert state.lines[2].contains("switched to session")
+    }
+}
+
+test "fullscreen new and compact child commands have correct session shape" {
+    let state = TuiShellState { input: tui.TextInputState.single_line(), root: "/tmp/project", data_dir: "/tmp/data", binary: "/tmp/crush", session: "-", cancel_file: "/tmp/cancel" }
+    let command = tui_child_command(state, "hello")
+    assert !command.contains("--continue")
+    assert !command.contains("--session")
+    assert command.contains(" run ")
+    let compact = tui_child_compact_command(state)
+    assert compact.contains(" compact")
+    assert !compact.contains(" run ")
 }
