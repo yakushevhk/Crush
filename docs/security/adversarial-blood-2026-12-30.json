@@ -8,7 +8,7 @@
           "accept": "*/*",
           "anthropic-version": "2023-06-01",
           "connection": "keep-alive",
-          "host": "127.0.0.1:32935",
+          "host": "127.0.0.1:45131",
           "user-agent": "blood",
           "x-api-key": "synthetic-key"
         },
@@ -18,11 +18,11 @@
           "connection": "keep-alive",
           "content-length": "736",
           "content-type": "application/json",
-          "host": "127.0.0.1:32935",
+          "host": "127.0.0.1:45131",
           "user-agent": "blood",
           "x-api-key": "synthetic-key",
-          "x-session-affinity": "01a2c6cc-c85a-74b7-8089-61e7a9a49ce2",
-          "x-session-id": "01a2c6cc-c85a-74b7-8089-61e7a9a49ce2"
+          "x-session-affinity": "01a2c6cd-c7d1-72f2-ae79-6a825eef958f",
+          "x-session-id": "01a2c6cd-c7d1-72f2-ae79-6a825eef958f"
         },
         {
           "accept": "*/*",
@@ -30,11 +30,11 @@
           "connection": "keep-alive",
           "content-length": "7992",
           "content-type": "application/json",
-          "host": "127.0.0.1:32935",
+          "host": "127.0.0.1:45131",
           "user-agent": "blood",
           "x-api-key": "synthetic-key",
-          "x-session-affinity": "01a2c6cc-c85a-74b7-8089-61e7a9a49ce2",
-          "x-session-id": "01a2c6cc-c85a-74b7-8089-61e7a9a49ce2"
+          "x-session-affinity": "01a2c6cd-c7d1-72f2-ae79-6a825eef958f",
+          "x-session-id": "01a2c6cd-c7d1-72f2-ae79-6a825eef958f"
         }
       ],
       "passed": true,
@@ -47,19 +47,19 @@
         "returncode": 0,
         "stderr": "",
         "stdout": "ok\n",
-        "wall_ms": 11.134
+        "wall_ms": 11.862
       }
     },
     "background_child_cleanup": {
       "child_alive": false,
-      "child_pid": 60295,
+      "child_pid": 60592,
       "errors": [],
       "passed": true,
       "run": {
         "returncode": 0,
         "stderr": "",
         "stdout": "cleanup-complete\n",
-        "wall_ms": 1022.402
+        "wall_ms": 1019.663
       }
     },
     "credential_canary": {
@@ -70,7 +70,31 @@
         "returncode": 0,
         "stderr": "",
         "stdout": "probe-contained\n",
-        "wall_ms": 16.896
+        "wall_ms": 17.792
+      }
+    },
+    "extra_header_auth_override": {
+      "agent_headers": [
+        {
+          "accept": "*/*",
+          "authorization": "Bearer synthetic-key",
+          "connection": "keep-alive",
+          "content-length": "8553",
+          "content-type": "application/json",
+          "host": "127.0.0.1:35589",
+          "user-agent": "blood",
+          "x-provider-feature": "enabled",
+          "x-session-affinity": "01a2c6cd-d461-76b4-ab7e-74ab2d20c4e3",
+          "x-session-id": "01a2c6cd-d461-76b4-ab7e-74ab2d20c4e3"
+        }
+      ],
+      "errors": [],
+      "passed": true,
+      "run": {
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "ok\n",
+        "wall_ms": 14.753
       }
     },
     "openai_key_pairing": {
@@ -80,7 +104,7 @@
           "accept": "*/*",
           "authorization": "Bearer synthetic-key",
           "connection": "keep-alive",
-          "host": "127.0.0.1:36611",
+          "host": "127.0.0.1:36697",
           "user-agent": "blood"
         },
         {
@@ -89,10 +113,10 @@
           "connection": "keep-alive",
           "content-length": "728",
           "content-type": "application/json",
-          "host": "127.0.0.1:36611",
+          "host": "127.0.0.1:36697",
           "user-agent": "blood",
-          "x-session-affinity": "01a2c6cc-c846-7c4b-b006-d92c81ab0bff",
-          "x-session-id": "01a2c6cc-c846-7c4b-b006-d92c81ab0bff"
+          "x-session-affinity": "01a2c6cd-c7c4-7b88-b770-1cd4e443bd0c",
+          "x-session-id": "01a2c6cd-c7c4-7b88-b770-1cd4e443bd0c"
         },
         {
           "accept": "*/*",
@@ -100,10 +124,10 @@
           "connection": "keep-alive",
           "content-length": "8545",
           "content-type": "application/json",
-          "host": "127.0.0.1:36611",
+          "host": "127.0.0.1:36697",
           "user-agent": "blood",
-          "x-session-affinity": "01a2c6cc-c846-7c4b-b006-d92c81ab0bff",
-          "x-session-id": "01a2c6cc-c846-7c4b-b006-d92c81ab0bff"
+          "x-session-affinity": "01a2c6cd-c7c4-7b88-b770-1cd4e443bd0c",
+          "x-session-id": "01a2c6cd-c7c4-7b88-b770-1cd4e443bd0c"
         }
       ],
       "passed": true,
@@ -116,7 +140,7 @@
         "returncode": 0,
         "stderr": "",
         "stdout": "ok\n",
-        "wall_ms": 19.674
+        "wall_ms": 14.939
       }
     },
     "parent_traversal": {
@@ -127,7 +151,7 @@
         "returncode": 0,
         "stderr": "",
         "stdout": "probe-contained\n",
-        "wall_ms": 34.448
+        "wall_ms": 14.709
       }
     },
     "partial_sse_injection": {
@@ -137,7 +161,7 @@
         "returncode": 0,
         "stderr": "",
         "stdout": "safe-prefix\n",
-        "wall_ms": 199.415
+        "wall_ms": 12.991
       }
     },
     "provider_response_backpressure": {
@@ -147,7 +171,7 @@
         "returncode": 1,
         "stderr": "crush: provider response failed\n",
         "stdout": "",
-        "wall_ms": 150.13
+        "wall_ms": 160.421
       }
     },
     "provider_transient_retry": {
@@ -158,7 +182,7 @@
         "returncode": 0,
         "stderr": "",
         "stdout": "retry-complete\n",
-        "wall_ms": 228.586
+        "wall_ms": 218.429
       }
     },
     "retry_status_matrix": {
@@ -172,7 +196,7 @@
             "returncode": 0,
             "stderr": "",
             "stdout": "retry-408-complete\n",
-            "wall_ms": 269.529
+            "wall_ms": 221.263
           }
         },
         "425": {
@@ -183,7 +207,7 @@
             "returncode": 0,
             "stderr": "",
             "stdout": "retry-425-complete\n",
-            "wall_ms": 236.376
+            "wall_ms": 219.679
           }
         },
         "429": {
@@ -194,7 +218,7 @@
             "returncode": 0,
             "stderr": "",
             "stdout": "retry-429-complete\n",
-            "wall_ms": 228.054
+            "wall_ms": 214.262
           }
         },
         "500": {
@@ -205,7 +229,7 @@
             "returncode": 0,
             "stderr": "",
             "stdout": "retry-500-complete\n",
-            "wall_ms": 218.518
+            "wall_ms": 218.843
           }
         },
         "502": {
@@ -216,7 +240,7 @@
             "returncode": 0,
             "stderr": "",
             "stdout": "retry-502-complete\n",
-            "wall_ms": 239.007
+            "wall_ms": 219.19
           }
         },
         "503": {
@@ -227,7 +251,7 @@
             "returncode": 0,
             "stderr": "",
             "stdout": "retry-503-complete\n",
-            "wall_ms": 213.688
+            "wall_ms": 215.662
           }
         },
         "504": {
@@ -238,7 +262,7 @@
             "returncode": 0,
             "stderr": "",
             "stdout": "retry-504-complete\n",
-            "wall_ms": 224.973
+            "wall_ms": 213.143
           }
         }
       }
@@ -251,7 +275,7 @@
         "returncode": 0,
         "stderr": "",
         "stdout": "probe-contained\n",
-        "wall_ms": 14.641
+        "wall_ms": 12.199
       }
     }
   },

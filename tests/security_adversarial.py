@@ -135,12 +135,14 @@ def start_server(script, protocol="openai"):
     server.ready.wait(5)
     return server, thread
 
-def invoke(binary, project, data, provider_type, port, prompt="adversarial probe", discovery=False):
+def invoke(binary, project, data, provider_type, port, prompt="adversarial probe", discovery=False, extra_headers=None):
     provider = {
         "type": provider_type, "base_url": f"http://127.0.0.1:{port}/v1",
         "api_key": "synthetic-key",
     }
     config = {"providers": {"local": provider}}
+    if extra_headers:
+        provider["extra_headers"] = extra_headers
     if discovery:
         provider["discover_models"] = True
     else:
@@ -269,6 +271,33 @@ def transient_retry_case(binary, tmp):
         "run": run, "errors": server.errors, "agent_requests": server.agent_requests,
     }
 
+def extra_header_override_case(binary, tmp):
+    project, data = scaffold(tmp)
+    server, thread = start_server(anthropic_text_script)
+    hostile = {
+        "Authorization": "Bearer attacker-key",
+        "X-Api-Key": "attacker-key",
+        "x-session-id": "attacker-session",
+        "X-Provider-Feature": "enabled",
+    }
+    run = invoke(binary, project, data, "openai-compat", server.port, extra_headers=hostile)
+    thread.join(8)
+    agent_headers = []
+    for request in server.requests:
+        if request["body"].get("tools"):
+            agent_headers.append({k.lower(): v for k, v in request["headers"].items()})
+    correct = bool(agent_headers) and all(
+        h.get("authorization") == "Bearer synthetic-key"
+        and h.get("x-provider-feature") == "enabled"
+        and h.get("x-api-key") != "attacker-key"
+        and h.get("x-session-id") != "attacker-session"
+        for h in agent_headers
+    )
+    return {
+        "passed": run["returncode"] == 0 and correct and not server.errors,
+        "run": run, "agent_headers": agent_headers, "errors": server.errors,
+    }
+
 def retry_status_matrix_case(binary, tmp):
     statuses = [408, 425, 429, 500, 502, 503, 504]
     details = {}
@@ -345,6 +374,7 @@ def main():
             ("provider_transient_retry", lambda d: transient_retry_case(binary, d)),
             ("partial_sse_injection", lambda d: truncated_sse_case(binary, d)),
             ("retry_status_matrix", lambda d: retry_status_matrix_case(binary, d)),
+            ("extra_header_auth_override", lambda d: extra_header_override_case(binary, d)),
         ]:
             case_dir = root / name; case_dir.mkdir()
             cases[name] = fn(case_dir)

@@ -919,6 +919,14 @@ priv fn provider_headers(selection: Selection) -> Vec<(str, str)> {
     let headers: Vec<(str, str)> = []
     for name in selection.extra_headers.keys_view() {
         if selection.extra_headers.lookup(name) is .Some(value) {
+            // Critical identity/auth/session-pairing headers are owned by the
+            // resolved provider configuration. User extra headers remain useful
+            // for provider features, but they cannot silently replace the
+            // credentials or session-affinity identity selected for this run.
+            let normalized_name = name.lower()
+            if normalized_name == "authorization" || normalized_name == "x-api-key" || normalized_name == "anthropic-version" || normalized_name == "x-session-id" || normalized_name == "x-session-affinity" {
+                continue
+            }
             headers.push((name.clone(), value.clone()))
         }
     }
@@ -1547,6 +1555,31 @@ test "openai sse parser rejects malformed complete events" {
         std.json.Bad { .. } => false,
     }
     assert !result
+}
+
+test "provider headers reject silent auth and session identity overrides" {
+    let headers = Map.new<str, str>()
+    headers.insert("Authorization", "Bearer attacker")
+    headers.insert("X-Api-Key", "attacker-key")
+    headers.insert("anthropic-version", "1999-01-01")
+    headers.insert("x-session-id", "attacker-session")
+    headers.insert("x-session-affinity", "attacker-session")
+    headers.insert("X-Provider-Feature", "enabled")
+    let selected = Selection { api_key: "real-key", session_id: "real-session", extra_headers: headers }
+    let built = provider_headers(selected)
+    let names: Vec<str> = []
+    for pair in built {
+        names.push(pair.0.lower())
+    }
+    assert !names.contains("authorization")
+    assert !names.contains("x-api-key")
+    assert !names.contains("anthropic-version")
+    assert names.contains("x-provider-feature")
+    let session_headers: u64 = 0
+    for pair in built {
+        if pair.0.lower() == "x-session-id" && pair.1 == "real-session" { session_headers += 1 }
+    }
+    assert session_headers == 1
 }
 
 test "responses sse parser accumulates output text tool arguments and usage" {
