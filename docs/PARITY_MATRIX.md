@@ -1,0 +1,129 @@
+# Crush parity, security, and workflow matrix
+
+Upstream oracle: `charmbracelet/crush` at `b97e2cce1646ced0bcce9429ddc1ac8035cd56e9` (2026-12-29).
+Target: original native Blood implementation in this repository. Statuses are evidence-based, not aspirational.
+
+Legend: **pass** means behavior is implemented and covered by an automated unit or scripted integration check in this repo; **partial** means real behavior exists but important upstream semantics or coverage are missing; **missing** means no usable implementation; **blocked** means an external hard blocker exists. No row is marked pass because a symbol or placeholder exists.
+
+## P0 daily CLI/TUI workflow
+
+| ID | Workflow surface | Upstream oracle behavior | Native Blood status | Current evidence | Gap / next oracle test |
+|---|---|---|---|---|---|
+| P0-CLI-01 | non-interactive `crush run` | Runs agent end-to-end, streams events, supports resume, cancellation, permissions | partial | Mock-provider edit/tool runs; `blood test` gates | No incremental rendering/cancellation; needs scripted clean-repo differential run vs Go |
+| P0-CLI-02 | interactive session shell | Full-screen TUI chat workflow | missing | Line-oriented stdin loop only | Full TUI, keybindings, mouse, layout, editor, dialogs |
+| P0-CLI-03 | session list | Rich session list, JSON output, server/local modes | partial | `session list` unit/integration and JSON output | Exact upstream output shape, server mode, SQLite |
+| P0-CLI-04 | session switch/resume by id/prefix/latest | Exact ID/prefix resolution and continuation semantics | partial | Scripted synthetic edit/test/resume passes against both Blood and exact upstream binary; `--session`/`--continue` mock-provider paths | Prefix ambiguity/errors exactness, server notifications, SQLite |
+| P0-CLI-05 | session show/last/rename/delete | Detailed typed messages, JSON, exact resolution | partial | list/show/last/rename/delete implemented on JSONL | JSON shapes, pager behavior, vacuum, SQLite |
+| P0-CLI-06 | compaction/resume compacted session | Automatic/manual compaction with summaries and state | missing | none | Compaction model, prompts, token thresholds, resume state |
+| P0-CLI-07 | permissions ask/deny/once | Rich permission dialog, exact command analysis, persistent rules | partial | Interactive once/session prompts and exact grants tested | Rich UI, deny/program rules, persistent audit, cancellation |
+| P0-CLI-08 | model switching in session | Interactive model picker plus role aliases and catalog | partial | `--model`, `--small-model`, config roles, subagent small-model test | Interactive picker, catalog, provider metadata, live switching |
+| P0-CLI-09 | streaming text/diff/tool/code blocks | Incremental rendered markdown/code/diff/tool state in TUI | missing | Provider SSE parsers buffer complete body | Incremental callbacks, renderer, diffs, code blocks, width tests |
+| P0-CLI-10 | file mentions and fuzzy search | `@` file mention completion/fuzzy picker | missing | none | TUI completion index, ignore rules, fuzzing, width tests |
+| P0-CLI-11 | cancellation | Esc/cancel interrupts provider/tools/subagents/jobs safely | missing | none | Cancellation propagation and cleanup adversarial tests |
+| P0-CLI-12 | config migration | Legacy JSON/config migration diagnostics | missing | crush.json and crushrc load separately | Migration command/flow, schema validation, backups |
+| P0-LSP-01 | `lsp_diagnostics` | Project/file diagnostics from configured/discovered servers | missing | none | Framed LSP client, initialize/didOpen/wait/format tests |
+| P0-LSP-02 | LSP navigation/edit tools | definitions/references/symbols/rename/replace/hierarchy | missing | none | Full LSP tool family and server lifecycle |
+| P0-MCP-01 | MCP stdio tools | Persistent stdio servers, tools, health, approvals | partial | Mock stdio end-to-end discovery/call | Persistent lifecycle, health, notifications, exact approval |
+| P0-MCP-02 | MCP Streamable HTTP tools | Dual-era negotiation, headers, retries, calls | partial | Mock HTTP end-to-end initialize/list/call | Persistent lifecycle, OAuth, SSE legacy, exact errors |
+| P0-MCP-03 | MCP resources | list/read resources with safe text/blob behavior | partial | HTTP resource mock and formatting/binary unit tests | Spill/caching, stdio integration proof, subscriptions |
+| P0-MCP-04 | MCP prompts | list/get prompts and expose to users/agents | missing | `mcp.http` package supports APIs but Crush does not project them | Config/projection/UX tests |
+
+## CLI command and flag matrix
+
+| Surface | Status | Evidence | Missing exactness |
+|---|---|---|---|
+| `crush` / `interactive` | partial | line-oriented multi-turn loop | full TUI |
+| `crush run` | partial | agent loop, sessions, hooks, tools | streaming/cancellation/exact output |
+| `crush session list` | partial | text/JSON | exact schema/server |
+| `crush session show` | partial | JSONL dump | typed rendering/JSON schema |
+| `crush session last` | partial | latest by metadata | exact JSON/output |
+| `crush session rename` | partial | metadata rewrite | server notifications |
+| `crush session delete/rm` | partial | validated deletion | JSON result/server behavior |
+| `crush session vacuum` | missing | — | SQLite-only semantics |
+| `crush stats` | partial | HTML dashboard, `--all`, `--crawl-dir` | upstream visual analytics/cost/browser/SQLite |
+| `crush logs` | partial | tail/follow bounded log | exact rotation/format/source |
+| `crush dirs` | partial | prints paths | exact platform layout |
+| `crush schema` | missing | placeholder path only | generated JSON schema |
+| `crush plugin install/update/list/uninstall/trust` | partial | mock GitHub tarball lifecycle test | exact edge merge/trust diagnostics |
+| `crush server` / client mode | missing | command rejected | HTTP/IPC server, workspace clients |
+| `crush acp` | missing | command rejected | Agent Client Protocol |
+| `crush login/logout` | missing | command rejected | OAuth/device/browser flows |
+| `crush usage` | missing | command rejected | provider quota/usage meters |
+| `crush update-providers` | missing | command rejected | catalog update |
+| `--cwd` | partial | used consistently in run/session context | exact path validation |
+| `--data-dir` | partial | data separation | exact merging/locking |
+| `--model` / `--small-model` | partial | override validation and runtime small model test | provider/catalog aliases and session picker |
+| `--session` / `--continue` | partial | transcript reconstruction | exact upstream continuation edge cases |
+| `--yolo/-y/-yy`, `--sysadmin`, `--normal` | partial | command analysis tests | exact repeated-flag semantics/dialogs |
+| `--json` | partial | session list/plugin list | per-command exact schemas |
+| `--host` | missing | parsed but unused | server client mode |
+
+## Config and extension matrix
+
+| Surface | Status | Evidence | Missing exactness |
+|---|---|---|---|
+| `crush.json` loading | partial | layered config tests | deprecation/migration diagnostics |
+| `crushrc` Bash builtins | partial | real shell harness tests for provider/model/mcp/hook/permissions/option/tool/export | stateful query builtins, exact env propagation, full option surface |
+| config precedence | partial | `.crushrc`/crushrc/JSON order implemented | deep removal/merge edge cases |
+| provider definitions | partial | legacy type normalization, extra headers/body, affinity, discovery | OAuth/catalog/gateway/usage meters/full schema |
+| model roles | partial | large/small selection and sampling fields | all role aliases/catalog metadata |
+| permissions config | partial | default mode, allowlists, disabled tools | full rule language and persistent grants |
+| hooks | partial | Pre/Post tool, failure, Turn, Session events | parallel execution/halt/nonstring rewriting/compaction/permission events |
+| custom tools/actions | partial | dynamic schema/actions/env/stdin/deep merge | templates/validation/spill/exact prompts |
+| plugins | partial | GitHub pin/hash/update/trusted shell load | exact precedence/trust diagnostics |
+| skills | partial | discovery/injection | validation/catalog/tracking/symlink trust |
+| MCP config | partial | stdio/http, env/headers/tool filters | OAuth/SSE/prompts/channels/health |
+| LSP config | missing | no LSP config application | command/filetypes/root markers/options/env |
+| keybindings/theme/editor config | missing | — | TUI-only surfaces |
+| compaction options | missing | — | thresholds/disable behavior |
+| attribution/git config | missing | dangerous command checks only | commit trailers/attribution |
+
+## Provider/protocol matrix
+
+| Surface | Status | Evidence | Missing exactness |
+|---|---|---|---|
+| OpenAI-compatible completions | partial | live mock tool loops and fragmented SSE unit tests | incremental callbacks/retry/backpressure/cost caps |
+| OpenAI Responses | partial | typed input/output, tools, streaming SSE accumulation tests | store/conversation/files/images/built-in tools/service tier |
+| Anthropic messages | partial | block conversion, grouped tool results, SSE accumulation live mock | thinking/images/cache/betas/OAuth/incremental callbacks |
+| `/models` discovery | partial | live mock discovery test | provider-specific enrichment/catalog programs/caching |
+| provider key/session pairing | partial | bearer/x-api-key plus session affinity headers | adversarial matrix for cross-provider leakage/proxy behavior |
+| retry/rate-limit/backoff | missing | none | typed retry tests |
+| cost limits | missing | token accounting only | pricing catalog, budget enforcement |
+| other providers | missing | — | Gemini/Bedrock/Copilot/Hyper/MiniMax/Vercel/etc. |
+
+## Security adversarial matrix
+
+| Threat | Required oracle test | Status | Evidence / honest gap |
+|---|---|---|---|
+| tool argument path traversal | `../`, absolute, home paths rejected in every file-capable tool | partial | centralized rejection; matrix not exhaustive across custom/MCP paths |
+| symlink escape | symlinked dirs/files cannot escape project | pass for direct file tools | `project paths reject symlink escapes...` Blood test; race/hardlink coverage pending |
+| protected credential paths | `.env`, SSH keys, credentials blocked | partial | string heuristic test coverage exists; symlink/encoding bypass review pending |
+| shell timeout | command terminates within timeout and child processes cleaned | partial | auto-background behavior intentionally changes semantics; process-group cleanup not fully adversarially proven |
+| child cleanup | MCP/plugin/custom/shell children reaped/killed on error | partial | MCP close/abort linear ownership; broad fault-injection matrix missing |
+| partial SSE | fragmented text/tool arguments across all provider protocols | partial | unit fragmented OpenAI/Anthropic/Responses fixtures; malformed/truncated stream tests pending |
+| HTTP backpressure/size caps | huge SSE/fetch bodies bounded without memory blowup | missing | providers buffer entire body; no hard model-input caps |
+| provider retries/rate limiting | bounded retry, no credential leakage, no infinite loop | missing | no retry engine |
+| cost/token limits | configured spend/token caps stop run | missing | usage tracked only |
+| key/provider pairing | Anthropic x-api-key vs OpenAI bearer never mixed; extra headers cannot silently override critical auth incorrectly | partial | protocol construction tests; no adversarial duplicate-header matrix |
+| tool-injection resistance | untrusted file/web/MCP text cannot rewrite tool behavior or exfiltrate secrets | partial | prompt separation exists conceptually; no adversarial corpus or canary tests |
+| shell dangerous commands | destructive commands blocked in yolo unless sysadmin | partial | heuristic tests; upstream parser parity incomplete |
+| SSRF/network egress | fetch/download allowlists and local network policy | missing | broad HTTP access currently allowed when tool invoked |
+| plugin trust | pinned hashes and local modification detection | partial | mock GitHub lifecycle test; install scripts remain trusted by design |
+
+## Benchmark/performance matrix
+
+| Metric | Oracle method | Status |
+|---|---|---|
+| startup latency | mean/median of repeated `--help` subprocesses for Blood release vs exact upstream Go binary | pass for first baseline; raw evidence in `docs/BENCHMARKS.md` |
+| CPU time | `/usr/bin/time -v` user+system CPU over scripted mock-provider edit/test/resume | partial; startup timed baseline exists, scenario CPU harness pending |
+| RSS | `/usr/bin/time -v` maximum resident set for same scripted runs | partial; startup timed baseline exists, scenario RSS harness pending |
+| provider latency overhead | scripted mock-provider edit/test/resume wall time comparison | partial; one-run baseline in `docs/BENCHMARKS.md`, repeated distribution pending |
+| interactive rendering | scripted TTY at 80/120/160 columns with screenshots and frame timing | blocked/pending: full TUI missing |
+| memory scaling | synthetic transcript sizes 10/100/1000 messages | pending |
+
+## Current honest summary
+
+- Blood test gate currently passes all in-repo Blood tests; exact count is reported with each milestone commit.
+- P0 workflow parity is far below the 95% target because full-screen TUI, LSP, cancellation, compaction, server/ACP, and incremental rendering are missing.
+- The first startup and one-run synthetic scenario baseline exists in `docs/BENCHMARKS.md`; no broad performance superiority is claimed because the implementations do not yet have equivalent feature load or repeated distributions.
+- No upstream feature is considered verified unless either a Blood unit/integration test or a scripted synthetic mock-provider scenario is recorded. Manual exploratory behavior is not counted as pass.

@@ -746,7 +746,13 @@ priv fn execute_custom_tool(tool: config.NamedCustomTool, args: std.json.Value, 
             child.write_all(args_json)?
             false
         } catch {
-            std.sys.IoError { .. } => true,
+            std.sys.IoError { kind, .. } => match kind {
+                // A command that finishes without reading stdin closes the pipe
+                // before the parent writes. That is valid custom-tool behavior,
+                // not an input transmission failure.
+                std.sys.IoKind.BrokenPipe => false,
+                _ => true,
+            },
         }
         if write_failed {
             child.abort()
@@ -908,6 +914,50 @@ priv fn todos_result(input: RunInput, args: std.json.Value) -> tools.ToolResult 
         if todo.status == "completed" { completed += 1 }
     }
     tools.ToolResult { content: "Todo list updated successfully.\n\nStatus: $pending pending, $progressing in progress, $completed completed\nTodos have been modified successfully. Ensure that you continue to use the todo list to track your progress. Please proceed with the current tasks if applicable." }
+}
+
+/// Generate the concise session title upstream requests from the small model.
+/// Failure deliberately falls back to the user's prompt so a title subsystem
+/// outage never blocks the coding agent itself.
+pub fn generate_session_title(selection: provider.Selection, prompt: str) -> str needs { http.Client } {
+    let fallback = prompt[..std.num.min(prompt.len(), 80u64)].trim()
+    let system = "You will generate a short title based on the first message a user begins a conversation with.
+
+<rules>
+- Keep the title in the same language that the user wrote their message in.
+- Ensure it is not more than 50 characters long.
+- The title should be a summary of the user's message.
+- It should be one line long.
+- Do not use quotes or colons.
+- The entire text you return will be used as the title.
+- Never return anything that is more than one sentence (one line) long.
+</rules>
+
+ /no_think"
+    let user = "Generate a concise title for the following content:
+
+$prompt
+ <think>
+
+</think>"
+    let request = provider.chat_request(selection.model, [
+        provider.ChatMessage { role: "system", content: .Some(system) },
+        provider.ChatMessage { role: "user", content: .Some(user) },
+    ], [])
+    request.max_tokens = .Some(40)
+    let response: Option<provider.ChatResponse> = try { provider.complete_chat_streaming(selection, move request)? }
+    if response is .Some(chat) && chat.choices.len() > 0 {
+        if chat.choices[0].message.content is .Some(raw) {
+            let title = raw.trim()
+            for line in raw.lines() {
+                title = line.trim()
+                break
+            }
+            if title.len() > 50 { title = title[..50].trim_end() }
+            if !title.is_empty() { return title }
+        }
+    }
+    fallback
 }
 
 /// Diagnostic output for the built-in crush_info tool. This is intentionally

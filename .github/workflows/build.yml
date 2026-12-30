@@ -1,0 +1,36 @@
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  blood:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Blood
+        run: curl -fsSL https://blood-lang.org/install.sh | sh
+      - name: Test in portable VM engine
+        run: "$HOME/.blood/bin/blood test --engine vm"
+      - name: Check
+        run: "$HOME/.blood/bin/blood check"
+      - name: Lint
+        run: "$HOME/.blood/bin/blood lint"
+      - name: Install native compiler
+        run: sudo apt-get update && sudo apt-get install -y clang
+      - name: Build development binary
+        env:
+          BLOOD_CC: clang
+        run: "$HOME/.blood/bin/blood build --dev -o /tmp/crush-blood-dev"
+      - name: Synthetic edit-test-resume scenario
+        run: python3 tests/mock_edit_test_resume.py /tmp/crush-blood-dev

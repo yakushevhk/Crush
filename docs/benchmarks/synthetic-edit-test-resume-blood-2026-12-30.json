@@ -1,0 +1,243 @@
+{
+  "binary": "/tmp/crush-blood",
+  "checks": {
+    "first_exit_zero": true,
+    "first_final_answer": true,
+    "mock_errors_empty": true,
+    "mock_saw_five_agent_requests": true,
+    "one_session_created": true,
+    "resume_exit_zero": true,
+    "resume_final_answer": true,
+    "source_corrected": true
+  },
+  "passed": true,
+  "raw": {
+    "first": {
+      "argv": [
+        "/tmp/crush-blood",
+        "--cwd",
+        "/tmp/crush-synthetic-gahfqizg/project",
+        "--data-dir",
+        "/tmp/crush-synthetic-gahfqizg/data",
+        "run",
+        "--yolo",
+        "fix the synthetic add function"
+      ],
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "edit-test-complete\n",
+      "wall_ms": 126.734
+    },
+    "provider_agent_request_count": 5,
+    "provider_errors": [],
+    "provider_message_roles": [
+      [
+        "system",
+        "user"
+      ],
+      [
+        "system",
+        "user"
+      ],
+      [
+        "system",
+        "user",
+        "assistant",
+        "tool"
+      ],
+      [
+        "system",
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+        "tool"
+      ],
+      [
+        "system",
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+        "tool",
+        "assistant",
+        "tool"
+      ],
+      [
+        "system",
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+        "tool",
+        "assistant",
+        "tool",
+        "assistant",
+        "user"
+      ]
+    ],
+    "provider_request_count": 6,
+    "provider_request_summaries": [
+      {
+        "last_messages": [
+          {
+            "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+            "role": "system"
+          },
+          {
+            "content": "Generate a concise title for the following content:\n\nfix the synthetic add function\n <think>\n\n</think>",
+            "role": "user"
+          }
+        ],
+        "message_count": 2,
+        "model": "synthetic-model",
+        "stream": true
+      },
+      {
+        "last_messages": [
+          {
+            "content": "You are Crush, an AI coding assistant working in the project at /tmp/crush-synthetic-gahfqizg/project. Use the provided tools to inspect and modify the project when needed. Prefer small exact edits. Do not invent file contents; inspect files before changing them. Permission mode is yolo. When the task is complete, answer concisely without calling more tools.",
+            "role": "system"
+          },
+          {
+            "content": "fix the synthetic add function",
+            "role": "user"
+          }
+        ],
+        "message_count": 2,
+        "model": "synthetic-model",
+        "stream": true
+      },
+      {
+        "last_messages": [
+          {
+            "content": "fix the synthetic add function",
+            "role": "user"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "function": {
+                  "arguments": "{\"file_path\": \"app.py\"}",
+                  "name": "view"
+                },
+                "id": "call_view",
+                "type": "function"
+              }
+            ]
+          },
+          {
+            "content": "1\tdef add(a, b):\n2\t    return a - b\n",
+            "role": "tool",
+            "tool_call_id": "call_view"
+          }
+        ],
+        "message_count": 4,
+        "model": "synthetic-model",
+        "stream": true
+      },
+      {
+        "last_messages": [
+          {
+            "content": "1\tdef add(a, b):\n2\t    return a - b\n",
+            "role": "tool",
+            "tool_call_id": "call_view"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "function": {
+                  "arguments": "{\"file_path\": \"app.py\", \"old_string\": \"def add(a, b):\\n    return a - b\\n\", \"new_string\": \"def add(a, b):\\n    return a + b\\n\"}",
+                  "name": "edit"
+                },
+                "id": "call_edit",
+                "type": "function"
+              }
+            ]
+          },
+          {
+            "content": "edited app.py (1 replacement(s))\n",
+            "role": "tool",
+            "tool_call_id": "call_edit"
+          }
+        ],
+        "message_count": 6,
+        "model": "synthetic-model",
+        "stream": true
+      },
+      {
+        "last_messages": [
+          {
+            "content": "edited app.py (1 replacement(s))\n",
+            "role": "tool",
+            "tool_call_id": "call_edit"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "function": {
+                  "arguments": "{\"description\": \"run synthetic unit tests\", \"command\": \"python3 -m unittest -v\"}",
+                  "name": "bash"
+                },
+                "id": "call_test",
+                "type": "function"
+              }
+            ]
+          },
+          {
+            "content": "test_add (test_app.AddTest) ... ok\n\n----------------------------------------------------------------------\nRan 1 test in 0.000s\n\nOK\n",
+            "role": "tool",
+            "tool_call_id": "call_test"
+          }
+        ],
+        "message_count": 8,
+        "model": "synthetic-model",
+        "stream": true
+      },
+      {
+        "last_messages": [
+          {
+            "content": "test_add (test_app.AddTest) ... ok\n\n----------------------------------------------------------------------\nRan 1 test in 0.000s\n\nOK\n",
+            "role": "tool",
+            "tool_call_id": "call_test"
+          },
+          {
+            "content": "edit-test-complete",
+            "role": "assistant"
+          },
+          {
+            "content": "confirm the prior fix",
+            "role": "user"
+          }
+        ],
+        "message_count": 10,
+        "model": "synthetic-model",
+        "stream": true
+      }
+    ],
+    "second": {
+      "argv": [
+        "/tmp/crush-blood",
+        "--cwd",
+        "/tmp/crush-synthetic-gahfqizg/project",
+        "--data-dir",
+        "/tmp/crush-synthetic-gahfqizg/data",
+        "run",
+        "--yolo",
+        "--session",
+        "01a2c6b0-5f3a-7706-addd-953fe05139a5",
+        "confirm the prior fix"
+      ],
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "resume-complete\n",
+      "wall_ms": 8.188
+    },
+    "session_id": "01a2c6b0-5f3a-7706-addd-953fe05139a5",
+    "session_listing": null
+  },
+  "scenario": "synthetic_edit_test_resume"
+}

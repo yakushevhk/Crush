@@ -180,9 +180,48 @@ pub fn CrushConfig.empty() -> CrushConfig {
     CrushConfig {}
 }
 
+/// Upstream provider model lists contain full catalog objects (`{"id": ...}`),
+/// while the native runtime keeps only model ids. Normalize those entries before
+/// typed decoding so both upstream objects and the early string form load.
+priv fn normalize_model_objects(move value: std.json.Value) -> std.json.Value {
+    match move value {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                if keys[i] == "models" && values[i] is .List { items: raw_items } {
+                    let items = raw_items.clone()
+                    for item_index in 0..items.len() {
+                        if items[item_index] is .Object { .. } {
+                            if (try items[item_index].get("id")) is .Ok(id_value) {
+                                if id_value.as_str() is .Some(id) {
+                                    items[item_index] = .Str { value: id.clone() }
+                                }
+                            }
+                        } else {
+                            let nested_item = items[item_index].clone()
+                            items[item_index] = normalize_model_objects(move nested_item)
+                        }
+                    }
+                    values[i] = .List { items }
+                } else {
+                    values[i] = normalize_model_objects(move values[i].clone())
+                }
+            }
+            .Object { keys, values }
+        },
+        .List { items } => {
+            for i in 0..items.len() {
+                items[i] = normalize_model_objects(move items[i].clone())
+            }
+            .List { items }
+        },
+        other => move other,
+    }
+}
+
 /// Decode one `crush.json` document.
 pub fn decode_json(text: str) -> CrushConfig fails { std.json.Bad } {
-    std.json.decode<CrushConfig>(text)?
+    let value = std.json.Value.parse(text)?
+    std.json.decode<CrushConfig>(std.json.encode(normalize_model_objects(move value)))?
 }
 
 /// Read and decode one `crush.json` document.
@@ -1155,6 +1194,14 @@ test "json config decodes defaults and provider map" {
     assert openai.api_key == "$$OPENAI_API_KEY"
     assert cfg.permissions.default_mode == "yolo"
     assert cfg.options.attribution
+}
+
+test "json config accepts upstream provider model objects" {
+    let text = r#"{"providers":{"local":{"type":"openai-compat","models":[{"id":"alpha","name":"Alpha"},{"id":"beta","name":"Beta","cost":{"input":1}}]}},"models":{"large":{"provider":"local","model":"alpha"}}}"#
+    let cfg = decode_json(text)?
+    let local = cfg.providers.get("local")?
+    assert local.models == ["alpha", "beta"]
+    assert cfg.models.get("large")?.model == "alpha"
 }
 
 test "environment templates expand bare and braced names" {

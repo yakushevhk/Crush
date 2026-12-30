@@ -529,6 +529,16 @@ $arg_prompt" }
             small_selection = small_model_result.unwrap_or(small_selection)
         }
         small_selection.session_id = session_id.clone()
+        if !resumed {
+            let generated_title = agent.generate_session_title(small_selection, prompt)
+            if !generated_title.is_empty() {
+                meta.title = generated_title
+                try { let _ = session.save_meta(store, meta)? } catch {
+                    std.sys.IoError { .. } => print_err("crush: warning: could not persist generated session title"),
+                    std.Malformed { .. } => print_err("crush: warning: generated a malformed session path"),
+                }
+            }
+        }
         let custom_tools: Vec<config.NamedCustomTool> = []
         for name in cfg.custom_tools.keys_view() {
             if cfg.custom_tools.lookup(name) is .Some(tool_config) {
