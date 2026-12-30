@@ -1,0 +1,232 @@
+namespace config
+
+/// A model selected for a role in a Crush configuration.
+@derive(std.Json, std.Eq, std.Show)
+pub struct SelectedModel {
+    pub model: str = "",
+    pub provider: str = "",
+    pub reasoning_effort: str = "",
+    pub think: bool = false,
+    pub max_tokens: u64 = 0,
+}
+
+/// Static provider configuration as represented by upstream `crush.json`.
+/// OAuth, catalog rewrite programs, gateway programs, and provider-specific
+/// extension objects are deliberately separate later milestones.
+@derive(std.Json, std.Eq, std.Show)
+pub struct ProviderConfig {
+    pub id: str = "",
+    pub name: str = "",
+    pub base_url: str = "",
+    pub type: str = "openai",
+    pub api_key: str = "",
+    pub disable: bool = false,
+    pub system_prompt_prefix: str = "",
+    pub session_affinity_header: str = "",
+    pub flat_rate: bool = false,
+    pub models: Vec<str> = [],
+    pub extra_headers: Map<str, str> = Map.new(),
+}
+
+/// Permission defaults. The exact upstream rule language is larger; this
+/// model starts with the three user-facing modes and expands with the
+/// permission engine milestone.
+@derive(std.Json, std.Eq, std.Show)
+pub struct PermissionConfig {
+    pub default_mode: str = "normal",
+    pub allowed_commands: Vec<str> = [],
+    pub allowed_write_paths: Vec<str> = [],
+}
+
+/// Miscellaneous upstream options that are independent of the TUI.
+@derive(std.Json, std.Eq, std.Show)
+pub struct OptionsConfig {
+    pub data_directory: str = "",
+    pub attribution: bool = true,
+    pub auto_lsp: bool = true,
+    pub debug: bool = false,
+    pub max_background_jobs: u64 = 0,
+}
+
+/// Top-level `crush.json` shape implemented so far.
+@derive(std.Json, std.Eq, std.Show)
+pub struct CrushConfig {
+    pub providers: Map<str, ProviderConfig> = Map.new(),
+    pub models: Map<str, SelectedModel> = Map.new(),
+    pub permissions: PermissionConfig = PermissionConfig {},
+    pub options: OptionsConfig = OptionsConfig {},
+}
+
+pub fn CrushConfig.empty() -> CrushConfig {
+    CrushConfig {}
+}
+
+/// Decode one `crush.json` document.
+pub fn decode_json(text: str) -> CrushConfig fails { std.json.Bad } {
+    std.json.decode<CrushConfig>(text)?
+}
+
+/// Read and decode one `crush.json` document.
+pub fn read_json(path: str) -> CrushConfig needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let text = std.sys.Fs.read_text(path)?
+    decode_json(text)?
+}
+
+/// Context filenames upstream Crush understands. Directory entries ending in
+/// `/` mean recursive rule-directory discovery and are handled by the project
+/// context milestone rather than this simple file existence pass.
+pub fn context_file_names() -> Vec<str> {
+    [
+        ".github/copilot-instructions.md",
+        ".cursorrules",
+        "CLAUDE.md",
+        "CLAUDE.local.md",
+        "GEMINI.md",
+        "gemini.md",
+        "crush.md",
+        "crush.local.md",
+        "Crush.md",
+        "Crush.local.md",
+        "CRUSH.md",
+        "CRUSH.local.md",
+        "AGENTS.md",
+        "agents.md",
+        "Agents.md",
+    ]
+}
+
+/// Existing context files directly under `root`, in upstream precedence order.
+pub fn discover_context_files(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found: Vec<str> = []
+    for name in context_file_names() {
+        let path = std.path.join(root, name)
+        if std.sys.Fs.exists(path)? {
+            found.push(path)
+        }
+    }
+    found
+}
+
+
+/// Candidate project-level config files in the order tried by the bootstrap
+/// loader. User config and deep merging are separate parity milestones.
+pub fn project_config_candidates(root: str) -> Vec<str> {
+    [
+        std.path.join(root, "crush.json"),
+        std.path.join(root, ".crush/crush.json"),
+        std.path.join(root, ".config/crush/crush.json"),
+    ]
+}
+
+/// Load the first existing project config, or the empty config when none is
+/// present. Parse and I/O failures are intentionally fatal at this layer; the
+/// CLI decides how to present them.
+pub fn load_project_config(root: str) -> CrushConfig needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    for path in project_config_candidates(root) {
+        if std.sys.Fs.exists(path)? {
+            return read_json(path)?
+        }
+    }
+    CrushConfig.empty()
+}
+
+/// Read all directly discovered context files into one prompt-context block.
+pub fn read_context_block(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out = ""
+    for path in discover_context_files(root)? {
+        out.push("
+
+<!-- ")
+        out.push(path)
+        out.push(" -->
+")
+        out.push(std.sys.Fs.read_text(path)?)
+    }
+    out
+}
+
+priv fn ascii_ident_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+/// Expand `$NAME` and `${NAME}` environment references in `text`.
+/// Unknown variables expand to an empty string, matching the lenient behavior
+/// Crush needs for optional provider credentials. Command substitution is not
+/// implemented here; it belongs to the shellconfig/security milestone.
+pub fn expand_env(text: str) -> str needs { std.sys.Env } {
+    let out = ""
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) != '$' {
+            out.push(text[i..i + 1])
+            i += 1
+            continue
+        }
+        if i + 1 < text.len() && text.byte(i + 1) == '$' {
+            out.push("$")
+            i += 2
+            continue
+        }
+        if i + 1 < text.len() && text.byte(i + 1) == '{' {
+            let end = i + 2
+            while end < text.len() && text.byte(end) != '}' {
+                end += 1
+            }
+            if end < text.len() {
+                let name = text[i + 2..end].clone()
+                out.push(std.sys.Env.var(name) ?? "")
+                i = end + 1
+            } else {
+                out.push("$")
+                i += 1
+            }
+            continue
+        }
+        let end = i + 1
+        while end < text.len() && ascii_ident_byte(text.byte(end)) {
+            end += 1
+        }
+        if end == i + 1 {
+            out.push("$")
+            i += 1
+        } else {
+            let name = text[i + 1..end].clone()
+            out.push(std.sys.Env.var(name) ?? "")
+            i = end
+        }
+    }
+    out
+}
+
+/// Resolve a provider credential template. Empty templates stay empty;
+/// otherwise environment references are expanded at runtime.
+pub fn resolve_credential(template: str) -> str needs { std.sys.Env } {
+    if template.is_empty() { "" } else { expand_env(template) }
+}
+
+test "json config decodes defaults and provider map" {
+    let text = r#"{"providers":{"openai":{"api_key":"$OPENAI_API_KEY","base_url":"https://api.openai.com/v1"}},"permissions":{"default_mode":"yolo"}}"#
+    let cfg = decode_json(text)?
+    assert cfg.providers.len() == 1
+    let openai = cfg.providers.get("openai")?
+    assert openai.type == "openai"
+    assert openai.api_key == "$$OPENAI_API_KEY"
+    assert cfg.permissions.default_mode == "yolo"
+    assert cfg.options.attribution
+}
+
+test "environment templates expand bare and braced names" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("CRUSH_TEST_PRESENT", "yes")
+        assert expand_env("x$$CRUSH_TEST_ABSENT_A y") == "x y"
+        assert expand_env("x$${CRUSH_TEST_ABSENT_B}y") == "xy"
+        assert expand_env("$$$$CRUSH_TEST_ABSENT_C") == "$$CRUSH_TEST_ABSENT_C"
+        assert expand_env("$$CRUSH_TEST_PRESENT") == "yes"
+        assert expand_env("$${CRUSH_TEST_PRESENT}!") == "yes!"
+    }
+}
+
+test "context discovery preserves upstream ordering" {
+    assert context_file_names()[0] == ".github/copilot-instructions.md"
+    assert context_file_names().contains("AGENTS.md")
+}

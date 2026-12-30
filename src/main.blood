@@ -46,8 +46,10 @@ priv fn usage_error(message: str) -> u8 needs { std.sys.Stdio } {
     2
 }
 
-priv fn data_dir() -> str needs { std.sys.Env } {
-    if std.sys.Env.var("CRUSH_DATA_DIR") is .Some(custom) {
+priv fn data_dir(flag_value: str) -> str needs { std.sys.Env } {
+    if flag_value.len() > 0 {
+        flag_value
+    } else if std.sys.Env.var("CRUSH_DATA_DIR") is .Some(custom) {
         custom
     } else if std.sys.Env.var("XDG_DATA_HOME") is .Some(xdg) {
         "$xdg/crush"
@@ -79,18 +81,31 @@ priv fn cache_dir() -> str needs { std.sys.Env } {
     }
 }
 
-priv fn dirs_cmd() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+priv fn dirs_cmd(custom_data_dir: str) -> u8 needs { std.sys.Env, std.sys.Stdio } {
     try {
-        print_out("data:   ${data_dir()}\nconfig: ${config_dir()}\ncache:  ${cache_dir()}\n")?
+        print_out("data:   ${data_dir(custom_data_dir)}\nconfig: ${config_dir()}\ncache:  ${cache_dir()}\n")?
         0
     } catch {
         std.sys.IoError { .. } => 1,
     }
 }
 
-priv fn models_cmd() -> u8 needs { std.sys.Stdio } {
-    try {
-        print_out("""
+priv fn models_cmd(root: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let cfg = try { config.load_project_config(root)? } catch {
+        std.sys.IoError { .. } => {
+            print_err("crush: could not read crush.json")
+            return 1
+        },
+        std.Malformed { .. } => {
+            print_err("crush: crush.json is not valid UTF-8")
+            return 1
+        },
+        std.json.Bad { .. } => {
+            print_err("crush: crush.json is not valid configuration JSON")
+            return 1
+        },
+    }
+    let out = """
 Built-in provider catalog bootstrap (parity implementation in progress):
 
 hyper                   Hyper managed models
@@ -103,7 +118,29 @@ vertexai                Google Vertex AI models
 copilot                 GitHub Copilot models
 ollama                  Local Ollama models
 lmstudio                Local LM Studio models
-""")?
+"""
+    out.push("\nConfigured providers:\n")
+    if cfg.providers.len() == 0 {
+        out.push("  (none in crush.json)\n")
+    }
+    for key in cfg.providers.keys_view() {
+        if cfg.providers.lookup(key) is .Some(provider) {
+            let credential = config.resolve_credential(provider.api_key)
+            let auth = if provider.api_key.is_empty() { "no key" } else if credential.is_empty() { "unresolved key" } else { "key configured" }
+            let state = if provider.disable { "disabled" } else { "enabled" }
+            out.push("  ")
+            out.push(key)
+            out.push(" (")
+            out.push(provider.type)
+            out.push(", ")
+            out.push(state)
+            out.push(", ")
+            out.push(auth)
+            out.push(")\n")
+        }
+    }
+    try {
+        print_out(out)?
         0
     } catch {
         std.sys.IoError { .. } => 1,
@@ -141,46 +178,191 @@ priv fn interactive_cmd() -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn run_cmd(words: Vec<str>) -> u8 needs { std.sys.Stdio } {
+priv fn sessions_root(custom_data_dir: str) -> str needs { std.sys.Env } {
+    std.path.join(data_dir(custom_data_dir), "sessions")
+}
+
+priv fn effective_root(flag_cwd: str) -> str needs { std.sys.Env } {
+    if flag_cwd.len() > 0 { flag_cwd } else { std.sys.Env.var("PWD") ?? "." }
+}
+
+priv fn run_cmd(words: Vec<str>, custom_data_dir: str, flag_cwd: str, mode: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
     if words.len() == 0 {
         return usage_error("run requires a prompt")
     }
+    let root = effective_root(flag_cwd)
+    let cfg = try { config.load_project_config(root)? } catch {
+        std.sys.IoError { .. } => {
+            print_err("crush: could not read project crush.json")
+            return 1
+        },
+        std.Malformed { .. } => {
+            print_err("crush: project crush.json is not valid UTF-8")
+            return 1
+        },
+        std.json.Bad { .. } => {
+            print_err("crush: project crush.json is not valid configuration JSON")
+            return 1
+        },
+    }
+    let context = try { config.read_context_block(root)? } catch {
+        std.sys.IoError { .. } => {
+            print_err("crush: could not read project context files")
+            return 1
+        },
+        std.Malformed { .. } => {
+            print_err("crush: a project context file is not valid UTF-8")
+            return 1
+        },
+    }
     let prompt = std.text.join(words, " ")
+    let store = session.Store.at(sessions_root(custom_data_dir))
+    let session_id = try { session.new_session_id()? } catch {
+        e => {
+            print_err("crush: could not allocate a session id: $e")
+            return 1
+        },
+    }
+    let meta = session.make_meta(session_id, prompt[..std.num.min(prompt.len(), 80u64)].clone(), root)
     try {
-        print_out("Blood Crush agent runtime is not implemented yet.\nReceived prompt: $prompt\n")?
+        session.save_meta(store, meta)?
+        session.append_message(store, session.make_message(session_id, session.Role.User, prompt)?)?
+    } catch {
+        std.sys.IoError { .. } => {
+            print_err("crush: could not write the session journal")
+            return 1
+        },
+        std.Malformed { .. } => {
+            print_err("crush: generated a malformed session path")
+            return 1
+        },
+        std.os.Errno { .. } => {
+            print_err("crush: could not allocate random message ids")
+            return 1
+        },
+    }
+    try {
+        print_out("Blood Crush agent runtime is not implemented yet.\nSession journal created: $session_id\nConfigured providers: ${cfg.providers.len()}\nPermission mode: $mode\nContext bytes: ${context.len()}\nReceived prompt: $prompt\n")?
         1
     } catch {
         std.sys.IoError { .. } => 1,
     }
 }
 
-priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Stdio } {
-    if args.len() == 0 {
-        return interactive_cmd()
+priv fn session_list_cmd(custom_data_dir: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let store = session.Store.at(sessions_root(custom_data_dir))
+    try {
+        let ids = session.list_ids(store)?
+        if ids.len() == 0 {
+            print_out("no sessions\n")?
+            return 0
+        }
+        let out = ""
+        for id in ids {
+            out.push(id)
+            let maybe_meta: Option<session.Meta> = try { session.load_meta(store, id)? }
+            if maybe_meta is .Some(meta) {
+                out.push("\t")
+                out.push(meta.title)
+            }
+            out.push("\n")
+        }
+        print_out(out)?
+        0
+    } catch {
+        e => {
+            print_err("crush: could not list sessions: $e")
+            1
+        },
     }
-    let command = args[0]
-    match command {
-        "--help" | "-h" | "help" => {
-            try {
-                print_out(help_text())?
-                0
-            } catch {
-                std.sys.IoError { .. } => 1,
-            }
+}
+
+priv fn session_show_cmd(custom_data_dir: str, id: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let store = session.Store.at(sessions_root(custom_data_dir))
+    try {
+        let meta = session.load_meta(store, id)?
+        let messages = session.load_messages(store, id)?
+        let out = std.json.encode(meta)
+        out.push("\n")
+        out.push(session.encode_messages_jsonl(messages))
+        print_out(out)?
+        0
+    } catch {
+        std.sys.IoError { .. } => {
+            print_err("crush: could not read session $id")
+            1
         },
-        "--version" | "-V" | "version" => {
-            try {
-                print_out("crush $VERSION (blood rewrite)\n")?
-                0
-            } catch {
-                std.sys.IoError { .. } => 1,
-            }
+        std.Malformed { .. } => {
+            print_err("crush: session $id is malformed")
+            1
         },
-        "dirs" => dirs_cmd(),
-        "models" => models_cmd(),
+        std.json.Bad { .. } => {
+            print_err("crush: session $id contains invalid JSON")
+            1
+        },
+    }
+}
+
+priv fn session_cmd(args: Vec<str>, custom_data_dir: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if args.len() == 0 || args[0] == "list" {
+        return session_list_cmd(custom_data_dir)
+    }
+    if args[0] == "show" {
+        if args.len() < 2 { return usage_error("session show requires a session id") }
+        return session_show_cmd(custom_data_dir, args[1])
+    }
+    usage_error("unknown session command: ${args[0]}")
+}
+
+priv fn version_cmd() -> u8 needs { std.sys.Stdio } {
+    try {
+        print_out("crush $VERSION (blood rewrite)\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}
+
+priv fn help_cmd() -> u8 needs { std.sys.Stdio } {
+    try {
+        print_out(help_text())?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}
+
+priv fn unimplemented_cmd(command: str) -> u8 needs { std.sys.Stdio } {
+    print_err("crush '$command' is recognized but not implemented yet in the Blood port")
+    print_err("see docs/PARITY.md for the implementation ledger")
+    1
+}
+
+priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+    let parsed = try { cli_parse.parse(args)? } catch {
+        e => {
+            print_err("crush: ${e.message}")
+            print_err("try 'crush --help'")
+            return 2
+        },
+    }
+    if parsed.help {
+        return help_cmd()
+    }
+    if parsed.version {
+        return version_cmd()
+    }
+    match parsed.command {
+        "interactive" => interactive_cmd(),
+        "help" => help_cmd(),
+        "version" => version_cmd(),
+        "dirs" => dirs_cmd(parsed.data_dir),
+        "models" => models_cmd(effective_root(parsed.cwd)),
         "schema" => schema_cmd(),
-        "run" => run_cmd(args.slice(1, args.len())),
-        _ => usage_error("unknown command or unsupported flag: $command"),
+        "run" => run_cmd(parsed.args, parsed.data_dir, parsed.cwd, cli_parse.permission_mode(parsed)),
+        "session" => session_cmd(parsed.args, parsed.data_dir),
+        "acp" | "login" | "logout" | "logs" | "projects" | "server" | "stats" | "usage" | "update-providers" | "plugin" => unimplemented_cmd(parsed.command),
+        _ => usage_error("unknown command: ${parsed.command}"),
     }
 }
 

@@ -14,13 +14,13 @@ Statuses:
 | Area | Status | Notes |
 | --- | --- | --- |
 | Blood package scaffold | partial | Package, CLI entry, smoke test, initial command dispatch |
-| CLI surface | partial | `help`, `version`, `dirs`, `models`, `schema`, placeholder `run`; most flags/subcommands missing |
+| CLI surface | partial | Persistent global flag parser, mutual-exclusion validation, `help`, `version`, `dirs`, `models`, `schema`, placeholder `run`, and initial `session list/show`; many subcommands still missing |
 | Directory resolution | partial | XDG/data/config/cache resolution without full upstream compatibility or `--data-dir` merging |
 | Agent runtime | planned | No LLM loop yet |
 | Provider runtime | planned | Static bootstrap model catalog only |
 | Interactive TUI | planned | Placeholder exits with explanation |
 | Non-interactive run | planned | CLI accepts prompt but does not execute an agent |
-| Session persistence | planned | Design selected; implementation pending |
+| Session persistence | partial | JSONL bootstrap store creates session metadata and user-message journals; list/show commands exist; SQLite parity pending |
 | Built-in tools | planned | Registry and implementations pending |
 | Permissions | planned | Modes and shell/write safety rules pending |
 | MCP | planned | Blood `mcp` packages exist; integration pending |
@@ -44,14 +44,14 @@ Statuses:
 | `crush --data-dir/-D` | planned | Environment-based directory resolution exists only |
 | `crush --debug/-d` | planned | Debug logging pipeline missing |
 | `crush --host/-H` | planned | Client/server connection missing |
-| `crush --yolo/-y`, `-yy` | planned | Permission system missing |
-| `crush --sysadmin` | planned | Permission system missing |
-| `crush --normal` | planned | Permission system missing |
+| `crush --yolo/-y`, `-yy` | partial | CLI parsing and mode derivation implemented; enforcement pending |
+| `crush --sysadmin` | partial | CLI parsing and mode derivation implemented; enforcement pending |
+| `crush --normal` | partial | CLI parsing and mode derivation implemented; enforcement pending |
 | `crush --clean` | planned | Clean-state isolation missing |
 | `crush --channels` | planned | MCP channels missing |
 | `crush --prompt` | planned | Prompt flag injection missing |
-| `crush --session/-s` | planned | Session resume missing |
-| `crush --continue/-C` | planned | Latest-session lookup missing |
+| `crush --session/-s` | partial | Global flag parses and validates; resume behavior missing |
+| `crush --continue/-C` | partial | Global flag parses and validates; resume behavior missing |
 | `crush run --quiet` | planned | Spinner/output mode missing |
 | `crush run --verbose` | planned | Log streaming missing |
 | `crush run --model/-m` | planned | Model selection missing |
@@ -66,7 +66,7 @@ Statuses:
 | `crush logout` | planned | Credential removal missing |
 | `crush schema` | partial | Bootstrap schema only; complete generated schema missing |
 | `crush stats` | planned | Usage/cost aggregation missing |
-| `crush session` subcommands | planned | List/show/delete/export/resume behavior missing |
+| `crush session` subcommands | partial | `list` and `show` work against the bootstrap JSONL store; delete/export/resume missing |
 | `crush server` | planned | Daemon/socket/HTTP lifecycle missing |
 | `crush plugin` subcommands | planned | Install/list/update/remove missing |
 | shell completion/manpages | planned | Not yet scoped |
@@ -112,11 +112,11 @@ Each row corresponds to a tool implementation or closely related tool family in 
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| `crush.json` loading | planned | JSON decode, validation, merging pending |
+| `crush.json` loading | partial | Typed decode and first-project-file loading implemented; validation, user config, and merging pending |
 | `crushrc` Bash config | planned | Major upstream feature; requires shellconfig-compatible evaluator |
 | `.crush` project config | planned | Discovery/merge order pending |
 | user config directory | partial | Path resolution only |
-| environment variable expansion | planned | API keys, URLs, headers, MCP config |
+| environment variable expansion | partial | `$VAR` and `${VAR}` expansion implemented for credential templates; command substitution and full shell semantics pending |
 | provider definitions | planned | Full provider/model schema pending |
 | model selection aliases | planned | Large/small/default resolution pending |
 | permissions config | planned | Rules, allowed commands, default mode |
@@ -126,7 +126,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | keybindings/themes/options | planned | TUI integration dependent |
 | plugins as trusted shell config | planned | Install/lock model pending |
 | schema generation | partial | Placeholder schema output only |
-| context files (`AGENTS.md`, `CRUSH.md`, etc.) | planned | Discovery and prompt concatenation pending |
+| context files (`AGENTS.md`, `CRUSH.md`, etc.) | partial | Direct root-file discovery and concatenation implemented; recursive rules and prompt integration pending |
 
 ## Provider/model parity
 
@@ -218,8 +218,8 @@ Each row corresponds to a tool implementation or closely related tool family in 
 ## Immediate milestone sequence
 
 1. Establish repo scaffold, parity ledger, architecture, and testable CLI skeleton. **(this commit)**
-2. Implement config model/discovery/merge for `crush.json`, context-file discovery, and global flag parsing.
-3. Implement session/message domain types and JSONL journal persistence behind a storage trait/layer.
+2. Implement config model/discovery/merge for `crush.json`, context-file discovery, and global flag parsing. **(partially landed)**
+3. Implement session/message domain types and JSONL journal persistence behind a storage trait/layer. **(bootstrap landed)**
 4. Implement local file tools (`view`, `write`, `edit`, `ls`, `glob`, `grep`) with permission hooks.
 5. Implement shell execution and background jobs.
 6. Add HTTP/TLS dependencies and implement OpenAI-compatible non-streaming then streaming calls.

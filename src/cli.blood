@@ -1,0 +1,229 @@
+namespace cli_parse
+
+/// Parsed persistent Crush flags plus the selected command. This parser is
+/// intentionally independent of terminal and process effects so compatibility
+/// cases can be tested in the Blood VM.
+@derive(std.Eq, std.Show)
+pub struct ParsedCli {
+    pub command: str = "interactive",
+    pub args: Vec<str> = [],
+    pub cwd: str = "",
+    pub data_dir: str = "",
+    pub host: str = "",
+    pub debug: bool = false,
+    pub yolo: u64 = 0,
+    pub sysadmin: bool = false,
+    pub normal: bool = false,
+    pub clean: bool = false,
+    pub session: str = "",
+    pub continue_recent: bool = false,
+    pub prompt: str = "",
+    pub help: bool = false,
+    pub version: bool = false,
+}
+
+@derive(std.Eq, std.Show)
+pub struct CliError {
+    pub message: str,
+}
+
+priv fn take_value(args: Vec<str>, at: u64, flag: str) -> (str, u64) fails { CliError } {
+    if at + 1 >= args.len() {
+        fail CliError { message: "$flag requires a value" }
+    }
+    (args[at + 1].clone(), at + 2)
+}
+
+priv fn inline_value(word: str, flag: str) -> Option<str> {
+    if word.starts_with("$flag=") {
+        .Some(word[flag.len() + 1..word.len()].clone())
+    } else {
+        .None
+    }
+}
+
+priv fn mode_conflict(parsed: ParsedCli) -> bool {
+    let modes: u64 = (if parsed.yolo > 0 { 1 } else { 0 }) + (if parsed.sysadmin { 1 } else { 0 }) + (if parsed.normal { 1 } else { 0 })
+    modes > 1
+}
+
+/// Parse argv after the executable name. Persistent flags are recognized
+/// before the command; everything after the first command word belongs to that
+/// command. Command-local flag parsing is layered on top of this result.
+pub fn parse(args: Vec<str>) -> ParsedCli fails { CliError } {
+    let parsed = ParsedCli {}
+    let i: u64 = 0
+    while i < args.len() {
+        let word = args[i]
+        if word == "--" {
+            i += 1
+            if i < args.len() {
+                parsed.command = args[i].clone()
+                parsed.args = args.slice(i + 1, args.len())
+            }
+            break
+        }
+        if !word.starts_with("-") || word == "-" {
+            parsed.command = word.clone()
+            parsed.args = args.slice(i + 1, args.len())
+            break
+        }
+        if word == "-h" || word == "--help" {
+            parsed.help = true
+            i += 1
+            continue
+        }
+        if word == "-V" || word == "--version" {
+            parsed.version = true
+            i += 1
+            continue
+        }
+        if word == "-d" || word == "--debug" {
+            parsed.debug = true
+            i += 1
+            continue
+        }
+        if word == "-y" || word == "--yolo" {
+            parsed.yolo += 1
+            i += 1
+            continue
+        }
+        if word == "-yy" {
+            parsed.yolo += 2
+            i += 1
+            continue
+        }
+        if word == "--sysadmin" {
+            parsed.sysadmin = true
+            i += 1
+            continue
+        }
+        if word == "--normal" {
+            parsed.normal = true
+            i += 1
+            continue
+        }
+        if word == "--clean" {
+            parsed.clean = true
+            i += 1
+            continue
+        }
+        if word == "-C" || word == "--continue" {
+            parsed.continue_recent = true
+            i += 1
+            continue
+        }
+        if word == "-c" || word == "--cwd" {
+            let (value, next) = take_value(args, i, word)?
+            parsed.cwd = value
+            i = next
+            continue
+        }
+        if inline_value(word, "--cwd") is .Some(value) {
+            parsed.cwd = value
+            i += 1
+            continue
+        }
+        if word == "-D" || word == "--data-dir" {
+            let (value, next) = take_value(args, i, word)?
+            parsed.data_dir = value
+            i = next
+            continue
+        }
+        if inline_value(word, "--data-dir") is .Some(value) {
+            parsed.data_dir = value
+            i += 1
+            continue
+        }
+        if word == "-H" || word == "--host" {
+            let (value, next) = take_value(args, i, word)?
+            parsed.host = value
+            i = next
+            continue
+        }
+        if inline_value(word, "--host") is .Some(value) {
+            parsed.host = value
+            i += 1
+            continue
+        }
+        if word == "-s" || word == "--session" {
+            let (value, next) = take_value(args, i, word)?
+            parsed.session = value
+            i = next
+            continue
+        }
+        if inline_value(word, "--session") is .Some(value) {
+            parsed.session = value
+            i += 1
+            continue
+        }
+        if word == "--prompt" {
+            let (value, next) = take_value(args, i, word)?
+            parsed.prompt = value
+            i = next
+            continue
+        }
+        if inline_value(word, "--prompt") is .Some(value) {
+            parsed.prompt = value
+            i += 1
+            continue
+        }
+        fail CliError { message: "unknown global flag: $word" }
+    }
+    if mode_conflict(parsed) {
+        fail CliError { message: "--yolo, --sysadmin, and --normal are mutually exclusive" }
+    }
+    if parsed.session.len() > 0 && parsed.continue_recent {
+        fail CliError { message: "--session and --continue are mutually exclusive" }
+    }
+    if parsed.clean && (parsed.data_dir.len() > 0 || parsed.host.len() > 0 || parsed.session.len() > 0 || parsed.continue_recent) {
+        fail CliError { message: "--clean cannot be combined with --data-dir, --host, --session, or --continue" }
+    }
+    parsed
+}
+
+/// Effective permission mode following upstream CLI semantics: one `-y`
+/// skips prompts but still blocks dangerous commands; `-yy` or `--sysadmin`
+/// allows them; `--normal` always asks.
+pub fn permission_mode(parsed: ParsedCli) -> str {
+    if parsed.sysadmin || parsed.yolo >= 2 {
+        "sysadmin"
+    } else if parsed.yolo == 1 {
+        "yolo"
+    } else {
+        "normal"
+    }
+}
+
+test "parses persistent flags before a command" {
+    let parsed = parse(["--debug", "--cwd", "/tmp/work", "-y", "run", "hello", "world"])?
+    assert parsed.command == "run"
+    assert parsed.args == ["hello", "world"]
+    assert parsed.cwd == "/tmp/work"
+    assert parsed.debug
+    assert parsed.yolo == 1
+    assert permission_mode(parsed) == "yolo"
+}
+
+test "sysadmin is equivalent to double yolo" {
+    assert permission_mode(parse(["--sysadmin"])?) == "sysadmin"
+    assert permission_mode(parse(["-yy"])?) == "sysadmin"
+}
+
+test "mutually exclusive modes are rejected" {
+    let result = try parse(["--normal", "--sysadmin"])
+    assert result.is_err()
+}
+
+test "session and continue are rejected together" {
+    let result = try parse(["--session", "abc", "--continue"])
+    assert result.is_err()
+}
+
+test "inline flag values are accepted" {
+    let parsed = parse(["--cwd=/tmp/x", "--data-dir=/tmp/d", "--host=local", "models"])?
+    assert parsed.cwd == "/tmp/x"
+    assert parsed.data_dir == "/tmp/d"
+    assert parsed.host == "local"
+    assert parsed.command == "models"
+}
