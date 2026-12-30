@@ -105,6 +105,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | `todos` | partial | Full-list replacement validates statuses, persists per session, and returns upstream-style progress summary; metadata transitions, one-in-progress enforcement, and TUI rendering pending |
 | `question` | partial | Interactive line-oriented structured questions support 1-5 yes_no/single_choice/multi_choice/free_text entries, numbered choice mapping, cancellation, and answer feedback; tabbed TUI confirmation, rich markdown, keyboard multi-select, metadata, cancellation propagation, and ACP forms pending |
 | `recall` | planned | Prior-session/context recall |
+| `lsp_replace_symbol` | partial | DocumentSymbol-driven replace/add_before/add_after/delete over whole spanned lines with durable writes and normal write-permission integration; approval snapshots, diff metadata, post-edit diagnostics, and exact workspace-edit engine pending |
 | `lsp_symbols` | partial | Framed one-shot `textDocument/documentSymbol` recursive outlines with upstream kind names and one-based line labels; persistent lifecycle pending |
 | `lsp_references` | partial | Grep-candidate symbol resolution plus framed one-shot LSP references grouped by file; persistent lifecycle and candidate iteration pending |
 | `references` | planned | Context reference insertion |

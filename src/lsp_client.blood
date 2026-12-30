@@ -820,6 +820,125 @@ priv fn document_symbols_output(value: std.json.Value) -> str {
     ""
 }
 
+
+priv fn find_named_symbol(items: buf<std.json.Value>, name: str) -> Option<std.json.Value> {
+    for i in 0..items.len() {
+        let item = items[i].clone()
+        if value_string(item, "name") == name { return .Some(item) }
+        if (try item.get("children")) is .Ok(children) {
+            if children is .List { items: child_items } {
+                if find_named_symbol(child_items, name) is .Some(found) { return .Some(found) }
+            }
+        }
+    }
+    .None
+}
+
+priv fn line_start_offsets(text: str) -> Vec<u64> {
+    let offsets: Vec<u64> = [0]
+    for i in 0..text.len() {
+        if text.byte(i) == 10 { offsets.push(i + 1) }
+    }
+    offsets
+}
+
+priv fn byte_for_line_start(text: str, line: u64) -> u64 {
+    let offsets = line_start_offsets(text)
+    if line >= offsets.len() { return text.len() }
+    offsets[line]
+}
+
+priv fn byte_for_line_end(text: str, line: u64) -> u64 {
+    let start = byte_for_line_start(text, line)
+    for i in start..text.len() {
+        if text.byte(i) == 10 { return i }
+    }
+    text.len()
+}
+
+priv fn replace_byte_range(text: str, start: u64, end: u64, replacement: str) -> str {
+    let out = text[0..start].clone()
+    out.push(replacement)
+    if end < text.len() { out.push(text[end..text.len()]) }
+    out
+}
+
+/// Inputs for a symbol-line edit; grouping prevents transposing the adjacent
+/// path/symbol/replacement/action strings.
+pub struct ReplaceSymbolInput {
+    pub root: str = "",
+    pub full: str = "",
+    pub relative_path: str = "",
+    pub symbol: str = "",
+    pub replacement: str = "",
+    pub action: str = "",
+    pub servers: Vec<config.NamedLspServer> = [],
+}
+
+/// Replace, insert around, or delete the whole lines spanned by a named document symbol.
+pub fn replace_symbol(input: ReplaceSymbolInput) -> DiagnosticsResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let root = input.root
+    let full = input.full
+    let relative_path = input.relative_path
+    let symbol = input.symbol
+    let replacement = input.replacement
+    let action = input.action
+    let servers = input.servers
+    if symbol.trim().is_empty() { return DiagnosticsResult { error: "symbol is required" } }
+    if action != "replace" && action != "add_before" && action != "add_after" && action != "delete" {
+        return DiagnosticsResult { error: "invalid action \"$action\": must be replace, add_before, add_after, or delete" }
+    }
+    if action != "delete" && replacement.is_empty() {
+        return DiagnosticsResult { error: "replacement is required for action \"$action\"" }
+    }
+    let extension = if (try relative_path.rfind(".")) is .Ok(at) { relative_path[at + 1..relative_path.len()].clone() } else { "" }
+    for named in servers {
+        if named.config.disabled { continue }
+        if !(named.config.filetypes.len() == 0 || named.config.filetypes.contains(extension)) { continue }
+        let text = try {
+            std.sys.Fs.read_text(full)?
+        } catch {
+            std.sys.IoError { .. } => return DiagnosticsResult { error: "could not read file: $relative_path" },
+            std.Malformed { .. } => return DiagnosticsResult { error: "file is not valid UTF-8: $relative_path" },
+        }
+        let result = position_request(PositionRequestInput { server_name: named.name.clone(), server: named.config.clone(), project_root: root.clone(), path: full.clone(), text: text.clone(), method: "textDocument/documentSymbol" })
+        if !result.error.is_empty() { return DiagnosticsResult { error: result.error.clone() } }
+        let target_opt: Option<std.json.Value> = .None
+        if result.value is .List { items } {
+            target_opt = find_named_symbol(items, symbol)
+        }
+        let .Some(target) = target_opt else { return DiagnosticsResult { error: "symbol '$symbol' not found in $relative_path" } }
+        let .Some(range) = symbol_range(target) else { return DiagnosticsResult { error: "symbol '$symbol' has no range in $relative_path" } }
+        let start_line: u64 = 0
+        let end_line: u64 = 0
+        if (try range.get("start")) is .Ok(start) {
+            if (try start.get("line")) is .Ok(raw) { start_line = raw.as_u64() ?? 0 }
+        }
+        if (try range.get("end")) is .Ok(endpos) {
+            if (try endpos.get("line")) is .Ok(raw) { end_line = raw.as_u64() ?? 0 }
+        }
+        let start_byte = byte_for_line_start(text, start_line)
+        let end_byte = byte_for_line_end(text, end_line)
+        let updated = if action == "replace" {
+            replace_byte_range(text, start_byte, end_byte, replacement)
+        } else if action == "add_before" {
+            replace_byte_range(text, start_byte, start_byte, "$replacement\n")
+        } else if action == "add_after" {
+            replace_byte_range(text, end_byte, end_byte, "\n$replacement")
+        } else {
+            let delete_end = byte_for_line_start(text, end_line + 1)
+            replace_byte_range(text, start_byte, delete_end, "")
+        }
+        let wrote: Option<()> = try { std.sys.Fs.write_durable(full, updated, std.os.SyncMode.Ordered)? }
+        if wrote.is_none() { return DiagnosticsResult { error: "failed to write file: $relative_path" } }
+        if action == "replace" { return DiagnosticsResult { output: "Replaced symbol '$symbol' in $full (lines ${start_line + 1}-${end_line + 1})" } }
+        if action == "add_before" { return DiagnosticsResult { output: "Inserted before symbol '$symbol' in $full (before line ${start_line + 1})" } }
+        if action == "add_after" { return DiagnosticsResult { output: "Inserted after symbol '$symbol' in $full (after line ${end_line + 1})" } }
+        return DiagnosticsResult { output: "Deleted symbol '$symbol' from $full (lines ${start_line + 1}-${end_line + 1})" }
+    }
+    DiagnosticsResult { error: "no configured LSP server handles this file type" }
+}
+
 /// List hierarchical document symbols through textDocument/documentSymbol.
 pub fn document_symbols(root: str, full: str, relative_path: str, servers: Vec<config.NamedLspServer>) -> DiagnosticsResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let extension = if (try relative_path.rfind(".")) is .Ok(at) { relative_path[at + 1..relative_path.len()].clone() } else { "" }

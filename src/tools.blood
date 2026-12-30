@@ -42,6 +42,7 @@ pub fn tool_specs() -> Vec<provider.ChatTool> {
         spec("get_mcp_prompt", "Get a prompt template from an MCP server with optional string arguments.", r#"{"type":"object","properties":{"mcp_name":{"type":"string","description":"The MCP server name"},"prompt_name":{"type":"string","description":"The prompt name to get"},"arguments":{"type":"object","additionalProperties":{"type":"string"}}},"required":["mcp_name","prompt_name"],"additionalProperties":false}"#),
         spec("question", "Ask the user structured questions and wait for answers. Use for clarification or choices you cannot make yourself.", r#"{"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":5,"items":{"type":"object","properties":{"label":{"type":"string"},"type":{"type":"string","enum":["yes_no","single_choice","multi_choice","free_text"]},"question":{"type":"string"},"description":{"type":"string"},"choices":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"label":{"type":"string"},"description":{"type":"string"}},"required":["id","label"],"additionalProperties":false}}},"required":["type","question"],"additionalProperties":false}},"confirm_title":{"type":"string"},"confirm_description":{"type":"string"}},"required":["questions"],"additionalProperties":false}"#),
         spec("todos", "Manage a structured task list for multi-step work; each task has pending/in_progress/completed state. Keep exactly one task in_progress at a time.", r#"{"type":"object","properties":{"todos":{"type":"array","items":{"type":"object","properties":{"content":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","completed"]},"active_form":{"type":"string"}},"required":["content","status","active_form"],"additionalProperties":false}}},"required":["todos"],"additionalProperties":false}"#),
+        spec("lsp_replace_symbol", "Replace, insert around, or delete the whole lines spanned by a named document symbol via LSP.", r#"{"type":"object","properties":{"symbol":{"type":"string"},"file_path":{"type":"string"},"replacement":{"type":"string"},"action":{"type":"string"}},"required":["symbol","file_path"],"additionalProperties":false}"#),
         spec("lsp_symbols", "List document symbols (functions, types, methods) for a file via LSP as a structured outline.", r#"{"type":"object","properties":{"file_path":{"type":"string"}},"required":["file_path"],"additionalProperties":false}"#),
         spec("lsp_definition", "Find the definition of a symbol by name via LSP; more language-aware than grep.", r#"{"type":"object","properties":{"symbol":{"type":"string"},"path":{"type":"string"}},"required":["symbol"],"additionalProperties":false}"#),
         spec("lsp_references", "Find all references to a symbol by name via LSP; more accurate than grep for code symbols.", r#"{"type":"object","properties":{"symbol":{"type":"string"},"path":{"type":"string"}},"required":["symbol"],"additionalProperties":false}"#),
@@ -649,7 +650,7 @@ pub fn explicitly_allowed_path(path: str, allowed: Vec<str>) -> bool {
 }
 
 priv fn write_capable(name: str) -> bool {
-    name == "write" || name == "edit" || name == "multiedit" || name == "download" || name == "fetch"
+    name == "write" || name == "edit" || name == "multiedit" || name == "download" || name == "fetch" || name == "lsp_replace_symbol"
 }
 
 pub fn explicitly_allowed_command(command: str, allowed: Vec<str>) -> bool {
@@ -1343,6 +1344,17 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
             let .Some(path) = file_path_field(args) else { return err("download requires file_path") }
             download_file(url, root, path)
         },
+        "lsp_replace_symbol" => {
+            let .Some(path) = file_path_field(args) else { return err("lsp_replace_symbol requires file_path") }
+            let .Some(symbol) = string_field(args, "symbol") else { return err("lsp_replace_symbol requires symbol") }
+            let full = try { project_path(root, path)? } catch {
+                std.Malformed { .. } => return err("unsafe path: $path"),
+            }
+            let action = string_field(args, "action") ?? "replace"
+            let replacement = string_field(args, "replacement") ?? ""
+            let result = lsp_client.replace_symbol(lsp_client.ReplaceSymbolInput { root: root.clone(), full, relative_path: path, symbol, replacement, action, servers: lsp_servers.clone() })
+            if !result.error.is_empty() { err(result.error) } else { ok(result.output) }
+        },
         "lsp_symbols" => {
             let .Some(path) = file_path_field(args) else { return err("lsp_symbols requires file_path") }
             let full = try { project_path(root, path)? } catch {
@@ -1459,7 +1471,7 @@ test "json field extraction reads scalars" {
 
 test "tool schemas are valid JSON objects" {
     let specs = tool_specs()
-    assert specs.len() == 23
+    assert specs.len() == 24
     assert specs[0].function.parameters.is_object()
     let encoded = std.json.encode(specs[0])
     assert encoded.contains("\"name\":\"view\"")

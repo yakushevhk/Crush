@@ -91,13 +91,17 @@ class MockProvider:
                         elif count == 6:
                             assert 'Function synthetic_symbol (line 1)' in json.dumps(body), json.dumps(body)
                             assert 'Method helper (line 2)' in json.dumps(body), json.dumps(body)
+                            msg=tool_message('call_lsp_replace','lsp_replace_symbol',{'symbol':'helper','file_path':'pkg/target.py','replacement':'    replaced = True','action':'replace'})
+                        elif count == 7:
+                            assert "Replaced symbol 'helper'" in json.dumps(body), json.dumps(body)
+                            assert '(lines 2-2)' in json.dumps(body), json.dumps(body)
                             msg={"role":"assistant","content":"lsp-complete"}
                         else:
                             raise AssertionError('unexpected request')
                     response={"id":"chatcmpl-x","object":"chat.completion","created":1,"model":body['model'],"choices":[{"index":0,"message":msg,"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}
                     raw=json.dumps(response).encode()
                     self.send_response(200); self.send_header('content-type','application/json'); self.send_header('content-length',str(len(raw))); self.end_headers(); self.wfile.write(raw)
-                    if body.get('tools') and count == 6: outer.done.set()
+                    if body.get('tools') and count == 7: outer.done.set()
                 except Exception as exc:
                     outer.errors.append(repr(exc)); outer.done.set()
                     raw=json.dumps({'error':{'message':repr(exc)}}).encode()
@@ -132,7 +136,8 @@ def main():
             'root_marker_workspace':str(project) in json.dumps(provider.requests),
             'exit_zero':proc.returncode==0,
             'final_answer':'lsp-complete' in proc.stdout,
-            'six_agent_requests':provider.agent_requests==6,
+            'seven_agent_requests':provider.agent_requests==7,
+            'replacement_written':'    replaced = True' in (project/'pkg'/'target.py').read_text(),
             'mock_errors_empty':not provider.errors,
         }
         report={'scenario':'lsp_diagnostics','passed':all(checks.values()),'checks':checks,'raw':{'wall_ms':wall_ms,'stdout':proc.stdout,'stderr':proc.stderr,'provider_errors':provider.errors,'agent_requests':provider.agent_requests,'request_count':len(provider.requests),'final_wire_messages':provider.requests[-1].get('messages',[]) if provider.requests else []}}
