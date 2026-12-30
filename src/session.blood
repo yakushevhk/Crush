@@ -210,6 +210,16 @@ pub fn add_usage(store: Store, id: str, prompt: u64, completion: u64, total: u64
 }
 
 
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct Summary {
+    pub id: str = "",
+    pub uuid: str = "",
+    pub title: str = "",
+    pub created_unix_ms: i64 = 0,
+    pub modified_unix_ms: i64 = 0,
+}
+
 /// Resolve an exact session id or unique id prefix. The result uses str errors
 /// because this is user-input validation rather than an exceptional runtime
 /// failure.

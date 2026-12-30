@@ -500,12 +500,26 @@ $arg_prompt" }
     }
 }
 
-priv fn session_list_cmd(custom_data_dir: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+priv fn session_list_cmd(custom_data_dir: str, json_output: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let store = session.Store.at(sessions_root(custom_data_dir))
     try {
         let ids = session.list_ids(store)?
         if ids.len() == 0 {
-            print_out("no sessions\n")?
+            if json_output {
+                print_out("[]\n")?
+            } else {
+                print_out("no sessions\n")?
+            }
+            return 0
+        }
+        if json_output {
+            let summaries: Vec<session.Summary> = []
+            for id in ids {
+                let meta = session.load_meta(store, id)?
+                summaries.push(session.Summary { id: id.clone(), uuid: id.clone(), title: meta.title.clone(), created_unix_ms: meta.created_unix_ms, modified_unix_ms: meta.updated_unix_ms })
+            }
+            print_out(std.json.encode(summaries))?
+            print_out("\n")?
             return 0
         }
         let out = ""
@@ -521,8 +535,16 @@ priv fn session_list_cmd(custom_data_dir: str) -> u8 needs { std.sys.Env, std.sy
         print_out(out)?
         0
     } catch {
-        e => {
-            print_err("crush: could not list sessions: $e")
+        std.sys.IoError { .. } => {
+            print_err("crush: could not list sessions")
+            1
+        },
+        std.Malformed { .. } => {
+            print_err("crush: a session is malformed")
+            1
+        },
+        std.json.Bad { .. } => {
+            print_err("crush: a session contains invalid JSON")
             1
         },
     }
@@ -774,9 +796,9 @@ priv fn session_delete_cmd(custom_data_dir: str, id: str) -> u8 needs { std.sys.
     }
 }
 
-priv fn session_cmd(args: Vec<str>, custom_data_dir: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn session_cmd(args: Vec<str>, custom_data_dir: str, json_output: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if args.len() == 0 || args[0] == "list" {
-        return session_list_cmd(custom_data_dir)
+        return session_list_cmd(custom_data_dir, json_output)
     }
     if args[0] == "show" {
         if args.len() < 2 { return usage_error("session show requires a session id") }
@@ -854,7 +876,7 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
         "models" => models_cmd(effective_root(parsed.cwd)),
         "schema" => schema_cmd(),
         "run" => run_cmd(RunOptions { words: parsed.args.clone(), custom_data_dir: parsed.data_dir.clone(), flag_cwd: parsed.cwd.clone(), mode: cli_parse.permission_mode(parsed), requested_session: parsed.session.clone(), continue_recent: parsed.continue_recent, model: parsed.model.clone(), small_model: parsed.small_model.clone(), reasoning_effort: parsed.reasoning_effort.clone(), verbose: parsed.verbose, explicit_normal: parsed.normal }),
-        "session" | "sessions" | "s" => session_cmd(parsed.args, parsed.data_dir),
+        "session" | "sessions" | "s" => session_cmd(parsed.args, parsed.data_dir, parsed.json),
         "stats" => stats_cmd(parsed.data_dir),
         "projects" => projects_cmd(parsed.data_dir, parsed.json),
         "logs" => logs_cmd(parsed.data_dir, parsed.follow, parsed.tail),
