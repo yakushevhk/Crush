@@ -172,7 +172,7 @@ def main():
             "responsive_screenshot": str(mid_png),
             "responsive_screenshot_sha256": hashlib.sha256(mid_png.read_bytes()).hexdigest(),
             "responsive_screenshot_bytes": mid_png.stat().st_size,
-            "scope": "queued child-process agent execution inside experimental pkg/tui shell with a nonblocking worker; in-process streaming/cancellation pending",
+            "scope": "queued child-process agent execution inside experimental pkg/tui shell with a nonblocking worker and incremental stdout streaming; in-process structured streaming and semantic cancellation pending",
         }
         report["passed"] = report["provider_requests"] >= 1 and report["transcript_contains_reply"] and report["screenshot_bytes"] > 1000
         report_path = out_dir / "tui-agent-proof-2026-12-30.json"
