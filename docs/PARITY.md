@@ -39,7 +39,7 @@ Statuses:
 | Upstream command/flag | Status | Blood implementation notes |
 | --- | --- | --- |
 | `crush` interactive root | planned | Placeholder currently returns a clear error |
-| `crush run PROMPT` | partial | Executes a bounded tool-using coder loop when a provider is configured |
+| `crush run PROMPT` | partial | Executes a bounded tool-using coder loop when a provider is configured; positional prompts plus piped/redirected stdin work, while cancellation of never-closing pipes and exact stdin file-type behavior are pending |
 | `crush --cwd/-c` | partial | Parsed globally before or after subcommands and used as the project root |
 | `crush --data-dir/-D` | partial | Parsed globally and used for session storage; full upstream merging semantics missing |
 | `crush --debug/-d` | planned | Debug logging pipeline missing |

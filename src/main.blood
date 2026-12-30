@@ -183,6 +183,23 @@ priv fn sessions_root(custom_data_dir: str) -> str needs { std.sys.Env } {
     std.path.join(data_dir(custom_data_dir), "sessions")
 }
 
+
+priv fn piped_stdin_text() -> str needs { std.sys.Stdio } {
+    if std.sys.Stdio.is_tty(0) { return "" }
+    let bytes = try { std.sys.Stdio.read_all_bytes(10_000_000)? } catch {
+        std.sys.IoError { .. } => {
+            print_err("crush: warning: could not read stdin")
+            return ""
+        },
+    }
+    try { bytes.to_str()? } catch {
+        std.Malformed { .. } => {
+            print_err("crush: warning: stdin is not valid UTF-8")
+            ""
+        },
+    }
+}
+
 priv fn effective_root(flag_cwd: str) -> str needs { std.sys.Env } {
     if flag_cwd.len() > 0 { flag_cwd } else { std.sys.Env.var("PWD") ?? "." }
 }
@@ -210,9 +227,6 @@ priv fn run_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.
     let continue_recent = options.continue_recent
     let model_override = options.model
     let reasoning_effort = options.reasoning_effort.clone()
-    if words.len() == 0 {
-        return usage_error("run requires a prompt")
-    }
     let root = effective_root(flag_cwd)
     let cfg = try { config.load_project_config(root)? } catch {
         std.sys.IoError { .. } => {
@@ -238,7 +252,14 @@ priv fn run_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.
             return 1
         },
     }
-    let prompt = std.text.join(words, " ")
+    let arg_prompt = std.text.join(words, " ")
+    let stdin_prompt = piped_stdin_text().trim()
+    let prompt = if stdin_prompt.is_empty() { arg_prompt } else if arg_prompt.is_empty() { stdin_prompt } else { "$stdin_prompt
+
+$arg_prompt" }
+    if prompt.trim().is_empty() {
+        return usage_error("run requires a prompt")
+    }
     let store = session.Store.at(sessions_root(custom_data_dir))
     try { projects.register(data_dir(custom_data_dir), root, data_dir(custom_data_dir))? } catch {
         std.sys.IoError { .. } => print_err("crush: warning: could not write projects registry"),
