@@ -4296,7 +4296,15 @@ priv fn tui_settle_compaction_preview(data_dir: str, session_id: str, keep: bool
         if !found { return false }
         session.save_messages(store, session_id, kept)?
         session.sync_meta(store, session_id)?
-        if keep { session.apply_checkpoint_usage(store, session_id)? }
+        if keep {
+            let prompt_tokens: u64 = 0
+            for message in kept {
+                if session.is_compaction_checkpoint(message) {
+                    prompt_tokens = session.compaction_metadata(message).prompt_tokens
+                }
+            }
+            session.apply_checkpoint_usage_with_prompt(store, session_id, prompt_tokens)?
+        }
         true
     } catch {
         std.sys.IoError { .. } => false,
@@ -6923,7 +6931,7 @@ test "compaction adoption keeps visible transcript rows like upstream" {
         session.append_message(store, session.make_message(id, session.Role.User, "before")?)?
         session.append_message(store, session.make_message(id, session.Role.Assistant, "reply")?)?
         let preview = session.make_message(id, session.Role.System, "summary\n\n<compaction_info replaced_messages=\"2\" replaced_tokens=\"8\" kept_messages=\"0\" kept_tokens=\"0\">\nThis checkpoint replaces 2 earlier messages (~8 tokens).\n</compaction_info>")?
-        preview.metadata_json = r#"{"crush_compaction_preview":true,"format":"blood-bootstrap-v1"}"#
+        preview.metadata_json = r#"{"crush_compaction_preview":true,"format":"blood-bootstrap-v1","prompt_tokens":123}"#
         session.append_message(store, preview)?
         let before = tui_transcript_lines(data_dir, id)
         assert before.contains("┃USER┃before")
@@ -6935,6 +6943,10 @@ test "compaction adoption keeps visible transcript rows like upstream" {
         assert after.contains("reply")
         assert after.contains("┃COMPACTHEAD┃Session Summary")
         assert !tui_compaction_preview_pending(data_dir, id)
+        let meta = session.load_meta(store, id)?
+        assert meta.prompt_tokens == 123u64
+        assert meta.completion_tokens == 0u64
+        assert meta.estimated_usage
     }
 }
 

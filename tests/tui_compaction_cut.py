@@ -6,6 +6,7 @@ import os
 import pathlib
 import re
 import shlex
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -57,7 +58,7 @@ def normalize_value(value):
         return [normalize_value(item) for item in value]
     if isinstance(value, str):
         return re.sub(
-            r"/tmp/compaction-cut-[^/\s]+/data-(?:upstream|blood)/compaction/[0-9A-Za-z-]+/[^\s]+\.txt",
+            r"/tmp/compaction-cut-[^/\s]+/data-(?:upstream|bloodxxx)/compaction/[0-9A-Za-z-]+/[^\s]+\.txt",
             "<transcript-path>",
             value,
         )
@@ -104,6 +105,39 @@ def launch_continue(binary, side, project, data, width, height, unique, global_d
     return session, pid
 
 
+def usage_snapshot(side, data):
+    if side == "upstream":
+        db = data / "crush.db"
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            row = con.execute("select prompt_tokens, completion_tokens, summary_message_id, summary_cut_message_id from sessions where parent_session_id is null order by updated_at desc limit 1").fetchone()
+        finally:
+            con.close()
+        return {"prompt_tokens": row[0], "completion_tokens": row[1], "summary_message_id": row[2], "summary_cut_message_id": row[3]} if row else {}
+    files = sorted((data / "sessions").glob("*/session.json"))
+    if not files:
+        return {}
+    value = json.loads(files[-1].read_text())
+    return {
+        "prompt_tokens": value.get("prompt_tokens"),
+        "completion_tokens": value.get("completion_tokens"),
+        "estimated_usage": value.get("estimated_usage"),
+    }
+
+
+def blood_checkpoint_metadata(data):
+    for journal in sorted((data / "sessions").glob("*/messages.jsonl")):
+        for line in journal.read_text().splitlines():
+            row = json.loads(line)
+            raw = row.get("metadata_json", "")
+            if "crush_compaction_checkpoint" not in raw:
+                continue
+            metadata = json.loads(raw)
+            if metadata.get("crush_compaction_checkpoint"):
+                return metadata
+    return {}
+
+
 def seed_cli_turns(binary, side, project, data):
     env = os.environ.copy()
     env.update({
@@ -127,7 +161,7 @@ def seed_cli_turns(binary, side, project, data):
 
 
 def run_one(binary, side, project, root):
-    data = root / f"data-{side}"
+    data = root / ("data-upstream" if side == "upstream" else "data-bloodxxx")
     data.mkdir()
     cli_outputs = seed_cli_turns(binary, side, project, data)
     before_compactions = len(bp.BenchHandler.compaction_payloads)
@@ -158,6 +192,8 @@ def run_one(binary, side, project, root):
         bp.wait_text(session, "Session Summary", timeout=15)
         wait_checkpoint_ready(session, timeout=8)
         time.sleep(0.25)
+        usage_after_compact = usage_snapshot(side, data)
+        checkpoint_metadata = blood_checkpoint_metadata(data) if side == "blood" else {}
         compact_capture = bp.capture(session)
         compactions = bp.BenchHandler.compaction_payloads[before_compactions:]
         agents = bp.BenchHandler.agent_count + 1
@@ -176,6 +212,8 @@ def run_one(binary, side, project, root):
             "after_payload": normal_after,
             "compact_capture": compact_capture,
             "transcript_file_sizes": sorted(path.stat().st_size for path in transcript_files),
+            "usage_after_compact": usage_after_compact,
+            "checkpoint_metadata": checkpoint_metadata,
             "stats": bp.proc_stats(pid) if pid else None,
             "cli_outputs": cli_outputs,
         }
@@ -218,6 +256,9 @@ def main():
         "cut_reduced_region": 0 < len(blood_compact.get("messages", [])) < full_uncut_count,
         "compaction_wire_shape": compact_roles[0] == "system" and compact_roles[-1] == "user" and "system" not in compact_roles[1:-1],
         "footer_replaced_count_matches_region": replaced_match and upstream_replaced_match and int(replaced_match.group(1)) == region_count and upstream_replaced_match.group(1) == replaced_match.group(1),
+        "checkpoint_usage_counters_equal_after_cut": upstream["usage_after_compact"].get("prompt_tokens") == blood["usage_after_compact"].get("prompt_tokens") and upstream["usage_after_compact"].get("completion_tokens") == blood["usage_after_compact"].get("completion_tokens") == 0,
+        "checkpoint_prompt_tokens_recorded_for_preview_commit": blood["checkpoint_metadata"].get("prompt_tokens") == blood["usage_after_compact"].get("prompt_tokens") and blood["usage_after_compact"].get("prompt_tokens", 0) > 0,
+        "upstream_cut_recorded": bool(upstream["usage_after_compact"].get("summary_cut_message_id")),
         "post_checkpoint_is_user_wire_message": any(message.get("role") == "user" and "<compaction_info" in str(message.get("content", "")) for message in blood_after.get("messages", [])),
         "post_checkpoint_does_not_send_whole_transcript": len(blood_after.get("messages", [])) < TURNS * 2 + 2 and ("a" * 200) not in after_json,
         "post_checkpoint_retains_verbatim_tail": len(blood_after.get("messages", [])) > 2,
@@ -244,11 +285,13 @@ def main():
         "upstream_post_compaction_payload": up_after,
         "blood_post_compaction_payload": blood_after,
         "transcript_file_sizes": {"upstream": upstream["transcript_file_sizes"], "blood": blood["transcript_file_sizes"]},
+        "usage_after_compact": {"upstream": upstream["usage_after_compact"], "blood": blood["usage_after_compact"]},
+        "blood_checkpoint_metadata": blood["checkpoint_metadata"],
         "process_stats": {"upstream": upstream["stats"], "blood": blood["stats"]},
-        "scope": "physical paired loopback proof at exact upstream SHA, scoped to compaction cut/checkpoint/tail wire behavior: four large deterministic plain-text turns trigger the default 20k tail policy, direct Compact Session runs with slowcompact instructions, then one post-compaction turn is sent. Compares complete normalized compaction and post-compaction chat JSON upstream vs Blood. The only normalization is the machine/session-specific transcript sidecar path. Validates cut reduction, footer replaced count, checkpoint-as-user post-compaction ordering, absence of the oldest region from later context, verbatim tail retention, sidecar presence, and child-process audit.",
+        "scope": "physical paired loopback proof at exact upstream SHA, scoped to compaction cut/checkpoint/tail wire behavior: four large deterministic plain-text turns trigger the default 20k tail policy, direct Compact Session runs with slowcompact instructions, then one post-compaction turn is sent. Compares complete normalized compaction and post-compaction chat JSON upstream vs Blood. The only normalization is the machine/session-specific transcript sidecar path. Validates cut reduction, footer replaced count, checkpoint-as-user post-compaction ordering, absence of the oldest region from later context, verbatim tail retention, post-adoption usage-counter equality, preview-commit prompt-token bookkeeping, sidecar presence, and child-process audit.",
         "known_gaps": [
             "full post-compaction regular-agent wire parity is measured but not gated in this scoped proof because the ordinary coder system prompt/tool catalog/reminder lifecycle is not yet fully upstream-identical",
-            "tool-call interior split-turn physical proof, pruning, repeated-checkpoint merge prompt, memory/todo/system-prefix cases, exact token overhead accounting with nonzero windows, sidecar permissions/pruning/format, region limits, and cost accounting remain open",
+            "tool-call interior split-turn physical proof, pruning, memory/todo/system-prefix cases, exact token overhead accounting with nonzero windows, sidecar permissions/pruning/format, region limits, auto-compaction lifecycle, and cost accounting remain open",
         ],
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "tui-compaction-cut-proof-2026-12-30.json"

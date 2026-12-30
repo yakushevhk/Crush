@@ -338,7 +338,7 @@ priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Stor
     if body.len() < 2 {
         return CompactionWriteResult { error: "this session has nothing to compact yet" }
     }
-    let estimated_body_tokens = compaction.estimate_all(body)
+    let estimated_body_tokens = compaction.tokens(previous_checkpoint) + compaction.estimate_all(body)
     let overhead_tokens = compaction.overhead(opened.meta.prompt_tokens, estimated_body_tokens, selection.context_window)
     let usable_window = compaction.usable_window(selection.context_window, overhead_tokens)
     let tail_tokens = compaction.tail_budget(usable_window, cfg.options.compaction.tail_tokens)
@@ -398,14 +398,16 @@ When you need an exact quote, error message, or file body from before this check
     message.content = checkpoint.clone()
     message.model = selection.model.clone()
     message.provider = selection.provider.clone()
+    let checkpoint_prompt_tokens = if cut.found { compaction.tokens(checkpoint) + cut.kept_tokens + overhead_tokens } else { 0u64 }
     message.metadata_json = if options.preview { r#"{"crush_compaction_preview":true,"format":"blood-bootstrap-v1"}"# } else { r#"{"crush_compaction_checkpoint":true,"format":"blood-bootstrap-v1"}"# }
     if cut.found && !cut.message_id.is_empty() {
         message.metadata_json = message.metadata_json[..message.metadata_json.len() - 1u64].clone()
         message.metadata_json.push(",\"cut_message_id\":\"")
         message.metadata_json.push(cut.message_id)
-        message.metadata_json.push("\"}")
+        message.metadata_json.push("\",\"prompt_tokens\":")
+        message.metadata_json.push_u64(checkpoint_prompt_tokens)
+        message.metadata_json.push("}")
     }
-    let checkpoint_prompt_tokens = if cut.found { compaction.tokens(checkpoint) + cut.kept_tokens + overhead_tokens } else { 0u64 }
     let wrote = try {
         session.append_message(store, message)?
         session.sync_meta(store, session_id)?

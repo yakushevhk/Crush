@@ -1,0 +1,148 @@
+{
+  "passed": true,
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "blood_binary": "/tmp/crush-blood-repeat",
+  "blood_sha256": "b12f1d68493df00380a9ce18a41a19612d29ae841cadc58e33fd7c696a4d61c2",
+  "structural": {
+    "two_payloads_each": true,
+    "first_payloads_equal_after_path_normalization": true,
+    "second_payloads_equal_after_path_normalization": true,
+    "first_has_no_previous_checkpoint": true,
+    "second_has_previous_checkpoint": true,
+    "previous_checkpoint_footer_stripped": true,
+    "upstream_same_previous_checkpoint_shape": true,
+    "old_region_not_resummarized": true,
+    "post_checkpoint_turn_is_summarized": true,
+    "second_instructions_exact": true,
+    "no_child_processes": true
+  },
+  "upstream_first_payload": {
+    "messages": [
+      {
+        "content": "You are writing the checkpoint for a coding session. Every message above is about to be deleted. The next model sees only your text and, usually, the last few turns verbatim.\n\nIt must not redo finished work, reopen a rejected approach, or break a constraint the user gave.\n\nWrite these sections in this order, most important first. Skip one that has nothing in it.\n\n## Current State\n\n- The task, in the user's words\n- Constraints that still apply, quoted\n- What is done, and what is half done\n\n## Next Steps\n\nNumbered and specific: \"Update the login handler in src/routes/user.js:45 to return a token\", not \"implement authentication\".\n\n## Decisions\n\n- What was decided, and why\n- What was tried and rejected, and why\n\n## Files\n\n- Changed files and what changed, with line numbers that matter\n- Files still to change\n\n## Technical Notes\n\n- Commands that worked, and ones that failed and why\n- Gotchas, assumptions, and open risks\n\nRules:\n\n- Keep exact identifiers: paths, symbols, error strings, hashes, config keys.\n- Keep security instructions from the user verbatim.\n- Say when something is unverified. Never guess that a step succeeded.\n- Leave out what the recent turns or the files already show. No transcripts, file bodies, or history of how you got here.\n- Prefer one line per point. No emojis.\n",
+        "role": "system"
+      },
+      {
+        "content": "streamsetup",
+        "role": "user"
+      },
+      {
+        "content": "stream-token-setup",
+        "role": "assistant"
+      },
+      {
+        "content": "Write the checkpoint for the conversation above.\n\n<instructions>\nfirstcompact\n</instructions>\n\nThe user asked that this checkpoint emphasize the above. It changes what to foreground, not what to preserve: every constraint the user stated and every rejected approach still have to survive. \n\nThe full text of the conversation being replaced is saved at:\n\n<transcript-path>\n\nDo not copy that transcript into the checkpoint. Record its path so the next model can look something up verbatim, and prefer keeping exact identifiers, error strings, and file paths over paraphrasing them.\n\nWrite at most 1638 words. Anything past the limit is cut off, so if the session is long, shorten every section rather than dropping the last ones.",
+        "role": "user"
+      }
+    ],
+    "model": "synthetic-model",
+    "max_tokens": 8192,
+    "stream_options": {
+      "include_usage": true
+    },
+    "stream": true
+  },
+  "blood_first_payload": {
+    "model": "synthetic-model",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are writing the checkpoint for a coding session. Every message above is about to be deleted. The next model sees only your text and, usually, the last few turns verbatim.\n\nIt must not redo finished work, reopen a rejected approach, or break a constraint the user gave.\n\nWrite these sections in this order, most important first. Skip one that has nothing in it.\n\n## Current State\n\n- The task, in the user's words\n- Constraints that still apply, quoted\n- What is done, and what is half done\n\n## Next Steps\n\nNumbered and specific: \"Update the login handler in src/routes/user.js:45 to return a token\", not \"implement authentication\".\n\n## Decisions\n\n- What was decided, and why\n- What was tried and rejected, and why\n\n## Files\n\n- Changed files and what changed, with line numbers that matter\n- Files still to change\n\n## Technical Notes\n\n- Commands that worked, and ones that failed and why\n- Gotchas, assumptions, and open risks\n\nRules:\n\n- Keep exact identifiers: paths, symbols, error strings, hashes, config keys.\n- Keep security instructions from the user verbatim.\n- Say when something is unverified. Never guess that a step succeeded.\n- Leave out what the recent turns or the files already show. No transcripts, file bodies, or history of how you got here.\n- Prefer one line per point. No emojis.\n"
+      },
+      {
+        "role": "user",
+        "content": "streamsetup"
+      },
+      {
+        "role": "assistant",
+        "content": "stream-token-setup"
+      },
+      {
+        "role": "user",
+        "content": "Write the checkpoint for the conversation above.\n\n<instructions>\nfirstcompact\n</instructions>\n\nThe user asked that this checkpoint emphasize the above. It changes what to foreground, not what to preserve: every constraint the user stated and every rejected approach still have to survive. \n\nThe full text of the conversation being replaced is saved at:\n\n<transcript-path>\n\nDo not copy that transcript into the checkpoint. Record its path so the next model can look something up verbatim, and prefer keeping exact identifiers, error strings, and file paths over paraphrasing them.\n\nWrite at most 1638 words. Anything past the limit is cut off, so if the session is long, shorten every section rather than dropping the last ones."
+      }
+    ],
+    "stream": true,
+    "stream_options": {
+      "include_usage": true
+    },
+    "max_tokens": 8192
+  },
+  "upstream_second_payload": {
+    "messages": [
+      {
+        "content": "You are writing the checkpoint for a coding session. Every message above is about to be deleted. The next model sees only your text and, usually, the last few turns verbatim.\n\nIt must not redo finished work, reopen a rejected approach, or break a constraint the user gave.\n\nWrite these sections in this order, most important first. Skip one that has nothing in it.\n\n## Current State\n\n- The task, in the user's words\n- Constraints that still apply, quoted\n- What is done, and what is half done\n\n## Next Steps\n\nNumbered and specific: \"Update the login handler in src/routes/user.js:45 to return a token\", not \"implement authentication\".\n\n## Decisions\n\n- What was decided, and why\n- What was tried and rejected, and why\n\n## Files\n\n- Changed files and what changed, with line numbers that matter\n- Files still to change\n\n## Technical Notes\n\n- Commands that worked, and ones that failed and why\n- Gotchas, assumptions, and open risks\n\nRules:\n\n- Keep exact identifiers: paths, symbols, error strings, hashes, config keys.\n- Keep security instructions from the user verbatim.\n- Say when something is unverified. Never guess that a step succeeded.\n- Leave out what the recent turns or the files already show. No transcripts, file bodies, or history of how you got here.\n- Prefer one line per point. No emojis.\n",
+        "role": "system"
+      },
+      {
+        "content": "aftercompact",
+        "role": "user"
+      },
+      {
+        "content": "bench-response-aftercompact",
+        "role": "assistant"
+      },
+      {
+        "content": "Write the checkpoint for the conversation above.\n\n<instructions>\nsecondcompact\n</instructions>\n\nThe user asked that this checkpoint emphasize the above. It changes what to foreground, not what to preserve: every constraint the user stated and every rejected approach still have to survive. \n\n<previous_checkpoint>\ncompact-token\n</previous_checkpoint>\n\nA model earlier in this session wrote the checkpoint above, and the messages it replaced are gone. Keep what still matters, above all the user's constraints and rejected approaches. Correct what the conversation above contradicts, drop what is settled, and shorten the rest.\n\nThe full text of the conversation being replaced is saved at:\n\n<transcript-path>\n\nDo not copy that transcript into the checkpoint. Record its path so the next model can look something up verbatim, and prefer keeping exact identifiers, error strings, and file paths over paraphrasing them.\n\nWrite at most 1638 words. Anything past the limit is cut off, so if the session is long, shorten every section rather than dropping the last ones.",
+        "role": "user"
+      }
+    ],
+    "model": "synthetic-model",
+    "max_tokens": 8192,
+    "stream_options": {
+      "include_usage": true
+    },
+    "stream": true
+  },
+  "blood_second_payload": {
+    "model": "synthetic-model",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are writing the checkpoint for a coding session. Every message above is about to be deleted. The next model sees only your text and, usually, the last few turns verbatim.\n\nIt must not redo finished work, reopen a rejected approach, or break a constraint the user gave.\n\nWrite these sections in this order, most important first. Skip one that has nothing in it.\n\n## Current State\n\n- The task, in the user's words\n- Constraints that still apply, quoted\n- What is done, and what is half done\n\n## Next Steps\n\nNumbered and specific: \"Update the login handler in src/routes/user.js:45 to return a token\", not \"implement authentication\".\n\n## Decisions\n\n- What was decided, and why\n- What was tried and rejected, and why\n\n## Files\n\n- Changed files and what changed, with line numbers that matter\n- Files still to change\n\n## Technical Notes\n\n- Commands that worked, and ones that failed and why\n- Gotchas, assumptions, and open risks\n\nRules:\n\n- Keep exact identifiers: paths, symbols, error strings, hashes, config keys.\n- Keep security instructions from the user verbatim.\n- Say when something is unverified. Never guess that a step succeeded.\n- Leave out what the recent turns or the files already show. No transcripts, file bodies, or history of how you got here.\n- Prefer one line per point. No emojis.\n"
+      },
+      {
+        "role": "user",
+        "content": "aftercompact"
+      },
+      {
+        "role": "assistant",
+        "content": "bench-response-aftercompact"
+      },
+      {
+        "role": "user",
+        "content": "Write the checkpoint for the conversation above.\n\n<instructions>\nsecondcompact\n</instructions>\n\nThe user asked that this checkpoint emphasize the above. It changes what to foreground, not what to preserve: every constraint the user stated and every rejected approach still have to survive. \n\n<previous_checkpoint>\ncompact-token\n</previous_checkpoint>\n\nA model earlier in this session wrote the checkpoint above, and the messages it replaced are gone. Keep what still matters, above all the user's constraints and rejected approaches. Correct what the conversation above contradicts, drop what is settled, and shorten the rest.\n\nThe full text of the conversation being replaced is saved at:\n\n<transcript-path>\n\nDo not copy that transcript into the checkpoint. Record its path so the next model can look something up verbatim, and prefer keeping exact identifiers, error strings, and file paths over paraphrasing them.\n\nWrite at most 1638 words. Anything past the limit is cut off, so if the session is long, shorten every section rather than dropping the last ones."
+      }
+    ],
+    "stream": true,
+    "stream_options": {
+      "include_usage": true
+    },
+    "max_tokens": 8192
+  },
+  "process_stats": {
+    "upstream": {
+      "pid": 1090526,
+      "utime_ticks": 34,
+      "stime_ticks": 7,
+      "cpu_ticks": 41,
+      "threads": 14,
+      "rss_kb": 96452,
+      "children": 0
+    },
+    "blood": {
+      "pid": 1090640,
+      "utime_ticks": 3,
+      "stime_ticks": 0,
+      "cpu_ticks": 3,
+      "threads": 6,
+      "rss_kb": 13492,
+      "children": 0
+    }
+  },
+  "scope": "physical paired loopback proof at exact upstream SHA: one streamsetup turn, direct compaction, one post-compaction turn, then a second direct compaction in the same fullscreen session. Compares complete normalized first and second compaction chat-completion JSON upstream vs Blood. The only normalization is the machine/session-specific transcript sidecar path. Validates previous_checkpoint inclusion, stripped compaction_info footer, exclusion of the already replaced first region, inclusion of the post-checkpoint turn, exact second instructions, completion, and child-process audit.",
+  "known_gaps": [
+    "durable memory appendix, todos, custom summary prompt override, system prompt prefix, pruning, region limits, provider variants, and cost accounting remain open"
+  ]
+}

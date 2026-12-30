@@ -184,6 +184,7 @@ pub struct CompactionMetadata {
     pub crush_compaction_preview: bool = false,
     pub format: str = "",
     pub cut_message_id: str = "",
+    pub prompt_tokens: u64 = 0,
     pub source_message_count: u64 = 0,
 }
 
@@ -422,6 +423,14 @@ test "session id prefix resolution requires uniqueness" {
     // covered through CLI end-to-end fixtures.
     assert "abcdef".starts_with("abc")
     assert !"abcdef".starts_with("abd")
+}
+
+test "compaction metadata decodes cut prompt tokens" {
+    let message = Message { metadata_json: r#"{"crush_compaction_checkpoint":true,"format":"blood-bootstrap-v1","cut_message_id":"u-tail","prompt_tokens":123}"# }
+    let metadata = compaction_metadata(message)
+    assert metadata.crush_compaction_checkpoint
+    assert metadata.cut_message_id == "u-tail"
+    assert metadata.prompt_tokens == 123u64
 }
 
 test "session timestamps format as UTC RFC3339" {

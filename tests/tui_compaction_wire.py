@@ -112,7 +112,7 @@ def main():
         "process_stats": {"upstream": upstream["stats"], "blood": blood["stats"]},
         "scope": "physical paired loopback wire proof at exact upstream SHA: deterministic streamsetup turn followed by direct Compact Session with slowcompact instructions. Compares the complete normalized chat-completion JSON payload upstream vs Blood. The only normalization is the machine/session-specific transcript sidecar path; JSON object key order is semantic and not significant. Validates exact summary system prompt, transcript messages as wire messages rather than serialized XML, final dynamic checkpoint prompt, instructions block, transcript-path guidance, max_tokens 8192/word note, stream include_usage option, absence of tools, one payload per side, completion, and child-process audit.",
         "known_gaps": [
-            "tail cut planning/kept messages, previous checkpoint merge, durable memory appendix, todos, custom summary prompt override, system prompt prefix, non-unknown context budgets, provider type variants, structured multimodal/tool wire conversion, and cost accounting remain open",
+            "durable memory appendix, todos, custom summary prompt override, system prompt prefix, non-unknown context budgets, provider type variants, structured multimodal/tool wire conversion, pruning, auto-compaction lifecycle, and cost accounting remain open",
         ],
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "tui-compaction-wire-proof-2026-12-30.json"
