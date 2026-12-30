@@ -63,13 +63,16 @@ def main():
             "models": {"large": {"provider": "local", "model": "other-model"}},
         }
         (project / "crush.json").write_text(json.dumps(config))
-        input_text = "/model\n/model local/synthetic-model\n/session\nhello interactive\n/exit\n"
+        (project / "src").mkdir()
+        (project / "src" / "deep_fuzzy_target.txt").write_text("synthetic")
+        (project / "README.md").write_text("synthetic")
+        input_text = "/files dfzt\n/model\n/model local/synthetic-model\n/session\nhello interactive\n/exit\n"
         proc = subprocess.run([binary, "--cwd", str(project), "--data-dir", str(data), "interactive", "--yolo"], input=input_text, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
         thread.join(8)
         agent_requests = [body for body in requests if body.get("tools")]
         result = {
             "suite": "interactive_commands",
-            "passed": proc.returncode == 0 and len(agent_requests) == 1 and agent_requests[0].get("model") == "synthetic-model" and "active model: configured default" in proc.stdout and "active model: local/synthetic-model" in proc.stdout and "active session: latest" in proc.stdout and "interactive-complete" in proc.stdout and not errors,
+            "passed": proc.returncode == 0 and len(agent_requests) == 1 and agent_requests[0].get("model") == "synthetic-model" and "src/deep_fuzzy_target.txt" in proc.stdout and "files matching 'dfzt'" in proc.stdout and "active model: configured default" in proc.stdout and "active model: local/synthetic-model" in proc.stdout and "active session: latest" in proc.stdout and "interactive-complete" in proc.stdout and not errors,
             "returncode": proc.returncode,
             "stdout": proc.stdout,
             "stderr": proc.stderr,

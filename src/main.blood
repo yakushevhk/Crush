@@ -343,6 +343,42 @@ priv fn compact_session_cmd(input: CompactCommandInput) -> u8 needs { std.sys.En
     }
 }
 
+/// Rank project files with Blood's Smith-Waterman fuzzy matcher for the
+/// line-oriented file-picker bootstrap. Hidden files except .git are retained;
+/// exact upstream gitignore/TUI picker semantics remain future work.
+priv fn fuzzy_file_matches(root: str, query: str, limit: u64) -> Vec<str> needs { std.sys.Fs } {
+    let files: Vec<str> = []
+    let walked: Option<()> = try { tools.walk_files(root, ".", mut files, 0)? }
+    if walked.is_none() { return [] }
+    let matcher = fuzzy.Matcher.new(.Smart)
+    let ranked = matcher.rank_lines(query, files, limit, .Fuzzy)
+    let out: Vec<str> = []
+    for hit in ranked {
+        out.push(files[hit.index].clone())
+    }
+    out
+}
+
+priv fn interactive_files_cmd(root: str, query: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let matches = fuzzy_file_matches(root, query, 20)
+    if matches.len() == 0 {
+        print_out("no matching files
+")?
+        return
+    }
+    if query.is_empty() {
+        print_out("project files:
+")?
+    } else {
+        print_out("files matching '$query':
+")?
+    }
+    for path in matches {
+        print_out("  $path
+")?
+    }
+}
+
 priv fn interactive_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, http.Client } {
     try {
         print_out("crush interactive (line-oriented bootstrap; full TUI pending)\ntype /exit or press EOF to quit\n")?
@@ -357,6 +393,11 @@ priv fn interactive_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.
             let prompt = line.trim()
             if prompt.is_empty() { continue }
             if prompt == "/exit" || prompt == "/quit" { break }
+            if prompt == "/files" || prompt.starts_with("/files ") {
+                let query = if prompt == "/files" { "" } else { prompt[7..].trim() }
+                interactive_files_cmd(effective_root(options.flag_cwd), query)?
+                continue
+            }
             if prompt == "/compact" {
                 let _ = compact_session_cmd(CompactCommandInput { custom_data_dir: options.custom_data_dir.clone(), flag_cwd: options.flag_cwd.clone(), requested_session_input: active_session.clone(), small_model_override: options.small_model.clone() })
                 continue
@@ -1737,4 +1778,16 @@ test "help names the major modes" {
     assert text.contains("crush run")
     assert text.contains("interactive")
     assert text.contains("--sysadmin")
+}
+
+test "fuzzy file search ranks project paths" {
+    provide { std.sys.Host } {
+        let root = "/tmp/crush-fuzzy-test"
+        std.sys.Fs.make_dir_all("$root/src/deep")?
+        std.sys.write_text("$root/src/deep/needle.txt", "x")?
+        std.sys.write_text("$root/README.md", "x")?
+        let matches = fuzzy_file_matches(root, "ndl", 10)
+        assert matches.len() > 0
+        assert matches[0] == "src/deep/needle.txt"
+    }
 }
