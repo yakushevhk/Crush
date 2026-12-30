@@ -36,6 +36,15 @@ def run(binary, label):
         time.sleep(0.55)
         out["initial"] = bp.capture(session)
         checks["initial_seen"] = all(token in out["initial"] for token in ("Switch Model", "Choose a model for large, complex tasks", "synthetic-model", "Charm Hyper", "Prism Core", "Kimi K3"))
+        bp.send(session, "prism")
+        time.sleep(0.35)
+        out["filter"] = bp.capture(session)
+        checks["filter_seen"] = all(token in out["filter"] for token in ("> prism", "Prism Core", "AIHubMix", "OpenRouter", "AionLabs: Aion 3.5 Mini"))
+        checks["filter_hides_edit_for_unconfigured"] = "ctrl+e edit" not in out["filter"]
+        bp.send(session, "Escape")
+        time.sleep(0.12)
+        bp.send(session, "C-l")
+        time.sleep(0.25)
         bp.send(session, "Tab")
         time.sleep(0.2)
         out["small"] = bp.capture(session)
@@ -62,6 +71,7 @@ def compare(upstream, blood):
     return {
         "initial_central_equal": central_lines(upstream["initial"]) == central_lines(blood["initial"]),
         "small_central_equal": central_lines(upstream["small"]) == central_lines(blood["small"]),
+        "filter_central_equal": central_lines(upstream["filter"]) == central_lines(blood["filter"]),
         "upstream_passed": upstream["passed"],
         "blood_passed": blood["passed"],
     }
@@ -83,7 +93,7 @@ def main():
         "checks": checks,
         "upstream_checks": upstream["checks"],
         "blood_checks": blood["checks"],
-        "scope_note": "narrow first-viewport proof only: configured local model plus Charm Hyper first page; full provider catalog/filter/auth actions remain open",
+        "scope_note": "configured local fixture plus compact Catwalk v3.14.11 catalog; initial, small-mode, and measured prism filter rows are covered, while auth/actions/recents/mouse remain open",
     }
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["passed"] else 1

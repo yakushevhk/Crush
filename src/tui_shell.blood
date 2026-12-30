@@ -1475,6 +1475,7 @@ priv struct ModelPickerItem {
     spacer: bool = false,
     show_provider: bool = false,
     configured_group: bool = false,
+    group_title: str = "",
 }
 
 priv struct SessionPickerItem {
@@ -1843,8 +1844,8 @@ priv fn render_models_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, wi
             v.text_untrusted(" No matches.", foreground: ansi256(251u8))
         } else {
             let first = if state.models_selected >= shown && shown > 0u64 { state.models_selected - shown + 1u64 } else { 0u64 }
-            let synthetic_catalog_rows = 200u64
-            let thumb_size = std.num.max(1u64, (14u64 * 14u64) / synthetic_catalog_rows)
+            let catalog_row_count = matches.len()
+            let thumb_size = std.num.max(1u64, (14u64 * 14u64) / std.num.max(1u64, catalog_row_count))
             let track_space = if 14u64 > thumb_size { 14u64 - thumb_size } else { 0u64 }
             let thumb_pos = if first == 0u64 { 0u64 } else { std.num.min(track_space, first) }
             for row in 0u64..shown {
@@ -1859,7 +1860,7 @@ priv fn render_models_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, wi
                             render_model_scroll_row(mut v, " local  ${repeat_piece("─", 48u64)} ✓ Configured ", false, scrollbar_mode)
                         } else {
                             let prefix = " ${item.title}  "
-                            let dash_count = if item.title == "Charm Hyper" { 55u64 } else { 20u64 }
+                            let dash_count = if 69u64 > prefix.len() + 1u64 { 69u64 - prefix.len() } else { 0u64 }
                             render_model_scroll_row(mut v, "${prefix}${repeat_piece("─", dash_count)} ", false, scrollbar_mode)
                         }
                     } else {
@@ -1889,9 +1890,14 @@ priv fn render_models_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, wi
             v.span("↑/↓", ansi_style(102u8))
             v.span(" choose • ", ansi_style(59u8))
             v.span("tab", ansi_style(102u8))
-            v.span(" toggle type • ", ansi_style(59u8))
-            v.span("ctrl+e", ansi_style(102u8))
-            v.span(" edit", ansi_style(59u8))
+            let edit_enabled = if state.models_selected < matches.len() { matches[state.models_selected].provider == state.provider } else { false }
+            if edit_enabled {
+                v.span(" toggle type • ", ansi_style(59u8))
+                v.span("ctrl+e", ansi_style(102u8))
+                v.span(" edit", ansi_style(59u8))
+            } else {
+                v.span(" toggle type", ansi_style(59u8))
+            }
         }
     }
 }
@@ -2625,11 +2631,14 @@ priv fn tui_load_models_picker(mut state: TuiShellState) -> bool {
         state.models_items.push(model_picker_item(state.provider, state.model_id, state.model_id))
         state.models_items.push(ModelPickerItem { selectable: false, spacer: true })
     }
-    state.models_items.push(ModelPickerItem { title: "Charm Hyper", selectable: false, group_header: true })
-    let names = hyper_model_names()
-    let ids = hyper_model_ids()
-    for index in 0u64..names.len() {
-        state.models_items.push(model_picker_item("hyper", ids[index].clone(), names[index].clone()))
+    for group in catwalk_catalog_groups() {
+        state.models_items.push(ModelPickerItem { title: group.title.clone(), provider: group.provider_id.clone(), selectable: false, group_header: true, group_title: group.title.clone() })
+        for model in group.models {
+            let item = model_picker_item(group.provider_id, model.id, model.name)
+            item.group_title = group.title.clone()
+            state.models_items.push(item)
+        }
+        state.models_items.push(ModelPickerItem { selectable: false, spacer: true, group_title: group.title.clone() })
     }
     state.models_filter = ""
     state.models_selected = 0u64
@@ -2648,29 +2657,53 @@ priv fn small_model_picker_items(state: TuiShellState) -> Vec<ModelPickerItem> {
         out.push(model_picker_item(state.provider, state.model_id, state.model_id))
         out.push(ModelPickerItem { selectable: false, spacer: true })
     }
-    for item in state.models_items {
-        if item.provider == "hyper" || (item.group_header && item.title == "Charm Hyper") { out.push(item.clone()) }
+    for index in 0u64..state.models_items.len() {
+        if index >= 2u64 { out.push(state.models_items[index].clone()) }
     }
     out
 }
 
 priv fn filtered_model_picker_items(state: TuiShellState) -> Vec<ModelPickerItem> {
-    if state.models_filter.is_empty() {
-        if state.models_type_small { return small_model_picker_items(state) }
-        return state.models_items.clone()
-    }
-    let query = state.models_filter.replace(" ", "")
-    let out: Vec<ModelPickerItem> = []
-    let hyper_header = false
     let base_items = if state.models_type_small { small_model_picker_items(state) } else { state.models_items.clone() }
+    if state.models_filter.is_empty() { return base_items }
+    let query = state.models_filter.replace(" ", "")
+    let included_groups: Vec<str> = []
     for item in base_items {
         if !item.selectable { continue }
-        let text = if item.provider == "hyper" { "Charm Hyper ${item.filter_text}" } else { item.filter_text.clone() }
+        let text = if item.group_title.is_empty() { item.filter_text.clone() } else { "${item.group_title} ${item.filter_text}" }
         if command_fuzzy_score(query, text) is .Some(_score) {
-            if item.provider == "hyper" && !hyper_header {
-                out.push(ModelPickerItem { title: "Charm Hyper", selectable: false, group_header: true })
-                hyper_header = true
+            if !item.group_title.is_empty() {
+                let already = false
+                for title in included_groups {
+                    if title == item.group_title { already = true }
+                }
+                if !already { included_groups.push(item.group_title.clone()) }
             }
+        }
+    }
+    let out: Vec<ModelPickerItem> = []
+    for item in base_items {
+        if item.group_header {
+            for title in included_groups {
+                if title == item.group_title {
+                    out.push(item.clone())
+                    break
+                }
+            }
+            continue
+        }
+        if item.spacer {
+            for title in included_groups {
+                if title == item.group_title {
+                    out.push(item.clone())
+                    break
+                }
+            }
+            continue
+        }
+        if !item.selectable { continue }
+        let text = if item.group_title.is_empty() { item.filter_text.clone() } else { "${item.group_title} ${item.filter_text}" }
+        if command_fuzzy_score(query, text) is .Some(_score) {
             out.push(item.clone())
         }
     }
@@ -4637,8 +4670,8 @@ test "models picker loader lists current model before hyper catalog" {
     let state = TuiShellState { input: tui.TextInputState.single_line(), provider: "local", model_id: "synthetic-model" }
     assert tui_load_models_picker(mut state)
     assert state.models_dialog_open
-    assert state.models_items.len() == 30u64
+    assert state.models_items.len() > 2100u64
     assert state.models_items[0].title == "synthetic-model"
     assert state.models_items[2].title == "Charm Hyper"
-    assert filtered_model_picker_items(state).len() == 30u64
+    assert filtered_model_picker_items(state).len() == state.models_items.len()
 }
