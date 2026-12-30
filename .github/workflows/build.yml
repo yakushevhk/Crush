@@ -19,15 +19,17 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Blood
-        run: curl -fsSL https://blood-lang.org/install.sh | sh
-      - name: Test in portable VM engine
-        run: "$HOME/.blood/bin/blood test --engine vm"
+        run: curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.27
+      - name: Install native compiler
+        run: sudo apt-get update && sudo apt-get install -y clang
+      - name: Test natively
+        env:
+          BLOOD_CC: clang
+        run: "$HOME/.blood/bin/blood test"
       - name: Check
         run: "$HOME/.blood/bin/blood check"
       - name: Lint
         run: "$HOME/.blood/bin/blood lint"
-      - name: Install native compiler
-        run: sudo apt-get update && sudo apt-get install -y clang
       - name: Build development binary
         env:
           BLOOD_CC: clang
