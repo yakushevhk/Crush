@@ -68,15 +68,62 @@ priv struct TuiShellState {
     permission_detail: str = "",
     permission_description: str = "",
     inprocess: bool = false,
+    agent_busy: bool = false,
+    queued_prompts: Vec<str> = [],
+    queue_expanded: bool = false,
+    terminal_bg_enabled: bool = true,
+    terminal_bg_owned: bool = false,
+    original_bg_rgb: Option<u32> = .None,
 }
 
 
-priv fn write_terminal_control(text: str) -> bool needs { std.sys.Stdio } {
+priv fn write_terminal_control_bytes(bytes: [u8]) -> bool needs { std.sys.Stdio } {
     try {
-        std.sys.Stdio.write_out(text)?
+        std.sys.Stdio.write_out(bytes)?
         true
     } catch {
         std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn write_terminal_control(text: str) -> bool needs { std.sys.Stdio } {
+    write_terminal_control_bytes(text)
+}
+
+priv fn write_terminal_control_rgb(rgb: u32) -> bool needs { std.sys.Stdio } {
+    let out = std.bytes.Bytes.with_capacity(16u64)
+    out.push_str("\u{1b}]11;#")
+    out.push_hex(rgb.to_u64(), 6u64, std.enc.Case.Lower)
+    out.push_byte(0x07u8)
+    write_terminal_control_bytes(out.view_of())
+}
+
+priv fn tui_apply_terminal_background(mut state: TuiShellState) -> bool needs { std.sys.Stdio, std.os.Libc } {
+    if !state.terminal_bg_enabled || state.terminal_bg_owned { return state.terminal_bg_owned }
+    let on = std.bytes.Bytes.with_capacity(16u64)
+    on.push_str("\u{1b}]11;#201f26\u{7}")
+    let off = std.bytes.Bytes.with_capacity(16u64)
+    if state.original_bg_rgb is .Some(rgb) {
+        off.push_str("\u{1b}]11;#")
+        off.push_hex(rgb.to_u64(), 6u64, std.enc.Case.Lower)
+        off.push_byte(0x07u8)
+    } else {
+        off.push_str("\u{1b}]111\u{7}")
+    }
+    if std.os.term_exit_step_for(1i32, 1i32, on.view_of(), off.view_of()) == 0i32 {
+        state.terminal_bg_owned = true
+    } else if write_terminal_control_bytes(on.view_of()) {
+        state.terminal_bg_owned = true
+    }
+    state.terminal_bg_owned
+}
+
+priv fn tui_restore_terminal_background(state: TuiShellState) -> bool needs { std.sys.Stdio } {
+    if !state.terminal_bg_owned { return true }
+    if state.original_bg_rgb is .Some(rgb) {
+        write_terminal_control_rgb(rgb)
+    } else {
+        write_terminal_control("\u{1b}]111\u{7}")
     }
 }
 
@@ -775,9 +822,92 @@ priv fn render_upstream_landing<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
     }
 }
 
+priv fn queue_triangle_color(index: u64, total: u64) -> ui.tokens.PackedColor {
+    if total <= 1u64 { return ui.tokens.PackedColor.hex(0xeb4268u32) }
+    let denom = total - 1u64
+    let r = (0xebu64 + (0xffu64 - 0xebu64) * index / denom).to_u8()
+    let g = (0x42u64 + (0x60u64 - 0x42u64) * index / denom).to_u8()
+    let b = (0x68u64 + (0xffu64 - 0x68u64) * index / denom).to_u8()
+    ui.tokens.PackedColor.rgb(r, g, b)
+}
+
+priv fn queue_single_line(prompt: str) -> str {
+    let parts = std.text.split_whitespace(prompt)
+    let out = ""
+    for index in 0u64..parts.len() {
+        if index > 0u64 { out.push(" ") }
+        out.push(parts[index])
+    }
+    out
+}
+
+priv fn queue_truncate_cells(text: str, max_cells: u64) -> str {
+    if ui.tokens.str_width_with(text, .Wcwidth) <= max_cells { return text.clone() }
+    if max_cells <= 1u64 { return "…" }
+    let out = ""
+    for c in text.chars() {
+        let candidate = out.clone()
+        candidate.push_char(std.text.Char(c))
+        if ui.tokens.str_width_with(candidate, .Wcwidth) >= max_cells { break }
+        out.push_char(std.text.Char(c))
+    }
+    out.push("…")
+    out
+}
+
+priv fn render_queue_pills<Msg>(mut v: tui.View<Msg>, state: TuiShellState, terminal_width: u16, terminal_height: u16) {
+    let count = state.queued_prompts.len()
+    if count == 0u64 { return }
+    let triangle_count = if count > 9u64 { 9u64 } else { count }
+    let label = "$count Queued"
+    let content_width = triangle_count + 1u64 + label.len()
+    let horizontal = repeat_piece("─", content_width + 2u64)
+    let border = ansi_style(239u8)
+    let label_style = ansi_style(255u8)
+    let key_style = ansi_style(102u8)
+    let hint_style = ansi_style(59u8)
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span("   ", tui.Style {})
+        v.span("╭$horizontal╮", border)
+    }
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span("   ", tui.Style {})
+        v.span("│", border)
+        v.span(" ", tui.Style {})
+        for index in 0u64..triangle_count {
+            v.span("▶", ansi_style(if index == 0u64 { 203u8 } else { 213u8 }))
+        }
+        v.span(" ", tui.Style {})
+        v.span(label, label_style)
+        v.span(" ", tui.Style {})
+        v.span("│", border)
+        v.span(" ", tui.Style {})
+        v.span("ctrl+t", key_style)
+        v.span(if state.queue_expanded || terminal_height >= 40u16 { " close" } else { " open" }, hint_style)
+    }
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span("   ", tui.Style {})
+        v.span("╰$horizontal╯", border)
+    }
+    if state.queue_expanded || terminal_height >= 40u16 {
+        let prefix_width = 7u64
+        let available = if terminal_width.to_u64() > prefix_width + 3u64 { terminal_width.to_u64() - prefix_width - 3u64 } else { 0u64 }
+        let max_item = if available < 60u64 { available } else { 60u64 }
+        for prompt in state.queued_prompts {
+            let item = queue_truncate_cells(queue_single_line(prompt), max_item)
+            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                v.span("   ", tui.Style {})
+                v.span("  •", ansi_style(102u8))
+                v.span(" ", tui.Style {})
+                v.span(item, ansi_style(102u8))
+            }
+        }
+    }
+}
+
 priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, terminal_width: u16) {
     let normal_mode = state.mode == "normal"
-    let running = state.status == "running child agent" || state.permission_pending
+    let running = state.agent_busy || state.permission_pending
     v.text("")
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         if normal_mode {
@@ -819,7 +949,7 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
         if state.lines.len() == 0 {
             if normal_mode && running {
                 v.span("esc", ansi_style(102u8))
-                v.span(" cancel", ansi_style(59u8))
+                v.span(if state.queued_prompts.len() > 0u64 { " clear queue" } else { " cancel" }, ansi_style(59u8))
                 v.span(" • ", ansi_style(237u8))
             }
             v.span("tab", ansi_style(102u8))
@@ -832,9 +962,9 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
             v.span(" mode", ansi_style(59u8))
         } else {
             let main_width = if terminal_width >= 120u16 { terminal_width.to_u64() - 32u64 } else { terminal_width.to_u64() }
-            let help_width = if main_width > 14u64 { main_width - 14u64 } else { 0u64 }
+            let help_width = if main_width > 15u64 { main_width - 15u64 } else { 0u64 }
             let hints: Vec<(str, str)> = []
-            if normal_mode && running { hints.push(("esc", "cancel")) }
+            if normal_mode && running { hints.push(("esc", if state.queued_prompts.len() > 0u64 { "clear queue" } else { "cancel" })) }
             hints.push(("tab", "focus chat"))
             hints.push(("shift+tab", "mode"))
             hints.push(("/ or ctrl+p", "commands"))
@@ -1291,10 +1421,11 @@ priv fn render_transcript_lines<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
     }
 }
 
-priv fn render_chat_main<Msg>(mut v: tui.View<Msg>, state: TuiShellState, theme: tui.Theme, terminal_width: u16) {
+priv fn render_chat_main<Msg>(mut v: tui.View<Msg>, state: TuiShellState, theme: tui.Theme, terminal_width: u16, terminal_height: u16) {
     v.scroll("transcript", width: .Fill, height: .Fill, focusable: false, scrollbar: false, offset_y: transcript_follow_offset(state, v.height(), terminal_width)) { mut v =>
         render_transcript_lines(mut v, state, theme, terminal_width)
     }
+    render_queue_pills(mut v, state, terminal_width, terminal_height)
     render_upstream_editor(mut v, state, terminal_width)
 }
 
@@ -1307,7 +1438,7 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
         if wide_chat {
             v.row(width: .Fill, height: .Fill) { mut v =>
                 v.col_keyed("main", width: .Fill, height: .Fill, gap: 0) { mut v =>
-                    render_chat_main(mut v, state, theme, width)
+                    render_chat_main(mut v, state, theme, width, height)
                 }
                 v.col_keyed("sidebar", width: .fixed(32), height: .Fill, gap: 0, padding: tui.Insets { left: 1u8, right: 1u8 }) { mut v =>
                     render_sidebar(mut v, state, if height > 2u16 { height - 2u16 } else { height })
@@ -1320,11 +1451,31 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
                 render_upstream_header(mut v, state, width)
                 v.text("")
             }
-            render_chat_main(mut v, state, theme, width)
+            render_chat_main(mut v, state, theme, width, height)
         }
     }
     if state.permission_pending {
         render_permission_dialog(mut v, state, width, height)
+    }
+}
+
+priv fn tui_start_agent_prompt(mut state: TuiShellState, prompt: str, job_sink: std.sync.Sink<TuiAgentJob>) -> bool needs { std.sys.Random } {
+    tui_push_line(mut state, "┃USER┃$prompt")
+    let inprocess = state.inprocess
+    let command = if prompt == "/compact" { tui_child_compact_command(state) } else { tui_child_command(state, prompt) }
+    let fresh_session = state.session == "-"
+    let requested_session = if fresh_session || state.session.is_empty() { "" } else { state.session.clone() }
+    let continue_recent = state.session.is_empty()
+    if fresh_session { state.session = "" }
+    if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone(), meta: prompt != "/compact", inprocess, prompt: prompt.clone(), data_dir: state.data_dir.clone(), requested_session, continue_recent, model: state.model.clone(), mode: state.mode.clone() }) is .Ok {
+        randomize_tui_placeholders(mut state)
+        state.agent_busy = true
+        state.status = "running child agent"
+        true
+    } else {
+        state.agent_busy = false
+        state.status = "agent worker unavailable"
+        false
     }
 }
 
@@ -1353,7 +1504,7 @@ priv fn replace_permission_prompt_with_tool_card(mut state: TuiShellState, detai
     }
 }
 
-priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg) -> tui.Action needs { std.sys.Fs } {
+priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>) -> tui.Action needs { std.sys.Fs, std.sys.Random } {
     match msg {
         .AgentDelta { text } => {
             append_stream_text(mut state, strip_usage_sentinels(text))
@@ -1417,8 +1568,19 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg) -> tu
             }
             state.stream_open = false
             state.cancel_armed = false
-            state.status = if cancelled || (failed && state.cancel_requested) { "cancelled" } else if failed { "child agent failed" } else { "ready" }
+            let was_cancelled = cancelled || (failed && state.cancel_requested)
+            state.status = if was_cancelled { "cancelled" } else if failed { "child agent failed" } else { "ready" }
             state.cancel_requested = false
+            state.agent_busy = false
+            if was_cancelled {
+                state.queued_prompts = []
+                state.queue_expanded = false
+            } else if state.queued_prompts.len() > 0u64 {
+                let next = state.queued_prompts.remove(0) ?? ""
+                if tui_start_agent_prompt(mut state, next, job_sink) && state.queued_prompts.len() == 0u64 {
+                    state.queue_expanded = false
+                }
+            }
             .Redraw
         },
     }
@@ -1960,7 +2122,18 @@ priv fn tui_send_permission_answer(state: TuiShellState, move answer: str, answe
     }
 }
 
-priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<agent_events.PermissionDecision>) -> tui.Action needs { std.sys.Fs, std.sys.Random } {
+priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<agent_events.PermissionDecision>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.os.Libc } {
+    if ev is .Background { rgb, .. } {
+        if !state.terminal_bg_owned {
+            state.original_bg_rgb = rgb
+            let _ = tui_apply_terminal_background(mut state)
+        }
+        return .Redraw
+    }
+    if ev is .DeviceAttrs && !state.terminal_bg_owned {
+        let _ = tui_apply_terminal_background(mut state)
+        return .None
+    }
     if ev is .Key { code, mods, kind, .. } {
         if kind != terminal.KEY_RELEASE && state.permission_pending {
             let answer = ""
@@ -1993,11 +2166,23 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             }
             return .Redraw
         }
+        if kind != terminal.KEY_RELEASE && code == 't' && (mods & terminal.MOD_CTRL) != 0 {
+            if state.queued_prompts.len() > 0u64 {
+                state.queue_expanded = !state.queue_expanded
+            }
+            return .Redraw
+        }
         if kind != terminal.KEY_RELEASE && code == 'c' && (mods & terminal.MOD_CTRL) != 0 {
             return .Quit
         }
         if kind != terminal.KEY_RELEASE && code == terminal.KEY_ESCAPE && (mods & tui.engine.KEY_MOD_MASK) == 0 {
-            if state.agent_enabled && (state.status == "running child agent" || state.cancel_armed) {
+            if state.agent_enabled && state.queued_prompts.len() > 0u64 {
+                state.queued_prompts = []
+                state.queue_expanded = false
+                state.cancel_armed = false
+                return .Redraw
+            }
+            if state.agent_enabled && (state.agent_busy || state.cancel_armed) {
                 if state.cancel_armed {
                     state.cancel_armed = false
                     state.cancel_requested = true
@@ -2024,7 +2209,11 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             state.input.clear()
             state.stream_open = false
             state.cancel_armed = false
-            tui_push_line(mut state, "┃USER┃$prompt")
+            let local_control = prompt == "/exit" || prompt == "/quit" || prompt == "/sessions" || prompt == "/new" || prompt == "/session" || prompt.starts_with("/session ")
+            if state.agent_enabled && state.agent_busy && !local_control {
+                state.queued_prompts.push(prompt.clone())
+                return .Redraw
+            }
             if state.permission_pending {
                 let answer = if prompt.is_empty() { "n" } else { prompt.clone() }
                 if tui_send_permission_answer(state, move answer, answer_sink, decision_sink) {
@@ -2046,6 +2235,8 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 return .Redraw
             }
             if prompt == "/new" {
+                state.queued_prompts = []
+                state.queue_expanded = false
                 state.session = "-"
                 state.lines = []
                 state.stream_open = false
@@ -2068,6 +2259,8 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 }
                 match resolution {
                     .Ok(id) => {
+                        state.queued_prompts = []
+                        state.queue_expanded = false
                         state.session = id.clone()
                         state.lines = tui_transcript_lines(state.data_dir, id)
                         state.stream_open = false
@@ -2079,18 +2272,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 return .Redraw
             }
             if state.agent_enabled {
-                let inprocess = state.inprocess
-                let command = if prompt == "/compact" { tui_child_compact_command(state) } else { tui_child_command(state, prompt) }
-                let fresh_session = state.session == "-"
-                let requested_session = if fresh_session || state.session.is_empty() { "" } else { state.session.clone() }
-                let continue_recent = state.session.is_empty()
-                if fresh_session { state.session = "" }
-                if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone(), meta: prompt != "/compact", inprocess, prompt: prompt.clone(), data_dir: state.data_dir.clone(), requested_session, continue_recent, model: state.model.clone(), mode: state.mode.clone() }) is .Ok {
-                    randomize_tui_placeholders(mut state)
-                    state.status = "running child agent"
-                } else {
-                    state.status = "agent worker unavailable"
-                }
+                let _ = tui_start_agent_prompt(mut state, prompt, job_sink)
             }
         }
         if action is .Cancel { return .Quit }
@@ -2104,7 +2286,6 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
 /// submission state without replacing the proven line-oriented agent path.
 pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.sys.Stdio, http.Client, std.tasks.Tasks } {
     let run_config = tui.RunConfig { title: "Crush" }
-    let _ = write_terminal_control("\u{1b}]11;#201f26\u{7}")
     let rt = tui.Runtime.new<TuiShellMsg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), run_config)
     let upstream_theme = rt.theme()
     upstream_theme.base = ui.tokens.PackedColor.default()
@@ -2142,7 +2323,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let logo_index = try { std.rand.below(5)? } catch { std.os.Errno { .. } => 0u64 }
     let logo_step5 = logo_index
     let logo_step4 = try { std.rand.below(4)? } catch { std.os.Errno { .. } => 0u64 }
-    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model, provider, model_id, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1") }
+    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model, provider, model_id, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") }
     randomize_tui_placeholders(mut state)
     let jobs = std.sync.Channel.new<TuiAgentJob>(16)
     defer std.sync.Channel.release(jobs)
@@ -2170,7 +2351,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
             wake,
             inbox,
             { mut s, mut v => tui_shell_draw(mut s, mut v) },
-            { mut s, move msg => tui_shell_message(mut s, msg) },
+            { mut s, move msg => tui_shell_message(mut s, msg, job_sink) },
             { mut s, ev, rx => tui_shell_event(mut s, ev, rx, job_sink, answer_sink, decision_sink) },
         )
         std.sync.Channel.close(jobs)
@@ -2188,7 +2369,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         run_status
     }
     event_transfer.close_drain(|move leftover: std.sync.Sink<agent_events.AgentEvent>| { std.sync.Sink.release<agent_events.AgentEvent>(move leftover) })
-    let _ = write_terminal_control("\u{1b}]111\u{7}")
+    let _ = tui_restore_terminal_background(state)
     if status == 0 { 0 } else { 1 }
 }
 
@@ -2216,8 +2397,8 @@ test "tui shell draws bootstrapped transcript and prompt" {
 }
 
 test "tui shell enter records a submission" {
-    let state = TuiShellState { input: tui.TextInputState.single_line().with_text("hello") }
-    provide { std.sys.Host } {
+    let state = TuiShellState { input: tui.TextInputState.single_line().with_text("hello"), agent_enabled: true }
+    provide { std.sys.Host, std.os.Libc } {
         let jobs = std.sync.Channel.new<TuiAgentJob>(1)
         defer std.sync.Channel.release(jobs)
         let job_sink = jobs.sink()
@@ -2262,7 +2443,7 @@ test "streaming text appends partial lines and utf8 boundaries" {
 }
 
 test "double escape arms then requests child cancellation" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         let jobs = std.sync.Channel.new<TuiAgentJob>(1)
         defer std.sync.Channel.release(jobs)
         let job_sink = jobs.sink()
@@ -2276,7 +2457,7 @@ test "double escape arms then requests child cancellation" {
         let decision_sink = decisions.sink()
         defer std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
         let path = "/tmp/crush-tui-cancel-unit-${std.os.current_pid()}"
-        let state = TuiShellState { input: tui.TextInputState.single_line(), agent_enabled: true, status: "running child agent", cancel_file: path.clone() }
+        let state = TuiShellState { input: tui.TextInputState.single_line(), agent_enabled: true, agent_busy: true, status: "running child agent", cancel_file: path.clone() }
         let first = tui_shell_event(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink)
         assert first is .Redraw
         assert state.cancel_armed
@@ -2291,7 +2472,7 @@ test "double escape arms then requests child cancellation" {
 }
 
 test "ctrl c remains the fullscreen quit key" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         let jobs = std.sync.Channel.new<TuiAgentJob>(1)
         defer std.sync.Channel.release(jobs)
         let job_sink = jobs.sink()
@@ -2311,7 +2492,7 @@ test "ctrl c remains the fullscreen quit key" {
 }
 
 test "fullscreen session slash commands list switch and restore transcript" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         let data_dir = "/tmp/crush-tui-session-cmd-${std.os.current_pid()}"
         let store = tui_session_store(data_dir)
         let id = "01a2c766-7729-77eb-b71d-31708f862f21"
@@ -2367,7 +2548,7 @@ test "fullscreen new and compact child commands have correct session shape" {
 }
 
 test "fullscreen permission enter confirms the selected allow action" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         let jobs = std.sync.Channel.new<TuiAgentJob>(1)
         defer std.sync.Channel.release(jobs)
         let job_sink = jobs.sink()
