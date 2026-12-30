@@ -1,0 +1,26 @@
+{
+  "passed": true,
+  "width": 120,
+  "height": 30,
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "blood_binary": "/tmp/crush-blood-modemenu",
+  "blood_sha256": "21ee3905e20c1feef48d2ef824a5a4c0fe5ac3ff1501d7034e538c12b771262d",
+  "states": [
+    "open",
+    "down",
+    "up",
+    "pick_plan"
+  ],
+  "matches": {
+    "open": true,
+    "down": true,
+    "up": true,
+    "pick_plan": true
+  },
+  "scope": "physical tmux comparison at 120x30 of alt+m mode-menu open, keyboard selection down/up, direct numeric plan selection, menu placement adjacent to the mode badge, focus bars, check mark, descriptions, numeric hints, and footer key hints. Random ready placeholder wording is masked.",
+  "known_gaps": [
+    "default-mode persistence and project override warnings are not implemented/proven",
+    "sysadmin default confirmation, shift/right-click default selection, mouse press/release/hover hit testing, narrow width truncation, async plan-agent failure semantics, busy/mode-switching edge cases, broad sizes, and SGR/pixel parity remain open"
+  ]
+}

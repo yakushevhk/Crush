@@ -61,6 +61,9 @@ priv struct TuiShellState {
     data_dir: str = "",
     mode: str = "normal",
     mode_banner: str = "",
+    mode_menu_open: bool = false,
+    mode_menu_selected: u64 = 0,
+    mode_menu_setting_default: bool = false,
     agent_enabled: bool = false,
     binary: str = "",
     session: str = "",
@@ -1166,6 +1169,85 @@ priv fn render_expanded_help<Msg>(mut v: tui.View<Msg>, normal_mode: bool, width
     render_expanded_help_line(mut v, width, false, "", "", "", "ctrl+shift+x", "cut selection", "", "")
 }
 
+priv fn mode_menu_mode_index(state: TuiShellState) -> u64 {
+    if state.mode == "plan" { 1u64 } else if state.mode == "yolo" { 2u64 } else if state.mode == "sysadmin" { 3u64 } else { 0u64 }
+}
+
+priv fn mode_menu_title(index: u64) -> str {
+    if index == 1u64 { "PLAN MODE" } else if index == 2u64 { "YOLO MODE" } else if index == 3u64 { "SYSADMIN MODE" } else { "NORMAL MODE" }
+}
+
+priv fn mode_menu_desc(index: u64) -> str {
+    if index == 1u64 {
+        "Plans work with you before writing code."
+    } else if index == 2u64 {
+        "Never asks for permission, but blocks dangerous commands."
+    } else if index == 3u64 {
+        "Never asks for permission. Blocks nothing. Use carefully."
+    } else {
+        "Prompts before making edits and running commands."
+    }
+}
+
+priv fn mode_menu_frame_line(content: str) -> str {
+    let line = "│ "
+    line.push(pad_cells(content, 60u64))
+    line.push(" │")
+    line
+}
+
+priv fn mode_menu_option_name(index: u64, selected: u64, current: u64) -> str {
+    let content = if index == selected { "▌ " } else { "  " }
+    content.push(mode_menu_title(index))
+    if index == current { content.push(" ✓") }
+    let padded = pad_cells(content, 58u64)
+    padded.push("${index + 1u64}")
+    padded.push(" ")
+    mode_menu_frame_line(padded)
+}
+
+priv fn mode_menu_option_desc(index: u64, selected: u64) -> str {
+    let content = if index == selected { "▌ " } else { "  " }
+    content.push(mode_menu_desc(index))
+    mode_menu_frame_line(content)
+}
+
+priv fn render_mode_menu<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
+    if width < 66u16 || height < 17u16 { return }
+    let frame_width = 64u16
+    let frame_height = 12u16
+    let footer_y = if height > 2u16 { height - 2u16 } else { 0u16 }
+    let offset_y = if footer_y > frame_height { footer_y - frame_height } else { 0u16 }
+    v.overlay("mode-menu",
+        width: .fixed(frame_width),
+        height: .fixed(frame_height),
+        border: .None,
+        padding: .all(0),
+        backdrop: false,
+        trap_focus: true,
+        anchor: .Absolute,
+        offset_x: 1i16,
+        offset_y: offset_y.to_i16(),
+    ) { mut v =>
+        let top = "╭─"
+        top.push(if state.mode_menu_setting_default { " Set default " } else { " Mode " })
+        top.push(repeat_piece("─", if state.mode_menu_setting_default { 48u64 } else { 55u64 }))
+        top.push("╮")
+        v.text_untrusted(top, foreground: ansi256(63u8))
+        v.text_untrusted(mode_menu_frame_line(""), foreground: ansi256(63u8))
+        let current = mode_menu_mode_index(state)
+        for index in 0u64..4u64 {
+            v.text_untrusted(mode_menu_option_name(index, state.mode_menu_selected, current), foreground: ansi256(251u8))
+            v.text_untrusted(mode_menu_option_desc(index, state.mode_menu_selected), foreground: ansi256(59u8))
+        }
+        v.text_untrusted(mode_menu_frame_line(""), foreground: ansi256(63u8))
+        let bottom = "╰"
+        bottom.push(repeat_piece("─", 62u64))
+        bottom.push("╯")
+        v.text_untrusted(bottom, foreground: ansi256(63u8))
+    }
+}
+
 priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, terminal_width: u16, terminal_height: u16) {
     let normal_mode = state.mode == "normal"
     let plan_mode = state.mode == "plan"
@@ -1226,14 +1308,22 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
             v.span(state.notice, ansi_style(251u8))
             return
         }
-        if plan_mode {
-            v.span(" ▼ PLAN ", tui.Style { foreground: ansi256(235u8), background: ansi256(110u8), bold: true })
-        } else if normal_mode {
-            v.span(" ▼ NORMAL ", tui.Style { foreground: ansi256(235u8), background: ansi256(49u8), bold: true })
-        } else if sysadmin_mode {
-            v.span(" ▼ SYSADMIN ", tui.Style { foreground: ansi256(235u8), background: ansi256(196u8), bold: true })
-        } else {
-            v.span(" ▼ YOLO ", tui.Style { foreground: ansi256(235u8), background: ansi256(190u8), bold: true })
+        let mode_label = if plan_mode { "PLAN" } else if normal_mode { "NORMAL" } else if sysadmin_mode { "SYSADMIN" } else { "YOLO" }
+        let badge_color = if plan_mode { 110u8 } else if normal_mode { 49u8 } else if sysadmin_mode { 196u8 } else { 190u8 }
+        v.span(" ${if state.mode_menu_open { "▲" } else { "▼" }} ${mode_label} ", tui.Style { foreground: ansi256(235u8), background: ansi256(badge_color), bold: true })
+        if state.mode_menu_open {
+            v.span("  ", tui.Style {})
+            v.span("enter", ansi_style(102u8))
+            v.span(" switch • ", ansi_style(59u8))
+            v.span("d", ansi_style(102u8))
+            v.span(" set default • ", ansi_style(59u8))
+            v.span("esc", ansi_style(102u8))
+            v.span(" close • ", ansi_style(59u8))
+            v.span("↑/↓", ansi_style(102u8))
+            v.span(" choose • ", ansi_style(59u8))
+            v.span("1-4", ansi_style(102u8))
+            v.span(" pick", ansi_style(59u8))
+            return
         }
         if !state.mode_banner.is_empty() {
             v.span(" ", tui.Style {})
@@ -2675,6 +2765,9 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
     }
     if state.compact_dialog_open {
         render_compact_dialog(mut v, state, width, height)
+    }
+    if state.mode_menu_open {
+        render_mode_menu(mut v, state, width, height)
     }
     if state.permission_pending {
         render_permission_dialog(mut v, state, width, height)
@@ -4263,6 +4356,12 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
         state.notice = if state.mouse_enabled { "Mouse support enabled" } else { "Mouse support disabled" }
         return .Redraw
     }
+    if item.id == "switch_mode" {
+        state.mode_menu_open = true
+        state.mode_menu_selected = mode_menu_mode_index(state)
+        state.mode_menu_setting_default = false
+        return .Redraw
+    }
     if item.id == "toggle_help" {
         state.help_expanded = !state.help_expanded
         return .Redraw
@@ -4335,6 +4434,66 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
         return .None
     }
     if ev is .Key { code, mods, kind, .. } {
+        if kind != terminal.KEY_RELEASE && code == 'm' && (mods & terminal.MOD_ALT) != 0 {
+            if state.mode_menu_open {
+                state.mode_menu_open = false
+            } else {
+                state.mode_menu_open = true
+                state.mode_menu_selected = mode_menu_mode_index(state)
+                state.mode_menu_setting_default = false
+            }
+            return .Redraw
+        }
+        if kind != terminal.KEY_RELEASE && state.mode_menu_open {
+            if code == terminal.KEY_ESCAPE {
+                state.mode_menu_open = false
+                state.mode_menu_setting_default = false
+                return .Redraw
+            }
+            if code == terminal.KEY_UP {
+                state.mode_menu_selected = if state.mode_menu_selected == 0u64 { 3u64 } else { state.mode_menu_selected - 1u64 }
+                return .Redraw
+            }
+            if code == terminal.KEY_DOWN {
+                state.mode_menu_selected = (state.mode_menu_selected + 1u64) % 4u64
+                return .Redraw
+            }
+            if code == 'd' && (mods & terminal.MOD_CTRL) == 0 {
+                state.mode_menu_setting_default = !state.mode_menu_setting_default
+                return .Redraw
+            }
+            let picked = if code == terminal.KEY_ENTER {
+                state.mode_menu_selected
+            } else if code >= '1' && code <= '4' {
+                (code - '1').to_u64()
+            } else {
+                99u64
+            }
+            if picked < 4u64 {
+                if state.mode_menu_setting_default {
+                    state.notice = "Crush now starts in ${if picked == 1u64 { "Plan" } else if picked == 2u64 { "YOLO" } else if picked == 3u64 { "Sysadmin" } else { "Normal" }} mode"
+                    state.mode_menu_setting_default = false
+                    return .Redraw
+                }
+                state.mode_menu_open = false
+                state.notice = ""
+                if picked == 1u64 {
+                    state.mode = "plan"
+                    state.mode_banner = "Plan with Crush before generating any code."
+                } else if picked == 2u64 {
+                    state.mode = "yolo"
+                    state.mode_banner = "System level commands stay blocked. The rest run unprompted."
+                } else if picked == 3u64 {
+                    state.mode = "sysadmin"
+                    state.mode_banner = "All commands are unblocked. Use wisely."
+                } else {
+                    state.mode = "normal"
+                    state.mode_banner = "Back to coding. Tools that need permission ask first."
+                }
+                return .Redraw
+            }
+            return .Redraw
+        }
         if kind != terminal.KEY_RELEASE && !state.commands_dialog_open && ((code == '/' && state.input.is_empty() && (mods & terminal.MOD_CTRL) == 0) || (code == 'p' && (mods & terminal.MOD_CTRL) != 0)) {
             state.commands_dialog_open = true
             state.commands_filter = ""
