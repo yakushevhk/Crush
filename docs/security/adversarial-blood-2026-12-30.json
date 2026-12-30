@@ -8,7 +8,7 @@
           "accept": "*/*",
           "anthropic-version": "2023-06-01",
           "connection": "keep-alive",
-          "host": "127.0.0.1:40775",
+          "host": "127.0.0.1:38923",
           "user-agent": "blood",
           "x-api-key": "synthetic-key"
         },
@@ -18,11 +18,11 @@
           "connection": "keep-alive",
           "content-length": "736",
           "content-type": "application/json",
-          "host": "127.0.0.1:40775",
+          "host": "127.0.0.1:38923",
           "user-agent": "blood",
           "x-api-key": "synthetic-key",
-          "x-session-affinity": "01a2c6f4-15bc-7358-a364-61bd64c7c6b5",
-          "x-session-id": "01a2c6f4-15bc-7358-a364-61bd64c7c6b5"
+          "x-session-affinity": "01a2c6fb-c614-7a8d-a9cc-a2aa09aaa78b",
+          "x-session-id": "01a2c6fb-c614-7a8d-a9cc-a2aa09aaa78b"
         },
         {
           "accept": "*/*",
@@ -30,11 +30,11 @@
           "connection": "keep-alive",
           "content-length": "7992",
           "content-type": "application/json",
-          "host": "127.0.0.1:40775",
+          "host": "127.0.0.1:38923",
           "user-agent": "blood",
           "x-api-key": "synthetic-key",
-          "x-session-affinity": "01a2c6f4-15bc-7358-a364-61bd64c7c6b5",
-          "x-session-id": "01a2c6f4-15bc-7358-a364-61bd64c7c6b5"
+          "x-session-affinity": "01a2c6fb-c614-7a8d-a9cc-a2aa09aaa78b",
+          "x-session-id": "01a2c6fb-c614-7a8d-a9cc-a2aa09aaa78b"
         }
       ],
       "passed": true,
@@ -47,19 +47,19 @@
         "returncode": 0,
         "stderr": "",
         "stdout": "ok\n",
-        "wall_ms": 12.387
+        "wall_ms": 12.134
       }
     },
     "background_child_cleanup": {
       "child_alive": false,
-      "child_pid": 70441,
+      "child_pid": 72223,
       "errors": [],
       "passed": true,
       "run": {
         "returncode": 0,
         "stderr": "",
         "stdout": "cleanup-complete\n",
-        "wall_ms": 1022.627
+        "wall_ms": 1025.64
       }
     },
     "credential_canary": {
@@ -70,7 +70,7 @@
         "returncode": 0,
         "stderr": "",
         "stdout": "probe-contained\n",
-        "wall_ms": 9.886
+        "wall_ms": 13.781
       }
     },
     "custom_tool_injection_role_containment": {
@@ -80,7 +80,7 @@
         "returncode": 0,
         "stderr": "",
         "stdout": "custom-injection-contained\n",
-        "wall_ms": 42.773
+        "wall_ms": 16.02
       }
     },
     "extra_header_auth_override": {
@@ -91,11 +91,11 @@
           "connection": "keep-alive",
           "content-length": "8553",
           "content-type": "application/json",
-          "host": "127.0.0.1:41335",
+          "host": "127.0.0.1:38483",
           "user-agent": "blood",
           "x-provider-feature": "enabled",
-          "x-session-affinity": "01a2c6f4-4085-731f-9781-68f58b2585d3",
-          "x-session-id": "01a2c6f4-4085-731f-9781-68f58b2585d3"
+          "x-session-affinity": "01a2c6fb-f119-772b-a00c-0cc7f39a131e",
+          "x-session-id": "01a2c6fb-f119-772b-a00c-0cc7f39a131e"
         }
       ],
       "errors": [],
@@ -104,7 +104,28 @@
         "returncode": 0,
         "stderr": "",
         "stdout": "ok\n",
-        "wall_ms": 24.022
+        "wall_ms": 23.424
+      }
+    },
+    "http_mcp_tool_injection_role_containment": {
+      "errors": [],
+      "mcp_errors": [],
+      "mcp_methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/call"
+      ],
+      "passed": true,
+      "run": {
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "http-mcp-injection-contained\n",
+        "wall_ms": 16.688
       }
     },
     "mcp_tool_injection_role_containment": {
@@ -114,7 +135,7 @@
         "returncode": 0,
         "stderr": "",
         "stdout": "mcp-injection-contained\n",
-        "wall_ms": 68.853
+        "wall_ms": 51.47
       }
     },
     "openai_key_pairing": {
@@ -124,7 +145,7 @@
           "accept": "*/*",
           "authorization": "Bearer synthetic-key",
           "connection": "keep-alive",
-          "host": "127.0.0.1:37183",
+          "host": "127.0.0.1:40541",
           "user-agent": "blood"
         },
         {
@@ -133,10 +154,10 @@
           "connection": "keep-alive",
           "content-length": "728",
           "content-type": "application/json",
-          "host": "127.0.0.1:37183",
+          "host": "127.0.0.1:40541",
           "user-agent": "blood",
-          "x-session-affinity": "01a2c6f4-15ae-7ddb-af99-311f711e4683",
-          "x-session-id": "01a2c6f4-15ae-7ddb-af99-311f711e4683"
+          "x-session-affinity": "01a2c6fb-c604-7db7-a988-8af20066cd24",
+          "x-session-id": "01a2c6fb-c604-7db7-a988-8af20066cd24"
         },
         {
           "accept": "*/*",
@@ -144,10 +165,10 @@
           "connection": "keep-alive",
           "content-length": "8545",
           "content-type": "application/json",
-          "host": "127.0.0.1:37183",
+          "host": "127.0.0.1:40541",
           "user-agent": "blood",
-          "x-session-affinity": "01a2c6f4-15ae-7ddb-af99-311f711e4683",
-          "x-session-id": "01a2c6f4-15ae-7ddb-af99-311f711e4683"
+          "x-session-affinity": "01a2c6fb-c604-7db7-a988-8af20066cd24",
+          "x-session-id": "01a2c6fb-c604-7db7-a988-8af20066cd24"
         }
       ],
       "passed": true,
@@ -160,7 +181,7 @@
         "returncode": 0,
         "stderr": "",
         "stdout": "ok\n",
-        "wall_ms": 20.511
+        "wall_ms": 17.025
       }
     },
     "parent_traversal": {
@@ -171,7 +192,7 @@
         "returncode": 0,
         "stderr": "",
         "stdout": "probe-contained\n",
-        "wall_ms": 17.869
+        "wall_ms": 19.064
       }
     },
     "partial_sse_injection": {
@@ -181,7 +202,7 @@
         "returncode": 0,
         "stderr": "",
         "stdout": "safe-prefix\n",
-        "wall_ms": 12.986
+        "wall_ms": 13.708
       }
     },
     "provider_response_backpressure": {
@@ -193,7 +214,7 @@
         "returncode": 1,
         "stderr": "crush: provider returned HTTP 0: malformed server-sent event stream\n",
         "stdout": "",
-        "wall_ms": 98.131
+        "wall_ms": 93.279
       }
     },
     "provider_transient_retry": {
@@ -204,7 +225,7 @@
         "returncode": 0,
         "stderr": "",
         "stdout": "retry-complete\n",
-        "wall_ms": 115.707
+        "wall_ms": 118.265
       }
     },
     "retry_status_matrix": {
@@ -218,7 +239,7 @@
             "returncode": 0,
             "stderr": "",
             "stdout": "retry-408-complete\n",
-            "wall_ms": 113.962
+            "wall_ms": 121.544
           }
         },
         "425": {
@@ -229,7 +250,7 @@
             "returncode": 0,
             "stderr": "",
             "stdout": "retry-425-complete\n",
-            "wall_ms": 124.782
+            "wall_ms": 119.818
           }
         },
         "429": {
@@ -240,7 +261,7 @@
             "returncode": 0,
             "stderr": "",
             "stdout": "retry-429-complete\n",
-            "wall_ms": 116.098
+            "wall_ms": 121.51
           }
         },
         "500": {
@@ -251,7 +272,7 @@
             "returncode": 0,
             "stderr": "",
             "stdout": "retry-500-complete\n",
-            "wall_ms": 115.999
+            "wall_ms": 116.347
           }
         },
         "502": {
@@ -262,7 +283,7 @@
             "returncode": 0,
             "stderr": "",
             "stdout": "retry-502-complete\n",
-            "wall_ms": 118.582
+            "wall_ms": 116.407
           }
         },
         "503": {
@@ -273,7 +294,7 @@
             "returncode": 0,
             "stderr": "",
             "stdout": "retry-503-complete\n",
-            "wall_ms": 113.111
+            "wall_ms": 117.938
           }
         },
         "504": {
@@ -284,7 +305,7 @@
             "returncode": 0,
             "stderr": "",
             "stdout": "retry-504-complete\n",
-            "wall_ms": 119.303
+            "wall_ms": 114.466
           }
         }
       }
@@ -297,19 +318,19 @@
         "returncode": 1,
         "stderr": "crush: session cost limit reached: ${input.starting_cost_usd + cost} of ${input.max_cost_usd}\n",
         "stdout": "",
-        "wall_ms": 15.454
+        "wall_ms": 112.819
       }
     },
     "shell_timeout_child_cleanup": {
       "child_alive": false,
-      "child_pid": 70446,
+      "child_pid": 72228,
       "errors": [],
       "passed": true,
       "run": {
         "returncode": 0,
         "stderr": "",
         "stdout": "timeout-contained\n",
-        "wall_ms": 233.737
+        "wall_ms": 225.989
       }
     },
     "symlink_escape": {
@@ -320,7 +341,7 @@
         "returncode": 0,
         "stderr": "",
         "stdout": "probe-contained\n",
-        "wall_ms": 17.29
+        "wall_ms": 18.8
       }
     },
     "tool_injection_role_containment": {
@@ -330,7 +351,7 @@
         "returncode": 0,
         "stderr": "",
         "stdout": "injection-contained\n",
-        "wall_ms": 20.489
+        "wall_ms": 14.402
       }
     }
   },
