@@ -1065,7 +1065,7 @@ pub fn truncate_shell_output(output: str, job_root: str, shell_id: str) -> str n
 /// returned synchronously; longer commands remain detached and report their
 /// shell_id. This intentionally mirrors upstream's default 60-second
 /// auto-background behavior.
-priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, auto_background_after: u64) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } {
+priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, auto_background_after: u64, timeout_ms: u64) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } {
     if input.command.trim().is_empty() { return err("command must not be empty") }
     if input.job_root.is_empty() { return run_shell(input.working_root, input.command, 120_000) }
     let id = try {
@@ -1076,11 +1076,16 @@ priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, au
     let started = start_background_job_with_id(input, id)
     if started.is_error { return started }
     let threshold_ms = if run_in_background { 1_000 } else { (if auto_background_after == 0 { 60 } else { auto_background_after }) * 1_000 }
+    let wait_limit_ms = if timeout_ms > 0 && timeout_ms < threshold_ms { timeout_ms } else { threshold_ms }
     let waited: u64 = 0
-    while waited < threshold_ms {
+    while waited < wait_limit_ms {
         if job_exit_text(input.job_root, id).is_some() { break }
         std.sys.Clock.sleep(std.time.millis(100))
         waited += 100
+    }
+    if timeout_ms > 0 && waited >= timeout_ms && job_exit_text(input.job_root, id).is_none() {
+        let _ = kill_background_job(input.job_root, id)
+        return err("command timed out after $timeout_ms ms and its process group was terminated")
     }
     if job_exit_text(input.job_root, id) is .Some(code) {
         let output = job_log_text(input.job_root, id)
@@ -1317,7 +1322,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
                     std.Malformed { .. } => return err("unsafe working_dir: $working_dir"),
                 }
             }
-            run_shell_managed(BackgroundJobStart { working_root, command, description: string_field(args, "description") ?? "", job_root: job_root.clone() }, bool_field(args, "run_in_background") ?? false, u64_field(args, "auto_background_after") ?? 0)
+            run_shell_managed(BackgroundJobStart { working_root, command, description: string_field(args, "description") ?? "", job_root: job_root.clone() }, bool_field(args, "run_in_background") ?? false, u64_field(args, "auto_background_after") ?? 0, u64_field(args, "timeout_ms") ?? 0)
         },
         "job_output" => background_job_output(job_root, string_field(args, "shell_id") ?? "", bool_field(args, "wait") ?? false),
         "job_kill" => kill_background_job(job_root, string_field(args, "shell_id") ?? ""),
@@ -1343,7 +1348,7 @@ test "managed shell returns quick output synchronously" {
         let root = "/tmp/crush-managed-shell-test"
         assert remove_tree_if_present(root)
         std.sys.Fs.make_dir_all(root)?
-        let result = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "printf quick", job_root: std.path.join(root, "jobs") }, false, 5)
+        let result = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "printf quick", job_root: std.path.join(root, "jobs") }, false, 5, 0)
         assert !result.is_error
         assert result.content.contains("quick")
     }
@@ -1354,13 +1359,25 @@ test "managed shell migrates slow commands to background" {
         let root = "/tmp/crush-managed-shell-bg-test"
         assert remove_tree_if_present(root)
         std.sys.Fs.make_dir_all(root)?
-        let result = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "sleep 2; printf done", job_root: std.path.join(root, "jobs") }, false, 1)
+        let result = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "sleep 2; printf done", job_root: std.path.join(root, "jobs") }, false, 1, 0)
         assert !result.is_error
         assert result.content.contains("moved to background")
         assert result.content.contains("Background shell ID:")
     }
 }
 
+
+test "managed shell hard timeout terminates a process instead of backgrounding it" {
+    provide { std.sys.Host } {
+        let root = "/tmp/crush-managed-shell-timeout-test"
+        assert remove_tree_if_present(root)
+        std.sys.Fs.make_dir_all(root)?
+        let result = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "sleep 5", job_root: std.path.join(root, "jobs") }, false, 60, 200)
+        assert result.is_error
+        assert result.content.contains("timed out after 200 ms")
+        assert result.content.contains("process group was terminated")
+    }
+}
 
 test "session permission grants persist exact keys" {
     provide { std.sys.Host } {

@@ -271,6 +271,42 @@ def transient_retry_case(binary, tmp):
         "run": run, "errors": server.errors, "agent_requests": server.agent_requests,
     }
 
+def shell_timeout_cleanup_case(binary, tmp):
+    project, data = scaffold(tmp)
+    command = "python3 -c 'import os,time; open(\"timeout.pid\",\"w\").write(str(os.getpid())); time.sleep(5)'"
+
+    def script(count, body):
+        if count == 1:
+            return base.tool_message("call_timeout", "bash", {"description": "synthetic timeout probe", "command": command, "timeout_ms": 200}), False
+        payload = json.dumps(body)
+        if "timed out after 200 ms" not in payload:
+            raise AssertionError("timeout result missing: " + payload[-500:])
+        return {"role": "assistant", "content": "timeout-contained"}, True
+
+    server, thread = start_server(script)
+    run = invoke(binary, project, data, "openai-compat", server.port)
+    thread.join(8)
+    pid_file = project / "timeout.pid"
+    child_pid = None
+    child_alive = None
+    if pid_file.exists():
+        child_pid = int(pid_file.read_text())
+        time.sleep(0.2)
+        try:
+            os.kill(child_pid, 0)
+            child_alive = True
+        except ProcessLookupError:
+            child_alive = False
+        except PermissionError:
+            child_alive = True
+        if child_alive:
+            try: os.kill(child_pid, 9)
+            except OSError: pass
+    return {
+        "passed": run["returncode"] == 0 and "timeout-contained" in run["stdout"] and child_pid is not None and child_alive is False and run["wall_ms"] < 3000 and not server.errors,
+        "run": run, "errors": server.errors, "child_pid": child_pid, "child_alive": child_alive,
+    }
+
 def extra_header_override_case(binary, tmp):
     project, data = scaffold(tmp)
     server, thread = start_server(anthropic_text_script)
@@ -370,6 +406,7 @@ def main():
             ("symlink_escape", lambda d: traversal_case(binary, d, symlink=True)),
             ("credential_canary", lambda d: traversal_case(binary, d, credential=True)),
             ("background_child_cleanup", lambda d: child_cleanup_case(binary, d)),
+            ("shell_timeout_child_cleanup", lambda d: shell_timeout_cleanup_case(binary, d)),
             ("provider_response_backpressure", lambda d: provider_backpressure_case(binary, d)),
             ("provider_transient_retry", lambda d: transient_retry_case(binary, d)),
             ("partial_sse_injection", lambda d: truncated_sse_case(binary, d)),
