@@ -82,19 +82,132 @@ priv fn render_code_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme,
     }
 }
 
+
+@derive(Copy)
+priv enum InlineMarkupKind { Bold, Italic, Code, Strike, Link }
+
+priv fn find_substr_from(text: str, needle: str, from: u64) -> Option<u64> {
+    if from >= text.len() { return .None }
+    if (try text[from..text.len()].find(needle)) is .Ok(pos) {
+        .Some(from + pos)
+    } else {
+        .None
+    }
+}
+
+priv fn inline_markup_at(line: str, at: u64) -> Option<InlineMarkupKind> {
+    let rest = line[at..line.len()]
+    if rest.starts_with("**") || rest.starts_with("__") { return .Some(.Bold) }
+    if rest.starts_with("~~") { return .Some(.Strike) }
+    if rest.starts_with("`") { return .Some(.Code) }
+    if rest.starts_with("[") { return .Some(.Link) }
+    if rest.starts_with("*") || rest.starts_with("_") { return .Some(.Italic) }
+    .None
+}
+
+priv fn inline_markup_close(line: str, start: u64, kind: InlineMarkupKind) -> Option<u64> {
+    match kind {
+        .Bold => find_substr_from(line, if line[start..line.len()].starts_with("**") { "**" } else { "__" }, start + 2),
+        .Strike => find_substr_from(line, "~~", start + 2),
+        .Code => find_substr_from(line, "`", start + 1),
+        .Italic => find_substr_from(line, if line[start..line.len()].starts_with("*") { "*" } else { "_" }, start + 1),
+        .Link => find_substr_from(line, "](", start + 1),
+    }
+}
+
+priv fn inline_markup_len(kind: InlineMarkupKind) -> u64 {
+    match kind {
+        .Bold | .Strike => 2,
+        .Italic | .Code | .Link => 1,
+    }
+}
+
+priv fn inline_markup_style(theme: tui.Theme, kind: InlineMarkupKind) -> tui.Style {
+    match kind {
+        .Bold => tui.Style { foreground: theme.text.foreground, bold: true },
+        .Italic => tui.Style { foreground: theme.text.foreground, italic: true },
+        .Code => tui.Style { foreground: theme.ink(.Code { tok: .Str }).foreground, background: theme.sunken },
+        .Strike => tui.Style { foreground: theme.quiet.foreground, strike: true },
+        .Link => tui.Style { foreground: theme.link.foreground, underline: true },
+    }
+}
+
+priv fn push_inline_markup_spans<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme) {
+    let plain = tui.Style { foreground: theme.text.foreground }
+        let pos: u64 = 0
+        while pos < line.len() {
+            let found = line.len()
+            let found_kind = InlineMarkupKind.Bold
+            let scan = pos
+            while scan < line.len() {
+                if inline_markup_at(line, scan) is .Some(kind) {
+                    found = scan
+                    found_kind = kind
+                    scan = line.len()
+                } else {
+                    scan += 1
+                }
+            }
+            if found == line.len() {
+                push_text_span(mut v, line, pos, line.len(), plain)
+                pos = line.len()
+                continue
+            }
+            push_text_span(mut v, line, pos, found, plain)
+            let marker_len = inline_markup_len(found_kind)
+            if inline_markup_close(line, found, found_kind) is .Some(close) {
+                if found_kind is .Link {
+                    if close > found + 1 && find_substr_from(line, ")", close + 2) is .Some(url_close) {
+                        push_text_span(mut v, line, found + 1, close, inline_markup_style(theme, .Link))
+                        pos = url_close + 1
+                    } else {
+                        push_text_span(mut v, line, found, found + 1, plain)
+                        pos = found + 1
+                    }
+                } else if close > found + marker_len {
+                    push_text_span(mut v, line, found + marker_len, close, inline_markup_style(theme, found_kind))
+                    pos = close + marker_len
+                } else {
+                    push_text_span(mut v, line, found, found + marker_len, plain)
+                    pos = found + marker_len
+                }
+            } else {
+                push_text_span(mut v, line, found, found + marker_len, plain)
+                pos = found + marker_len
+            }
+        }
+    if line.is_empty() { v.span("", plain) }
+}
+
+priv fn render_inline_markup<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme) {
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        push_inline_markup_spans(mut v, line, theme)
+    }
+}
+
 priv fn render_markup_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme) {
     if line.starts_with("#") {
         v.text_untrusted(line, foreground: theme.title.foreground, bold: true)
     } else if line.starts_with("@@") {
         v.text_untrusted(line, foreground: theme.link.foreground)
+    } else if line.starts_with("- ") {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("- ", tui.Style { foreground: theme.accent.foreground })
+            push_inline_markup_spans(mut v, line[2..line.len()], theme)
+        }
     } else if line.starts_with("+") && !line.starts_with("+++") {
         v.text_untrusted(line, foreground: theme.ok.foreground)
     } else if line.starts_with("-") && !line.starts_with("---") {
         v.text_untrusted(line, foreground: theme.danger.foreground)
     } else if line.starts_with("diff ") || line.starts_with("index ") || line.starts_with("---") || line.starts_with("+++") {
         v.text_untrusted(line, foreground: theme.faint.foreground)
+    } else if line.starts_with("> ") {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("> ", tui.Style { foreground: theme.faint.foreground })
+            push_inline_markup_spans(mut v, line[2..line.len()], theme)
+        }
     } else {
-        v.text_untrusted(line)
+        render_inline_markup(mut v, line, theme)
     }
 }
 

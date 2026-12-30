@@ -56,7 +56,7 @@ class Handler(BaseHTTPRequestHandler):
         if prompt == "hello":
             first = (sse_chunk({"role": "assistant"}) + sse_chunk({"content": "reply to "})).encode()
             rest = (
-                sse_chunk({"content": "hello\n\n```python\ndef hello():\n    return \"world\"\n```\n\n```diff\n@@ -1 +1 @@\n-old\n+new\n```"})
+                sse_chunk({"content": "hello\n\n```python\ndef hello():\n    return \"world\"\n```\n\n```diff\n@@ -1 +1 @@\n-old\n+new\n```\n\n**bold** `code` [link](https://example.com)\n- item *italic*\n> quote ~~old~~"})
                 + sse_chunk({}, "stop")
                 + sse_chunk({}, usage={"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3})
                 + "data: [DONE]\n\n"
@@ -172,7 +172,7 @@ def main():
             "responsive_screenshot": str(mid_png),
             "responsive_screenshot_sha256": hashlib.sha256(mid_png.read_bytes()).hexdigest(),
             "responsive_screenshot_bytes": mid_png.stat().st_size,
-            "scope": "queued child-process agent execution inside experimental pkg/tui shell with a nonblocking worker, incremental stdout streaming, syntax-highlighted fenced code, and colored diff hunks; in-process structured streaming, full markdown rendering, and semantic cancellation pending",
+            "scope": "queued child-process agent execution inside experimental pkg/tui shell with a nonblocking worker, incremental stdout streaming, syntax-highlighted fenced code, colored diff hunks, and first-generation inline bold/italic/code/link/strike/list/quote markdown rendering; in-process structured streaming, full CommonMark/GFM block rendering, and semantic cancellation pending",
         }
         report["passed"] = report["provider_requests"] >= 1 and report["transcript_contains_reply"] and report["screenshot_bytes"] > 1000
         report_path = out_dir / "tui-agent-proof-2026-12-30.json"
