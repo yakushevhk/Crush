@@ -205,10 +205,216 @@ pub fn chat_request(model: str, move messages: Vec<ChatMessage>, move tools: Vec
 }
 
 
+
+/// One content block in Anthropic's messages protocol. The sparse wire shape
+/// intentionally shares one struct across text, tool_use, and tool_result.
+@derive(std.Eq, std.Show, std.Json)
+pub struct AnthropicBlock {
+    pub type: str = "",
+    @std.Json(omit_empty: true)
+    pub text: str = "",
+    @std.Json(omit_empty: true)
+    pub id: str = "",
+    @std.Json(omit_empty: true)
+    pub name: str = "",
+    @std.Json(omit_empty: true)
+    pub input: Option<std.json.Value> = .None,
+    @std.Json(omit_empty: true)
+    pub tool_use_id: str = "",
+    @std.Json(omit_empty: true)
+    pub content: str = "",
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct AnthropicMessage {
+    pub role: str = "",
+    pub content: Vec<AnthropicBlock> = [],
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct AnthropicTool {
+    pub name: str = "",
+    pub description: str = "",
+    pub input_schema: std.json.Value = .Null,
+}
+
+/// Anthropic messages request. OpenAI-only sampling fields are intentionally
+/// absent rather than sent as ignored protocol data.
+@derive(std.Eq, std.Show, std.Json)
+pub struct AnthropicRequest {
+    pub model: str = "",
+    pub max_tokens: u64 = 4096,
+    @std.Json(omit_empty: true)
+    pub system: str = "",
+    pub messages: Vec<AnthropicMessage> = [],
+    @std.Json(omit_empty: true)
+    pub tools: Vec<AnthropicTool> = [],
+    pub stream: bool = false,
+    @std.Json(omit_empty: true)
+    pub temperature: Option<f64>,
+    @std.Json(omit_empty: true)
+    pub top_p: Option<f64>,
+    @std.Json(omit_empty: true)
+    pub top_k: Option<u64>,
+}
+
+@derive(Copy, std.Eq, std.Show, std.Json)
+pub struct AnthropicUsage {
+    pub input_tokens: u64 = 0,
+    pub output_tokens: u64 = 0,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct AnthropicResponse {
+    pub id: str = "",
+    pub type: str = "",
+    pub role: str = "",
+    pub model: str = "",
+    pub content: Vec<AnthropicBlock> = [],
+    pub stop_reason: str = "",
+    pub usage: AnthropicUsage = AnthropicUsage {},
+}
+
+priv fn empty_json_object() -> std.json.Value {
+    std.json.ObjectBuilder.finish(std.json.object())
+}
+
+priv fn text_block(role_text: str) -> AnthropicBlock {
+    AnthropicBlock { type: "text", text: role_text.clone() }
+}
+
+priv fn flush_pending_tool_results(mut out: Vec<AnthropicMessage>, mut pending: Vec<AnthropicBlock>) {
+    if pending.len() > 0 {
+        out.push(AnthropicMessage { role: "user", content: std.mem.take(mut pending) })
+    }
+}
+
+/// Convert the OpenAI-shaped internal transcript to Anthropic's system field
+/// plus alternating user/assistant block messages. Consecutive tool results
+/// are grouped into one user turn as required by the messages API.
+pub fn anthropic_messages(messages: Vec<ChatMessage>) -> (str, Vec<AnthropicMessage>) {
+    let system = ""
+    let out: Vec<AnthropicMessage> = []
+    let pending_tools: Vec<AnthropicBlock> = []
+    for message in messages {
+        if message.role == "system" {
+            if message.content is .Some(content) {
+                if !system.is_empty() { system.push("\n\n") }
+                system.push(content)
+            }
+        } else if message.role == "tool" {
+            pending_tools.push(AnthropicBlock {
+                type: "tool_result",
+                tool_use_id: message.tool_call_id.clone(),
+                content: if message.content is .Some(content) { content.clone() } else { "" },
+            })
+        } else if message.role == "assistant" {
+            flush_pending_tool_results(mut out, mut pending_tools)
+            let blocks: Vec<AnthropicBlock> = []
+            if message.content is .Some(content) {
+                if !content.is_empty() { blocks.push(text_block(content)) }
+            }
+            for call in message.tool_calls {
+                blocks.push(AnthropicBlock {
+                    type: "tool_use",
+                    id: call.id.clone(),
+                    name: call.function.name.clone(),
+                    input: .Some(std.json.Value.parse(call.function.arguments) ?? empty_json_object()),
+                })
+            }
+            if blocks.len() > 0 { out.push(AnthropicMessage { role: "assistant", content: blocks }) }
+        } else if message.role == "user" {
+            if pending_tools.len() > 0 {
+                if message.content is .Some(content) {
+                    if !content.is_empty() { pending_tools.push(text_block(content)) }
+                }
+                flush_pending_tool_results(mut out, mut pending_tools)
+            } else {
+                let blocks: Vec<AnthropicBlock> = []
+                if message.content is .Some(content) { blocks.push(text_block(content)) }
+                out.push(AnthropicMessage { role: "user", content: blocks })
+            }
+        }
+    }
+    flush_pending_tool_results(mut out, mut pending_tools)
+    (system, out)
+}
+
+/// Convert OpenAI-shaped tool metadata to Anthropic tool definitions.
+pub fn anthropic_tools(tools: Vec<ChatTool>) -> Vec<AnthropicTool> {
+    let out: Vec<AnthropicTool> = []
+    for tool in tools {
+        out.push(AnthropicTool {
+            name: tool.function.name.clone(),
+            description: tool.function.description.clone(),
+            input_schema: tool.function.parameters.clone(),
+        })
+    }
+    out
+}
+
+/// Build an Anthropic messages request from the internal OpenAI-shaped request.
+pub fn anthropic_request(selection: Selection, request: ChatRequest) -> AnthropicRequest {
+    let (system, messages) = anthropic_messages(request.messages)
+    AnthropicRequest {
+        model: request.model.clone(),
+        max_tokens: if selection.max_tokens > 0 { selection.max_tokens } else { 4096 },
+        system,
+        messages,
+        tools: anthropic_tools(request.tools),
+        stream: false,
+        temperature: request.temperature,
+        top_p: request.top_p,
+        top_k: request.top_k,
+    }
+}
+
+/// Convert one Anthropic messages response into the internal OpenAI-compatible
+/// shape consumed by the agent loop.
+pub fn anthropic_chat_response(response: AnthropicResponse) -> ChatResponse {
+    let text = ""
+    let calls: Vec<ChatToolCall> = []
+    for block in response.content {
+        if block.type == "text" {
+            text.push(block.text)
+        } else if block.type == "tool_use" {
+            calls.push(ChatToolCall {
+                id: block.id.clone(),
+                type: "function",
+                function: ToolCallFunction {
+                    name: block.name.clone(),
+                    arguments: if block.input is .Some(input) { std.json.encode(input) } else { "{}" },
+                },
+            })
+        }
+    }
+    ChatResponse {
+        id: response.id.clone(),
+        object: "chat.completion",
+        created: 0,
+        model: response.model.clone(),
+        choices: [ChatChoice {
+            index: 0,
+            message: ChatChoiceMessage {
+                role: "assistant",
+                content: if text.is_empty() { .None } else { .Some(text) },
+                tool_calls: calls,
+            },
+            finish_reason: response.stop_reason.clone(),
+        }],
+        usage: .Some(ChatUsage {
+            prompt_tokens: response.usage.input_tokens,
+            completion_tokens: response.usage.output_tokens,
+            total_tokens: response.usage.input_tokens + response.usage.output_tokens,
+        }),
+    }
+}
+
 /// Concrete provider endpoint selected for one run.
 @derive(std.Eq, std.Show)
 pub struct Selection {
     pub provider: str = "",
+    pub provider_type: str = "openai",
     pub base_url: str = "",
     pub api_key: str = "",
     pub model: str = "",
@@ -241,13 +447,14 @@ priv fn configured_model(cfg: config.CrushConfig, key: str, provider: config.Pro
 
 priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.ProviderConfig) -> Option<Selection> needs { std.sys.Env } {
     if p.disable || p.base_url.is_empty() { return .None }
-    if !(p.type.is_empty() || p.type == "openai") { return .None }
+    if !(p.type.is_empty() || p.type == "openai" || p.type == "anthropic") { return .None }
     let api_key = config.resolve_credential(p.api_key)
     if !p.api_key.is_empty() && api_key.is_empty() { return .None }
     let model = configured_model(cfg, key, p)
     if model.is_empty() { return .None }
     let selection = Selection {
         provider: key.clone(),
+        provider_type: if p.type.is_empty() { "openai" } else { p.type.clone() },
         base_url: p.base_url.clone(),
         api_key,
         model,
@@ -312,6 +519,16 @@ pub fn resolve(cfg: config.CrushConfig) -> Option<Selection> needs { std.sys.Env
             model: std.sys.Env.var("CRUSH_TEST_MODEL") ?? "test-model",
         })
     }
+    if std.sys.Env.var("ANTHROPIC_API_KEY") is .Some(key) {
+        if key.is_empty() { return .None }
+        return .Some(Selection {
+            provider: "anthropic",
+            provider_type: "anthropic",
+            base_url: std.sys.Env.var("ANTHROPIC_BASE_URL") ?? "https://api.anthropic.com/v1",
+            api_key: key,
+            model: std.sys.Env.var("ANTHROPIC_MODEL") ?? "claude-sonnet-4-5",
+        })
+    }
     if std.sys.Env.var("OPENAI_API_KEY") is .Some(key) {
         if key.is_empty() { return .None }
         return .Some(Selection {
@@ -329,13 +546,12 @@ pub fn resolve(cfg: config.CrushConfig) -> Option<Selection> needs { std.sys.Env
 /// top-level JSON object fields. Later duplicate keys in the encoded object win
 /// in standard JSON consumers; replacing typed fields is intentionally allowed
 /// because upstream documents the merge as verbatim provider-controlled data.
-pub fn encode_chat_payload(selection: Selection, request: ChatRequest) -> str fails { ProviderError, std.json.Bad } {
-    let payload = std.json.encode(request)
-    if selection.extra_body is .Null { return payload }
+priv fn merge_extra_body(selection: Selection, payload: str) -> str fails { ProviderError, std.json.Bad } {
+    if selection.extra_body is .Null { return payload.clone() }
     let base_value = std.json.Value.parse(payload)?
     let extra_value = selection.extra_body.clone()
     let .Object { keys: base_keys, values: base_values } = base_value else {
-        fail ProviderError { message: "internal chat request was not a JSON object", status: 0 }
+        fail ProviderError { message: "internal provider request was not a JSON object", status: 0 }
     }
     let .Object { keys: extra_keys, values: extra_values } = extra_value else {
         fail ProviderError { message: "provider extra_body must be a JSON object", status: 0 }
@@ -348,13 +564,11 @@ pub fn encode_chat_payload(selection: Selection, request: ChatRequest) -> str fa
     std.json.encode(merged)
 }
 
-priv fn post_chat(selection: Selection, payload: str) -> str
-    needs { http.Client }
-    fails { ProviderError, http.ClientError }
-{
-    if selection.base_url.is_empty() {
-        fail ProviderError { message: "provider base_url is empty" }
-    }
+pub fn encode_chat_payload(selection: Selection, request: ChatRequest) -> str fails { ProviderError, std.json.Bad } {
+    merge_extra_body(selection, std.json.encode(request))?
+}
+
+priv fn provider_headers(selection: Selection) -> Vec<(str, str)> {
     let headers: Vec<(str, str)> = []
     for name in selection.extra_headers.keys_view() {
         if selection.extra_headers.lookup(name) is .Some(value) {
@@ -368,6 +582,17 @@ priv fn post_chat(selection: Selection, payload: str) -> str
             headers.push((selection.session_affinity_header.clone(), selection.session_id.clone()))
         }
     }
+    headers
+}
+
+priv fn post_chat(selection: Selection, payload: str) -> str
+    needs { http.Client }
+    fails { ProviderError, http.ClientError }
+{
+    if selection.base_url.is_empty() {
+        fail ProviderError { message: "provider base_url is empty" }
+    }
+    let headers = provider_headers(selection)
     let options = http.RequestOptions {
         bearer: if selection.api_key.is_empty() { .None } else { .Some(selection.api_key.clone()) },
         headers,
@@ -407,6 +632,61 @@ priv fn process_stream_chunk(chunk: StreamChunk, mut content: str, mut builders:
         }
     }
     usage
+}
+
+
+priv fn post_anthropic(selection: Selection, payload: str) -> str
+    needs { http.Client }
+    fails { ProviderError, http.ClientError }
+{
+    if selection.base_url.is_empty() {
+        fail ProviderError { message: "provider base_url is empty" }
+    }
+    let headers = provider_headers(selection)
+    headers.push(("anthropic-version", "2023-06-01"))
+    if !selection.api_key.is_empty() {
+        headers.push(("x-api-key", selection.api_key.clone()))
+    }
+    let options = http.RequestOptions {
+        headers,
+        timeout: .Some(http.ClientTimeout.streaming()),
+    }
+    let response = http.Client.post(endpoint(selection.base_url, "/messages"), http.ClientBody.Json { data: payload.clone() }, options)?
+    let text = response.text()?
+    if response.status < 200 || response.status >= 300 {
+        fail ProviderError { message: text, status: response.status }
+    }
+    text
+}
+
+/// Execute one buffered Anthropic messages request and adapt it to the internal
+/// chat response shape. Anthropic SSE incremental streaming remains a later
+/// transport milestone; the protocol itself is real and supports tool use.
+pub fn complete_anthropic(selection: Selection, request: ChatRequest) -> ChatResponse
+    needs { http.Client }
+    fails { ProviderError, http.ClientError, std.json.Bad }
+{
+    if selection.model.is_empty() {
+        fail ProviderError { message: "model is empty" }
+    }
+    if request.model.is_empty() {
+        fail ProviderError { message: "request model is empty" }
+    }
+    let payload = merge_extra_body(selection, std.json.encode(anthropic_request(selection, request)))?
+    let text = post_anthropic(selection, payload)?
+    anthropic_chat_response(std.json.decode<AnthropicResponse>(text)?)
+}
+
+/// Dispatch one agent completion through the selected provider protocol.
+pub fn complete_chat_streaming(selection: Selection, move request: ChatRequest) -> ChatResponse
+    needs { http.Client }
+    fails { ProviderError, http.ClientError, std.json.Bad }
+{
+    if selection.provider_type == "anthropic" {
+        complete_anthropic(selection, request)?
+    } else {
+        complete_openai_streaming(selection, move request)?
+    }
 }
 
 /// Apply the `run --model` override. `provider/model` pins both fields; a bare
@@ -530,6 +810,41 @@ pub fn complete_openai_streaming(selection: Selection, move request: ChatRequest
         // normal buffered completion. Accept that degradation rather than
         // failing an otherwise interoperable endpoint.
         std.json.decode<ChatResponse>(text)?
+    }
+}
+
+
+test "anthropic conversion extracts system and groups tool results" {
+    let assistant = ChatChoiceMessage {
+        role: "assistant",
+        content: .None,
+        tool_calls: [ChatToolCall { id: "tu1", function: ToolCallFunction { name: "ls", arguments: "{}" } }],
+    }
+    let (system, messages) = anthropic_messages([
+        system_message("sys"),
+        user_message("hi"),
+        assistant_message(move assistant),
+        tool_message("tu1", "files"),
+    ])
+    assert system == "sys"
+    assert messages.len() == 3
+    assert messages[0].role == "user"
+    assert messages[1].role == "assistant"
+    assert messages[1].content[0].type == "tool_use"
+    assert messages[2].role == "user"
+    assert messages[2].content[0].type == "tool_result"
+}
+
+test "anthropic response adapts text tools and usage" {
+    let response = std.json.decode<AnthropicResponse>(r#"{"id":"msg","type":"message","role":"assistant","model":"claude","content":[{"type":"text","text":"hi"},{"type":"tool_use","id":"tu","name":"ls","input":{}}],"stop_reason":"tool_use","usage":{"input_tokens":3,"output_tokens":2}}"#)?
+    let adapted = anthropic_chat_response(response)
+    assert adapted.choices[0].message.content == .Some("hi")
+    assert adapted.choices[0].message.tool_calls.len() == 1
+    assert adapted.choices[0].message.tool_calls[0].function.name == "ls"
+    if adapted.usage is .Some(usage) {
+        assert usage.total_tokens == 5
+    } else {
+        assert false
     }
 }
 

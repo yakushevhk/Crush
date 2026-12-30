@@ -787,7 +787,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
         request.top_k = selection.top_k
         request.frequency_penalty = selection.frequency_penalty
         request.presence_penalty = selection.presence_penalty
-        let response = try { provider.complete_openai_streaming(selection, request)? } catch {
+        let response = try { provider.complete_chat_streaming(selection, request)? } catch {
             provider.ProviderError { message, status } => return failure("provider returned HTTP $status: $message", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens),
             http.ClientError.Request { .. } => return failure("provider request failed", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens),
             http.ClientError.Response { .. } => return failure("provider response failed", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens),

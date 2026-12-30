@@ -17,7 +17,7 @@ Statuses:
 | CLI surface | partial | Persistent global flag parser, mutual-exclusion validation, `help`, `version`, `dirs`, `models`, `schema`, placeholder `run`, and initial `session list/show`; many subcommands still missing |
 | Directory resolution | partial | XDG/data/config/cache resolution without full upstream compatibility or `--data-dir` merging |
 | Agent runtime | partial | Bounded streaming-wire coder loop exists with OpenAI-compatible function calling and the growing local/network/job/task tool surface plus synchronous subagents; no incremental rendering, retries, compaction, cancellation, detached subagents, or full multi-agent orchestration |
-| Provider runtime | partial | HTTP/TLS dependencies locked; OpenAI-compatible non-streaming and streaming chat-completion wire protocols, SSE accumulation, env/config provider selection, configured extra HTTP headers, large-model max_tokens/reasoning/sampling defaults, provider system_prompt_prefix, bootstrap session-affinity headers, provider extra_body merging, response decoding, and usage model bootstrap implemented; incremental streaming callbacks pending |
+| Provider runtime | partial | HTTP/TLS dependencies locked; OpenAI-compatible non-streaming/streaming plus buffered Anthropic messages wire protocols, SSE accumulation for OpenAI-compatible providers, env/config provider selection, configured extra HTTP headers, large-model max_tokens/reasoning/sampling defaults, provider system_prompt_prefix, bootstrap session-affinity headers, provider extra_body merging, response decoding, and usage model bootstrap implemented; incremental streaming callbacks pending |
 | Interactive TUI | partial | Line-oriented interactive loop drives the real agent and session continuation; full Bubble Tea-style layout, rendering, editor, pickers, dialogs, mouse, and cancellation pending |
 | Non-interactive run | partial | Executes a bounded tool-using streaming-wire coder loop, persists intermediate transcript events, and can resume by explicit or latest session; incremental output rendering, exact upstream continuation semantics, and full permissions missing |
 | Session persistence | partial | JSONL bootstrap persists user, assistant tool-call, tool-result, and final-assistant messages with resumable metadata; list/show exist; SQLite parity pending |
@@ -133,7 +133,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | Provider area | Status | Notes |
 | --- | --- | --- |
 | OpenAI-compatible chat completions | partial | Non-streaming `/chat/completions` plus streaming SSE with function-call accumulation work against mock servers; incremental rendering, vision, reasoning, provider extensions, and exact provider normalization missing |
-| Anthropic messages | planned | Includes thinking/tool use/streaming |
+| Anthropic messages | partial | Config/env provider selection, `/messages` requests, x-api-key/version headers, system extraction, alternating block transcript conversion, grouped tool results, tool_use adaptation, sampling/max_tokens, usage adaptation, and extra_body merge work; Anthropic SSE streaming, thinking blocks, images/files, cache control, betas, OAuth, and exact model capabilities pending |
 | Hyper | planned | Auth and catalog behavior required |
 | OpenAI first-party | planned | API-key and model metadata |
 | Gemini | planned | Wire format and OAuth/API-key variants |
@@ -142,7 +142,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | Vertex AI | planned | Google auth and endpoint construction |
 | GitHub Copilot | planned | OAuth/device flow and headers |
 | local Ollama/LM Studio compatible servers | planned | Discovery and OpenAI-compatible paths |
-| custom providers | planned | User-configured base URL/type/headers/body |
+| custom providers | partial | User-configured base URLs, openai/anthropic types, headers, body, affinity, and model defaults work for configured providers; full catalog provider types and rewrite programs pending |
 | model discovery `/v1/models` | planned | Merge/override semantics missing |
 | Catwalk catalog update | planned | `update-providers` missing |
 | streaming responses | planned | SSE parsing and event normalization |
