@@ -13,7 +13,7 @@ This is the first executable Blood scaffold. It currently includes:
 - typed `crush.json` loading, context-file discovery, and environment credential expansion;
 - JSONL bootstrap session persistence with intermediate tool transcripts and `run --session` / `run --continue` resume;
 - non-streaming OpenAI-compatible chat completions over Blood `http`/`tls`;
-- a bounded function-calling coder loop with `view`, `write`, `edit`, atomic `multiedit`, `ls`, recursive glob, recursive regex `grep`, and synchronous `bash`;
+- a bounded function-calling coder loop with `view`, `write`, `edit`, atomic `multiedit`, `ls`, recursive glob, recursive regex `grep`, synchronous `bash`, `fetch`, and `download`;
 - XDG/Crush directory resolution;
 - an initial parity ledger in [`docs/PARITY.md`](docs/PARITY.md);
 - architectural notes in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).

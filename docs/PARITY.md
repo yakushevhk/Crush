@@ -16,12 +16,12 @@ Statuses:
 | Blood package scaffold | partial | Package, CLI entry, smoke test, initial command dispatch |
 | CLI surface | partial | Persistent global flag parser, mutual-exclusion validation, `help`, `version`, `dirs`, `models`, `schema`, placeholder `run`, and initial `session list/show`; many subcommands still missing |
 | Directory resolution | partial | XDG/data/config/cache resolution without full upstream compatibility or `--data-dir` merging |
-| Agent runtime | partial | Bounded non-streaming coder loop exists with OpenAI-compatible function calling and eight local tools; no retries, compaction, cancellation, subagents, or multi-agent orchestration |
+| Agent runtime | partial | Bounded non-streaming coder loop exists with OpenAI-compatible function calling and ten local/network tools; no retries, compaction, cancellation, subagents, or multi-agent orchestration |
 | Provider runtime | partial | HTTP/TLS dependencies locked; non-streaming OpenAI-compatible chat completions, env/config provider selection, response decoding, and usage model bootstrap implemented |
 | Interactive TUI | planned | Placeholder exits with explanation |
 | Non-interactive run | partial | Executes a bounded tool-using non-streaming coder loop, persists intermediate transcript events, and can resume by explicit or latest session; streaming, exact upstream continuation semantics, and full permissions missing |
 | Session persistence | partial | JSONL bootstrap persists user, assistant tool-call, tool-result, and final-assistant messages with resumable metadata; list/show exist; SQLite parity pending |
-| Built-in tools | partial | Eight core local tools exist; registry coverage, upstream edge semantics, capping, file tracking, and remaining tool families pending |
+| Built-in tools | partial | Ten core local/network tools exist; registry coverage, upstream edge semantics, comprehensive capping, file tracking, and remaining tool families pending |
 | Permissions | partial | Read-only tools are allowed in normal mode while write/edit/bash require yolo/sysadmin; basic credential-path protection exists; interactive prompts, allowlists, dangerous-command classification, and audit state pending |
 | MCP | planned | Blood `mcp` packages exist; integration pending |
 | LSP | planned | Client, discovery, lifecycle, tools pending |
@@ -84,9 +84,9 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | `ls` | partial | Sorted recursive-independent directory listing with directory markers; ignore handling and metadata formatting pending |
 | `glob` | partial | Deterministic recursive matching for `*`, `**`, and `?`; bracket classes and full glob edge semantics pending |
 | `grep` / ripgrep integration | partial | Recursive regex search using Blood regex with result limits and non-UTF-8 skipping; context, binary behavior, ignore files, and rg parity pending |
-| `fetch` / `web_fetch` | planned | HTTP retrieval, redirects, content extraction, caching/security rules |
+| `fetch` / `web_fetch` | partial | `fetch` retrieves HTTP(S) as UTF-8 with byte-capped output through the agent loop; redirects/content extraction/caching/security depth and separate `web_fetch` behavior pending |
 | `web_search` | planned | Search provider integration and result formatting |
-| `download` | planned | Download URL to file with safety and progress |
+| `download` | partial | Downloads HTTP(S) bytes into a confined project path with parent creation and write-permission gating; progress, resume, size limits, and richer safety pending |
 | `diagnostics` | planned | LSP diagnostic aggregation |
 | `lsp_definition` | planned | Go-to-definition through active language servers |
 | `lsp_symbols` | planned | Workspace/document symbols |
