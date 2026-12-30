@@ -997,7 +997,7 @@ priv fn crush_info_result(input: RunInput, args: std.json.Value, skill_count: u6
 }
 
 
-priv fn mcp_resource_result(input: RunInput, name: str, args: std.json.Value, root: str, hook_allow: bool, mode: str, allowed_tools: Vec<str>) -> tools.ToolResult needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio, http.Client } {
+priv fn mcp_server_result(input: RunInput, name: str, args: std.json.Value, root: str, hook_allow: bool, mode: str, allowed_tools: Vec<str>) -> tools.ToolResult needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio, http.Client } {
     let .Some(server_name) = tools.string_field(args, "mcp_name") else {
         return tools.ToolResult { content: "mcp_name parameter is required", is_error: true }
     }
@@ -1010,6 +1010,12 @@ priv fn mcp_resource_result(input: RunInput, name: str, args: std.json.Value, ro
             return tools.ToolResult { content: "uri parameter is required", is_error: true }
         }
     }
+    if name == "get_mcp_prompt" {
+        let prompt_name = tools.string_field(args, "prompt_name") ?? ""
+        if prompt_name.trim().is_empty() {
+            return tools.ToolResult { content: "prompt_name parameter is required", is_error: true }
+        }
+    }
     if mode == "normal" && !hook_allow && !allowed_tools.contains(name) {
         if !tools.interactive_permission_allowed(name, args, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive) {
             return tools.ToolResult { content: "permission denied in normal mode; approve interactively, allow $name, or use a PreToolUse allow hook", is_error: true }
@@ -1018,8 +1024,12 @@ priv fn mcp_resource_result(input: RunInput, name: str, args: std.json.Value, ro
     if find_mcp_server(input.mcp_servers, server_name) is .Some(server) {
         if name == "list_mcp_resources" {
             mcp_client.list_resources(server.config)
-        } else {
+        } else if name == "read_mcp_resource" {
             mcp_client.read_resource(server.config, tools.string_field(args, "uri") ?? "")
+        } else if name == "list_mcp_prompts" {
+            mcp_client.list_prompts(server.config)
+        } else {
+            mcp_client.get_prompt(server.config, tools.string_field(args, "prompt_name") ?? "", mcp_client.prompt_arguments(args))
         }
     } else {
         tools.ToolResult { content: "MCP server not found: $server_name", is_error: true }
@@ -1261,8 +1271,8 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
                     } else if call.function.name == "crush_info" {
                         let discovered_count = skills.discover_project(root).len() + skills.discover_global(input.global_skills_paths).len()
                         crush_info_result(input, effective_arguments, discovered_count)
-                    } else if call.function.name == "list_mcp_resources" || call.function.name == "read_mcp_resource" {
-                        mcp_resource_result(input, call.function.name, effective_arguments, root, hook_outcome.allow, mode, allowed_tools)
+                    } else if call.function.name == "list_mcp_resources" || call.function.name == "read_mcp_resource" || call.function.name == "list_mcp_prompts" || call.function.name == "get_mcp_prompt" {
+                        mcp_server_result(input, call.function.name, effective_arguments, root, hook_outcome.allow, mode, allowed_tools)
                     } else if find_mcp_tool(input.mcp_tools, call.function.name) is .Some(remote_tool) {
                         if input.agent_access == "read" {
                             tools.ToolResult { content: "MCP tools are unavailable to a read-only subagent", is_error: true }

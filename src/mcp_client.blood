@@ -215,6 +215,84 @@ priv fn resources_text(resources: Vec<mcp.Resource>) -> str {
     out
 }
 
+priv fn prompt_line(prompt: mcp.Prompt) -> str {
+    let title = if prompt.title is .Some(t) && !t.is_empty() { t.clone() } else { prompt.name.clone() }
+    let line = "- $title (${prompt.name})"
+    if prompt.description is .Some(description) && !description.is_empty() { line.push(": $description") }
+    if prompt.arguments.len() > 0 {
+        let names: Vec<str> = []
+        for argument in prompt.arguments {
+            let label = argument.name.clone()
+            if argument.required ?? false { label.push(" (required)") }
+            names.push(label)
+        }
+        let joined = ""
+        for i in 0..names.len() {
+            if i > 0 { joined.push(", ") }
+            joined.push(names[i])
+        }
+        line.push(" [arguments: $joined]")
+    }
+    line
+}
+
+priv fn prompts_text(prompts: Vec<mcp.Prompt>) -> str {
+    if prompts.len() == 0 { return "No prompts found" }
+    let lines: Vec<str> = []
+    for prompt in prompts {
+        lines.push(prompt_line(prompt))
+    }
+    lines.sort()
+    let out = ""
+    for line in lines {
+        if !out.is_empty() { out.push("\n") }
+        out.push(line)
+    }
+    out
+}
+
+priv fn prompt_content_text(content: mcp.client.Content) -> str {
+    match content {
+        mcp.client.Content.Text { text } => text.clone(),
+        mcp.client.Content.ResourceLink { uri, name, .. } => "[resource $name: $uri]",
+        mcp.client.Content.Resource { resource } => resource_contents_text([resource.clone()]),
+        mcp.client.Content.Image { mime_type, .. } => "[image content omitted: $mime_type]",
+        mcp.client.Content.Audio { mime_type, .. } => "[audio content omitted: $mime_type]",
+        mcp.client.Content.Unknown { kind, .. } => "[unsupported prompt content omitted: $kind]",
+    }
+}
+
+priv fn prompt_result_text(result: mcp.client.PromptResult) -> str {
+    let out = ""
+    if result.description is .Some(description) && !description.is_empty() {
+        out.push("description: $description\n")
+    }
+    for message in result.messages {
+        let role = match message.role {
+            mcp.Role.User => "user",
+            mcp.Role.Assistant => "assistant",
+        }
+        out.push("\n[$role]\n")
+        out.push(prompt_content_text(message.content))
+        out.push("\n")
+    }
+    out.trim().clone()
+}
+
+pub fn prompt_arguments(args: std.json.Value) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if (try args.get("arguments")) is .Ok(value) {
+        if value is .Object { keys, values } {
+            for i in 0..keys.len() {
+                if values[i].as_str() is .Some(text) {
+                    out.push((keys[i].clone(), text.clone()))
+                }
+            }
+        }
+    }
+    out
+}
+
 priv fn method_not_found(error: mcp.client.Error) -> bool {
     match error.kind {
         mcp.client.Error.Kind.Protocol { code, .. } => code == -32601,
@@ -441,6 +519,180 @@ pub fn read_resource(server: config.McpServerConfig, uri: str) -> tools.ToolResu
     }
 }
 
+priv fn list_prompts_stdio(server: config.McpServerConfig) -> tools.ToolResult needs { std.sys.Process, std.sys.Clock } {
+    match connect_result(server) {
+        std.Result.Err { error } => tools.ToolResult { content: "MCP server failed to start: ${error.message}", is_error: true },
+        std.Result.Ok { value } => {
+            let (child, client) = move value
+            let text = "MCP server did not return prompts"
+            let failed = true
+            if (try client.list_prompts_page()) is .Ok(call_id) {
+                let attempts: u64 = 0
+                let done = false
+                while !done && attempts < 80 {
+                    attempts += 1
+                    match try child.next(mut client, .Some(std.time.millis(500))) {
+                        std.Result.Ok { value: step } => {
+                            match step {
+                                mcp.process.Step.Event { event } => {
+                                    match event {
+                                        mcp.client.Event.Response { call, response } => {
+                                            if call == call_id {
+                                                if response is .Prompts { page } {
+                                                    text = prompts_text(page.prompts)
+                                                    failed = false
+                                                }
+                                                done = true
+                                            }
+                                        },
+                                        mcp.client.Event.Failed { call, error } => {
+                                            if call == call_id {
+                                                if method_not_found(error) {
+                                                    text = "No prompts found"
+                                                    failed = false
+                                                } else {
+                                                    text = "MCP prompts/list failed: ${error.message}"
+                                                    failed = true
+                                                }
+                                                done = true
+                                            }
+                                        },
+                                        _ => {},
+                                    }
+                                },
+                                mcp.process.Step.Closed { .. } => done = true,
+                                mcp.process.Step.Timeout => {},
+                            }
+                        },
+                        std.Result.Err { error } => {
+                            text = "MCP transport failed: ${error.message}"
+                            failed = true
+                            done = true
+                        },
+                    }
+                }
+            }
+            let _ = child.close(mut client)
+            tools.ToolResult { content: text, is_error: failed }
+        },
+    }
+}
+
+priv fn list_prompts_http(server: config.McpServerConfig) -> tools.ToolResult needs { http.Client, std.sys.Clock } {
+    let connected = try mcp.http.Client.connect(http_config(server))
+    match move connected {
+        std.Result.Ok { value: client } => {
+            let listed = try client.list_prompts_page()
+            if listed is .Ok(page) {
+                let text = prompts_text(page.prompts)
+                client.close()
+                tools.ToolResult { content: text, is_error: false }
+            } else if listed is .Err(err) {
+                let missing = method_not_found(err.inner)
+                let message = if missing { "No prompts found" } else { "MCP prompts/list failed: ${err.inner.message}" }
+                client.close()
+                tools.ToolResult { content: message, is_error: !missing }
+            } else {
+                client.close()
+                tools.ToolResult { content: "MCP server did not return prompts", is_error: true }
+            }
+        },
+        std.Result.Err { error } => tools.ToolResult { content: "MCP server failed to connect: ${error.inner.message}", is_error: true },
+    }
+}
+
+/// List prompts exposed by one configured MCP server.
+pub fn list_prompts(server: config.McpServerConfig) -> tools.ToolResult needs { std.sys.Process, std.sys.Clock, http.Client } {
+    if server.disabled || (server.type != "stdio" && server.type != "http") {
+        return tools.ToolResult { content: "MCP server is unavailable", is_error: true }
+    }
+    if server.type == "http" { list_prompts_http(server) } else { list_prompts_stdio(server) }
+}
+
+priv fn get_prompt_stdio(server: config.McpServerConfig, name: str, arguments: Vec<(str, str)>) -> tools.ToolResult needs { std.sys.Process, std.sys.Clock } {
+    match connect_result(server) {
+        std.Result.Err { error } => tools.ToolResult { content: "MCP server failed to start: ${error.message}", is_error: true },
+        std.Result.Ok { value } => {
+            let (child, client) = move value
+            let text = "MCP server did not return the prompt"
+            let failed = true
+            if (try client.get_prompt(name, arguments)) is .Ok(call_id) {
+                let attempts: u64 = 0
+                let done = false
+                while !done && attempts < 80 {
+                    attempts += 1
+                    match try child.next(mut client, .Some(std.time.millis(500))) {
+                        std.Result.Ok { value: step } => {
+                            match step {
+                                mcp.process.Step.Event { event } => {
+                                    match event {
+                                        mcp.client.Event.Response { call, response } => {
+                                            if call == call_id {
+                                                if response is .GetPrompt { result } {
+                                                    text = prompt_result_text(result)
+                                                    failed = false
+                                                }
+                                                done = true
+                                            }
+                                        },
+                                        mcp.client.Event.Failed { call, error } => {
+                                            if call == call_id {
+                                                text = "MCP prompts/get failed: ${error.message}"
+                                                failed = true
+                                                done = true
+                                            }
+                                        },
+                                        _ => {},
+                                    }
+                                },
+                                mcp.process.Step.Closed { .. } => done = true,
+                                mcp.process.Step.Timeout => {},
+                            }
+                        },
+                        std.Result.Err { error } => {
+                            text = "MCP transport failed: ${error.message}"
+                            failed = true
+                            done = true
+                        },
+                    }
+                }
+            }
+            let _ = child.close(mut client)
+            tools.ToolResult { content: text, is_error: failed }
+        },
+    }
+}
+
+priv fn get_prompt_http(server: config.McpServerConfig, name: str, arguments: Vec<(str, str)>) -> tools.ToolResult needs { http.Client, std.sys.Clock } {
+    let connected = try mcp.http.Client.connect(http_config(server))
+    match move connected {
+        std.Result.Ok { value: client } => {
+            let got = try client.get_prompt(name, arguments)
+            if got is .Ok(result) {
+                let text = prompt_result_text(result)
+                client.close()
+                tools.ToolResult { content: text, is_error: false }
+            } else if got is .Err(err) {
+                client.close()
+                tools.ToolResult { content: "MCP prompts/get failed: ${err.inner.message}", is_error: true }
+            } else {
+                client.close()
+                tools.ToolResult { content: "MCP server did not return the prompt", is_error: true }
+            }
+        },
+        std.Result.Err { error } => tools.ToolResult { content: "MCP server failed to connect: ${error.inner.message}", is_error: true },
+    }
+}
+
+/// Get one MCP prompt with string arguments. Binary/image/audio blocks are
+/// represented by bounded placeholders rather than entering the transcript.
+pub fn get_prompt(server: config.McpServerConfig, name: str, arguments: Vec<(str, str)>) -> tools.ToolResult needs { std.sys.Process, std.sys.Clock, http.Client } {
+    if server.disabled || (server.type != "stdio" && server.type != "http") {
+        return tools.ToolResult { content: "MCP server is unavailable", is_error: true }
+    }
+    if server.type == "http" { get_prompt_http(server, name, arguments) } else { get_prompt_stdio(server, name, arguments) }
+}
+
 /// Invoke one remote tool over Streamable HTTP. The upstream-style persistent
 /// per-session client lifecycle is still pending, but the wire protocol,
 /// negotiation, retries, headers, and tool result adaptation are real.
@@ -583,4 +835,19 @@ test "mcp resource formatting sorts metadata and protects binary blobs" {
     let binary_blob: Vec<mcp.Resource.Contents> = [mcp.Resource.Contents.Blob { uri: "mem://bin", mime_type: .Some("application/octet-stream"), blob_base64: "AAE=" }]
     let binary = resource_contents_text(binary_blob)
     assert binary.contains("binary resource mem://bin") && binary.contains("bytes omitted")
+}
+
+test "mcp prompt formatting includes metadata arguments and safe content" {
+    let prompts: Vec<mcp.Prompt> = [
+        mcp.Prompt { name: "review", title: .Some("Review"), description: .Some("review code"), arguments: [mcp.Prompt.Argument { name: "path", required: .Some(true) }] },
+    ]
+    assert prompts_text(prompts) == "- Review (review): review code [arguments: path (required)]"
+    let result = mcp.client.PromptResult {
+        description: .Some("inspect"),
+        messages: [mcp.client.PromptMessage { role: mcp.Role.User, content: mcp.client.Content.Text { text: "look at src" } }],
+    }
+    let text = prompt_result_text(result)
+    assert text.contains("description: inspect")
+    assert text.contains("[user]")
+    assert text.contains("look at src")
 }

@@ -26,7 +26,7 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 | P0-MCP-01 | MCP stdio tools | Persistent stdio servers, tools, health, approvals | partial | Mock stdio end-to-end discovery/call | Persistent lifecycle, health, notifications, exact approval |
 | P0-MCP-02 | MCP Streamable HTTP tools | Dual-era negotiation, headers, retries, calls | partial | Mock HTTP end-to-end initialize/list/call | Persistent lifecycle, OAuth, SSE legacy, exact errors |
 | P0-MCP-03 | MCP resources | list/read resources with safe text/blob behavior | partial | HTTP resource mock and formatting/binary unit tests | Spill/caching, stdio integration proof, subscriptions |
-| P0-MCP-04 | MCP prompts | list/get prompts and expose to users/agents | missing | `mcp.http` package supports APIs but Crush does not project them | Config/projection/UX tests |
+| P0-MCP-04 | MCP prompts | list/get prompts and expose to users/agents | partial | Native `list_mcp_prompts`/`get_mcp_prompt` implementations exist for both stdio and Streamable HTTP with metadata/binary-safe formatting unit tests | End-to-end mock transport proof, upstream TUI/slash-command exposure, subscriptions/pagination |
 
 ## CLI command and flag matrix
 
@@ -72,7 +72,7 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 | custom tools/actions | partial | dynamic schema/actions/env/stdin/deep merge | templates/validation/spill/exact prompts |
 | plugins | partial | GitHub pin/hash/update/trusted shell load | exact precedence/trust diagnostics |
 | skills | partial | discovery/injection | validation/catalog/tracking/symlink trust |
-| MCP config | partial | stdio/http, env/headers/tool filters | OAuth/SSE/prompts/channels/health |
+| MCP config | partial | stdio/http, env/headers/tool filters; prompt list/get projection added | OAuth/SSE/persistent channels/health/upstream prompt UX |
 | LSP config | missing | no LSP config application | command/filetypes/root markers/options/env |
 | keybindings/theme/editor config | missing | — | TUI-only surfaces |
 | compaction options | missing | — | thresholds/disable behavior |
