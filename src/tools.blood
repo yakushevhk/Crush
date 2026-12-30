@@ -27,10 +27,9 @@ pub fn tool_specs() -> Vec<provider.ChatTool> {
         spec("view", "Read part of a UTF-8 project file in upstream numbered-file format. Reads default to 200 lines; use offset and limit for large files.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":0}},"additionalProperties":false}"#),
         spec("write", "Create or replace a project file with exact UTF-8 content.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"content":{"type":"string"}},"required":["file_path","content"],"additionalProperties":false}"#),
         spec("edit", "Replace exact text in a project file, create it when the first old_string is empty, or apply an atomic edits batch.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"},"edits":{"type":"array","items":{"type":"object","properties":{"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"additionalProperties":false}}},"required":["file_path"],"additionalProperties":false}"#),
-        spec("multiedit", "Apply a batch of exact string edits to one project file atomically.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"edits":{"type":"array","items":{"type":"object","properties":{"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["old_string","new_string"],"additionalProperties":false}}},"required":["file_path","edits"],"additionalProperties":false}"#),
         spec("ls", "List a project directory. Directory names end with a slash.", r#"{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}"#),
         spec("grep", "Find regex matches in a project file or recursively in a directory. Non-UTF-8 files are skipped.", r#"{"type":"object","properties":{"path":{"type":"string"},"pattern":{"type":"string"},"include":{"type":"string"},"literal_text":{"type":"boolean"},"max_results":{"type":"integer","minimum":1}},"required":["pattern"],"additionalProperties":false}"#),
-        spec("glob", "Find project files by relative-path glob. Supports *, **, and ?.", r#"{"type":"object","properties":{"pattern":{"type":"string"}},"required":["pattern"],"additionalProperties":false}"#),
+        spec("glob", "Find files by glob pattern; skips hidden files and common ignored paths; max 100 files. Use grep to search contents.", r#"{"type":"object","properties":{"pattern":{"type":"string"},"path":{"type":"string"}},"required":["pattern"],"additionalProperties":false}"#),
         spec("bash", "Run a shell command in the project and return captured stdout and stderr.", r#"{"type":"object","properties":{"description":{"type":"string"},"command":{"type":"string"},"working_dir":{"type":"string"},"run_in_background":{"type":"boolean"},"auto_background_after":{"type":"integer","minimum":0},"timeout_ms":{"type":"integer","minimum":1}},"required":["description","command"],"additionalProperties":false}"#),
         spec("fetch", "Retrieve an HTTP or HTTPS URL as UTF-8 text. Large responses are truncated.", r#"{"type":"object","properties":{"url":{"type":"string"},"file_path":{"type":"string"},"timeout":{"type":"integer","minimum":1},"max_bytes":{"type":"integer","minimum":1}},"required":["url"],"additionalProperties":false}"#),
         spec("download", "Download an HTTP or HTTPS URL into a project-relative file.", r#"{"type":"object","properties":{"url":{"type":"string"},"file_path":{"type":"string"}},"required":["url","file_path"],"additionalProperties":false}"#),
@@ -809,27 +808,44 @@ pub fn grep_path(input: GrepInput) -> ToolResult needs { std.sys.Fs } {
     if out.is_empty() { ok("no matches\n") } else { ok(out) }
 }
 
+priv fn hidden_or_common_ignored_path(path: str) -> bool {
+    for part in path.split("/") {
+        if part.starts_with(".") { return true }
+        if part == "node_modules" || part == "__pycache__" || part == "target" || part == "build" || part == "dist" || part == "out" || part == "bin" || part == "obj" || part == "vendor" { return true }
+        if part.ends_with(".swp") || part.ends_with(".swo") || part.ends_with("~") || part.ends_with(".log") || part.ends_with(".tmp") || part.ends_with(".temp") || part.ends_with(".pyc") || part.ends_with(".pyo") || part.ends_with(".o") || part.ends_with(".so") || part.ends_with(".dylib") || part.ends_with(".dll") || part.ends_with(".exe") { return true }
+        if part == ".DS_Store" || part == "Thumbs.db" || part == "Cargo.lock" || part == "package-lock.json" || part == "yarn.lock" || part == "pnpm-lock.yaml" { return true }
+    }
+    false
+}
+
 /// Find project files whose relative path matches a glob subset.
-pub fn glob_files(root: str, pattern: str) -> ToolResult needs { std.sys.Fs } {
-    if pattern.is_empty() { return err("pattern must not be empty") }
-    let matcher = try { regex.Matcher.compile(glob_to_regex(pattern), regex.CompileOptions {})? } catch {
+pub fn glob_files(root: str, pattern: str, path: str) -> ToolResult needs { std.sys.Fs } {
+    if pattern.is_empty() { return err("pattern is required") }
+    let rel = if path.is_empty() { "." } else { path }
+    let search_root = if rel == "." { root.clone() } else {
+        try { project_path(root, rel)? } catch {
+            std.Malformed { .. } => return err("unsafe path: $path"),
+        }
+    }
+    let matcher = try { regex.Matcher.compile(glob_to_regex(if pattern.contains("/") { pattern.clone() } else { "**/$pattern" }), regex.CompileOptions {})? } catch {
         regex.Refused { .. } => return err("invalid glob pattern"),
     }
     let files: Vec<str> = []
-    let walked: Option<()> = try { walk_files(root, ".", mut files, 0)? }
+    let walked: Option<()> = try { walk_files(search_root, ".", mut files, 0)? }
     if !(walked is .Some(_)) { return err("could not walk project directory") }
     files.sort()
-    let out = ""
-    let count: u64 = 0
-    for file in files {
-        if count >= 200 { break }
+    let matches: Vec<str> = []
+    let truncated = for file in files {
+        if hidden_or_common_ignored_path(file) { continue }
         if matcher.matches(file) {
-            out.push(file)
-            out.push("\n")
-            count += 1
+            if matches.len() >= 100 { break true }
+            matches.push(std.path.join(search_root, file))
         }
-    }
-    if out.is_empty() { ok("no matches\n") } else { ok(out) }
+    } else { false }
+    if matches.len() == 0 { return ok("No files found") }
+    let out = std.text.join(matches, "\n")
+    if truncated { out.push("\n\n(Results are truncated. Consider using a more specific path or pattern.)") }
+    ok(out)
 }
 
 /// Case-sensitive substring search over one UTF-8 file. This is the first
@@ -1782,7 +1798,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
         },
         "glob" => {
             let .Some(pattern) = string_field(args, "pattern") else { return err("glob requires pattern") }
-            glob_files(root, pattern)
+            glob_files(root, pattern, string_field(args, "path") ?? "")
         },
         "bash" => {
             let .Some(command) = string_field(args, "command") else { return err("bash requires command") }
@@ -2061,6 +2077,26 @@ test "write and edit success output use upstream result framing" {
     }
 }
 
+test "glob uses upstream result shape limits and basename matching" {
+    provide { std.sys.Host } {
+        let root = "/tmp/crush-glob-shape-test"
+        let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
+        std.sys.Fs.make_dir_all(std.path.join(root, "nested"))?
+        std.sys.write_text(std.path.join(root, "nested/a.txt"), "a")?
+        std.sys.write_text(std.path.join(root, "b.txt"), "b")?
+        std.sys.write_text(std.path.join(root, ".hidden.txt"), "h")?
+        let result = glob_files(root, "*.txt", "")
+        let first = std.path.join(root, "b.txt")
+        let second = std.path.join(root, "nested/a.txt")
+        assert result.content.contains(first)
+        assert result.content.contains(second)
+        assert !result.content.contains(".hidden")
+        assert !result.content.ends_with("\n")
+        assert glob_files(root, "*.missing", "").content == "No files found"
+        assert glob_files(root, "", "").is_error
+    }
+}
+
 test "json field extraction reads scalars" {
     let value = std.json.Value.parse(r#"{"path":"a.txt","limit":3,"replace_all":true}"#)?
     assert string_field(value, "path") == .Some("a.txt")
@@ -2070,7 +2106,7 @@ test "json field extraction reads scalars" {
 
 test "tool schemas are valid JSON objects" {
     let specs = tool_specs()
-    assert specs.len() == 26
+    assert specs.len() == 25
     assert specs[0].function.parameters.is_object()
     let encoded = std.json.encode(specs[0])
     assert encoded.contains("\"name\":\"view\"")
