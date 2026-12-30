@@ -1,0 +1,169 @@
+{
+  "blood_binary": "/tmp/crush-blood-shellsafe",
+  "blood_sha256": "10ef4ea326f4e54d296e5c868a387afa78332658705b13f77d5c41ddddda7aae",
+  "cases": {
+    "prompt_cat": {
+      "blood": {
+        "agent_requests": 1,
+        "autoapproved": false,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/blood-prompt_cat.sgr.txt",
+        "errors": [],
+        "permission_visible": true,
+        "provider_requests": 2
+      },
+      "classification_exact": true,
+      "command": "cat fixture.txt",
+      "expected_autoapproved": false,
+      "passed": true,
+      "prompt_visibility_exact": true,
+      "upstream": {
+        "agent_requests": 1,
+        "autoapproved": false,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/upstream-prompt_cat.sgr.txt",
+        "errors": [],
+        "permission_visible": true,
+        "provider_requests": 2
+      }
+    },
+    "prompt_unsafe_chain": {
+      "blood": {
+        "agent_requests": 1,
+        "autoapproved": false,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/blood-prompt_unsafe_chain.sgr.txt",
+        "errors": [],
+        "permission_visible": true,
+        "provider_requests": 2
+      },
+      "classification_exact": true,
+      "command": "ls && curl example.com",
+      "expected_autoapproved": false,
+      "passed": true,
+      "prompt_visibility_exact": true,
+      "upstream": {
+        "agent_requests": 1,
+        "autoapproved": false,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/upstream-prompt_unsafe_chain.sgr.txt",
+        "errors": [],
+        "permission_visible": true,
+        "provider_requests": 2
+      }
+    },
+    "prompt_wrapped_git": {
+      "blood": {
+        "agent_requests": 1,
+        "autoapproved": false,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/blood-prompt_wrapped_git.sgr.txt",
+        "errors": [],
+        "permission_visible": true,
+        "provider_requests": 2
+      },
+      "classification_exact": true,
+      "command": "timeout 5 git diff",
+      "expected_autoapproved": false,
+      "passed": true,
+      "prompt_visibility_exact": true,
+      "upstream": {
+        "agent_requests": 1,
+        "autoapproved": false,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/upstream-prompt_wrapped_git.sgr.txt",
+        "errors": [],
+        "permission_visible": true,
+        "provider_requests": 2
+      }
+    },
+    "safe_chain": {
+      "blood": {
+        "agent_requests": 2,
+        "autoapproved": true,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/blood-safe_chain.sgr.txt",
+        "errors": [],
+        "permission_visible": false,
+        "provider_requests": 3
+      },
+      "classification_exact": true,
+      "command": "ls && pwd",
+      "expected_autoapproved": true,
+      "passed": true,
+      "prompt_visibility_exact": true,
+      "upstream": {
+        "agent_requests": 2,
+        "autoapproved": true,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/upstream-safe_chain.sgr.txt",
+        "errors": [],
+        "permission_visible": false,
+        "provider_requests": 3
+      }
+    },
+    "safe_ls": {
+      "blood": {
+        "agent_requests": 2,
+        "autoapproved": true,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/blood-safe_ls.sgr.txt",
+        "errors": [],
+        "permission_visible": false,
+        "provider_requests": 3
+      },
+      "classification_exact": true,
+      "command": "ls -la",
+      "expected_autoapproved": true,
+      "passed": true,
+      "prompt_visibility_exact": true,
+      "upstream": {
+        "agent_requests": 2,
+        "autoapproved": true,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/upstream-safe_ls.sgr.txt",
+        "errors": [],
+        "permission_visible": false,
+        "provider_requests": 3
+      }
+    },
+    "safe_timeout_ls": {
+      "blood": {
+        "agent_requests": 2,
+        "autoapproved": true,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/blood-safe_timeout_ls.sgr.txt",
+        "errors": [],
+        "permission_visible": false,
+        "provider_requests": 3
+      },
+      "classification_exact": true,
+      "command": "timeout 5 ls",
+      "expected_autoapproved": true,
+      "passed": true,
+      "prompt_visibility_exact": true,
+      "upstream": {
+        "agent_requests": 2,
+        "autoapproved": true,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/upstream-safe_timeout_ls.sgr.txt",
+        "errors": [],
+        "permission_visible": false,
+        "provider_requests": 3
+      }
+    }
+  },
+  "passed": true,
+  "scope": "paired fullscreen normal-mode physical classification proof. The same mock provider emits one bash tool call per case. Auto-approval is observed by the continuation agent request arriving without an answer; permission requirement is observed by absence of that continuation plus the Permission Required dialog. Unit coverage additionally mirrors upstream safe_test.go allowed/denied examples, while grant-key behavior, sysadmin, configured allow/block, hooks, cancellation, and full shell grammar remain open.",
+  "structural": {
+    "prompt_cat.classification_exact": true,
+    "prompt_cat.passed": true,
+    "prompt_cat.prompt_visibility_exact": true,
+    "prompt_unsafe_chain.classification_exact": true,
+    "prompt_unsafe_chain.passed": true,
+    "prompt_unsafe_chain.prompt_visibility_exact": true,
+    "prompt_wrapped_git.classification_exact": true,
+    "prompt_wrapped_git.passed": true,
+    "prompt_wrapped_git.prompt_visibility_exact": true,
+    "safe_chain.classification_exact": true,
+    "safe_chain.passed": true,
+    "safe_chain.prompt_visibility_exact": true,
+    "safe_ls.classification_exact": true,
+    "safe_ls.passed": true,
+    "safe_ls.prompt_visibility_exact": true,
+    "safe_timeout_ls.classification_exact": true,
+    "safe_timeout_ls.passed": true,
+    "safe_timeout_ls.prompt_visibility_exact": true
+  },
+  "suite": "tui_shell_safe_matrix",
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+}

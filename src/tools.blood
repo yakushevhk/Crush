@@ -1279,23 +1279,14 @@ pub fn yolo_blocked_message(reason: str) -> str {
     "blocked: $reason is a dangerous command, and yolo mode blocks dangerous commands without asking. Tell the user: they can switch to normal mode to be asked about it or use sysadmin mode to allow it, or drop it from the block list with `permissions unblock $reason`."
 }
 
-/// Conservative read-only shell subset that may run in normal mode without an
-/// interactive prompt. Chaining, substitution, redirection, dangerous words,
-/// and protected credential paths are all excluded.
-pub fn safe_read_only_shell(command: str) -> bool {
-    if command.contains("&&") || command.contains("||") || command.contains(";") || command.contains("|") || command.contains(">") || command.contains("<") || dangerous_reason(command).is_some() {
-        return false
-    }
-    let words = shell_words(command)
-    if words.len() == 0 { return false }
-    for word in words {
-        if protected_path(word) || unsafe_path(word) { return false }
-    }
-    let first = words[0]
-    if first == "git" {
-        return words.len() > 1 && (words[1] == "status" || words[1] == "diff" || words[1] == "log" || words[1] == "show" || words[1] == "rev-parse")
-    }
-    first == "ls" || first == "pwd" || first == "echo" || first == "printf" || first == "cat" || first == "head" || first == "tail" || first == "grep" || first == "rg" || first == "find" || first == "wc"
+/// Static read-only shell subset upstream may auto-approve in normal mode.
+/// The analyzer in shellsafe.blood models statement composition, literal-word
+/// rules, wrapper peeling, and command/flag policies; anything dynamic or
+/// unknown fails closed. Dangerous flat-command matches still take precedence
+/// in the caller-facing policy.
+pub fn safe_read_only_shell(command: str, root: str) -> bool {
+    if root.len() == 0 { return crush.upstream_safe_shell(command) }
+    crush.upstream_safe_shell_in(command, root)
 }
 
 /// Run a shell command in the project and return combined output. Non-zero
@@ -2110,7 +2101,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
         let denied = false
         if name == "bash" {
             if string_field(args, "command") is .Some(command) {
-                denied = !safe_read_only_shell(command) && !explicitly_allowed_command(command, allowed_commands) && !explicitly_safe_command(command, safe_commands)
+                denied = !safe_read_only_shell(command, root) && !explicitly_allowed_command(command, allowed_commands) && !explicitly_safe_command(command, safe_commands)
             }
         } else {
             let permitted = if write_capable(name) {
@@ -2642,15 +2633,16 @@ test "dangerous command detection covers upstream bootstrap cases" {
     assert yolo_blocked_message("curl") == "blocked: curl is a dangerous command, and yolo mode blocks dangerous commands without asking. Tell the user: they can switch to normal mode to be asked about it or use sysadmin mode to allow it, or drop it from the block list with `permissions unblock curl`."
 }
 
-test "safe read-only shell subset is conservative" {
-    assert safe_read_only_shell("ls -la")
-    assert safe_read_only_shell("git status --short")
-    assert safe_read_only_shell("cat src/main.blood")
-    assert !safe_read_only_shell("ls && rm x")
-    assert !safe_read_only_shell("cat .env")
-    assert !safe_read_only_shell("cat ../secret")
-    assert !safe_read_only_shell("echo hi > x")
-    assert !safe_read_only_shell("git push")
+test "safe read-only shell subset follows upstream policies" {
+    assert safe_read_only_shell("ls -la", "/tmp/project")
+    assert safe_read_only_shell("git status --short", "/tmp/project")
+    assert safe_read_only_shell("ls && pwd", "/tmp/project")
+    assert safe_read_only_shell("timeout 5 ls", "/tmp/project")
+    assert !safe_read_only_shell("cat src/main.blood", "/tmp/project")
+    assert !safe_read_only_shell("printf src/main.blood", "/tmp/project")
+    assert !safe_read_only_shell("ls && rm x", "/tmp/project")
+    assert !safe_read_only_shell("echo hi > x", "/tmp/project")
+    assert !safe_read_only_shell("git push", "/tmp/project")
 }
 
 test "explicit allowed command prefixes match command boundaries" {
