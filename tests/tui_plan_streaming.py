@@ -29,6 +29,16 @@ def normalize_capture(text):
     return lines[:30]
 
 
+EXPECTED_SPINNER_FRAMES = ['!16cB1d9#df8*6!', '(^80DeCEE$a769+', 'd_10c5e#_efFf0@', '4*E5D2$4=1)£Dfb', 'b€=4+9+=~8Fe0!@', '!^b32^~0a_*b$€~', 'd^35B6f~5d!92Aa', '10_DCd!FD(2b!_F', '^5^cAd284A9~0(F', '^*3^32)d$F5^e~D', '^d!~&7+2b8)_+)A', '^b8€b=£)0D7^1€^', 'f^1&%Cb6C8^^)*^', '€0#9c24AF^2)86~', 'b3!*)*1Fef@a*@B', '£Dc@B€a&21£F+ce', 'a5%@893~E=£18)%', 'Fe4%^$€€E6baE0)', '*c_)e~0e£~A_5Fb', '%E55D!5£$5@1#$*', '4$296!F6e@BBc4c', '^@f3!D1bb$40^#a', '+$&#9@986*f4c*@', '+a!D&444@€D_83*', 'bd^@bacD€F*_5#F', 'c#dd@*8=EF=b£€)', '%!7eCA)0£0%%(4)', '3D11£deb#4ad#+6', '~£€&b9$e8FEB!^7', 'aa+=~A#^0c4£€a*']
+
+
+def spinner_frame_index(rows):
+    row = rows[12].strip()
+    if not row:
+        return None
+    token = row.split()[0]
+    return EXPECTED_SPINNER_FRAMES.index(token) if token in EXPECTED_SPINNER_FRAMES else None
+
 def sha256(path):
     return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 
@@ -77,6 +87,9 @@ def main():
         "blood_no_bottom_border": not any(row.startswith("   ╰") for row in blood_rows[:20]),
         "upstream_spinner_shape": upstream_rows[12].startswith("   <SCRAMBLE> "),
         "blood_spinner_shape": blood_rows[12].startswith("   <SCRAMBLE> "),
+        "upstream_exact_spinner_frame": spinner_frame_index(upstream.splitlines()) is not None,
+        "blood_exact_spinner_frame": spinner_frame_index(blood.splitlines()) is not None,
+        "spinner_frame_phase_close": spinner_frame_index(upstream.splitlines()) is not None and spinner_frame_index(blood.splitlines()) is not None and min((spinner_frame_index(upstream.splitlines()) - spinner_frame_index(blood.splitlines())) % 30, (spinner_frame_index(blood.splitlines()) - spinner_frame_index(upstream.splitlines())) % 30) <= 1,
         "upstream_marker_hidden": "CRUSH_PLAN_START" not in upstream,
         "blood_marker_hidden": "CRUSH_PLAN_START" not in blood,
     }
@@ -94,9 +107,9 @@ def main():
         "diffs": diffs,
         "upstream_rows": upstream_rows,
         "blood_rows": blood_rows,
-        "scope": "physical tmux comparison at 120x30 using a loopback provider that streams CRUSH_PLAN_START plus partial plan markdown and then keeps the SSE stream open; validates exact-line marker hiding, open card top/side borders without bottom border, streamed markdown rows, pending-turn spinner position/shape/elapsed-seconds presence, and editor busy row. Scrambled spinner glyphs, exact elapsed-second phase, and random working-placeholder wording are masked as explicitly nondeterministic.",
+        "scope": "physical tmux comparison at 120x30 using a loopback provider that streams CRUSH_PLAN_START plus partial plan markdown and then keeps the SSE stream open; validates exact-line marker hiding, open card top/side borders without bottom border, streamed markdown rows, pending-turn spinner position/shape/elapsed-seconds presence, and editor busy row. Exact deterministic spinner glyphs are validated against the upstream xxh3/Go-PCG frame schedule; exact elapsed/frame phase and random working-placeholder wording are masked as explicitly nondeterministic.",
         "known_gaps": [
-            "exact xxh3/Go-PCG scramble glyphs, gradient colors, birth/fade lifecycle, multi-chunk partial markdown wrapping, narrow sizes, SGR/pixel parity, and cancellation while the stream remains open remain open",
+            "gradient colors, birth/fade wall-clock lifecycle, multi-chunk partial markdown wrapping, narrow sizes, SGR/pixel parity, and cancellation while the stream remains open remain open",
         ],
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "tui-plan-streaming-proof-2026-12-30.json"

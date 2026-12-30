@@ -1,0 +1,130 @@
+/// Deterministic upstream-compatible working-spinner glyph schedule.
+///
+/// Crush seeds Go's math/rand/v2 PCG with XXH3 hashes of the animation
+/// settings and spinner id. Reproducing that small public algorithm here keeps
+/// terminal output deterministic without inspecting wall-clock randomness.
+namespace crush
+
+@derive(Copy)
+pub struct GoPcg {
+    pub hi: u64 = 0,
+    pub lo: u64 = 0,
+}
+
+priv const PCG_MUL_HI: u64 = 2549297995355413924u64
+priv const PCG_MUL_LO: u64 = 4865540595714422341u64
+priv const PCG_INC_HI: u64 = 6364136223846793005u64
+priv const PCG_INC_LO: u64 = 1442695040888963407u64
+priv const PCG_CHEAP_MUL: u64 = 0xda942042e4dd58b5u64
+
+@overflow(wrap)
+pub fn go_pcg_next(mut rng: GoPcg) -> u64 {
+    let product = std.u64.mul_wide(rng.lo, PCG_MUL_LO)
+    let carry = if product.lo > std.u64.MAX - PCG_INC_LO { 1u64 } else { 0u64 }
+    let hi = product.hi + rng.hi * PCG_MUL_LO + rng.lo * PCG_MUL_HI + PCG_INC_HI + carry
+    let lo = product.lo + PCG_INC_LO
+    rng.hi = hi
+    rng.lo = lo
+    hi ^= hi >> 32u64
+    hi *= PCG_CHEAP_MUL
+    hi ^= hi >> 48u64
+    hi *= lo | 1u64
+    hi
+}
+
+@overflow(wrap)
+pub fn go_pcg_uint64n(mut rng: GoPcg, n: u64) -> u64 requires n > 0u64 {
+    if (n & (n - 1u64)) == 0u64 {
+        return go_pcg_next(mut rng) & (n - 1u64)
+    }
+    let threshold = (0u64 - n) % n
+    loop {
+        let product = std.u64.mul_wide(go_pcg_next(mut rng), n)
+        if product.lo < n && product.lo < threshold { continue }
+        return product.hi
+    }
+}
+
+/// Exact settings string for the default Charmtone pending assistant spinner:
+/// size 15, empty label, Oyster label/suffix color, Charple-to-Dolly gradient,
+/// color cycling enabled.
+pub fn working_animation_cache_key() -> str {
+    let settings_text = "15--Oyster-Charple-Dolly-true-Oyster"
+    std.text.fmt_hex_u64(xxh3_64_short(settings_text), 16)
+}
+
+pub fn working_animation_seed() -> u64 {
+    xxh3_64_short(working_animation_cache_key())
+}
+
+pub fn working_animation_birth_seed() -> u64 {
+    xxh3_64_short("pending-assistant|${working_animation_cache_key()}")
+}
+
+pub fn working_animation_glyph(index: u64, frame: u64) -> str {
+    let chars = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f", "A", "B", "C", "D", "E", "F", "~", "!", "@", "#", "$", "£", "€", "%", "^", "&", "*", "(", ")", "+", "=", "_"]
+    let seed = working_animation_seed()
+    let rng = GoPcg { hi: seed, lo: ~seed }
+    let flat_index = (frame % 30u64) * 15u64 + index
+    let picked = 0u64
+    for _ in 0u64..flat_index + 1u64 {
+        picked = go_pcg_uint64n(mut rng, chars.len())
+    }
+    chars[picked].clone()
+}
+
+pub fn working_animation_birth_step(index: u64) -> u64 {
+    let seed = working_animation_birth_seed()
+    let rng = GoPcg { hi: seed, lo: ~seed }
+    let picked = 0u64
+    for _ in 0u64..index + 1u64 {
+        picked = go_pcg_uint64n(mut rng, 20u64)
+    }
+    picked
+}
+
+test "working animation cache key is deterministic and short-input xxh3 compatible" {
+    assert working_animation_cache_key() == "10eede8195fdc04f"
+    assert working_animation_seed() == 0xf84af8ae8db22492u64
+    assert working_animation_birth_seed() == 0xccd90b6d752833a4u64
+}
+
+test "working animation glyph and birth schedules match upstream deterministic vectors" {
+    let actual19 = ""
+    for index in 0u64..15u64 { actual19.push(working_animation_glyph(index, 19u64)) }
+    assert actual19 == "%E55D!5£$5@1#$*"
+    assert working_animation_glyph(0u64, 19u64) == "%"
+    assert working_animation_glyph(1u64, 19u64) == "E"
+    assert working_animation_glyph(2u64, 19u64) == "5"
+    assert working_animation_glyph(14u64, 19u64) == "*"
+    assert working_animation_glyph(0u64, 0u64) == "!"
+    assert working_animation_glyph(14u64, 29u64) == "*"
+    let expected_birth = [7u64, 11u64, 18u64, 7u64, 17u64, 7u64, 0u64, 13u64, 9u64, 18u64, 15u64, 13u64, 7u64, 18u64, 8u64]
+    for index in 0u64..15u64 {
+        assert working_animation_birth_step(index) == expected_birth[index]
+    }
+}
+
+test "go pcg matches math rand v2 reference sequence" {
+    let rng = GoPcg { hi: 0xf84af8ae8db22492u64, lo: 0x07b50751724ddb6du64 }
+    assert go_pcg_next(mut rng) == 0x9d608d332abb33f9u64
+    assert go_pcg_next(mut rng) == 0x0cab8cf0dbb7cbfeu64
+    assert go_pcg_next(mut rng) == 0x2c37406f4fd2fb6fu64
+    assert go_pcg_next(mut rng) == 0x551c987b06c31f3cu64
+    assert go_pcg_next(mut rng) == 0x77a2b5767a6fa558u64
+    assert go_pcg_next(mut rng) == 0x0d4c98650dca8a47u64
+    assert go_pcg_next(mut rng) == 0x58359e5b79d15663u64
+    assert go_pcg_next(mut rng) == 0x3dfba1b326d6269du64
+    assert go_pcg_next(mut rng) == 0xa93afd656769c5bdu64
+    assert go_pcg_next(mut rng) == 0x57ec906e2b4cef43u64
+    assert rng.hi == 0x999ae1bc58afa70au64
+    assert rng.lo == 0x3bd3c3b9ccf100e7u64
+}
+
+test "go pcg bounded intn matches reference picks" {
+    let rng = GoPcg { hi: 0xf84af8ae8db22492u64, lo: 0x07b50751724ddb6du64 }
+    let expected = [23u64, 1u64, 6u64, 12u64, 17u64, 1u64, 13u64, 9u64, 25u64, 13u64]
+    for index in 0u64..expected.len() {
+        assert go_pcg_uint64n(mut rng, 38u64) == expected[index]
+    }
+}
