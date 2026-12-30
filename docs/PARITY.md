@@ -93,7 +93,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | `web_search` | planned | Search provider integration and result formatting |
 | `download` | partial | Downloads HTTP(S) bytes into a canonical-confined project path with symlink-escape rejection, parent creation, and write-permission gating; progress, resume, size limits, and richer safety pending |
 | `diagnostics` | planned | LSP diagnostic aggregation |
-| `lsp_definition` | partial | Grep-candidate symbol resolution plus framed one-shot LSP definition with source context; persistent server lifecycle, multi-candidate validation, and exact upstream coordinate behavior pending |
+| `lsp_definition` | partial | Grep-candidate iteration over multiple occurrences with qualified-symbol offsets and non-identifier rejection, framed one-shot LSP definition, and source context; persistent lifecycle and exact upstream coordinate behavior pending |
 | `lsp_symbols` | planned | Workspace/document symbols |
 | `lsp_call_hierarchy` | partial | Grep-candidate prepare/incoming/outgoing sequence in one framed server lifecycle with upstream-shaped caller/callee output; persistent lifecycle and multi-item trees pending |
 | `lsp_rename` | partial | Grep-candidate rename requests plus confined `changes`/TextDocumentEdit workspace edits, UTF-16 position conversion, overlap refusal, prepared multi-file contents, and durable writes; approval snapshots/diff metadata/resource operations/persistent sync pending |
@@ -108,7 +108,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | `recall` | planned | Prior-session/context recall |
 | `lsp_replace_symbol` | partial | DocumentSymbol-driven replace/add_before/add_after/delete over whole spanned lines with durable writes and normal write-permission integration; approval snapshots, diff metadata, post-edit diagnostics, and exact workspace-edit engine pending |
 | `lsp_symbols` | partial | Framed one-shot `textDocument/documentSymbol` recursive outlines with upstream kind names and one-based line labels; persistent lifecycle pending |
-| `lsp_references` | partial | Grep-candidate symbol resolution plus framed one-shot LSP references grouped by file; persistent lifecycle and candidate iteration pending |
+| `lsp_references` | partial | Grep-candidate iteration skipping server-rejected non-identifiers and empty project-wide results, framed one-shot LSP references grouped by file; persistent lifecycle pending |
 | `references` | planned | Context reference insertion |
 | `sourcegraph` | planned | Remote code search integration |
 | `terminal` | planned | Terminal/session interaction support |

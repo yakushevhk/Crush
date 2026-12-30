@@ -778,7 +778,30 @@ priv struct SymbolCandidate {
     character: u64 = 0,
 }
 
-priv fn scan_symbol_in_file(input: SymbolScanInput) -> Option<SymbolCandidate> needs { std.sys.Fs } {
+priv fn symbol_offset(symbol: str) -> u64 {
+    if (try symbol.rfind("::")) is .Ok(at) { return at + 2 }
+    if (try symbol.rfind(".")) is .Ok(at) { return at + 1 }
+    if (try symbol.rfind("\\")) is .Ok(at) { return at + 1 }
+    0
+}
+
+priv fn append_symbol_occurrences(line: str, symbol: str, mut out: Vec<u64>) {
+    let offset: u64 = 0
+    while offset + symbol.len() <= line.len() {
+        if (try line[offset..line.len()].find(symbol)) is .Ok(pos) {
+            let at = offset + pos
+            let before_ok = at == 0 || !identifier_byte(line.byte(at - 1))
+            let end = at + symbol.len()
+            let after_ok = end >= line.len() || !identifier_byte(line.byte(end))
+            if before_ok && after_ok { out.push(at + symbol_offset(symbol)) }
+            offset = at + 1
+        } else {
+            break
+        }
+    }
+}
+
+priv fn scan_symbol_in_file(input: SymbolScanInput, mut candidates: Vec<SymbolCandidate>) needs { std.sys.Fs } {
     let root = input.root
     let full = input.full
     let rel = input.rel
@@ -790,39 +813,44 @@ priv fn scan_symbol_in_file(input: SymbolScanInput) -> Option<SymbolCandidate> n
         if maybe_text is .Some(text) {
             let line_index: u64 = 0
             for line in text.lines() {
-                if symbol_occurrence(line, symbol) is .Some(character) {
-                    return .Some(SymbolCandidate { server_name: named.name.clone(), server: named.config.clone(), path: full.clone(), text: text.clone(), line: line_index, character })
+                let characters: Vec<u64> = []
+                append_symbol_occurrences(line, symbol, mut characters)
+                for character in characters {
+                    candidates.push(SymbolCandidate { server_name: named.name.clone(), server: named.config.clone(), path: full.clone(), text: text.clone(), line: line_index, character })
+                    if candidates.len() >= 100 { return }
                 }
                 line_index += 1
             }
         }
-        return .None
+        return
     }
-    .None
 }
 
-priv fn find_symbol_candidate(root: str, search_path: str, symbol: str, servers: Vec<config.NamedLspServer>) -> Option<SymbolCandidate> needs { std.sys.Fs } {
+priv fn find_symbol_candidates(root: str, search_path: str, symbol: str, servers: Vec<config.NamedLspServer>) -> Vec<SymbolCandidate> needs { std.sys.Fs } {
+    let candidates: Vec<SymbolCandidate> = []
     let base_full = try {
         tools.project_path(root, if search_path.is_empty() { "." } else { search_path })?
     } catch {
-        std.Malformed { .. } => return .None,
+        std.Malformed { .. } => return candidates,
     }
-    if scan_symbol_in_file(SymbolScanInput { root: root.clone(), full: base_full.clone(), rel: if search_path.is_empty() { "." } else { search_path.clone() }, symbol: symbol.clone(), servers: servers.clone() }) is .Some(found) {
-        return .Some(found)
-    }
+    scan_symbol_in_file(SymbolScanInput { root: root.clone(), full: base_full.clone(), rel: if search_path.is_empty() { "." } else { search_path.clone() }, symbol: symbol.clone(), servers: servers.clone() }, mut candidates)
+    if candidates.len() > 0 { return candidates }
     let files: Vec<str> = []
     let walked: Option<()> = try { tools.walk_files(base_full, ".", mut files, 0)? }
-    if walked.is_none() { return .None }
+    if walked.is_none() { return candidates }
     let scanned: u64 = 0
     for rel in files {
-        if scanned >= 100 { break }
+        if scanned >= 100 || candidates.len() >= 100 { break }
         scanned += 1
         let full = std.path.join(base_full, rel)
-        if scan_symbol_in_file(SymbolScanInput { root: root.clone(), full: full.clone(), rel: rel.clone(), symbol: symbol.clone(), servers: servers.clone() }) is .Some(found) {
-            return .Some(found)
-        }
+        scan_symbol_in_file(SymbolScanInput { root: root.clone(), full: full.clone(), rel: rel.clone(), symbol: symbol.clone(), servers: servers.clone() }, mut candidates)
     }
-    .None
+    candidates
+}
+
+priv fn find_symbol_candidate(root: str, search_path: str, symbol: str, servers: Vec<config.NamedLspServer>) -> Option<SymbolCandidate> needs { std.sys.Fs } {
+    let candidates = find_symbol_candidates(root, search_path, symbol, servers)
+    if candidates.len() > 0 { .Some(candidates[0].clone()) } else { .None }
 }
 
 
@@ -1323,33 +1351,46 @@ pub fn document_symbols(root: str, full: str, relative_path: str, servers: Vec<c
     DiagnosticsResult { error: "no configured LSP server handles this file type" }
 }
 
-/// Find a symbol by the same grep-then-LSP strategy as upstream, then ask the
-/// language server for its definition. Grep remains the candidate finder; like
-/// the upstream oracle, grep's one-based match coordinates are passed through
-/// to powernap rather than re-normalized here.
+/// Find a symbol by the same grep-then-LSP strategy as upstream, iterating
+/// candidates rejected as non-identifiers. Like the upstream oracle, grep's
+/// one-based match coordinates are passed through rather than re-normalized.
 pub fn definition(root: str, symbol: str, search_path: str, servers: Vec<config.NamedLspServer>) -> DiagnosticsResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if symbol.trim().is_empty() { return DiagnosticsResult { error: "symbol is required" } }
-    if find_symbol_candidate(root, search_path, symbol, servers) is .Some(candidate) {
+    let candidates = find_symbol_candidates(root, search_path, symbol, servers)
+    for candidate in candidates {
         let result = position_request(PositionRequestInput { server_name: candidate.server_name.clone(), server: candidate.server.clone(), project_root: root.clone(), path: candidate.path.clone(), text: candidate.text.clone(), method: "textDocument/definition", line: candidate.line + 1, character: candidate.character + 1 })
-        if !result.error.is_empty() { return DiagnosticsResult { error: result.error.clone() } }
+        if !result.error.is_empty() {
+            if result.error.lower().contains("no identifier found") { continue }
+            return DiagnosticsResult { error: result.error.clone() }
+        }
         let output = locations_output(result.value, "definition")
         if output.is_empty() { return DiagnosticsResult { output: "No definition found for symbol '$symbol'" } }
         return DiagnosticsResult { output }
     }
-    DiagnosticsResult { output: "Symbol '$symbol' not found" }
+    if candidates.len() == 0 { return DiagnosticsResult { output: "Symbol '$symbol' not found" } }
+    DiagnosticsResult { output: "No definition found for symbol '$symbol'" }
 }
 
-/// Find references for a symbol through the first viable grep candidate.
+/// Find references through grep candidates, skipping matches the language
+/// server rejects as non-identifiers and stopping at the first non-empty
+/// project-wide reference result like upstream.
 pub fn references(root: str, symbol: str, search_path: str, servers: Vec<config.NamedLspServer>) -> DiagnosticsResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if symbol.trim().is_empty() { return DiagnosticsResult { error: "symbol is required" } }
-    if find_symbol_candidate(root, search_path, symbol, servers) is .Some(candidate) {
+    let candidates = find_symbol_candidates(root, search_path, symbol, servers)
+    let first_error = ""
+    for candidate in candidates {
         let result = position_request(PositionRequestInput { server_name: candidate.server_name.clone(), server: candidate.server.clone(), project_root: root.clone(), path: candidate.path.clone(), text: candidate.text.clone(), method: "textDocument/references", line: candidate.line + 1, character: candidate.character + 1 })
-        if !result.error.is_empty() { return DiagnosticsResult { error: result.error.clone() } }
+        if !result.error.is_empty() {
+            if result.error.lower().contains("no identifier found") { continue }
+            if first_error.is_empty() { first_error = result.error.clone() }
+            continue
+        }
         let output = locations_output(result.value, "reference")
-        if output.is_empty() { return DiagnosticsResult { output: "No references found for symbol '$symbol'" } }
-        return DiagnosticsResult { output }
+        if !output.is_empty() { return DiagnosticsResult { output } }
     }
-    DiagnosticsResult { output: "Symbol '$symbol' not found" }
+    if candidates.len() == 0 { return DiagnosticsResult { output: "Symbol '$symbol' not found" } }
+    if !first_error.is_empty() { return DiagnosticsResult { error: first_error.clone() } }
+    DiagnosticsResult { output: "No references found for symbol '$symbol'" }
 }
 
 test "workspace edits use utf16 columns and descending application" {

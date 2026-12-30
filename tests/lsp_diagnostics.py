@@ -50,9 +50,15 @@ while True:
         edit={"changes":{uri:[{"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":20}},"newText":msg["params"].get("newName","renamed_symbol")},{"range":{"start":{"line":3,"character":6},"end":{"line":3,"character":22}},"newText":msg["params"].get("newName","renamed_symbol")}]}}
         write_message({"jsonrpc":"2.0","id":msg["id"],"result":edit})
     elif method == "textDocument/definition":
+        if uri.endswith("sample.py"):
+            write_message({"jsonrpc":"2.0","id":msg["id"],"error":{"code":-32602,"message":"no identifier found at position"}})
+            continue
         uri = "file://" + os.path.join(os.getcwd(), "pkg", "target.py")
         write_message({"jsonrpc":"2.0","id":msg["id"],"result":[{"uri":uri,"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":20}}}]})
     elif method == "textDocument/references":
+        if uri.endswith("sample.py"):
+            write_message({"jsonrpc":"2.0","id":msg["id"],"error":{"code":-32602,"message":"no identifier found at position"}})
+            continue
         uri = "file://" + os.path.join(os.getcwd(), "pkg", "target.py")
         write_message({"jsonrpc":"2.0","id":msg["id"],"result":[{"uri":uri,"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":20}}},{"uri":uri,"range":{"start":{"line":2,"character":8},"end":{"line":2,"character":20}}}]})
     elif method == "shutdown":
