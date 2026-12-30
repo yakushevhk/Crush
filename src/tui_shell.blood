@@ -1703,6 +1703,7 @@ priv fn agent_event_forwarder(events_channel: std.sync.Channel<agent_events.Agen
             .Usage { prompt_tokens, completion_tokens } => .Some(TuiShellMsg.AgentUsage { prompt_tokens, completion_tokens }),
             .PermissionRequest { tool, detail, description } => .Some(TuiShellMsg.PermissionPrompt { tool: tool.clone(), detail: detail.clone(), description: description.clone() }),
             .Done { text, failed, cancelled, elapsed_seconds, finished_hhmm } => .Some(TuiShellMsg.AgentOutput { text: text.clone(), failed, cancelled, meta: true, elapsed_seconds, finished_hhmm: finished_hhmm.clone() }),
+            .CompactDone { text, failed, cancelled, elapsed_seconds, finished_hhmm } => .Some(TuiShellMsg.AgentOutput { text: text.clone(), failed, cancelled, meta: false, elapsed_seconds, finished_hhmm: finished_hhmm.clone() }),
             .Error { text } => .Some(TuiShellMsg.AgentOutput { text: text.clone(), failed: true, cancelled: false, meta: true, elapsed_seconds: 0u64, finished_hhmm: "00:00" }),
             .Warning { text } => .Some(TuiShellMsg.Warning { text: text.clone() }),
             .ToolStart { id, name, arguments_json } => .Some(TuiShellMsg.ToolStart { id: id.clone(), name: name.clone(), arguments_json: arguments_json.clone() }),
@@ -1750,6 +1751,7 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
                         read_stdin: false,
                         interactive: true,
                         fire_session_start: true,
+                        compact_only: job.prompt == "/compact",
                     }, move bridge)
                 }
                 loop {
@@ -2067,7 +2069,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 return .Redraw
             }
             if state.agent_enabled {
-                let inprocess = state.inprocess && prompt != "/compact"
+                let inprocess = state.inprocess
                 let command = if prompt == "/compact" { tui_child_compact_command(state) } else { tui_child_command(state, prompt) }
                 let fresh_session = state.session == "-"
                 let requested_session = if fresh_session || state.session.is_empty() { "" } else { state.session.clone() }

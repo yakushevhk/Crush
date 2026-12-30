@@ -19,6 +19,7 @@ pub enum AgentEvent {
     ToolEnd { id: str, name: str, content: str, is_error: bool },
     PermissionRequest { tool: str, detail: str, description: str },
     Done { text: str, failed: bool, cancelled: bool, elapsed_seconds: u64, finished_hhmm: str },
+    CompactDone { text: str, failed: bool, cancelled: bool, elapsed_seconds: u64, finished_hhmm: str },
     Error { text: str },
     Warning { text: str },
 }

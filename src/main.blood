@@ -626,6 +626,7 @@ pub struct RunOptions {
     pub interactive: bool = false,
     pub fire_session_start: bool = true,
     pub defer_session_end: bool = false,
+    pub compact_only: bool = false,
 }
 
 priv fn run_elapsed_parts(started_ns: i64) -> (u64, str) needs { std.sys.Clock } {
@@ -644,6 +645,15 @@ priv fn emit_run_failure(bridge: view agent_events.AgentBridge, text: str, start
     if bridge.events is .Some(sink) {
         let (elapsed_seconds, finished_hhmm) = run_elapsed_parts(started_ns)
         let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .Done { text: text.clone(), failed: true, cancelled: false, elapsed_seconds, finished_hhmm })
+        return true
+    }
+    false
+}
+
+priv fn emit_compact_done(bridge: view agent_events.AgentBridge, text: str, failed: bool, started_ns: i64) -> bool needs { std.sys.Clock } {
+    if bridge.events is .Some(sink) {
+        let (elapsed_seconds, finished_hhmm) = run_elapsed_parts(started_ns)
+        let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .CompactDone { text: text.clone(), failed, cancelled: false, elapsed_seconds, finished_hhmm })
         return true
     }
     false
@@ -794,6 +804,32 @@ $arg_prompt" }
                     resumed = true
                 }
             }
+        }
+    }
+    if options.compact_only {
+        if !resumed {
+            let text = "crush: no session available to compact"
+            if emit_compact_done(bridge, text, true, started_ns) { return 1 }
+            print_err(text)
+            return 1
+        }
+        let compacted = write_compaction_checkpoint(cfg, store, session_id, small_model_override)
+        if bridge_cancel_requested(bridge) { return 1 }
+        if !compacted.error.is_empty() {
+            let text = "crush: ${compacted.error}"
+            if emit_compact_done(bridge, text, true, started_ns) { return 1 }
+            print_err(text)
+            return 1
+        }
+        let hidden_count = compacted.hidden_count
+        let text = "compacted session $session_id ($hidden_count messages summarized)"
+        if emit_compact_done(bridge, text, false, started_ns) { return 0 }
+        try {
+            print_out("$text
+")?
+            return 0
+        } catch {
+            std.sys.IoError { .. } => return 1,
         }
     }
     if !resumed {

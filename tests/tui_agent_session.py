@@ -125,7 +125,7 @@ def main():
             "compact_screenshot_sha256": hashlib.sha256(compact_png.read_bytes()).hexdigest(),
             "compact_screenshot_bytes": compact_png.stat().st_size,
             "compact_appended_checkpoint": compacted,
-            "scope": "fullscreen slash-command session listing, raw/XXH3-prefix resolution, switching state, transcript restoration, and queued manual compaction; not yet upstream rich picker/session notifications or exact compaction UX",
+            "scope": "fullscreen slash-command session listing, raw/XXH3-prefix resolution, switching state, transcript restoration, and in-process manual compaction when the default structured worker is active (BLOOD_CHILD=1 exercises the compatibility child fallback); not yet upstream rich picker/session notifications or exact compaction UX",
         }
         report["passed"] = report["transcript_contains_reply"] and report["compact_appended_checkpoint"] and report["list_screenshot_bytes"] > 1000 and report["switch_screenshot_bytes"] > 1000 and report["compact_screenshot_bytes"] > 1000
         report_path = out_dir / "tui-agent-session-proof-2026-12-30.json"
