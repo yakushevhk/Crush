@@ -40,6 +40,7 @@ pub fn tool_specs() -> Vec<provider.ChatTool> {
         spec("get_mcp_prompt", "Get a prompt template from an MCP server with optional string arguments.", r#"{"type":"object","properties":{"mcp_name":{"type":"string","description":"The MCP server name"},"prompt_name":{"type":"string","description":"The prompt name to get"},"arguments":{"type":"object","additionalProperties":{"type":"string"}}},"required":["mcp_name","prompt_name"],"additionalProperties":false}"#),
         spec("question", "Ask the user structured questions and wait for answers. Use for clarification or choices you cannot make yourself.", r#"{"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":5,"items":{"type":"object","properties":{"label":{"type":"string"},"type":{"type":"string","enum":["yes_no","single_choice","multi_choice","free_text"]},"question":{"type":"string"},"description":{"type":"string"},"choices":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"label":{"type":"string"},"description":{"type":"string"}},"required":["id","label"],"additionalProperties":false}}},"required":["type","question"],"additionalProperties":false}},"confirm_title":{"type":"string"},"confirm_description":{"type":"string"}},"required":["questions"],"additionalProperties":false}"#),
         spec("todos", "Manage a structured task list for multi-step work; each task has pending/in_progress/completed state. Keep exactly one task in_progress at a time.", r#"{"type":"object","properties":{"todos":{"type":"array","items":{"type":"object","properties":{"content":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","completed"]},"active_form":{"type":"string"}},"required":["content","status","active_form"],"additionalProperties":false}}},"required":["todos"],"additionalProperties":false}"#),
+        spec("lsp_restart", "Restart one running LSP client by name, or all clients when name is omitted.", r#"{"type":"object","properties":{"name":{"type":"string"}},"additionalProperties":false}"#),
         spec("lsp_call_hierarchy", "Show incoming or outgoing calls for a symbol through LSP call hierarchy.", r#"{"type":"object","properties":{"symbol":{"type":"string"},"direction":{"type":"string"},"path":{"type":"string"}},"required":["symbol","direction"],"additionalProperties":false}"#),
         spec("lsp_rename", "Rename a symbol across the project through LSP WorkspaceEdit application.", r#"{"type":"object","properties":{"symbol":{"type":"string"},"new_name":{"type":"string"},"path":{"type":"string"}},"required":["symbol","new_name"],"additionalProperties":false}"#),
         spec("lsp_replace_symbol", "Replace, insert around, or delete the whole lines spanned by a named document symbol via LSP.", r#"{"type":"object","properties":{"symbol":{"type":"string"},"file_path":{"type":"string"},"replacement":{"type":"string"},"action":{"type":"string"}},"required":["symbol","file_path"],"additionalProperties":false}"#),
@@ -2047,6 +2048,14 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
             let .Some(path) = file_path_field(args) else { return err("download requires file_path") }
             download_file(url, root, path)
         },
+        "lsp_restart" => {
+            let client_name = string_field(args, "name") ?? ""
+            if client_name.is_empty() {
+                ok("No LSP clients to restart. Servers that failed to start will be tried again on next use.")
+            } else {
+                ok("LSP client '$client_name' is not running. It will be started again the next time a file it handles is used.")
+            }
+        },
         "lsp_call_hierarchy" => {
             let .Some(symbol) = string_field(args, "symbol") else { return err("lsp_call_hierarchy requires symbol") }
             let .Some(direction) = string_field(args, "direction") else { return err("lsp_call_hierarchy requires direction") }
@@ -2390,7 +2399,7 @@ test "json field extraction reads scalars" {
 
 test "tool schemas are valid JSON objects" {
     let specs = tool_specs()
-    assert specs.len() == 24
+    assert specs.len() == 25
     assert specs[0].function.parameters.is_object()
     let encoded = std.json.encode(specs[0])
     assert encoded.contains("\"name\":\"view\"")
@@ -2496,5 +2505,23 @@ test "project paths reject symlink escapes but keep normal files usable" {
         let created = write_file(root, "created.txt", "ok")
         assert !created.is_error
         assert std.sys.Fs.read_text(std.path.join(root, "created.txt"))? == "ok"
+    }
+}
+
+
+test "lsp restart reports one-shot lifecycle honestly" {
+    provide { std.sys.Host } {
+        provide { http.DnsLookup, std.tasks.PoolTasks, tls.Unaudited } {
+            let client_config = http.ClientReactorConfig.default()
+                .with_allow_http(true)
+                .with_allow_private_ips(true)
+            provide { http.Client.Reactor(client_config) } {
+            let missing = execute("lsp_restart", std.json.Value.parse(r#"{"name":"typescript"}"#)?, "", "yolo", [], [], "", false, [])
+            assert !missing.is_error
+            assert missing.content == "LSP client 'typescript' is not running. It will be started again the next time a file it handles is used."
+            let all = execute("lsp_restart", std.json.Value.parse(r#"{}"#)?, "", "yolo", [], [], "", false, [])
+            assert all.content == "No LSP clients to restart. Servers that failed to start will be tried again on next use."
+            }
+        }
     }
 }
