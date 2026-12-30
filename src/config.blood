@@ -42,6 +42,7 @@ pub struct PermissionConfig {
     pub default_mode: str = "normal",
     pub allowed_commands: Vec<str> = [],
     pub allowed_write_paths: Vec<str> = [],
+    pub allowed_tools: Vec<str> = [],
 }
 
 
@@ -88,6 +89,7 @@ pub struct OptionsConfig {
     pub skills_paths: Vec<str> = [],
     pub global_skills_paths: Vec<str> = [],
     pub disabled_skills: Vec<str> = [],
+    pub disabled_tools: Vec<str> = [],
     pub attribution: bool = true,
     pub auto_lsp: bool = true,
     pub debug: bool = false,
@@ -264,6 +266,16 @@ priv fn merge_config(base: CrushConfig, overlay: CrushConfig) -> CrushConfig {
         if !disabled_skills.contains(name) { disabled_skills.push(name.clone()) }
     }
     out.options.disabled_skills = disabled_skills
+    let disabled_tools = base.options.disabled_tools.clone()
+    for name in overlay.options.disabled_tools {
+        if !disabled_tools.contains(name) { disabled_tools.push(name.clone()) }
+    }
+    out.options.disabled_tools = disabled_tools
+    let allowed_tools = base.permissions.allowed_tools.clone()
+    for name in overlay.permissions.allowed_tools {
+        if !allowed_tools.contains(name) { allowed_tools.push(name.clone()) }
+    }
+    out.permissions.allowed_tools = allowed_tools
     let hooks = base.hooks.clone()
     for key in overlay.hooks.keys_view() {
         if overlay.hooks.lookup(key) is .Some(value) {
