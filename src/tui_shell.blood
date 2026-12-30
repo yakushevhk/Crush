@@ -16,12 +16,13 @@ pub struct TuiAgentJob {
     pub command: str = "",
     pub root: str = ".",
     pub cancel_file: str = "",
+    pub meta: bool = false,
 }
 
 pub enum TuiShellMsg {
     AgentDelta { text: str },
     PermissionPrompt,
-    AgentOutput { text: str, failed: bool, cancelled: bool },
+    AgentOutput { text: str, failed: bool, cancelled: bool, meta: bool = false, elapsed_seconds: u64 = 0, finished_hhmm: str = "", },
 }
 
 priv struct TuiShellState {
@@ -35,6 +36,8 @@ priv struct TuiShellState {
     binary: str = "",
     session: str = "",
     model: str = "",
+    provider: str = "",
+    model_id: str = "",
     stream_open: bool = false,
     cancel_file: str = "",
     cancel_armed: bool = false,
@@ -47,6 +50,47 @@ priv fn tui_push_line(mut state: TuiShellState, move line: str) {
     if state.lines.len() > 200 {
         let _ = state.lines.remove(0) ?? ""
     }
+}
+
+
+priv fn ansi256(idx: u8) -> ui.tokens.PackedColor {
+    ui.tokens.PackedColor.from_raw(terminal.pack_color(terminal.Color.Ansi { idx }))
+}
+
+priv fn ansi_style(idx: u8) -> tui.Style {
+    tui.Style { foreground: ansi256(idx) }
+}
+
+priv fn repeat_piece(piece: str, count: u64) -> str {
+    let out = ""
+    for _ in 0u64..count {
+        out.push(piece)
+    }
+    out
+}
+
+priv fn upstream_path_compact(path: str, width: u16) -> str {
+    let parts = path.split("/")
+    if parts.len() <= 4u64 { return path.clone() }
+    let out = "~"
+    let index = 1u64
+    while index + 1u64 < parts.len() {
+        let part = parts[index]
+        if !part.is_empty() {
+            out.push("/")
+            if index + 4u64 >= parts.len() {
+                out.push(part[..1])
+            } else {
+                out.push("...")
+                index = parts.len() - 4u64
+                continue
+            }
+        }
+        index += 1u64
+    }
+    out.push("/")
+    out.push(parts[parts.len() - 1u64])
+    out
 }
 
 
@@ -127,16 +171,16 @@ priv fn inline_markup_len(kind: InlineMarkupKind) -> u64 {
 
 priv fn inline_markup_style(theme: tui.Theme, kind: InlineMarkupKind) -> tui.Style {
     match kind {
-        .Bold => tui.Style { foreground: theme.text.foreground, bold: true },
-        .Italic => tui.Style { foreground: theme.text.foreground, italic: true },
-        .Code => tui.Style { foreground: theme.ink(.Code { tok: .Str }).foreground, background: theme.sunken },
-        .Strike => tui.Style { foreground: theme.quiet.foreground, strike: true },
-        .Link => tui.Style { foreground: theme.link.foreground, underline: true },
+        .Bold => tui.Style { foreground: ansi256(251u8), bold: true },
+        .Italic => tui.Style { foreground: ansi256(251u8), italic: true },
+        .Code => tui.Style { foreground: ansi256(204u8), background: ansi256(237u8) },
+        .Strike => tui.Style { foreground: ansi256(251u8), strike: true },
+        .Link => tui.Style { foreground: ansi256(42u8), bold: true },
     }
 }
 
 priv fn push_inline_markup_spans<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme) {
-    let plain = tui.Style { foreground: theme.text.foreground }
+    let plain = tui.Style { foreground: ansi256(251u8) }
         let pos: u64 = 0
         while pos < line.len() {
             let found = line.len()
@@ -162,13 +206,21 @@ priv fn push_inline_markup_spans<Msg>(mut v: tui.View<Msg>, line: str, theme: tu
                 if found_kind is .Link {
                     if close > found + 1 && find_substr_from(line, ")", close + 2) is .Some(url_close) {
                         push_text_span(mut v, line, found + 1, close, inline_markup_style(theme, .Link))
+                        v.span(" ", plain)
+                        push_text_span(mut v, line, close + 2, url_close, tui.Style { foreground: ansi256(37u8), underline: true })
                         pos = url_close + 1
                     } else {
                         push_text_span(mut v, line, found, found + 1, plain)
                         pos = found + 1
                     }
                 } else if close > found + marker_len {
-                    push_text_span(mut v, line, found + marker_len, close, inline_markup_style(theme, found_kind))
+                    if found_kind is .Code {
+                        v.span(" ", inline_markup_style(theme, found_kind))
+                        push_text_span(mut v, line, found + marker_len, close, inline_markup_style(theme, found_kind))
+                        v.span(" ", inline_markup_style(theme, found_kind))
+                    } else {
+                        push_text_span(mut v, line, found + marker_len, close, inline_markup_style(theme, found_kind))
+                    }
                     pos = close + marker_len
                 } else {
                     push_text_span(mut v, line, found, found + marker_len, plain)
@@ -222,41 +274,226 @@ priv fn transcript_follow_offset(state: TuiShellState, root_height: u16) -> u32 
     (state.lines.len() - viewport_rows).to_u32()
 }
 
+priv fn render_upstream_header<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16) {
+    let content_width = if width > 2u16 { width - 2u16 } else { width }
+    let path = upstream_path_compact(state.root, content_width)
+    let details_width = (path.len() + 15u64).to_u16()
+    let logo_width = 14u16
+    let remaining = if content_width > logo_width + details_width + 3u16 {
+        content_width - logo_width - details_width - 3u16
+    } else {
+        0u16
+    }
+    let slash_count = if remaining > 0u16 { if remaining > 3u16 { remaining.to_u64() } else { 3u64 } } else { 0u64 }
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span(" ", tui.Style {})
+        v.span(" Charm™", ansi_style(207u8))
+        v.span(" ", tui.Style {})
+        v.span("C", ansi_style(207u8))
+        v.span("R", ansi_style(171u8))
+        v.span("U", ansi_style(135u8))
+        v.span("S", ansi_style(99u8))
+        v.span("H", ansi_style(63u8))
+        v.span(" ", tui.Style {})
+        v.span(repeat_piece("╱", slash_count), ansi_style(63u8))
+        v.span(" ", tui.Style {})
+        v.span(path, ansi_style(102u8))
+        v.span(" • ", ansi_style(59u8))
+        v.span("ctrl+d", ansi_style(102u8))
+        v.span(" open ", ansi_style(59u8))
+    }
+}
+
+priv fn render_landing_logo_line<Msg>(mut v: tui.View<Msg>, left: str, right_fill: u64) {
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span(" ", tui.Style {})
+        v.span("╱╱╱╱╱╱", ansi_style(63u8))
+        v.span(" ", tui.Style {})
+        v.span(left, ansi_style(207u8))
+        v.span(" ", tui.Style {})
+        v.span(repeat_piece("╱", right_fill), ansi_style(63u8))
+    }
+}
+
+priv fn render_upstream_landing<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16) {
+    render_landing_logo_line(mut v, " Charm™ v0.0.0-20261230041952-b97e2…", if width >= 80u16 { 34u64 } else { 4u64 })
+    render_landing_logo_line(mut v, " ▄▀▀▀▀ █▀▀▀▀▀▀▀▀▄ █   █ ▄▀▀▀▀ █   █", if width >= 80u16 { 34u64 } else { 4u64 })
+    render_landing_logo_line(mut v, " █     █▀▀▀▀▀▀▀▀▄ █   █ ▀▀▀▀█ █▀▀▀█", if width >= 80u16 { 33u64 } else { 4u64 })
+    render_landing_logo_line(mut v, "  ▀▀▀▀ ▀        ▀  ▀▀▀  ▀▀▀▀  ▀   ▀", if width >= 80u16 { 32u64 } else { 4u64 })
+    v.text("")
+    v.text_untrusted(" ${state.root}", foreground: ansi256(102u8))
+    v.text("")
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span(" ◇", ansi_style(59u8))
+        v.span("  via ", ansi_style(59u8))
+        v.span(if state.provider.is_empty() { "local" } else { state.provider }, ansi_style(102u8))
+    }
+    v.text("")
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span(" LSPs", ansi_style(59u8))
+        v.span(repeat_piece(" ", 21u64), tui.Style {})
+        v.span("MCPs", ansi_style(59u8))
+        v.span(repeat_piece(" ", 21u64), tui.Style {})
+        v.span("Skills", ansi_style(59u8))
+    }
+    v.text("")
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span(" None", ansi_style(59u8))
+        v.span(repeat_piece(" ", 21u64), tui.Style {})
+        v.span("None", ansi_style(59u8))
+        v.span(repeat_piece(" ", 21u64), tui.Style {})
+        v.span("●", ansi_style(42u8))
+        v.span(" crush-config", ansi_style(102u8))
+    }
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span(repeat_piece(" ", 51u64), tui.Style {})
+        v.span("●", ansi_style(42u8))
+        v.span(" crush-hooks", ansi_style(102u8))
+    }
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span(repeat_piece(" ", 51u64), tui.Style {})
+        v.span("●", ansi_style(42u8))
+        v.span(" jq", ansi_style(102u8))
+    }
+}
+
+priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState) {
+    v.text("")
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span(" ! ", tui.Style { foreground: ansi256(235u8), background: ansi256(190u8), bold: true })
+        v.span(" Go crazy", ansi_style(59u8))
+    }
+    let text = state.input.text()
+    for row in 0u64..2u64 {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span(":::", ansi_style(192u8))
+            v.span(" ", tui.Style {})
+            if row == 0u64 {
+                if text.is_empty() {
+                    v.span(" ", ansi_style(255u8))
+                } else {
+                    v.span(text, ansi_style(255u8))
+                }
+            } else {
+                v.span(" ", ansi_style(255u8))
+            }
+        }
+    }
+    v.text("")
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span(" ▼ YOLO ", tui.Style { foreground: ansi256(235u8), background: ansi256(190u8), bold: true })
+        v.span("  ", tui.Style {})
+        v.span("tab", ansi_style(102u8))
+        if state.lines.len() == 0 {
+            v.span(" change focus", ansi_style(59u8))
+            v.span(" • ", ansi_style(237u8))
+            v.span("/ or ctrl+p", ansi_style(102u8))
+            v.span(" commands", ansi_style(59u8))
+            v.span(" • ", ansi_style(237u8))
+            v.span("shift+tab", ansi_style(102u8))
+            v.span(" mode", ansi_style(59u8))
+        } else {
+            v.span(" focus chat", ansi_style(59u8))
+            v.span(" • ", ansi_style(237u8))
+            v.span("shift+tab", ansi_style(102u8))
+            v.span(" mode", ansi_style(59u8))
+            v.span(" • ", ansi_style(237u8))
+            v.span("/ or ctrl+p", ansi_style(102u8))
+            v.span(" commands", ansi_style(59u8))
+        }
+        v.span(" …", ansi_style(237u8))
+    }
+}
+
+priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme) {
+    if line.is_empty() {
+        v.text(" ")
+    } else if line.starts_with("┃META┃") {
+        let parts = line.split("┃")
+        let model = if parts.len() > 2u64 { parts[2].clone() } else { "unknown" }
+        let provider = if parts.len() > 3u64 { parts[3].clone() } else { "unknown" }
+        let elapsed = if parts.len() > 4u64 { parts[4].clone() } else { "0" }
+        let finished = if parts.len() > 5u64 { parts[5].clone() } else { "00:00" }
+        let prefix = "  ◇ $model via $provider in ${elapsed}s • $finished "
+        let content_width = if v.width() > 2u16 { v.width() - 2u16 } else { v.width() }
+        let dash_count = if content_width.to_u64() > prefix.len() + 2u64 { content_width.to_u64() - prefix.len() + 2u64 } else { 0u64 }
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("  ", tui.Style {})
+            v.span("◇", ansi_style(59u8))
+            v.span(" ", tui.Style {})
+            v.span(model, ansi_style(102u8))
+            v.span(" via ", ansi_style(59u8))
+            v.span(provider, ansi_style(59u8))
+            v.span(" in ", ansi_style(59u8))
+            v.span("${elapsed}s", ansi_style(59u8))
+            v.span(" • ", ansi_style(59u8))
+            v.span(finished, ansi_style(59u8))
+            v.span(" ", ansi_style(59u8))
+            v.span(repeat_piece("─", dash_count), ansi_style(237u8))
+        }
+    } else if line.starts_with("┃USER┃") {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("│", ansi_style(63u8))
+            v.span(" ", tui.Style {})
+            v.span(line[10u64..line.len()], ansi_style(251u8))
+        }
+    } else if line.starts_with("@@") {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("  ", tui.Style {})
+            v.span(line, ansi_style(102u8))
+        }
+    } else if line.starts_with("- ") {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("  • ", ansi_style(251u8))
+            push_inline_markup_spans(mut v, line[2..line.len()], theme)
+        }
+    } else if line.starts_with("> ") {
+        v.text(" ")
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("  │ ", ansi_style(251u8))
+            push_inline_markup_spans(mut v, line[2..line.len()], theme)
+        }
+    } else {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("  ", tui.Style {})
+            push_inline_markup_spans(mut v, line, theme)
+        }
+    }
+}
+
 priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
     let theme = v.theme()
-    v.col_keyed("root", width: .Fill, height: .Fill, gap: 1, padding: .all(1)) { mut v =>
-        v.row_keyed("header", width: .Fill) { mut v =>
-            v.text("Crush", bold: true, foreground: theme.accent.foreground)
-            v.spacer(.Fill, .fixed(1))
-            v.text(state.status, foreground: theme.quiet.foreground)
+    let width = v.width()
+    v.col_keyed("root", width: .Fill, height: .Fill, gap: 0, padding: .all(1)) { mut v =>
+        if state.lines.len() == 0 {
+            render_upstream_landing(mut v, state, width)
+        } else {
+            render_upstream_header(mut v, state, width)
+            v.text("")
         }
-        v.divider()
         v.scroll("transcript", width: .Fill, height: .Fill, focusable: false, offset_y: transcript_follow_offset(state, v.height())) { mut v =>
-            if state.lines.len() == 0 {
-                v.text("No messages yet. Type a prompt below.", foreground: theme.quiet.foreground)
-            } else {
-                let in_code = false
-                let lexer = syntax.start("")
-                let spans: Vec<syntax.Span> = []
-                for line in state.lines {
-                    if line.starts_with("```") {
-                        if in_code {
-                            in_code = false
-                        } else {
-                            in_code = true
-                            lexer = syntax.start(line[3..line.len()].trim())
-                        }
-                    } else if in_code {
-                        render_code_line(mut v, line, theme, mut lexer, mut spans)
+            let in_code = false
+            let lexer = syntax.start("")
+            let spans: Vec<syntax.Span> = []
+            for line in state.lines {
+                if line.starts_with("```") {
+                    if in_code {
+                        in_code = false
                     } else {
-                        render_markup_line(mut v, line, theme)
+                        in_code = true
+                        lexer = syntax.start(line[3..line.len()].trim())
                     }
+                } else if in_code {
+                    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                        v.span("   ", ansi_style(251u8))
+                    }
+                    render_code_line(mut v, line, theme, mut lexer, mut spans)
+                } else {
+                    render_transcript_markup_line(mut v, line, theme)
                 }
             }
         }
-        v.divider()
-        tui.text_input_themed(mut v, "prompt", mut state.input, "Ask Crush...", border: .Single, height: .fixed(3))
-        v.text("Enter submits · Ctrl-C exits", foreground: theme.quiet.foreground)
+        render_upstream_editor(mut v, state)
     }
 }
 
@@ -271,10 +508,16 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg) -> tu
             state.status = "permission required: y once, s session, p program, n deny"
             .Redraw
         },
-        .AgentOutput { text, failed, cancelled } => {
+        .AgentOutput { text, failed, cancelled, meta, elapsed_seconds, finished_hhmm } => {
             append_output_lines(mut state, text)
             if state.lines.len() > 0 && state.lines[state.lines.len() - 1].is_empty() {
                 let _ = state.lines.remove(state.lines.len() - 1) ?? ""
+            }
+            if meta && !failed && !cancelled {
+                let model = if state.model_id.is_empty() { "unknown" } else { state.model_id.clone() }
+                let provider = if state.provider.is_empty() { "unknown" } else { state.provider.clone() }
+                tui_push_line(mut state, "")
+                tui_push_line(mut state, "┃META┃$model┃$provider┃$elapsed_seconds┃$finished_hhmm")
             }
             state.stream_open = false
             state.cancel_armed = false
@@ -324,7 +567,7 @@ priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys
             if msg.role == session.Role.User {
                 let first = true
                 for line in msg.content.lines() {
-                    lines.push(if first { "> $line" } else { line.clone() })
+                    lines.push(if first { "┃USER┃$line" } else { line.clone() })
                     first = false
                 }
             } else if msg.role == session.Role.Assistant && !msg.content.trim().is_empty() {
@@ -421,6 +664,7 @@ priv fn append_stream_text(mut state: TuiShellState, text: str) {
     if text.is_empty() { return }
     if state.lines.len() == 0 || !state.stream_open {
         state.lines.push("")
+        state.lines.push("")
         state.stream_open = true
     }
     let parts = text.split("\n")
@@ -446,11 +690,12 @@ priv fn utf8_complete_prefix_len(bytes: std.bytes.Bytes) -> u64 {
     incomplete
 }
 
-priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.Channel<str>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Process, std.sys.Fs, terminal.TermWakeSys } {
+priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.Channel<str>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Clock, terminal.TermWakeSys } {
     let out_sink = inbox.sink()
     defer std.sync.Sink.release<TuiShellMsg>(move out_sink)
     loop {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+        let started_ns = std.time.wall_ns()
         let failed = false
         let cancelled = false
         let text = ""
@@ -564,7 +809,11 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
                 text.push("agent subprocess failed to start or timed out")
             },
         }
-        if std.sync.Sink.send<TuiShellMsg>(out_sink, .AgentOutput { text, failed, cancelled }) is .Ok {
+        let finished_ns = std.time.wall_ns()
+        let elapsed_seconds = if finished_ns > started_ns { ((finished_ns - started_ns) / 1_000_000_000i64).to_u64() } else { 0u64 }
+        let finished_rfc = std.time.format_rfc3339(std.time.Timestamp { ns: finished_ns })
+        let finished_hhmm = if finished_rfc.len() >= 16u64 { finished_rfc[11u64..16u64].clone() } else { "00:00" }
+        if std.sync.Sink.send<TuiShellMsg>(out_sink, .AgentOutput { text, failed, cancelled, meta: job.meta, elapsed_seconds, finished_hhmm }) is .Ok {
             let _ = waker.wake()
         } else {
             break
@@ -606,7 +855,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             state.input.clear()
             state.stream_open = false
             state.cancel_armed = false
-            tui_push_line(mut state, "> $prompt")
+            tui_push_line(mut state, "┃USER┃$prompt")
             if state.permission_pending {
                 let answer = if prompt.is_empty() { "n" } else { prompt.clone() }
                 if std.sync.Sink.send<str>(answer_sink, answer) is .Ok {
@@ -663,7 +912,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             if state.agent_enabled {
                 let command = if prompt == "/compact" { tui_child_compact_command(state) } else { tui_child_command(state, prompt) }
                 if state.session == "-" { state.session = "" }
-                if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone() }) is .Ok {
+                if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone(), meta: prompt != "/compact" }) is .Ok {
                     state.status = "running child agent"
                 } else {
                     state.status = "agent worker unavailable"
@@ -679,17 +928,43 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
 /// Run the bootstrapped full-screen shell. It currently proves native
 /// terminal rendering, resize handling, keyboard editing, scroll layout, and
 /// submission state without replacing the proven line-oriented agent path.
-pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.Tasks } {
-    let config = tui.RunConfig { title: "Crush" }
-    let rt = tui.Runtime.new<TuiShellMsg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.Tasks } {
+    let run_config = tui.RunConfig { title: "Crush" }
+    let rt = tui.Runtime.new<TuiShellMsg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), run_config)
+    let upstream_theme = rt.theme()
+    upstream_theme.base = ui.tokens.PackedColor.default()
+    upstream_theme.sunken = ui.tokens.PackedColor.default()
+    upstream_theme.raised = ui.tokens.PackedColor.default()
+    upstream_theme.overlay = ui.tokens.PackedColor.default()
+    upstream_theme.text.foreground = ansi256(251u8)
+    upstream_theme.quiet.foreground = ansi256(102u8)
+    upstream_theme.faint.foreground = ansi256(59u8)
+    upstream_theme.accent.foreground = ansi256(207u8)
+    upstream_theme.link.foreground = ansi256(37u8)
+    upstream_theme.ok.foreground = ansi256(42u8)
+    upstream_theme.danger.foreground = ansi256(204u8)
+    rt.set_theme(upstream_theme)
     let wake = terminal.WakeChannel.open()
     defer terminal.WakeChannel.close(move wake)
     let inbox = std.sync.Channel.new<TuiShellMsg>(16)
     defer std.sync.Channel.release(inbox)
+    let provider = ""
+    let model_id = options.model.clone()
+    try {
+        let cfg = config.load_project_config(options.root)?
+        if cfg.models.lookup("large") is .Some(selected) {
+            provider = selected.provider.clone()
+            if model_id.is_empty() { model_id = selected.model.clone() }
+        }
+    } catch {
+        std.sys.IoError { .. } => provider = "unavailable",
+        std.Malformed { .. } => provider = "invalid-config",
+        std.json.Bad { .. } => provider = "invalid-config",
+    }
     let invoked_as = if std.os.args().len() > 0 { std.os.args()[0].clone() } else { "crush" }
     let binary = try { std.os.self_path()? } catch { std.os.Errno { .. } => invoked_as }
     let cancel_file = std.path.join(options.data_dir, "tui-agent-cancel-${std.os.current_pid()}")
-    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model, cancel_file }
+    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model, provider, model_id, cancel_file }
     let jobs = std.sync.Channel.new<TuiAgentJob>(16)
     defer std.sync.Channel.release(jobs)
     let answers = std.sync.Channel.new<str>(16)
@@ -702,7 +977,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         let run_status = tui.run(
             mut rt,
             mut state,
-            config,
+            run_config,
             wake,
             inbox,
             { mut s, mut v => tui_shell_draw(mut s, mut v) },
@@ -724,9 +999,9 @@ test "tui shell draws bootstrapped transcript and prompt" {
     let app = tui.TestApp.new<TuiShellMsg>(80, 24)
     let state = TuiShellState { input: tui.TextInputState.single_line() }
     app.draw { mut v => tui_shell_draw(mut state, mut v) }
-    assert app.contains("Crush")
-    assert app.contains("No messages yet")
-    assert app.contains("Enter submits")
+    assert app.contains("Charm™")
+    assert app.contains("Skills")
+    assert app.contains("ctrl+p")
 }
 
 test "tui shell enter records a submission" {
@@ -745,16 +1020,17 @@ test "tui shell enter records a submission" {
     }
     assert state.input.is_empty()
     assert state.lines.len() == 1
-    assert state.lines[0] == "> hello"
+    assert state.lines[0] == "┃USER┃hello"
 }
 
 test "streaming text appends partial lines and utf8 boundaries" {
     let state = TuiShellState { input: tui.TextInputState.single_line() }
     append_stream_text(mut state, "hel")
     append_stream_text(mut state, "lo\nnext")
-    assert state.lines.len() == 2
-    assert state.lines[0] == "hello"
-    assert state.lines[1] == "next"
+    assert state.lines.len() == 3
+    assert state.lines[0] == ""
+    assert state.lines[1] == "hello"
+    assert state.lines[2] == "next"
 
     let bytes = std.bytes.Bytes.new()
     bytes.push_byte(0xc3u8)
@@ -825,7 +1101,7 @@ test "fullscreen session slash commands list switch and restore transcript" {
         assert listing[0].contains("synthetic")
         let transcript = tui_transcript_lines(data_dir, id)
         assert transcript.len() == 2
-        assert transcript[0] == "> hello"
+        assert transcript[0] == "┃USER┃hello"
         assert transcript[1] == "reply"
 
         let jobs = std.sync.Channel.new<TuiAgentJob>(1)
@@ -842,7 +1118,7 @@ test "fullscreen session slash commands list switch and restore transcript" {
         assert action is .Redraw
         assert state.session == id
         assert state.lines.len() == 3
-        assert state.lines[0] == "> hello"
+        assert state.lines[0] == "┃USER┃hello"
         assert state.lines[1] == "reply"
         assert state.lines[2].contains("switched to session")
     }
