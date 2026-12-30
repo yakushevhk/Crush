@@ -12,7 +12,6 @@ import pathlib
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from http.server import ThreadingHTTPServer
@@ -79,7 +78,9 @@ def main():
     width = int(os.environ.get("PARITY_WIDTH", "80"))
     height = int(os.environ.get("PARITY_HEIGHT", "24"))
     out_dir.mkdir(parents=True, exist_ok=True)
-    root = pathlib.Path(tempfile.mkdtemp(prefix="crush-visual-parity-"))
+    root = pathlib.Path("/tmp/crush-visual-parity-fixture")
+    shutil.rmtree(root, ignore_errors=True)
+    root.mkdir(parents=True)
     VisualHandler.request_count = 0
     VisualHandler.request_prompts = []
     VisualHandler.hello_started = 0.0

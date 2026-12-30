@@ -38,6 +38,11 @@ priv struct TuiShellState {
     model: str = "",
     provider: str = "",
     model_id: str = "",
+    session_title: str = "",
+    prompt_tokens: u64 = 0,
+    completion_tokens: u64 = 0,
+    total_tokens: u64 = 0,
+    cost: f64 = 0.0,
     stream_open: bool = false,
     cancel_file: str = "",
     cancel_armed: bool = false,
@@ -401,11 +406,25 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState) 
             v.span("/ or ctrl+p", ansi_style(102u8))
             v.span(" commands", ansi_style(59u8))
         }
+        let footer_width = v.width()
+        if footer_width >= 84u16 {
+            v.span(" • ", ansi_style(237u8))
+            v.span("ctrl+l", ansi_style(102u8))
+            v.span(" models", ansi_style(59u8))
+        }
+        if footer_width >= 140u16 {
+            v.span(" • ", ansi_style(237u8))
+            v.span("ctrl+b", ansi_style(102u8))
+            v.span(" toggle sidebar", ansi_style(59u8))
+            v.span(" • ", ansi_style(237u8))
+            v.span("ctrl+j", ansi_style(102u8))
+            v.span(" newline", ansi_style(59u8))
+        }
         v.span(" …", ansi_style(237u8))
     }
 }
 
-priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme) {
+priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme, terminal_width: u16) {
     if line.is_empty() {
         v.text(" ")
     } else if line.starts_with("┃META┃") {
@@ -416,7 +435,9 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
         let finished = if parts.len() > 5u64 { parts[5].clone() } else { "00:00" }
         let prefix = "  ◇ $model via $provider in ${elapsed}s • $finished "
         let content_width = if v.width() > 2u16 { v.width() - 2u16 } else { v.width() }
-        let dash_count = if content_width.to_u64() > prefix.len() + 2u64 { content_width.to_u64() - prefix.len() + 2u64 } else { 0u64 }
+        let dash_extra = if content_width > 80u16 { 0u64 } else { 2u64 }
+        let dash_count = if content_width.to_u64() > prefix.len() + 2u64 { content_width.to_u64() - prefix.len() + dash_extra } else { 0u64 }
+        if terminal_width >= 120u16 { dash_count = terminal_width.to_u64() - 80u64 }
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span("  ", tui.Style {})
             v.span("◇", ansi_style(59u8))
@@ -461,43 +482,160 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
     }
 }
 
-priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
-    let theme = v.theme()
-    let width = v.width()
-    v.col_keyed("root", width: .Fill, height: .Fill, gap: 0, padding: .all(1)) { mut v =>
-        if state.lines.len() == 0 {
-            render_upstream_landing(mut v, state, width)
-        } else {
-            render_upstream_header(mut v, state, width)
-            v.text("")
-        }
-        v.scroll("transcript", width: .Fill, height: .Fill, focusable: false, offset_y: transcript_follow_offset(state, v.height())) { mut v =>
-            let in_code = false
-            let lexer = syntax.start("")
-            let spans: Vec<syntax.Span> = []
-            for line in state.lines {
-                if line.starts_with("```") {
-                    if in_code {
-                        in_code = false
-                    } else {
-                        in_code = true
-                        lexer = syntax.start(line[3..line.len()].trim())
-                    }
-                } else if in_code {
-                    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-                        v.span("   ", ansi_style(251u8))
-                    }
-                    render_code_line(mut v, line, theme, mut lexer, mut spans)
-                } else {
-                    render_transcript_markup_line(mut v, line, theme)
-                }
+priv fn push_wrapped_ascii_lines<Msg>(mut v: tui.View<Msg>, text: str, width: u64, style: tui.Style) {
+    if width == 0u64 { return }
+    let pos = 0u64
+    while pos < text.len() {
+        let end = if pos + width < text.len() { pos + width } else { text.len() }
+        if end < text.len() {
+            let break_end = 0u64
+            for i in pos..end {
+                if text.byte(i) == 45u8 { break_end = i + 1u64 }
             }
+            if break_end > pos { end = break_end }
         }
-        render_upstream_editor(mut v, state)
+        v.text_untrusted(text[pos..end], foreground: style.foreground, background: style.background, attributes: style.attributes)
+        pos = end
     }
 }
 
-priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg) -> tui.Action {
+priv fn render_sidebar_heading<Msg>(mut v: tui.View<Msg>, title: str, width: u64) {
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span(title, ansi_style(59u8))
+        v.span(" ", ansi_style(59u8))
+        let used = title.len() + 1u64
+        if width > used {
+            v.span(repeat_piece("─", width - used), ansi_style(237u8))
+        }
+    }
+}
+
+priv fn render_sidebar_none<Msg>(mut v: tui.View<Msg>) {
+    v.text_untrusted("None", foreground: ansi256(59u8))
+}
+
+priv fn render_sidebar<Msg>(mut v: tui.View<Msg>, state: TuiShellState, height: u16) {
+    let width = 29u64
+    if height < 30u16 {
+        let slash_count = if width > 13u64 { width - 13u64 } else { 0u64 }
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("Charm™ ", ansi_style(207u8))
+            v.span("C", ansi_style(207u8))
+            v.span("r", ansi_style(171u8))
+            v.span("u", ansi_style(135u8))
+            v.span("s", ansi_style(99u8))
+            v.span("h", ansi_style(63u8))
+            v.span(" ", tui.Style {})
+            v.span(repeat_piece("╱", slash_count), ansi_style(63u8))
+        }
+        v.text(" ")
+    } else {
+        v.text_untrusted(repeat_piece("╱", width), foreground: ansi256(63u8))
+        v.text_untrusted(repeat_piece("╱", width), foreground: ansi256(63u8))
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span(" Charm™ ", ansi_style(207u8))
+            v.span("v0.0.0-2026123004195…", ansi_style(63u8))
+        }
+        v.text_untrusted("▄▀▀▀▀ █▀▀▀▄ █   █ ▄▀▀▀▀ █   █", foreground: ansi256(207u8))
+        v.text_untrusted("█     █▀▀▀▄ █   █ ▀▀▀▀█ █▀▀▀█", foreground: ansi256(171u8))
+        v.text_untrusted(" ▀▀▀▀ ▀   ▀  ▀▀▀  ▀▀▀▀  ▀   ▀", foreground: ansi256(135u8))
+        v.text_untrusted(repeat_piece("╱", width), foreground: ansi256(63u8))
+        v.text(" ")
+    }
+    let title = if state.session_title.is_empty() { "reply to request" } else { state.session_title.clone() }
+    push_wrapped_ascii_lines(mut v, title, width, ansi_style(251u8))
+    v.text(" ")
+    push_wrapped_ascii_lines(mut v, state.root, width, ansi_style(102u8))
+    v.text(" ")
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span("◇", ansi_style(59u8))
+        v.span("  via ", ansi_style(59u8))
+        v.span(if state.provider.is_empty() { "local" } else { state.provider }, ansi_style(102u8))
+    }
+    let cost_text = std.text.fmt_f64_fixed(state.cost, 2u64)
+    v.text_untrusted("  0% (${state.total_tokens}) $$$cost_text", foreground: ansi256(59u8))
+    v.text(" ")
+    render_sidebar_heading(mut v, "Modified Files", width)
+    v.text(" ")
+    render_sidebar_none(mut v)
+    v.text(" ")
+    render_sidebar_heading(mut v, "LSPs", width)
+    v.text(" ")
+    render_sidebar_none(mut v)
+    v.text(" ")
+    render_sidebar_heading(mut v, "MCPs", width)
+    v.text(" ")
+    render_sidebar_none(mut v)
+    v.text(" ")
+    render_sidebar_heading(mut v, "Skills", width)
+    v.text(" ")
+    for skill in ["crush-config", "crush-hooks", "jq"] {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("●", ansi_style(42u8))
+            v.span(" ", tui.Style {})
+            v.span(skill, ansi_style(102u8))
+        }
+    }
+}
+
+priv fn render_transcript_lines<Msg>(mut v: tui.View<Msg>, state: TuiShellState, theme: tui.Theme, terminal_width: u16) {
+    let in_code = false
+    let lexer = syntax.start("")
+    let spans: Vec<syntax.Span> = []
+    for line in state.lines {
+        if line.starts_with("```") {
+            if in_code {
+                in_code = false
+            } else {
+                in_code = true
+                lexer = syntax.start(line[3..line.len()].trim())
+            }
+        } else if in_code {
+            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                v.span("   ", ansi_style(251u8))
+            }
+            render_code_line(mut v, line, theme, mut lexer, mut spans)
+        } else {
+            render_transcript_markup_line(mut v, line, theme, terminal_width)
+        }
+    }
+}
+
+priv fn render_chat_main<Msg>(mut v: tui.View<Msg>, state: TuiShellState, theme: tui.Theme, terminal_width: u16) {
+    v.scroll("transcript", width: .Fill, height: .Fill, focusable: false, offset_y: transcript_follow_offset(state, v.height())) { mut v =>
+        render_transcript_lines(mut v, state, theme, terminal_width)
+    }
+    render_upstream_editor(mut v, state)
+}
+
+priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
+    let theme = v.theme()
+    let width = v.width()
+    let height = v.height()
+    let wide_chat = state.lines.len() > 0 && width >= 120u16 && height >= 30u16
+    v.col_keyed("root", width: .Fill, height: .Fill, gap: 0, padding: .all(1)) { mut v =>
+        if wide_chat {
+            v.row(width: .Fill, height: .Fill) { mut v =>
+                v.col_keyed("main", width: .Fill, height: .Fill, gap: 0) { mut v =>
+                    render_chat_main(mut v, state, theme, width)
+                }
+                v.col_keyed("sidebar", width: .fixed(32), height: .Fill, gap: 0, padding: tui.Insets { left: 1u8, right: 1u8 }) { mut v =>
+                    render_sidebar(mut v, state, if height > 2u16 { height - 2u16 } else { height })
+                }
+            }
+        } else {
+            if state.lines.len() == 0 {
+                render_upstream_landing(mut v, state, width)
+            } else {
+                render_upstream_header(mut v, state, width)
+                v.text("")
+            }
+            render_chat_main(mut v, state, theme, width)
+        }
+    }
+}
+
+priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg) -> tui.Action needs { std.sys.Fs } {
     match msg {
         .AgentDelta { text } => {
             append_stream_text(mut state, text)
@@ -512,6 +650,14 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg) -> tu
             append_output_lines(mut state, text)
             if state.lines.len() > 0 && state.lines[state.lines.len() - 1].is_empty() {
                 let _ = state.lines.remove(state.lines.len() - 1) ?? ""
+            }
+            if !failed && !cancelled && tui_latest_session_meta(state.data_dir) is .Some(latest) {
+                state.session_title = latest.title.clone()
+                state.prompt_tokens = latest.prompt_tokens
+                state.completion_tokens = latest.completion_tokens
+                state.total_tokens = latest.total_tokens
+                state.cost = latest.cost
+                if state.session.is_empty() { state.session = latest.id.clone() }
             }
             if meta && !failed && !cancelled {
                 let model = if state.model_id.is_empty() { "unknown" } else { state.model_id.clone() }
@@ -557,6 +703,24 @@ priv fn tui_session_listing(data_dir: str) -> Vec<str> needs { std.sys.Fs } {
         std.json.Bad { .. } => lines.push("a session contains invalid JSON"),
     }
     lines
+}
+
+priv fn tui_latest_session_meta(data_dir: str) -> Option<session.Meta> needs { std.sys.Fs } {
+    try {
+        let store = tui_session_store(data_dir)
+        let ids = session.list_ids(store)?
+        if ids.len() == 0 { return .None }
+        let metas: Vec<session.Meta> = []
+        for id in ids {
+            metas.push(session.load_meta(store, id)?)
+        }
+        metas.sort_by(|a: session.Meta, b: session.Meta| -> std.Ordering { b.updated_unix_ms.cmp(a.updated_unix_ms) })
+        .Some(metas[0].clone())
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+        std.json.Bad { .. } => .None,
+    }
 }
 
 priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys.Fs } {
