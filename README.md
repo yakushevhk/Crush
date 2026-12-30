@@ -11,7 +11,7 @@ This is the first executable Blood scaffold. It currently includes:
 - a Blood package and native CLI entry point;
 - command dispatch for `help`, `version`, `dirs`, `models`, `schema`, `run`, and initial `session list/show`;
 - typed `crush.json` loading, context-file discovery, and environment credential expansion;
-- JSONL bootstrap session persistence;
+- JSONL bootstrap session persistence with intermediate tool transcripts and `run --session` / `run --continue` resume;
 - non-streaming OpenAI-compatible chat completions over Blood `http`/`tls`;
 - a bounded function-calling coder loop with `view`, `write`, `edit`, `ls`, single-file substring `grep`, and synchronous `bash`;
 - XDG/Crush directory resolution;

@@ -19,7 +19,7 @@ Statuses:
 | Agent runtime | partial | Bounded non-streaming coder loop exists with OpenAI-compatible function calling and six local tools; no retries, compaction, cancellation, subagents, or multi-agent orchestration |
 | Provider runtime | partial | HTTP/TLS dependencies locked; non-streaming OpenAI-compatible chat completions, env/config provider selection, response decoding, and usage model bootstrap implemented |
 | Interactive TUI | planned | Placeholder exits with explanation |
-| Non-interactive run | partial | Executes a bounded tool-using non-streaming coder loop when configured and persists user/final-assistant messages; intermediate transcript persistence, streaming, resume reconstruction, and full permissions missing |
+| Non-interactive run | partial | Executes a bounded tool-using non-streaming coder loop, persists intermediate transcript events, and can resume by explicit or latest session; streaming, exact upstream continuation semantics, and full permissions missing |
 | Session persistence | partial | JSONL bootstrap store creates session metadata and user-message journals; list/show commands exist; SQLite parity pending |
 | Built-in tools | planned | Registry and implementations pending |
 | Permissions | planned | Modes and shell/write safety rules pending |
@@ -225,7 +225,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 6. Add HTTP/TLS dependencies and implement OpenAI-compatible non-streaming then streaming calls.
 7. Implement a minimal coder agent loop using tool schemas and OpenAI-compatible providers. **(bounded function-calling loop landed)**
 8. Implement `run` end-to-end. **(single-turn provider-only path landed; full agent loop pending)**
-9. Implement session resume/list/show and usage accounting.
+9. Implement session resume/list/show and usage accounting. **(journal transcript persistence and basic resume landed; accounting pending)**
 10. Implement the first interactive terminal shell.
 
 This sequence is dependency-driven rather than claim-driven: a row is only marked **done** when its behavior is implemented in Blood and covered by tests or golden fixtures.

@@ -2,6 +2,16 @@ namespace agent
 
 pub const MAX_STEPS: u64 = 12
 
+/// One model-visible transcript event suitable for session persistence.
+@derive(std.Eq, std.Show)
+pub struct TranscriptEvent {
+    pub role: session.Role = session.Role.Assistant,
+    pub content: str = "",
+    pub tool_call_id: str = "",
+    pub tool_name: str = "",
+    pub metadata_json: str = "",
+}
+
 /// Bounded outcome of one non-interactive coding-agent run.
 @derive(std.Eq, std.Show)
 pub struct AgentOutcome {
@@ -10,14 +20,15 @@ pub struct AgentOutcome {
     pub steps: u64 = 0,
     pub tool_calls: u64 = 0,
     pub failed: bool = false,
+    pub events: Vec<TranscriptEvent> = [],
 }
 
-priv fn failure(message: str, steps: u64, tool_calls: u64) -> AgentOutcome {
-    AgentOutcome { error: message.clone(), steps, tool_calls, failed: true }
+priv fn failure(message: str, steps: u64, tool_calls: u64, move events: Vec<TranscriptEvent>) -> AgentOutcome {
+    AgentOutcome { error: message.clone(), steps, tool_calls, failed: true, events }
 }
 
-priv fn success(message: str, steps: u64, tool_calls: u64) -> AgentOutcome {
-    AgentOutcome { text: message.clone(), steps, tool_calls }
+priv fn success(message: str, steps: u64, tool_calls: u64, move events: Vec<TranscriptEvent>) -> AgentOutcome {
+    AgentOutcome { text: message.clone(), steps, tool_calls, events }
 }
 
 pub fn system_prompt(root: str, mode: str) -> str {
@@ -28,36 +39,72 @@ priv fn invalid_arguments_result() -> tools.ToolResult {
     tools.ToolResult { content: "tool arguments were not valid JSON", is_error: true }
 }
 
+
+/// Convert persisted journal messages back into OpenAI-compatible conversation
+/// messages. Assistant tool-call metadata that does not decode is degraded to
+/// plain assistant text rather than making the whole session unusable.
+pub fn transcript_history(messages: Vec<session.Message>) -> Vec<provider.ChatMessage> {
+    let out: Vec<provider.ChatMessage> = []
+    for message in messages {
+        match message.role {
+            session.Role.User => out.push(provider.user_message(message.content)),
+            session.Role.Tool => out.push(provider.tool_message(message.tool_call_id, message.content)),
+            session.Role.System => out.push(provider.system_message(message.content)),
+            session.Role.Assistant => {
+                let tool_calls: Vec<provider.ChatToolCall> = if message.metadata_json.is_empty() {
+                    []
+                } else {
+                    std.json.decode<Vec<provider.ChatToolCall>>(message.metadata_json) ?? []
+                }
+                out.push(provider.ChatMessage {
+                    role: "assistant",
+                    content: if message.content.is_empty() { .None } else { .Some(message.content.clone()) },
+                    tool_calls,
+                    tool_call_id: "",
+                })
+            },
+        }
+    }
+    out
+}
+
 /// Execute the first bounded coder-agent loop. It is intentionally small: one
 /// agent, one model, non-streaming requests, and a fixed step ceiling. It is
 /// nevertheless a real tool-use loop rather than a provider-only completion.
-pub fn run_coder(selection: provider.Selection, prompt: str, root: str, mode: str) -> AgentOutcome
+pub fn run_coder(selection: provider.Selection, prompt: str, root: str, mode: str, move history: Vec<provider.ChatMessage>) -> AgentOutcome
     needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
-    let messages: Vec<provider.ChatMessage> = [
-        provider.system_message(system_prompt(root, mode)),
-        provider.user_message(prompt),
-    ]
+    let messages: Vec<provider.ChatMessage> = [provider.system_message(system_prompt(root, mode))]
+    for message in history {
+        messages.push(message.clone())
+    }
+    messages.push(provider.user_message(prompt))
     let steps: u64 = 0
     let tool_calls: u64 = 0
+    let events: Vec<TranscriptEvent> = []
     while steps < MAX_STEPS {
         steps += 1
         let request = provider.chat_request(selection.model, messages.clone(), tools.tool_specs())
         let response = try { provider.complete_openai(selection, request)? } catch {
-            provider.ProviderError { message, status } => return failure("provider returned HTTP $status: $message", steps, tool_calls),
-            http.ClientError.Request { .. } => return failure("provider request failed", steps, tool_calls),
-            http.ClientError.Response { .. } => return failure("provider response failed", steps, tool_calls),
-            std.json.Bad { .. } => return failure("provider returned invalid chat completion JSON", steps, tool_calls),
+            provider.ProviderError { message, status } => return failure("provider returned HTTP $status: $message", steps, tool_calls, move events),
+            http.ClientError.Request { .. } => return failure("provider request failed", steps, tool_calls, move events),
+            http.ClientError.Response { .. } => return failure("provider response failed", steps, tool_calls, move events),
+            std.json.Bad { .. } => return failure("provider returned invalid chat completion JSON", steps, tool_calls, move events),
         }
         if response.choices.len() == 0 {
-            return failure("provider returned no choices", steps, tool_calls)
+            return failure("provider returned no choices", steps, tool_calls, move events)
         }
         let message = response.choices[0].message.clone()
         let request_message = message.clone()
         messages.push(provider.assistant_message(move request_message))
+        let assistant_text = if message.content is .Some(content) { content.clone() } else { "" }
+        events.push(TranscriptEvent {
+            role: session.Role.Assistant,
+            content: assistant_text.clone(),
+            metadata_json: if message.tool_calls.len() == 0 { "" } else { std.json.encode(message.tool_calls) },
+        })
         if message.tool_calls.len() == 0 {
-            let text = if message.content is .Some(content) { content.clone() } else { "" }
-            return success(text, steps, tool_calls)
+            return success(assistant_text, steps, tool_calls, move events)
         }
         for call in message.tool_calls {
             tool_calls += 1
@@ -66,10 +113,16 @@ pub fn run_coder(selection: provider.Selection, prompt: str, root: str, mode: st
             } else {
                 invalid_arguments_result()
             }
+            events.push(TranscriptEvent {
+                role: session.Role.Tool,
+                content: result.content.clone(),
+                tool_call_id: call.id.clone(),
+                tool_name: call.function.name.clone(),
+            })
             messages.push(provider.tool_message(call.id, result.content))
         }
     }
-    failure("agent reached the maximum of 12 steps", steps, tool_calls)
+    failure("agent reached the maximum of 12 steps", steps, tool_calls, move events)
 }
 
 test "system prompt names project and permission mode" {
@@ -79,8 +132,18 @@ test "system prompt names project and permission mode" {
 }
 
 test "outcome constructors preserve counters" {
-    let bad = failure("x", 2, 3)
+    let bad = failure("x", 2, 3, [])
     assert bad.failed
     assert bad.steps == 2
     assert bad.tool_calls == 3
+}
+
+test "persisted tool transcript converts back to provider messages" {
+    let history = transcript_history([
+        session.Message { id: "1", session_id: "s", role: session.Role.User, content: "hi" },
+        session.Message { id: "2", session_id: "s", role: session.Role.Tool, content: "ok", tool_call_id: "call_1" },
+    ])
+    assert history.len() == 2
+    assert history[0].role == "user"
+    assert history[1].tool_call_id == "call_1"
 }

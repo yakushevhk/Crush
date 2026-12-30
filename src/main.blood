@@ -186,7 +186,24 @@ priv fn effective_root(flag_cwd: str) -> str needs { std.sys.Env } {
     if flag_cwd.len() > 0 { flag_cwd } else { std.sys.Env.var("PWD") ?? "." }
 }
 
-priv fn run_cmd(words: Vec<str>, custom_data_dir: str, flag_cwd: str, mode: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, http.Client } {
+
+@derive(std.Eq, std.Show)
+priv struct RunOptions {
+    words: Vec<str> = [],
+    custom_data_dir: str = "",
+    flag_cwd: str = "",
+    mode: str = "",
+    requested_session: str = "",
+    continue_recent: bool = false,
+}
+
+priv fn run_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, http.Client } {
+    let words = options.words
+    let custom_data_dir = options.custom_data_dir
+    let flag_cwd = options.flag_cwd
+    let mode = options.mode
+    let requested_session = options.requested_session
+    let continue_recent = options.continue_recent
     if words.len() == 0 {
         return usage_error("run requires a prompt")
     }
@@ -217,16 +234,63 @@ priv fn run_cmd(words: Vec<str>, custom_data_dir: str, flag_cwd: str, mode: str)
     }
     let prompt = std.text.join(words, " ")
     let store = session.Store.at(sessions_root(custom_data_dir))
-    let session_id = try { session.new_session_id()? } catch {
-        e => {
-            print_err("crush: could not allocate a session id: $e")
-            return 1
-        },
+    let session_id = ""
+    let meta = session.Meta {}
+    let prior: Vec<session.Message> = []
+    let resumed = false
+    if requested_session.len() > 0 {
+        let opened = try { session.open(store, requested_session)? } catch {
+            std.sys.IoError { .. } => {
+                print_err("crush: could not read session $requested_session")
+                return 1
+            },
+            std.Malformed { .. } => {
+                print_err("crush: session id is malformed")
+                return 1
+            },
+            std.json.Bad { .. } => {
+                print_err("crush: session $requested_session contains invalid JSON")
+                return 1
+            },
+        }
+        session_id = requested_session.clone()
+        meta = opened.meta
+        prior = opened.messages
+        resumed = true
+    } else if continue_recent {
+        let ids = try { session.list_ids(store)? } catch {
+            std.sys.IoError { .. } => {
+                print_err("crush: could not list sessions")
+                return 1
+            },
+        }
+        if ids.len() > 0 {
+            let id = ids[ids.len() - 1].clone()
+            let maybe_opened: Option<session.Opened> = try { session.open(store, id)? }
+            if maybe_opened is .Some(opened) {
+                session_id = id.clone()
+                meta = opened.meta
+                prior = opened.messages
+                resumed = true
+            }
+        }
     }
-    let meta = session.make_meta(session_id, prompt[..std.num.min(prompt.len(), 80u64)].clone(), root)
+    if !resumed {
+        session_id = try { session.new_session_id()? } catch {
+            e => {
+                print_err("crush: could not allocate a session id: $e")
+                return 1
+            },
+        }
+        meta = session.make_meta(session_id, prompt[..std.num.min(prompt.len(), 80u64)].clone(), root)
+    }
     try {
-        session.save_meta(store, meta)?
+        if !resumed {
+            meta.message_count = 1
+            session.save_meta(store, meta)?
+        }
         session.append_message(store, session.make_message(session_id, session.Role.User, prompt)?)?
+        session.sync_meta(store, session_id)?
     } catch {
         std.sys.IoError { .. } => {
             print_err("crush: could not write the session journal")
@@ -234,6 +298,10 @@ priv fn run_cmd(words: Vec<str>, custom_data_dir: str, flag_cwd: str, mode: str)
         },
         std.Malformed { .. } => {
             print_err("crush: generated a malformed session path")
+            return 1
+        },
+        std.json.Bad { .. } => {
+            print_err("crush: session metadata contains invalid JSON")
             return 1
         },
         std.os.Errno { .. } => {
@@ -247,25 +315,38 @@ priv fn run_cmd(words: Vec<str>, custom_data_dir: str, flag_cwd: str, mode: str)
         } else {
             prompt.clone()
         }
-        let outcome = agent.run_coder(selection, effective_prompt, root, mode)
+        let outcome = agent.run_coder(selection, effective_prompt, root, mode, move agent.transcript_history(prior))
         if outcome.failed {
             print_err("crush: ${outcome.error}")
             return 1
         }
-        let answer = outcome.text
+        let answer = outcome.text.clone()
         try {
-            session.append_message(store, session.make_message(session_id, session.Role.Assistant, answer)?)?
+            for event in outcome.events {
+                let message = session.make_message(session_id, event.role, event.content)?
+                message.provider = selection.provider.clone()
+                message.model = selection.model.clone()
+                message.tool_call_id = event.tool_call_id.clone()
+                message.tool_name = event.tool_name.clone()
+                message.metadata_json = event.metadata_json.clone()
+                session.append_message(store, message)?
+            }
+            session.sync_meta(store, session_id)?
         } catch {
             std.sys.IoError { .. } => {
-                print_err("crush: response received, but writing the assistant message failed")
+                print_err("crush: response received, but writing the assistant transcript failed")
                 return 1
             },
             std.Malformed { .. } => {
                 print_err("crush: generated a malformed session path")
                 return 1
             },
+            std.json.Bad { .. } => {
+                print_err("crush: session metadata contains invalid JSON")
+                return 1
+            },
             std.os.Errno { .. } => {
-                print_err("crush: could not allocate an assistant message id")
+                print_err("crush: could not allocate transcript message ids")
                 return 1
             },
         }
@@ -395,7 +476,7 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
         "dirs" => dirs_cmd(parsed.data_dir),
         "models" => models_cmd(effective_root(parsed.cwd)),
         "schema" => schema_cmd(),
-        "run" => run_cmd(parsed.args, parsed.data_dir, parsed.cwd, cli_parse.permission_mode(parsed)),
+        "run" => run_cmd(RunOptions { words: parsed.args.clone(), custom_data_dir: parsed.data_dir.clone(), flag_cwd: parsed.cwd.clone(), mode: cli_parse.permission_mode(parsed), requested_session: parsed.session.clone(), continue_recent: parsed.continue_recent }),
         "session" => session_cmd(parsed.args, parsed.data_dir),
         "acp" | "login" | "logout" | "logs" | "projects" | "server" | "stats" | "usage" | "update-providers" | "plugin" => unimplemented_cmd(parsed.command),
         _ => usage_error("unknown command: ${parsed.command}"),
