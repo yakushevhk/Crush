@@ -121,7 +121,12 @@ class BenchHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("content-length", "0"))
         payload = json.loads(self.rfile.read(length))
         with type(self).lock:
-            type(self).request_models.append({"model": payload.get("model", ""), "has_tools": bool(payload.get("tools"))})
+            type(self).request_models.append({
+                "model": payload.get("model", ""),
+                "has_tools": bool(payload.get("tools")),
+                "tool_names": [tool.get("function", {}).get("name", "") for tool in payload.get("tools", []) if isinstance(tool, dict)],
+                "system_has_plan_markers": "<!-- CRUSH_PLAN_READY -->" in "".join(str(message.get("content", "")) for message in payload.get("messages", []) if isinstance(message, dict) and message.get("role") == "system"),
+            })
         has_tools = bool(payload.get("tools"))
         if has_tools:
             type(self).agent_count += 1

@@ -1,0 +1,39 @@
+{
+  "passed": true,
+  "scope_passed": true,
+  "exact_tool_set": false,
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "blood_binary": "/tmp/crush-blood-plan",
+  "blood_sha256": "107183ca323f2977b3db172e65cfcf9dfad02767b6486d2004d9cbc161d6d970",
+  "upstream_tool_names": [
+    "agent_dispatch",
+    "agent_send",
+    "agent_status",
+    "agent_stop",
+    "glob",
+    "grep",
+    "ls",
+    "question",
+    "sourcegraph",
+    "view"
+  ],
+  "blood_tool_names": [
+    "agent",
+    "glob",
+    "grep",
+    "ls",
+    "question",
+    "view"
+  ],
+  "matches": {
+    "mutation_tools_physically_absent": true,
+    "plan_prompt_markers_present": true,
+    "opt_in_lsp_tools_hidden_by_default": true,
+    "exact_tool_set": false
+  },
+  "scope": "wire-level deterministic mock-provider comparison after shift+tab into plan mode: mutation/state-changing tools must be physically absent, the plan system prompt must carry CRUSH_PLAN markers, and opt-in LSP tools must stay hidden by default",
+  "known_gaps": [
+    "exact plan tool inventory does not match upstream: Blood still uses synchronous agent while upstream exposes agent_dispatch/agent_send/agent_status/agent_stop, upstream includes sourcegraph, and Blood does not yet implement the async subagent wire lifecycle or full plan handoff confirmation flow"
+  ]
+}

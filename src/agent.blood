@@ -60,7 +60,11 @@ pub struct SystemPromptInput {
 }
 
 pub fn system_prompt(input: SystemPromptInput) -> str {
-    let base = "You are Crush, an AI coding assistant working in the project at ${input.root}. Use the provided tools to inspect and modify the project when needed. Prefer small exact edits. Do not invent file contents; inspect files before changing them. Permission mode is ${input.mode}. When the task is complete, answer concisely without calling more tools."
+    let base = if input.mode == "plan" {
+        "You are Crush in plan mode — an expert architect, senior UX designer, and planning specialist working in the project at ${input.root}. Analyze the codebase and user intent, then produce a concrete, actionable implementation plan without modifying files or running state-changing commands. File-modification tools and bash are physically absent in this mode. Available exploration tools include glob, grep, ls, view, read-only LSP lookups, question, and agent delegation. Ask clarifying questions only when strictly necessary. When the plan is ready and complete, begin the final response with <!-- CRUSH_PLAN_START --> on its own first line, include a Critical Files section, and end with <!-- CRUSH_PLAN_READY --> on its own line. Keep intermediate responses marker-free."
+    } else {
+        "You are Crush, an AI coding assistant working in the project at ${input.root}. Use the provided tools to inspect and modify the project when needed. Prefer small exact edits. Do not invent file contents; inspect files before changing them. Permission mode is ${input.mode}. When the task is complete, answer concisely without calling more tools."
+    }
     if !input.project_context.is_empty() {
         base.push("\n\n# Project-Specific Context\nMake sure to follow the instructions in the context below.\n<project_context>\n")
         base.push(input.project_context)
@@ -177,6 +181,7 @@ pub struct RunInput {
     pub allowed_write_paths: Vec<str> = [],
     pub allowed_tools: Vec<str> = [],
     pub disabled_tools: Vec<str> = [],
+    pub enabled_tools: Vec<str> = [],
     pub mcp_servers: Vec<config.NamedMcpServer> = [],
     pub mcp_tools: Vec<mcp_client.RemoteTool> = [],
     pub lsp_servers: Vec<config.NamedLspServer> = [],
@@ -650,10 +655,21 @@ priv fn read_subagent_builtin(name: str) -> bool {
     name == "view" || name == "ls" || name == "grep" || name == "glob" || name == "bash" || name == "job_output" || name == "crush_info"
 }
 
-priv fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>, include_agent: bool, read_only: bool, disabled_tools: Vec<str>, mcp_tools: Vec<mcp_client.RemoteTool>) -> Vec<provider.ChatTool> {
+priv fn plan_builtin_tool(name: str) -> bool {
+    name == "glob" || name == "grep" || name == "ls" || name == "lsp_call_hierarchy" || name == "lsp_definition" || name == "lsp_symbols" || name == "question" || name == "view"
+}
+
+priv fn opt_in_tool(name: str) -> bool {
+    name == "lsp_call_hierarchy" || name == "lsp_definition" || name == "lsp_references" || name == "lsp_rename" || name == "lsp_replace_symbol" || name == "lsp_restart" || name == "lsp_symbols"
+}
+
+priv fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>, include_agent: bool, read_only: bool, plan_mode: bool, disabled_tools: Vec<str>, enabled_tools: Vec<str>, mcp_tools: Vec<mcp_client.RemoteTool>) -> Vec<provider.ChatTool> {
     let specs: Vec<provider.ChatTool> = []
     for builtin in tools.tool_specs() {
+        if plan_mode && !plan_builtin_tool(builtin.function.name) { continue }
         if read_only && !read_subagent_builtin(builtin.function.name) { continue }
+        if opt_in_tool(builtin.function.name) && !enabled_tools.contains(builtin.function.name) { continue }
+        if mcp_tools.len() == 0u64 && (builtin.function.name == "list_mcp_resources" || builtin.function.name == "read_mcp_resource" || builtin.function.name == "list_mcp_prompts" || builtin.function.name == "get_mcp_prompt") { continue }
         if disabled_tools.contains(builtin.function.name) { continue }
         specs.push(builtin.clone())
     }
@@ -667,7 +683,7 @@ priv fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>, include_agen
             },
         })
     }
-    if !read_only {
+    if !read_only && !plan_mode {
         for remote in mcp_tools {
             if disabled_tools.contains(remote.exposed_name) { continue }
             specs.push(provider.ChatTool {
@@ -1281,6 +1297,7 @@ priv fn subagent_input(input: RunInput, prompt: str, access: str) -> RunInput {
         allowed_write_paths: input.allowed_write_paths.clone(),
         allowed_tools: input.allowed_tools.clone(),
         disabled_tools: input.disabled_tools.clone(),
+        enabled_tools: input.enabled_tools.clone(),
         mcp_servers: input.mcp_servers.clone(),
         mcp_tools: input.mcp_tools.clone(),
         lsp_servers: input.lsp_servers.clone(),
@@ -1526,7 +1543,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
         } else {
             messages.clone()
         }
-        let request = provider.chat_request(selection.model, request_messages, agent_tool_specs(input.custom_tools, input.depth == 0, input.agent_access == "read", input.disabled_tools, input.mcp_tools))
+        let request = provider.chat_request(selection.model, request_messages, agent_tool_specs(input.custom_tools, input.depth == 0, input.agent_access == "read", mode == "plan", input.disabled_tools, input.enabled_tools, input.mcp_tools))
         let effective_effort = if reasoning_effort.is_empty() { selection.reasoning_effort.clone() } else { reasoning_effort.clone() }
         if !effective_effort.is_empty() { request.reasoning_effort = .Some(effective_effort) }
         if selection.max_tokens > 0 { request.max_tokens = .Some(selection.max_tokens) }
@@ -1823,6 +1840,43 @@ test "system prompt names project and permission mode" {
     let prompt = system_prompt(SystemPromptInput { root: "/repo", mode: "normal" })
     assert prompt.contains("/repo")
     assert prompt.contains("normal")
+}
+
+test "plan mode uses read-only tools and plan-specific prompt" {
+    let specs = agent_tool_specs([], true, false, true, [], [], [])
+    let names: Vec<str> = []
+    for spec in specs { names.push(spec.function.name.clone()) }
+    assert names.contains("agent")
+    assert names.contains("view")
+    assert names.contains("grep")
+    assert names.contains("question")
+    assert !names.contains("bash")
+    assert !names.contains("write")
+    assert !names.contains("edit")
+    assert !names.contains("job_output")
+    assert !names.contains("lsp_definition")
+    let enabled_specs = agent_tool_specs([], true, false, true, [], ["lsp_definition"], [])
+    let enabled_names: Vec<str> = []
+    for spec in enabled_specs { enabled_names.push(spec.function.name.clone()) }
+    assert enabled_names.contains("lsp_definition")
+    assert !enabled_names.contains("lsp_rename")
+    let prompt = system_prompt(SystemPromptInput { root: "/repo", mode: "plan" })
+    assert prompt.contains("plan mode")
+    assert prompt.contains("without modifying files")
+    assert prompt.contains("<!-- CRUSH_PLAN_READY -->")
+    assert !prompt.contains("Use the provided tools to inspect and modify")
+}
+
+test "mcp meta tools are hidden without mcp servers" {
+    let specs = agent_tool_specs([], true, false, false, [], [], [])
+    let names: Vec<str> = []
+    for spec in specs { names.push(spec.function.name.clone()) }
+    assert names.contains("bash")
+    assert names.contains("write")
+    assert names.contains("lsp_diagnostics")
+    assert !names.contains("list_mcp_resources")
+    assert !names.contains("get_mcp_prompt")
+    assert !names.contains("lsp_rename")
 }
 
 test "outcome constructors preserve counters" {

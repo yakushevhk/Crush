@@ -219,6 +219,7 @@ pub struct OptionsConfig {
     pub global_skills_paths: Vec<str> = [],
     pub disabled_skills: Vec<str> = [],
     pub disabled_tools: Vec<str> = [],
+    pub enabled_tools: Vec<str> = [],
     pub attribution: bool = true,
     pub auto_lsp: bool = true,
     pub debug: bool = false,
@@ -929,7 +930,7 @@ priv fn clear_option_list(mut cfg: CrushConfig, key: str) {
     if key == "skill-path" { cfg.options.skills_paths.clear() }
     if key == "global-skill-path" { cfg.options.global_skills_paths.clear() }
     if key == "disable-skill" { cfg.options.disabled_skills.clear() }
-    if key == "enable-tool" { cfg.options.disabled_tools.clear() }
+    if key == "enable-tool" { cfg.options.enabled_tools.clear() }
 }
 
 priv fn apply_shell_option(mut cfg: CrushConfig, args: Vec<str>) {
@@ -951,6 +952,7 @@ priv fn apply_shell_option(mut cfg: CrushConfig, args: Vec<str>) {
     if key == "skill-path" && !cfg.options.skills_paths.contains(value) { cfg.options.skills_paths.push(value.clone()) }
     if key == "global-skill-path" && !cfg.options.global_skills_paths.contains(value) { cfg.options.global_skills_paths.push(value.clone()) }
     if key == "disable-skill" && !cfg.options.disabled_skills.contains(value) { cfg.options.disabled_skills.push(value.clone()) }
+    if key == "enable-tool" && !cfg.options.enabled_tools.contains(value) { cfg.options.enabled_tools.push(value.clone()) }
 }
 
 priv fn apply_shell_tool(mut cfg: CrushConfig, args: Vec<str>) {
@@ -1173,6 +1175,11 @@ priv fn merge_config(base: CrushConfig, overlay: CrushConfig) -> CrushConfig {
         if !disabled_tools.contains(name) { disabled_tools.push(name.clone()) }
     }
     out.options.disabled_tools = disabled_tools
+    let enabled_tools = base.options.enabled_tools.clone()
+    for name in overlay.options.enabled_tools {
+        if !enabled_tools.contains(name) { enabled_tools.push(name.clone()) }
+    }
+    out.options.enabled_tools = enabled_tools
     let allowed_tools = base.permissions.allowed_tools.clone()
     for name in overlay.permissions.allowed_tools {
         if !allowed_tools.contains(name) { allowed_tools.push(name.clone()) }
@@ -1623,6 +1630,7 @@ hook add PreToolUse --matcher '^bash$' --command 'echo hook' --name no-test
 tool add jira_search --description 'Search Jira' --param jql 'JQL query' --required jql --command 'echo "$jql"'
 tool action jira_search exact --description 'Exact search' --param key 'Issue key' --required key --skip-permission true --command 'echo "$key"'
 option context-path ./EXTRA.md
+option enable-tool lsp_rename
 option default-mode yolo
 "##)?
     let cfg = read_shell(path)?
@@ -1639,6 +1647,7 @@ option default-mode yolo
     assert cfg.permissions.allowed_tools.contains("ls")
     assert cfg.permissions.safe_commands.contains("go build")
     assert cfg.options.disabled_tools.contains("deploy")
+    assert cfg.options.enabled_tools.contains("lsp_rename")
     let server = cfg.mcp.get("filesystem")?
     assert server.command == "node"
     assert server.args.contains("--flag with space")
