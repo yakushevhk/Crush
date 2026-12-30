@@ -646,6 +646,48 @@ pub struct Selection {
     pub extra_headers: Map<str, str> = Map.new(),
 }
 
+/// Fetch OpenAI-style `/models` ids for a provider. Discovery is deliberately
+/// non-fatal: unreachable or nonstandard endpoints simply yield no discovered
+/// models and normal configuration validation decides whether the provider is
+/// usable.
+pub fn discover_model_ids(base_url: str, api_key: str, extra_headers: Map<str, str>) -> Vec<str> needs { http.Client } {
+    let out: Vec<str> = []
+    if base_url.is_empty() { return out }
+    let headers: Vec<(str, str)> = []
+    for name in extra_headers.keys_view() {
+        if extra_headers.lookup(name) is .Some(value) {
+            headers.push((name.clone(), value.clone()))
+        }
+    }
+    let options = http.RequestOptions {
+        bearer: if api_key.is_empty() { .None } else { .Some(api_key.clone()) },
+        headers,
+        timeout: .Some(http.ClientTimeout {}),
+    }
+    let response = try { http.Client.get(endpoint(base_url, "/models"), options)? }
+    if response is .Err { return out }
+    if response is .Ok(resp) {
+        if resp.status < 200 || resp.status >= 300 { return out }
+        let text = try { resp.text()? }
+        if text is .Err { return out }
+        if text is .Ok(body) {
+            let parsed = try { std.json.Value.parse(body)? }
+            if parsed is .Err { return out }
+            if parsed is .Ok(value) {
+                if (try value.get("data")) is .Ok(items) {
+                    if items is .List { items: values } {
+                        for i in 0..values.len() {
+                            let id = json_string_field(values[i], "id")
+                            if !id.is_empty() && !out.contains(id) { out.push(id.clone()) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 priv fn configured_model(cfg: config.CrushConfig, key: str, provider: config.ProviderConfig) -> str {
     if cfg.models.lookup("large") is .Some(selected) {
         if (selected.provider.is_empty() || selected.provider == key) && !selected.model.is_empty() {
@@ -659,13 +701,17 @@ priv fn configured_model(cfg: config.CrushConfig, key: str, provider: config.Pro
     }
 }
 
-priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.ProviderConfig) -> Option<Selection> needs { std.sys.Env } {
+priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.ProviderConfig) -> Option<Selection> needs { std.sys.Env, http.Client } {
     if p.disable || p.base_url.is_empty() { return .None }
     let normalized_type = config.normalize_provider_type(p.type)
     if !(normalized_type == "openai" || normalized_type == "anthropic" || normalized_type == "responses") { return .None }
     let api_key = config.resolve_credential(p.api_key)
     if !p.api_key.is_empty() && api_key.is_empty() { return .None }
     let model = configured_model(cfg, key, p)
+    if model.is_empty() && p.discover_models {
+        let discovered = discover_model_ids(p.base_url, api_key, p.extra_headers)
+        if discovered.len() > 0 { model = discovered[0].clone() }
+    }
     if model.is_empty() { return .None }
     let selection = Selection {
         provider: key.clone(),
@@ -696,7 +742,7 @@ priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.
 /// models.large gets first precedence; remaining providers follow JSON map
 /// insertion order. Exact upstream catalog/default semantics arrive with the
 /// catalog milestone.
-pub fn resolve_configured(cfg: config.CrushConfig) -> Option<Selection> needs { std.sys.Env } {
+pub fn resolve_configured(cfg: config.CrushConfig) -> Option<Selection> needs { std.sys.Env, http.Client } {
     let preferred = ""
     if cfg.models.lookup("large") is .Some(selected) {
         preferred = selected.provider.clone()
@@ -722,7 +768,7 @@ pub fn resolve_configured(cfg: config.CrushConfig) -> Option<Selection> needs { 
 /// Resolve a provider from explicit configuration, then conventional OpenAI
 /// environment variables, then test-only loopback variables. No provider is
 /// fabricated when credentials are absent.
-pub fn resolve(cfg: config.CrushConfig) -> Option<Selection> needs { std.sys.Env } {
+pub fn resolve(cfg: config.CrushConfig) -> Option<Selection> needs { std.sys.Env, http.Client } {
     if resolve_configured(cfg) is .Some(selection) {
         return .Some(selection)
     }
@@ -1606,14 +1652,23 @@ data: [DONE]
 }
 
 test "environment fallback selects test provider first" {
-    provide { std.sys.Env.Test } {
-        std.sys.Env.Test.set("CRUSH_TEST_BASE_URL", "http://127.0.0.1:9999/v1")
-        std.sys.Env.Test.set("CRUSH_TEST_MODEL", "local-test")
-        let selected = resolve(config.CrushConfig.empty())
-        assert selected is .Some(_)
-        if selected is .Some(selection) {
-            assert selection.provider == "test-openai"
-            assert selection.model == "local-test"
+    provide { std.sys.Host } {
+        provide { http.DnsLookup, std.tasks.PoolTasks, tls.Unaudited } {
+            let client_config = http.ClientReactorConfig.default()
+                .with_allow_http(true)
+                .with_allow_private_ips(true)
+            provide { http.Client.Reactor(client_config) } {
+                provide { std.sys.Env.Test } {
+                    std.sys.Env.Test.set("CRUSH_TEST_BASE_URL", "http://127.0.0.1:9999/v1")
+                    std.sys.Env.Test.set("CRUSH_TEST_MODEL", "local-test")
+                    let selected = resolve(config.CrushConfig.empty())
+                    assert selected is .Some(_)
+                    if selected is .Some(selection) {
+                        assert selection.provider == "test-openai"
+                        assert selection.model == "local-test"
+                    }
+                }
+            }
         }
     }
 }

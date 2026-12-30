@@ -29,6 +29,7 @@ pub struct ProviderConfig {
     pub system_prompt_prefix: str = "",
     pub session_affinity_header: str = "",
     pub flat_rate: bool = false,
+    pub discover_models: bool = true,
     pub models: Vec<str> = [],
     pub extra_headers: Map<str, str> = Map.new(),
     pub extra_body: std.json.Value = std.json.Value.Null,
@@ -439,6 +440,7 @@ priv fn apply_shell_provider(mut cfg: CrushConfig, args: Vec<str>) {
     if shell_flag_value(args, "--session-affinity-header") is .Some(value) { provider.session_affinity_header = value.clone() }
     if shell_flag_value(args, "--disable") is .Some(value) { provider.disable = shell_bool(value) }
     if shell_flag_value(args, "--flat-rate") is .Some(value) { provider.flat_rate = shell_bool(value) }
+    if shell_flag_value(args, "--discover-models") is .Some(value) { provider.discover_models = shell_bool(value) }
     if shell_flag_value(args, "--extra-body") is .Some(value) { provider.extra_body = shell_json_value(value) }
     shell_insert_pairs(mut provider.extra_headers, args, "--extra-header")
     cfg.providers.insert(id.clone(), provider)
@@ -1074,7 +1076,7 @@ test "shell config builtins execute bash and decode core entities" {
     provide { std.sys.Host } {
     let path = "/tmp/crush-shell-config-test-crushrc"
     std.sys.write_text(path, r##"export TESTKEY="abc"
-provider add local --type openai-compat --base-url "http://example.test/v1" --api-key "$TESTKEY" --extra-header X-Test "a b"
+provider add local --type openai-compat --base-url "http://example.test/v1" --api-key "$TESTKEY" --extra-header X-Test "a b" --discover-models false
 model add local/m
 model large local/m --temperature 0.2 --max-tokens 123
 permissions allow view ls
@@ -1093,6 +1095,7 @@ option default-mode yolo
     assert provider.base_url == "http://example.test/v1"
     assert provider.api_key == "abc"
     assert provider.extra_headers.get("X-Test")? == "a b"
+    assert !provider.discover_models
     assert provider.models.contains("m")
     let large = cfg.models.get("large")?
     assert large.provider == "local" && large.model == "m" && large.max_tokens == 123
