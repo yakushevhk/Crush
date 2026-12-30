@@ -1,0 +1,112 @@
+{
+  "passed": true,
+  "width": 120,
+  "height": 30,
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "blood_binary": "/tmp/crush-blood-sys",
+  "blood_sha256": "fa4aeb224ddac612af614702299a12c4009bd65cdea58aa06022e4bdd726f16d",
+  "states": [
+    "base",
+    "yolo_on",
+    "yolo_off",
+    "sysadmin_on",
+    "sysadmin_off"
+  ],
+  "matches": {
+    "base": true,
+    "yolo_on": true,
+    "yolo_off": true,
+    "sysadmin_on": true,
+    "sysadmin_off": true
+  },
+  "upstream_rows": {
+    "base": [
+      "   > <placeholder>",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc NORMAL   tab change focus \u2022 / or ctrl+p commands \u2022 shift+tab mode \u2022 ctrl+l models \u2022 ctrl+j newline \u2022 ctrl+c quit \u2026",
+      ""
+    ],
+    "yolo_on": [
+      "  !  Go crazy",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc YOLO  System level commands stay blocked. The rest run unprompted.",
+      ""
+    ],
+    "yolo_off": [
+      "   > <placeholder>",
+      " :::",
+      " :::",
+      "",
+      " OKAY!  Permission mode: normal",
+      ""
+    ],
+    "sysadmin_on": [
+      "  #  Sysadmin mode!",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc SYSADMIN  All commands are unblocked. Use wisely.",
+      ""
+    ],
+    "sysadmin_off": [
+      "   > <placeholder>",
+      " :::",
+      " :::",
+      "",
+      " OKAY!  Permission mode: normal",
+      ""
+    ]
+  },
+  "blood_rows": {
+    "base": [
+      "   > <placeholder>",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc NORMAL   tab change focus \u2022 / or ctrl+p commands \u2022 shift+tab mode \u2022 ctrl+l models \u2022 ctrl+j newline \u2022 ctrl+c quit \u2026",
+      ""
+    ],
+    "yolo_on": [
+      "  !  Go crazy",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc YOLO  System level commands stay blocked. The rest run unprompted.",
+      ""
+    ],
+    "yolo_off": [
+      "   > <placeholder>",
+      " :::",
+      " :::",
+      "",
+      " OKAY!  Permission mode: normal",
+      ""
+    ],
+    "sysadmin_on": [
+      "  #  Sysadmin mode!",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc SYSADMIN  All commands are unblocked. Use wisely.",
+      ""
+    ],
+    "sysadmin_off": [
+      "   > <placeholder>",
+      " :::",
+      " :::",
+      "",
+      " OKAY!  Permission mode: normal",
+      ""
+    ]
+  },
+  "scope": "physical tmux comparison at 120x30 of Commands palette Toggle Yolo Mode and Toggle Sysadmin Mode on/off. PASS covers editor mode prompt/placeholders, badges, persistent banners, and Permission mode normal notices after each action. Random ready placeholder wording is masked.",
+  "known_gaps": [
+    "permission backend/cache persistence, mode-menu default selection, sysadmin confirmation semantics, mouse/default-mode behavior, busy/mode-switching edge cases, broad sizes, and SGR/pixel parity remain open",
+    "palette rows during filtering are not part of this PASS; only post-action bottom rows are compared"
+  ]
+}

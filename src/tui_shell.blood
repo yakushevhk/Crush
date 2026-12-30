@@ -1169,6 +1169,7 @@ priv fn render_expanded_help<Msg>(mut v: tui.View<Msg>, normal_mode: bool, width
 priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, terminal_width: u16, terminal_height: u16) {
     let normal_mode = state.mode == "normal"
     let plan_mode = state.mode == "plan"
+    let sysadmin_mode = state.mode == "sysadmin"
     let running = state.agent_busy || state.permission_pending
     v.text("")
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -1190,6 +1191,9 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
             } else {
                 v.span(state.ready_placeholder, ansi_style(59u8))
             }
+        } else if sysadmin_mode {
+            v.span(" # ", tui.Style { foreground: ansi256(235u8), background: ansi256(196u8), bold: true })
+            v.span(" Sysadmin mode!", ansi_style(59u8))
         } else {
             v.span(" ! ", tui.Style { foreground: ansi256(235u8), background: ansi256(190u8), bold: true })
             v.span(" Go crazy", ansi_style(59u8))
@@ -1226,6 +1230,8 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
             v.span(" ▼ PLAN ", tui.Style { foreground: ansi256(235u8), background: ansi256(110u8), bold: true })
         } else if normal_mode {
             v.span(" ▼ NORMAL ", tui.Style { foreground: ansi256(235u8), background: ansi256(49u8), bold: true })
+        } else if sysadmin_mode {
+            v.span(" ▼ SYSADMIN ", tui.Style { foreground: ansi256(235u8), background: ansi256(196u8), bold: true })
         } else {
             v.span(" ▼ YOLO ", tui.Style { foreground: ansi256(235u8), background: ansi256(190u8), bold: true })
         }
@@ -4266,13 +4272,27 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
         return .Redraw
     }
     if item.id == "toggle_yolo" {
-        state.mode = if state.mode == "yolo" { "normal" } else { "yolo" }
-        state.status = "Permission mode: ${state.mode}"
+        state.notice = ""
+        if state.mode != "yolo" {
+            state.mode = "yolo"
+            state.mode_banner = "System level commands stay blocked. The rest run unprompted."
+        } else {
+            state.mode = "normal"
+            state.mode_banner = ""
+            state.notice = "Permission mode: normal"
+        }
         return .Redraw
     }
     if item.id == "toggle_sysadmin" {
-        state.mode = if state.mode == "sysadmin" { "normal" } else { "sysadmin" }
-        state.status = "Permission mode: ${state.mode}"
+        state.notice = ""
+        if state.mode == "sysadmin" {
+            state.mode = "normal"
+            state.mode_banner = ""
+            state.notice = "Permission mode: normal"
+        } else {
+            state.mode = "sysadmin"
+            state.mode_banner = "All commands are unblocked. Use wisely."
+        }
         return .Redraw
     }
     if item.id == "quit" {
