@@ -178,6 +178,7 @@ pub struct RunInput {
     pub disabled_tools: Vec<str> = [],
     pub mcp_servers: Vec<config.NamedMcpServer> = [],
     pub mcp_tools: Vec<mcp_client.RemoteTool> = [],
+    pub lsp_servers: Vec<config.NamedLspServer> = [],
     pub context_paths: Vec<str> = [],
     pub global_context_paths: Vec<str> = [],
     pub pre_tool_hooks: Vec<config.HookConfig> = [],
@@ -1204,6 +1205,7 @@ priv fn subagent_input(input: RunInput, prompt: str, access: str) -> RunInput {
         disabled_tools: input.disabled_tools.clone(),
         mcp_servers: input.mcp_servers.clone(),
         mcp_tools: input.mcp_tools.clone(),
+        lsp_servers: input.lsp_servers.clone(),
         context_paths: input.context_paths.clone(),
         global_context_paths: input.global_context_paths.clone(),
         pre_tool_hooks: input.pre_tool_hooks.clone(),
@@ -1557,7 +1559,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
                             execute_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root, input.session_id, resolved_custom)
                         }
                     } else {
-                        tools.execute(call.function.name, effective_arguments, root, if (hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal" { "sysadmin" } else { mode }, allowed_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive)
+                        tools.execute(call.function.name, effective_arguments, root, if (hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal" { "sysadmin" } else { mode }, allowed_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, input.lsp_servers)
                     }
                 } else {
                     tools.ToolResult { content: "PreToolUse hook denied the tool call: ${hook_outcome.deny_reason}", is_error: true }

@@ -42,12 +42,13 @@ pub fn tool_specs() -> Vec<provider.ChatTool> {
         spec("get_mcp_prompt", "Get a prompt template from an MCP server with optional string arguments.", r#"{"type":"object","properties":{"mcp_name":{"type":"string","description":"The MCP server name"},"prompt_name":{"type":"string","description":"The prompt name to get"},"arguments":{"type":"object","additionalProperties":{"type":"string"}}},"required":["mcp_name","prompt_name"],"additionalProperties":false}"#),
         spec("question", "Ask the user structured questions and wait for answers. Use for clarification or choices you cannot make yourself.", r#"{"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":5,"items":{"type":"object","properties":{"label":{"type":"string"},"type":{"type":"string","enum":["yes_no","single_choice","multi_choice","free_text"]},"question":{"type":"string"},"description":{"type":"string"},"choices":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"label":{"type":"string"},"description":{"type":"string"}},"required":["id","label"],"additionalProperties":false}}},"required":["type","question"],"additionalProperties":false}},"confirm_title":{"type":"string"},"confirm_description":{"type":"string"}},"required":["questions"],"additionalProperties":false}"#),
         spec("todos", "Manage a structured task list for multi-step work; each task has pending/in_progress/completed state. Keep exactly one task in_progress at a time.", r#"{"type":"object","properties":{"todos":{"type":"array","items":{"type":"object","properties":{"content":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","completed"]},"active_form":{"type":"string"}},"required":["content","status","active_form"],"additionalProperties":false}}},"required":["todos"],"additionalProperties":false}"#),
+        spec("lsp_diagnostics", "Get LSP errors, warnings, and hints for a UTF-8 project file from a configured language server.", r#"{"type":"object","properties":{"file_path":{"type":"string"}},"required":["file_path"],"additionalProperties":false}"#),
         spec("crush_info", "Get Crush runtime state for diagnostics: active model/provider, permissions, hooks, custom tools, skills, and optionally recent logs.", r#"{"type":"object","properties":{"models":{"type":"boolean"},"logs":{"type":"integer","minimum":0,"maximum":100}},"additionalProperties":false}"#),
     ]
 }
 
 priv fn read_only(name: str) -> bool {
-    name == "view" || name == "ls" || name == "grep" || name == "glob" || name == "fetch" || name == "job_output" || name == "job_kill" || name == "question" || name == "crush_info"
+    name == "view" || name == "lsp_diagnostics" || name == "ls" || name == "grep" || name == "glob" || name == "fetch" || name == "job_output" || name == "job_kill" || name == "question" || name == "crush_info"
 }
 
 priv fn protected_path(path: str) -> bool {
@@ -1252,7 +1253,7 @@ pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root:
 }
 
 /// Execute one built-in tool call by name with a JSON object argument.
-pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.Client } {
+pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.Client } {
     let saving_fetch = name == "fetch" && file_path_field(args).is_some()
     if (!read_only(name) || saving_fetch) && mode == "normal" {
         let denied = false
@@ -1338,6 +1339,14 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
             let .Some(url) = string_field(args, "url") else { return err("download requires url") }
             let .Some(path) = file_path_field(args) else { return err("download requires file_path") }
             download_file(url, root, path)
+        },
+        "lsp_diagnostics" => {
+            let .Some(path) = file_path_field(args) else { return err("lsp_diagnostics requires file_path") }
+            let full = try { project_path(root, path)? } catch {
+                std.Malformed { .. } => return err("unsafe path: $path"),
+            }
+            let result = lsp_client.diagnostics(root, full, path, lsp_servers)
+            if !result.error.is_empty() { err(result.error) } else { ok(result.output) }
         },
         _ => err("unknown tool: $name"),
     }
@@ -1425,7 +1434,7 @@ test "json field extraction reads scalars" {
 
 test "tool schemas are valid JSON objects" {
     let specs = tool_specs()
-    assert specs.len() == 19
+    assert specs.len() == 20
     assert specs[0].function.parameters.is_object()
     let encoded = std.json.encode(specs[0])
     assert encoded.contains("\"name\":\"view\"")

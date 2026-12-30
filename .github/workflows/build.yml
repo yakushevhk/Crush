@@ -48,5 +48,7 @@ jobs:
         run: python3 tests/permissions_interactive.py /tmp/crush-blood-dev
       - name: Synthetic MCP prompts scenario
         run: python3 tests/mcp_prompts.py /tmp/crush-blood-dev
+      - name: Synthetic LSP diagnostics scenario
+        run: python3 tests/lsp_diagnostics.py /tmp/crush-blood-dev
       - name: Synthetic adversarial security scenario
         run: python3 tests/security_adversarial.py /tmp/crush-blood-dev
