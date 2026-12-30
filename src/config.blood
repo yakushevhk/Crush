@@ -286,10 +286,9 @@ priv fn effort_display(value: str) -> str {
     first
 }
 
-/// Apply upstream's catwalk v2-to-v3 model field migration in memory. File
-/// persistence and exact removal of legacy keys are still pending; decoding
-/// nevertheless keeps legacy pricing, attachment, and reasoning semantics
-/// instead of dropping them.
+/// Apply upstream's catwalk v2-to-v3 model field migration. Legacy keys are
+/// removed after being folded into their v3 counterparts; when a modern key
+/// already exists, legacy duplicates are discarded without overriding it.
 priv fn migrate_catwalk_v2_model(move model: std.json.Value) -> std.json.Value {
     match move model {
         .Object { keys, values } => {
@@ -312,7 +311,6 @@ priv fn migrate_catwalk_v2_model(move model: std.json.Value) -> std.json.Value {
                 keys.push("pricing")
                 values.push(pricing)
             }
-
             if json_get(keys, values, "supports_attachments") is .Some(attachments) {
                 let capabilities_index = json_key_index(keys, "capabilities")
                 let capabilities = if capabilities_index is .Some(index) { values[index].clone() } else { json_object([]) }
@@ -339,27 +337,34 @@ priv fn migrate_catwalk_v2_model(move model: std.json.Value) -> std.json.Value {
                 let reasoning_pairs: Vec<(str, std.json.Value)> = []
                 let thinking = if can_reason is .Some(.Bool { value: false }) { "never" } else { "toggleable" }
                 reasoning_pairs.push(("thinking", .Str { value: thinking.clone() }))
-                let effort_items = std.buf.new<std.json.Value>()
-                if levels is .Some(.List { items }) {
-                    for item_index in 0..items.len() {
-                        if items[item_index] is .Str { value } {
-                            effort_items.push(json_object([
-                                ("value", .Str { value: value.clone() }),
-                                ("display", .Str { value: effort_display(value) }),
-                            ]))
+                if thinking == "toggleable" {
+                    let effort_items = std.buf.new<std.json.Value>()
+                    if levels is .Some(.List { items }) {
+                        for item_index in 0..items.len() {
+                            if items[item_index] is .Str { value } {
+                                effort_items.push(json_object([
+                                    ("value", .Str { value: value.clone() }),
+                                    ("display", .Str { value: effort_display(value) }),
+                                ]))
+                            }
                         }
                     }
-                }
-                if effort_items.len() > 0 {
-                    reasoning_pairs.push(("effort_levels", .List { items: effort_items }))
-                    if default_effort is .Some(.Str { value: effort }) && !effort.is_empty() {
-                        reasoning_pairs.push(("default_effort_level", .Str { value: effort.clone() }))
+                    if effort_items.len() > 0 {
+                        reasoning_pairs.push(("effort_levels", .List { items: effort_items }))
+                        if default_effort is .Some(.Str { value: effort }) && !effort.is_empty() {
+                            reasoning_pairs.push(("default_effort_level", .Str { value: effort.clone() }))
+                        }
                     }
                 }
                 keys.push("reasoning")
                 values.push(json_object(reasoning_pairs))
             }
-            .Object { keys, values }
+            let pairs: Vec<(str, std.json.Value)> = []
+            for i in 0..keys.len() {
+                let legacy = keys[i] == "cost_per_1m_in" || keys[i] == "cost_per_1m_out" || keys[i] == "cost_per_1m_in_cached" || keys[i] == "cost_per_1m_out_cached" || keys[i] == "supports_attachments" || keys[i] == "can_reason" || keys[i] == "reasoning_levels" || keys[i] == "default_reasoning_effort"
+                if !legacy { pairs.push((keys[i].clone(), values[i].clone())) }
+            }
+            json_object(pairs)
         },
         other => move other,
     }
@@ -405,6 +410,55 @@ priv fn normalize_model_objects(move value: std.json.Value) -> std.json.Value {
     }
 }
 
+/// Persistable catwalk v2 document migration. This intentionally targets
+/// provider model arrays without applying the decode-only string shorthand,
+/// so rewriting a file never invents catalog objects merely because a user
+/// wrote a legacy string model entry.
+priv fn migrate_catwalk_v2_document(move value: std.json.Value) -> (std.json.Value, bool) {
+    match move value {
+        .Object { keys, values } => {
+            let changed = false
+            for i in 0..keys.len() {
+                if (keys[i] == "models" || keys[i] == "chatgpt_models") && values[i] is .List { items: raw_items } {
+                    let items = raw_items.clone()
+                    for item_index in 0..items.len() {
+                        if items[item_index] is .Object { .. } {
+                            let before = std.json.encode(items[item_index])
+                            let migrated_model = migrate_catwalk_v2_model(move items[item_index].clone())
+                            if std.json.encode(migrated_model) != before {
+                                changed = true
+                                items[item_index] = migrated_model
+                            }
+                        }
+                    }
+                    values[i] = .List { items }
+                } else {
+                    let child = values[i].clone()
+                    let (migrated_child, child_changed) = migrate_catwalk_v2_document(move child)
+                    if child_changed {
+                        changed = true
+                        values[i] = migrated_child
+                    }
+                }
+            }
+            (.Object { keys, values }, changed)
+        },
+        .List { items } => {
+            let changed = false
+            for i in 0..items.len() {
+                let child = items[i].clone()
+                let (migrated_child, child_changed) = migrate_catwalk_v2_document(move child)
+                if child_changed {
+                    changed = true
+                    items[i] = migrated_child
+                }
+            }
+            (.List { items }, changed)
+        },
+        other => (move other, false),
+    }
+}
+
 /// Decode one `crush.json` document.
 pub fn decode_json(text: str) -> CrushConfig fails { std.json.Bad } {
     let value = std.json.Value.parse(text)?
@@ -414,6 +468,21 @@ pub fn decode_json(text: str) -> CrushConfig fails { std.json.Bad } {
 /// Read and decode one `crush.json` document.
 pub fn read_json(path: str) -> CrushConfig needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let text = std.sys.Fs.read_text(path)?
+    let parsed = std.json.Value.parse(text)?
+    let (migrated, changed) = migrate_catwalk_v2_document(move parsed)
+    if changed {
+        let rewritten = std.json.encode(migrated)
+        // Loading must continue even when the config is read-only; upstream
+        // treats migration persistence as best-effort and keeps the migrated
+        // in-memory form either way.
+        let _ = try {
+            std.sys.Fs.write_durable(path, std.bytes.of_str(rewritten), std.os.SyncMode.Ordered)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+        return std.json.decode<CrushConfig>(rewritten)?
+    }
     decode_json(text)?
 }
 
@@ -1412,6 +1481,34 @@ test "catwalk v2 model fields migrate to v3 metadata" {
     assert model.reasoning.effort_levels[1].value == "xhigh"
     assert model.reasoning.effort_levels[1].display == "X-High"
     assert model.reasoning.default_effort_level == "low"
+}
+
+test "catwalk v2 file migration persists atomically and removes legacy keys" {
+    provide { std.sys.Host } {
+        let root = "/tmp/crush-config-migration-test"
+        let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
+        std.sys.Fs.make_dir_all(root)?
+        let path = std.path.join(root, "crush.json")
+        std.sys.write_text(path, r#"{"providers":{"local":{"type":"openai-compat","models":[{"id":"alpha","cost_per_1m_in":1.5,"cost_per_1m_out":6.0,"supports_attachments":true,"can_reason":false,"reasoning_levels":["low"],"default_reasoning_effort":"low"}]}}}"#)?
+        let cfg = read_json(path)?
+        let model = cfg.providers.get("local")?.models[0]
+        assert model.pricing.input == 1.5
+        assert model.pricing.output == 6.0
+        assert model.capabilities.vision
+        assert model.reasoning.thinking == "never"
+        assert model.reasoning.effort_levels.len() == 0
+        let rewritten = std.sys.Fs.read_text(path)?
+        assert rewritten.contains("\"pricing\"")
+        assert rewritten.contains("\"capabilities\"")
+        assert rewritten.contains("\"reasoning\"")
+        assert !rewritten.contains("cost_per_1m_in")
+        assert !rewritten.contains("supports_attachments")
+        assert !rewritten.contains("can_reason")
+        assert !rewritten.contains("reasoning_levels")
+        assert !rewritten.contains("default_reasoning_effort")
+        assert !rewritten.contains("effort_levels")
+        let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
+    }
 }
 
 test "legacy string provider models normalize to catalog objects" {
