@@ -1,20 +1,37 @@
 {
   "blood_agent_requests": 2,
   "blood_provider_requests": 3,
-  "blood_sha256": "804722c7fed52714f96a999bbcb804a33a7244840f70356ccb04cc20e31271f8",
+  "blood_sha256": "24fbc0d06eb7b79eb1139c8c761b1d6b7c94906da87aefc71b9e4deaca699ea5",
   "final_canonical_details": [],
   "final_canonical_mismatch_cells": 0,
   "final_canonical_mismatch_rows": 0,
-  "final_raw_mismatch_cells": 77,
+  "final_raw_mismatch_cells": 69,
   "final_raw_mismatch_rows": 20,
   "height": 30,
   "passed": true,
   "permission_canonical_details": [],
   "permission_canonical_mismatch_cells": 0,
   "permission_canonical_mismatch_rows": 0,
-  "permission_raw_mismatch_cells": 90,
+  "permission_raw_mismatch_cells": 96,
   "permission_raw_mismatch_rows": 19,
-  "scope": "paired deterministic permission workflow capture; PASS means visually significant cell+SGR grids and provider interaction counts match; random ready/working placeholder variants and elapsed-second digits are normalized because upstream and Blood run sequentially and independently choose them; visually irrelevant foreground/bold/italic pen state on blank cells is excluded by the canonical comparator",
+  "scope": "paired deterministic permission workflow capture including Right/Left selection states and Enter confirmation of the selected session approval; PASS means visually significant cell+SGR grids and provider interaction counts match; random ready/working placeholder variants and elapsed-second digits are normalized because upstream and Blood run sequentially and independently choose them; visually irrelevant foreground/bold/italic pen state on blank cells is excluded by the canonical comparator",
+  "selection_states": {
+    "deny_selected": {
+      "canonical_mismatch_cells": 0,
+      "canonical_mismatch_rows": 0,
+      "details": []
+    },
+    "right": {
+      "canonical_mismatch_cells": 0,
+      "canonical_mismatch_rows": 0,
+      "details": []
+    },
+    "session_selected": {
+      "canonical_mismatch_cells": 0,
+      "canonical_mismatch_rows": 0,
+      "details": []
+    }
+  },
   "suite": "visual_permission_parity_cell_sgr",
   "upstream_agent_requests": 2,
   "upstream_provider_requests": 3,

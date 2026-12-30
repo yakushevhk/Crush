@@ -5671,11 +5671,11 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             } else if code == terminal.KEY_RIGHT || code == terminal.KEY_TAB || code == 'l' {
                 state.permission_selected = (state.permission_selected + 1u64) % 3u64
                 navigate = true
-            } else if code == 'a' {
+            } else if code == 'a' || code == 'A' {
                 answer = "y"
-            } else if code == 's' {
+            } else if code == 's' || code == 'S' {
                 answer = "s"
-            } else if code == 'd' || code == terminal.KEY_ESCAPE {
+            } else if code == 'd' || code == 'D' || code == terminal.KEY_ESCAPE {
                 answer = "n"
             } else if code == terminal.KEY_ENTER {
                 answer = if state.permission_selected == 0u64 { "y" } else if state.permission_selected == 1u64 { "s" } else { "n" }

@@ -117,11 +117,23 @@ def run_side(side, binary, project, root, out_dir, width, height):
         time.sleep(2.5)
         permission_path = out_dir / f"{side}-permission-{width}x{height}.sgr.txt"
         permission = capture(session, permission_path)
-        tmux("send-keys", "-t", session, "s")
+        tmux("send-keys", "-t", session, "Right")
+        time.sleep(0.25)
+        right_path = out_dir / f"{side}-permission-right-{width}x{height}.sgr.txt"
+        right = capture(session, right_path)
+        tmux("send-keys", "-t", session, "Right")
+        time.sleep(0.25)
+        deny_path = out_dir / f"{side}-permission-deny-selected-{width}x{height}.sgr.txt"
+        deny_selected = capture(session, deny_path)
+        tmux("send-keys", "-t", session, "Left")
+        time.sleep(0.25)
+        session_path = out_dir / f"{side}-permission-session-selected-{width}x{height}.sgr.txt"
+        session_selected = capture(session, session_path)
+        tmux("send-keys", "-t", session, "Enter")
         time.sleep(4.0)
         final_path = out_dir / f"{side}-final-{width}x{height}.sgr.txt"
         final = capture(session, final_path)
-        return {"permission": permission, "final": final, "state": dict(state)}
+        return {"permission": permission, "right": right, "deny_selected": deny_selected, "session_selected": session_selected, "final": final, "state": dict(state)}
     finally:
         subprocess.run(["tmux", "kill-session", "-t", session], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         server.shutdown(); server.server_close(); thread.join(3)
@@ -153,6 +165,9 @@ def main():
         blood_run = run_side("blood", blood, project, root, out_dir, width, height)
         artifacts = {
             "upstream_permission": upstream_run["permission"], "blood_permission": blood_run["permission"],
+            "upstream_right": upstream_run["right"], "blood_right": blood_run["right"],
+            "upstream_deny_selected": upstream_run["deny_selected"], "blood_deny_selected": blood_run["deny_selected"],
+            "upstream_session_selected": upstream_run["session_selected"], "blood_session_selected": blood_run["session_selected"],
             "upstream_final": upstream_run["final"], "blood_final": blood_run["final"],
         }
         permission_diff = list(difflib.unified_diff(artifacts["upstream_permission"].splitlines(), artifacts["blood_permission"].splitlines(), fromfile="upstream", tofile="blood", lineterm=""))
@@ -163,6 +178,14 @@ def main():
         blood_permission_cmp = normalize_dynamic_placeholders(artifacts["blood_permission"])
         upstream_final_cmp = normalize_dynamic_placeholders(artifacts["upstream_final"])
         blood_final_cmp = normalize_dynamic_placeholders(artifacts["blood_final"])
+        selection_comparisons = {}
+        selection_pass = True
+        for key in ("right", "deny_selected", "session_selected"):
+            upstream_cmp = normalize_dynamic_placeholders(artifacts[f"upstream_{key}"])
+            blood_cmp = normalize_dynamic_placeholders(artifacts[f"blood_{key}"])
+            canonical = compare_sgr_lines(upstream_cmp.splitlines(), blood_cmp.splitlines(), canonical=True, normalize_placeholders=True)
+            selection_comparisons[key] = canonical
+            selection_pass = selection_pass and canonical["rows"] == 0 and canonical["cells"] == 0
         raw_prompt = compare_sgr_lines(upstream_permission_cmp.splitlines(), blood_permission_cmp.splitlines(), canonical=False)
         canonical_prompt = compare_sgr_lines(upstream_permission_cmp.splitlines(), blood_permission_cmp.splitlines(), canonical=True, normalize_placeholders=True)
         raw_final = compare_sgr_lines(upstream_final_cmp.splitlines(), blood_final_cmp.splitlines(), canonical=False)
@@ -187,13 +210,22 @@ def main():
             "final_canonical_mismatch_rows": canonical_final["rows"],
             "final_canonical_mismatch_cells": canonical_final["cells"],
             "final_canonical_details": canonical_final["details"],
+            "selection_states": {
+                key: {
+                    "canonical_mismatch_rows": value["rows"],
+                    "canonical_mismatch_cells": value["cells"],
+                    "details": value["details"],
+                }
+                for key, value in selection_comparisons.items()
+            },
             "passed": (
+                selection_pass and
                 canonical_prompt["rows"] == 0 and canonical_prompt["cells"] == 0
                 and canonical_final["rows"] == 0 and canonical_final["cells"] == 0
                 and upstream_run["state"]["agent"] == blood_run["state"]["agent"] == 2
                 and upstream_run["state"]["requests"] == blood_run["state"]["requests"] == 3
             ),
-            "scope": "paired deterministic permission workflow capture; PASS means visually significant cell+SGR grids and provider interaction counts match; random ready/working placeholder variants and elapsed-second digits are normalized because upstream and Blood run sequentially and independently choose them; visually irrelevant foreground/bold/italic pen state on blank cells is excluded by the canonical comparator",
+            "scope": "paired deterministic permission workflow capture including Right/Left selection states and Enter confirmation of the selected session approval; PASS means visually significant cell+SGR grids and provider interaction counts match; random ready/working placeholder variants and elapsed-second digits are normalized because upstream and Blood run sequentially and independently choose them; visually irrelevant foreground/bold/italic pen state on blank cells is excluded by the canonical comparator",
         }
         (out_dir / f"visual-permission-parity-{width}x{height}.json").write_text(json.dumps(report, indent=2, sort_keys=True))
         print(json.dumps(report, indent=2, sort_keys=True))
