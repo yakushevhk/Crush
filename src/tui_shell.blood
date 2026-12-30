@@ -1218,7 +1218,7 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
     }
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         if !state.notice.is_empty() {
-            v.span(" OKAY!  ", tui.Style { foreground: ansi256(235u8), background: ansi256(42u8), bold: true })
+            v.span("OKAY!  ", tui.Style { foreground: ansi256(235u8), background: ansi256(42u8), bold: true })
             v.span(state.notice, ansi_style(251u8))
             return
         }
@@ -4800,6 +4800,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             return .Redraw
         }
         if kind != terminal.KEY_RELEASE && code == terminal.KEY_TAB && (mods & terminal.MOD_SHIFT) != 0 {
+            state.notice = ""
             if state.agent_busy {
                 state.mode_banner = "Agent is busy, please wait before switching input mode..."
             } else if state.mode == "plan" {
@@ -4886,8 +4887,18 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             return .Redraw
         }
         if kind != terminal.KEY_RELEASE && code == 'y' && (mods & terminal.MOD_CTRL) != 0 {
-            state.mode = if state.mode == "yolo" { "normal" } else { "yolo" }
-            state.status = "Permission mode: ${state.mode}"
+            state.notice = ""
+            if state.mode == "plan" {
+                state.mode = "yolo"
+                state.mode_banner = "System level commands stay blocked. The rest run unprompted."
+            } else if state.mode == "yolo" {
+                state.mode = "normal"
+                state.mode_banner = ""
+                state.notice = "Yolo mode disabled"
+            } else {
+                state.mode = "yolo"
+                state.mode_banner = "System level commands stay blocked. The rest run unprompted."
+            }
             return .Redraw
         }
         if kind != terminal.KEY_RELEASE && code == 'c' && (mods & terminal.MOD_CTRL) != 0 {

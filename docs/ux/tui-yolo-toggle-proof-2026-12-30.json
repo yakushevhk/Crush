@@ -1,0 +1,112 @@
+{
+  "passed": true,
+  "width": 120,
+  "height": 30,
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "blood_binary": "/tmp/crush-blood-mode",
+  "blood_sha256": "21fc360032ab76e264312ff67b8e69aa488c3501de470ae4eb811893d1e2a989",
+  "states": [
+    "base",
+    "on",
+    "off",
+    "plan",
+    "plan_yolo"
+  ],
+  "matches": {
+    "base": true,
+    "on": true,
+    "off": true,
+    "plan": true,
+    "plan_yolo": true
+  },
+  "upstream_rows": {
+    "base": [
+      "   > <placeholder>",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc NORMAL   tab change focus \u2022 / or ctrl+p commands \u2022 shift+tab mode \u2022 ctrl+l models \u2022 ctrl+j newline \u2022 ctrl+c quit \u2026",
+      ""
+    ],
+    "on": [
+      "  !  Go crazy",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc YOLO  System level commands stay blocked. The rest run unprompted.",
+      ""
+    ],
+    "off": [
+      "   > <placeholder>",
+      " :::",
+      " :::",
+      "",
+      " OKAY!  Yolo mode disabled",
+      ""
+    ],
+    "plan": [
+      "  \u23f8  Let's plan",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc PLAN  Plan with Crush before generating any code.",
+      ""
+    ],
+    "plan_yolo": [
+      "  !  Go crazy",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc YOLO  System level commands stay blocked. The rest run unprompted.",
+      ""
+    ]
+  },
+  "blood_rows": {
+    "base": [
+      "   > <placeholder>",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc NORMAL   tab change focus \u2022 / or ctrl+p commands \u2022 shift+tab mode \u2026",
+      ""
+    ],
+    "on": [
+      "  !  Go crazy",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc YOLO  System level commands stay blocked. The rest run unprompted.",
+      ""
+    ],
+    "off": [
+      "   > <placeholder>",
+      " :::",
+      " :::",
+      "",
+      " OKAY!  Yolo mode disabled",
+      ""
+    ],
+    "plan": [
+      "  \u23f8  Let's plan",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc PLAN  Plan with Crush before generating any code.",
+      ""
+    ],
+    "plan_yolo": [
+      "  !  Go crazy",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc YOLO  System level commands stay blocked. The rest run unprompted.",
+      ""
+    ]
+  },
+  "scope": "physical tmux comparison of direct ctrl+y at 120x30: normal->YOLO banner, YOLO->normal 'Yolo mode disabled' notice, plan entry, and ctrl+y escape from plan into YOLO coding. Random ready placeholder wording is masked. PASS is visual/input-mode state behavior only.",
+  "known_gaps": [
+    "permission backend persistence/cache invalidation, sysadmin behavior, busy/mode-switching edge cases, palette Toggle Sysadmin semantics, broad sizes, and SGR/pixel parity remain open",
+    "the base normal footer key-hint packing mismatch is acknowledged and not part of this PASS"
+  ]
+}
