@@ -641,29 +641,42 @@ priv fn append_log(root: str, level: str, message: str) needs { std.sys.Fs, std.
     }
 }
 
-priv fn logs_cmd(custom_data_dir: str, follow: bool, tail_text: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    if follow {
-        print_err("crush: log following is not implemented yet in the Blood port")
-        return 1
-    }
+priv fn logs_cmd(custom_data_dir: str, follow: bool, tail_text: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let root = data_dir(custom_data_dir)
     try {
-        let text = logging.read(root)?
-        if text.is_empty() {
-            print_out("no logs found
-")?
+        if !follow {
+            let text = logging.read(root)?
+            if text.is_empty() {
+                print_out("no logs found\n")?
+                return 0
+            }
+            let limit = parse_u64_text(tail_text, 1000)
+            let lines = text.lines()
+            let start = if lines.len() > limit { lines.len() - limit } else { 0 }
+            let out = ""
+            for i in start..lines.len() {
+                out.push(lines[i])
+                out.push("\n")
+            }
+            print_out(out)?
             return 0
         }
-        let limit = parse_u64_text(tail_text, 1000)
-        let lines = text.lines()
-        let start = if lines.len() > limit { lines.len() - limit } else { 0 }
-        let out = ""
-        for i in start..lines.len() {
-            out.push(lines[i])
-            out.push("
-")
+        let seen: u64 = 0
+        loop {
+            let text = logging.read(root)?
+            let lines = text.lines()
+            if lines.len() < seen { seen = 0 }
+            if lines.len() > seen {
+                let out = ""
+                for i in seen..lines.len() {
+                    out.push(lines[i])
+                    out.push("\n")
+                }
+                print_out(out)?
+                seen = lines.len()
+            }
+            std.sys.Clock.sleep(std.time.millis(250))
         }
-        print_out(out)?
         0
     } catch {
         std.sys.IoError { .. } => {

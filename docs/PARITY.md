@@ -61,7 +61,7 @@ Statuses:
 | `crush dirs` | partial | Prints data/config/cache paths; upstream exact layout still needs verification |
 | `crush projects` | planned | Project list/prune operations missing |
 | `crush update-providers` | planned | Catwalk/provider catalog refresh missing |
-| `crush logs` | planned | Log inspection missing |
+| `crush logs` | partial | Reads bootstrap crush.log, supports --tail and polling --follow; upstream structured log formatting, redaction, rotation, and exact follow behavior pending |
 | `crush login` | planned | OAuth/API key flow missing |
 | `crush logout` | planned | Credential removal missing |
 | `crush schema` | partial | Bootstrap schema only; complete generated schema missing |
