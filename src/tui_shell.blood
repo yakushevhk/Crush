@@ -140,6 +140,7 @@ priv struct TuiShellState {
     force_compact_mode: bool = false,
     transparent: bool = false,
     mouse_enabled: bool = true,
+    mouse_mode_initialized: bool = false,
 }
 
 
@@ -162,6 +163,24 @@ priv fn write_terminal_control_rgb(rgb: u32) -> bool needs { std.sys.Stdio } {
     out.push_hex(rgb.to_u64(), 6u64, std.enc.Case.Lower)
     out.push_byte(0x07u8)
     write_terminal_control_bytes(out.view_of())
+}
+
+priv fn tui_initialize_mouse_mode(mut state: TuiShellState) -> bool needs { std.sys.Stdio, std.os.Libc } {
+    if state.mouse_mode_initialized { return true }
+    let on = "\u{1b}[?1003l\u{1b}[?1002h\u{1b}[?1006h"
+    let off = "\u{1b}[?1002l"
+    if std.os.term_exit_step_for(1i32, 1i32, on, off) == 0i32 || write_terminal_control(on) {
+        state.mouse_mode_initialized = true
+    }
+    state.mouse_mode_initialized
+}
+
+priv fn tui_apply_mouse_capture(state: TuiShellState) -> bool needs { std.sys.Stdio } {
+    if state.mouse_enabled {
+        write_terminal_control("\u{1b}[?1003l\u{1b}[?1002h\u{1b}[?1006h")
+    } else {
+        write_terminal_control("\u{1b}[?1003l\u{1b}[?1002l\u{1b}[?1006l")
+    }
 }
 
 priv fn tui_apply_terminal_background(mut state: TuiShellState) -> bool needs { std.sys.Stdio, std.os.Libc } {
@@ -3898,6 +3917,7 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
     }
     if item.id == "toggle_mouse" {
         state.mouse_enabled = !state.mouse_enabled
+        let _capture = tui_apply_mouse_capture(state)
         let _saved = try {
             config.save_tui_mouse(state.mouse_enabled)?
             true
@@ -3932,14 +3952,18 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
 
 priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<agent_events.PermissionDecision>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc } {
     if ev is .Background { rgb, .. } {
+        if state.mouse_enabled { let _ = tui_initialize_mouse_mode(mut state) }
         if !state.terminal_bg_owned {
             state.original_bg_rgb = rgb
             if !state.transparent { let _ = tui_apply_terminal_background(mut state) }
         }
         return .Redraw
     }
-    if ev is .DeviceAttrs && !state.terminal_bg_owned && !state.transparent {
-        let _ = tui_apply_terminal_background(mut state)
+    if ev is .DeviceAttrs {
+        if state.mouse_enabled { let _ = tui_initialize_mouse_mode(mut state) }
+        if !state.terminal_bg_owned && !state.transparent {
+            let _ = tui_apply_terminal_background(mut state)
+        }
         return .None
     }
     if ev is .Key { code, mods, kind, .. } {

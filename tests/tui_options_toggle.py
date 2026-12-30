@@ -34,6 +34,12 @@ def capture(session):
     return tmux("capture-pane", "-t", session, "-e", "-p").stdout
 
 
+def mouse_flags(session):
+    out = tmux("display-message", "-p", "-t", session, "#{mouse_any_flag} #{mouse_standard_flag} #{mouse_all_flag} #{mouse_button_flag} #{mouse_sgr_flag}").stdout.strip().split()
+    keys = ("any", "standard", "all", "button", "sgr")
+    return {key: value == "1" for key, value in zip(keys, out)}
+
+
 def launch(binary, label, project, data, global_data, session_name):
     env = "CRUSH_DISABLE_METRICS=1 CRUSH_DISABLE_PROVIDER_AUTO_UPDATE=1 HTTPS_PROXY=http://127.0.0.1:1 NO_PROXY=127.0.0.1,localhost" if label == "upstream" else "CRUSH_TUI=1"
     args = f"--cwd '{project}' --data-dir '{data}'" + ("" if label == "upstream" else " interactive") + " --yolo"
@@ -59,6 +65,7 @@ def run_side(binary, label, server, run_id):
     try:
         if not bp.wait_token(session, ":::", timeout=8)[0]:
             raise RuntimeError(f"{label} did not become ready")
+        initial_mouse_flags = mouse_flags(session)
         bp.type_prompt(session, "hello")
         if not bp.wait_token(session, "reply to", timeout=7)[0]:
             raise RuntimeError(f"{label} did not answer prompt")
@@ -77,6 +84,7 @@ def run_side(binary, label, server, run_id):
         bp.send(session, "Enter")
         time.sleep(0.8)
         after_mouse = capture(session)
+        disabled_mouse_flags = mouse_flags(session)
         global_text = (global_data / "crush.json").read_text() if (global_data / "crush.json").exists() else ""
     finally:
         tmux("kill-session", "-t", session)
@@ -106,6 +114,8 @@ def run_side(binary, label, server, run_id):
         "after_mouse": after_mouse,
         "global_json": global_text,
         "restart_filters": restart_filters,
+        "initial_mouse_flags": initial_mouse_flags,
+        "disabled_mouse_flags": disabled_mouse_flags,
     }
 
 
@@ -128,6 +138,8 @@ def main():
         "blood_mouse_notice": "Mouse support disabled" in plain(blood["after_mouse"]),
         "restart_background_label": "Enable Background Color" in plain(upstream["restart_filters"]["background"]) and "Enable Background Color" in plain(blood["restart_filters"]["background"]),
         "restart_mouse_label": "Enable Mouse" in plain(upstream["restart_filters"]["mouse"]) and "Enable Mouse" in plain(blood["restart_filters"]["mouse"]),
+        "initial_mouse_flags_exact": upstream["initial_mouse_flags"] == blood["initial_mouse_flags"] == {"any": True, "standard": False, "all": False, "button": True, "sgr": True},
+        "disabled_mouse_flags_exact": upstream["disabled_mouse_flags"] == blood["disabled_mouse_flags"] == {"any": False, "standard": False, "all": False, "button": False, "sgr": False},
     }
     artifact = {
         "suite": "tui_options_toggle",
@@ -142,6 +154,7 @@ def main():
             "mouse": central_lines(upstream["restart_filters"]["mouse"]) == central_lines(blood["restart_filters"]["mouse"]),
         },
         "global_json": {"upstream": upstream["global_json"], "blood": blood["global_json"]},
+        "mouse_flags": {"upstream": {"initial": upstream["initial_mouse_flags"], "disabled": upstream["disabled_mouse_flags"]}, "blood": {"initial": blood["initial_mouse_flags"], "disabled": blood["disabled_mouse_flags"]}},
         "scope_note": "This proves upstream-shaped command actions, machine-owned JSON persistence, restart decoding, dynamic labels, and notice text. It does not yet prove full mouse interaction behavior or complete transparent-rendering pixel equality.",
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "tui-options-toggle-proof-2026-12-30.json"
