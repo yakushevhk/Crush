@@ -1,0 +1,573 @@
+namespace plugins
+
+/// A GitHub plugin repository spec after parsing `author/repo[@ref]`.
+@derive(std.Eq, std.Show)
+pub struct SourceSpec {
+    pub author: str = "",
+    pub repo: str = "",
+    pub ref: str = "",
+}
+
+@derive(std.Eq, std.Show)
+pub struct PluginError {
+    pub message: str,
+}
+
+priv fn plugin_fail(message: str) -> PluginError {
+    PluginError { message: message.clone() }
+}
+
+priv fn valid_name_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '-' || b == '_'
+}
+
+priv fn valid_ref_byte(b: u8) -> bool {
+    valid_name_byte(b) || b == '/'
+}
+
+priv fn valid_component(text: str, allow_slash: bool) -> bool {
+    if text.is_empty() { return false }
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if !(if allow_slash { valid_ref_byte(b) } else { valid_name_byte(b) }) { return false }
+        i += 1
+    }
+    text.trim_matches(".").len() > 0
+}
+
+/// Parse and validate `<author>/<repo>[@ref]` without allowing path traversal
+/// or URL control characters into install paths.
+pub fn parse_source(spec: str) -> SourceSpec fails { PluginError } {
+    let at_ref = spec.find("@") ?? spec.len()
+    let name = if at_ref == spec.len() { spec.clone() } else { spec[..at_ref].clone() }
+    let ref = if at_ref == spec.len() { "" } else { spec[at_ref + 1..spec.len()].clone() }
+    let slash = name.find("/") ?? 0
+    if slash == 0 || slash + 1 >= name.len() {
+        fail plugin_fail("expected <author>/<repo>[@ref]")
+    }
+    let author = name[..slash].clone()
+    let repo = name[slash + 1..name.len()].clone()
+    if !valid_component(author, false) || !valid_component(repo, false) {
+        fail plugin_fail("invalid repository name; use letters, digits, dots, hyphens, and underscores")
+    }
+    if !ref.is_empty() && !valid_component(ref, true) {
+        fail plugin_fail("invalid plugin ref")
+    }
+    SourceSpec { author, repo, ref }
+}
+
+pub fn source_key(src: SourceSpec) -> str {
+    "${src.author}/${src.repo}"
+}
+
+pub fn source_dir_name(src: SourceSpec) -> str {
+    "${src.author}__${src.repo}".lower()
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct PluginFile {
+    pub path: str = "",
+    pub sha256: str = "",
+    pub size: u64 = 0,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct PluginManifest {
+    pub version: u64 = 1,
+    pub source: str = "",
+    pub ref: str = "HEAD",
+    pub commit: str = "",
+    pub commit_url: str = "",
+    pub installed_at: str = "",
+    pub updated_at: str = "",
+    pub files: Vec<PluginFile> = [],
+}
+
+pub fn manifest_path(dir: str) -> str {
+    std.path.join(dir, ".plugin.json")
+}
+
+priv fn read_manifest_file(path: str) -> Option<PluginManifest> needs { std.sys.Fs } fails { PluginError } {
+    if !(try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        std.sys.IoError { .. } => fail plugin_fail("could not inspect plugin manifest $path"),
+    }) {
+        return .None
+    }
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => fail plugin_fail("could not read plugin manifest $path"),
+        std.Malformed { .. } => fail plugin_fail("plugin manifest is not valid UTF-8: $path"),
+    }
+    let manifest = try {
+        std.json.decode<PluginManifest>(text)?
+    } catch {
+        std.json.Bad { .. } => fail plugin_fail("plugin manifest is not valid JSON: $path"),
+    }
+    if manifest.version > 1 {
+        fail plugin_fail("plugin manifest version ${manifest.version} is newer than this Crush supports")
+    }
+    if manifest.source.is_empty() || manifest.commit.is_empty() {
+        fail plugin_fail("plugin manifest is missing its source or commit: $path")
+    }
+    .Some(manifest)
+}
+
+/// Load a managed install manifest. `.None` means a hand-dropped unmanaged
+/// plugin directory, which install refuses to replace.
+pub fn load_manifest(dir: str) -> Option<PluginManifest> needs { std.sys.Fs } fails { PluginError } {
+    read_manifest_file(manifest_path(dir))?
+}
+
+priv fn write_text_file(path: str, text: str) needs { std.sys.Fs } fails { PluginError } {
+    try {
+        std.sys.write_text(path, text)?
+    } catch {
+        std.sys.IoError { .. } => fail plugin_fail("could not write $path"),
+    }
+}
+
+pub fn save_manifest(dir: str, manifest: PluginManifest) needs { std.sys.Fs } fails { PluginError } {
+    let text = std.json.encode(manifest)
+    text.push("\n")
+    write_text_file(manifest_path(dir), text)?
+}
+
+/// Hash every non-hidden root-level plugin script directly inside `dir`.
+pub fn hash_dir(dir: str) -> Vec<PluginFile> needs { std.sys.Fs } fails { PluginError } {
+    if !(try {
+        std.sys.Fs.exists(dir)?
+    } catch {
+        std.sys.IoError { .. } => fail plugin_fail("could not inspect plugin directory $dir"),
+    }) {
+        return []
+    }
+    let entries = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { .. } => fail plugin_fail("could not list plugin directory $dir"),
+    }
+    let names: Vec<str> = []
+    for entry in entries {
+        if entry.kind is std.sys.FileKind.Dir { continue }
+        if entry.name.starts_with(".") || !entry.name.ends_with(".sh") { continue }
+        names.push(entry.name.clone())
+    }
+    names.sort()
+    let files: Vec<PluginFile> = []
+    for name in names {
+        let bytes = try {
+            std.sys.Fs.read(std.path.join(dir, name))?
+        } catch {
+            std.sys.IoError { .. } => fail plugin_fail("could not read plugin file $name"),
+        }
+        let digest = std.crypto.sha256(bytes.view_of())
+        files.push(PluginFile {
+            path: name.clone(),
+            sha256: std.enc.hex_str(digest),
+            size: bytes.len(),
+        })
+    }
+    files
+}
+
+@derive(std.Eq, std.Show)
+pub struct PluginDiff {
+    pub added: Vec<str> = [],
+    pub removed: Vec<str> = [],
+    pub changed: Vec<str> = [],
+}
+
+pub fn PluginDiff.empty(diff: PluginDiff) -> bool {
+    diff.added.is_empty() && diff.removed.is_empty() && diff.changed.is_empty()
+}
+
+pub fn diff_manifest(dir: str, manifest: PluginManifest) -> PluginDiff needs { std.sys.Fs } fails { PluginError } {
+    let now = hash_dir(dir)?
+    let diff = PluginDiff {}
+    for file in now {
+        let found = for old in manifest.files {
+            if old.path == file.path {
+                if old.sha256 != file.sha256 { diff.changed.push(file.path.clone()) }
+                break true
+            }
+        } else { false }
+        if !found { diff.added.push(file.path.clone()) }
+    }
+    for old in manifest.files {
+        let found = for file in now {
+            if file.path == old.path { break true }
+        } else { false }
+        if !found { diff.removed.push(old.path.clone()) }
+    }
+    diff.added.sort()
+    diff.removed.sort()
+    diff.changed.sort()
+    diff
+}
+
+/// One root-level script extracted from a repository tarball.
+@derive(std.Eq, std.Show)
+pub struct ArchiveScript {
+    pub path: str = "",
+    pub data: Vec<u8> = [],
+}
+
+priv fn strip_archive_root(path: str) -> str {
+    let at = path.find("/") ?? 0
+    if at == 0 || at + 1 >= path.len() { return "" }
+    let rest = path[at + 1..path.len()].clone()
+    if rest.contains("/") || rest.starts_with(".") || !rest.ends_with(".sh") { "" } else { rest }
+}
+
+/// Decompress a GitHub tar.gz archive and extract only non-hidden `*.sh`
+/// files at the repository root. Nested repository content is intentionally
+/// discarded, matching Crush's plugin definition.
+pub fn extract_archive_scripts(input: [u8]) -> Vec<ArchiveScript> fails { std.compress.gzip.Error, tar.Error } {
+    let tar_bytes = std.compress.gzip.decompress(input, 128 * 1024 * 1024)?
+    let reader = tar.Reader.new()
+    reader.push(tar_bytes.view_of())
+    reader.finish()
+    let scripts: Vec<ArchiveScript> = []
+    let current_path = ""
+    let current_data: Vec<u8> = []
+    let keep = false
+    loop {
+        match reader.next()? {
+            .Entry(header) => {
+                current_data.clear()
+                current_path = if header.kind is tar.Kind.Regular { strip_archive_root(header.path) } else { "" }
+                keep = !current_path.is_empty()
+            },
+            .Data { at, len } => {
+                if keep { current_data.push_bytes(reader.buffer()[at..at + len]) }
+            },
+            .EntryEnd => {
+                if keep {
+                    scripts.push(ArchiveScript { path: current_path.clone(), data: current_data.clone() })
+                }
+                keep = false
+            },
+            .End => break,
+            .NeedMore => break,
+        }
+    }
+    scripts.sort_by(|a: ArchiveScript, b: ArchiveScript| -> std.Ordering { a.path.cmp(b.path) })
+    scripts
+}
+
+@derive(std.Json, std.Eq, std.Show)
+priv struct GithubCommit {
+    pub sha: str = "",
+    pub html_url: str = "",
+}
+
+priv fn github_base() -> str needs { std.sys.Env } {
+    std.sys.Env.var("CRUSH_TEST_GITHUB_API") ?? "https://api.github.com"
+}
+
+priv fn github_headers() -> Vec<(str, str)> needs { std.sys.Env } {
+    let headers: Vec<(str, str)> = [
+        ("user-agent", "crush/0.1.0"),
+        ("accept", "application/vnd.github+json"),
+    ]
+    if std.sys.Env.var("GITHUB_TOKEN") is .Some(token) {
+        if !token.is_empty() { headers.push(("authorization", "Bearer $token")) }
+    } else if std.sys.Env.var("GH_TOKEN") is .Some(token) {
+        if !token.is_empty() { headers.push(("authorization", "Bearer $token")) }
+    }
+    headers
+}
+
+priv fn github_get(url: str, max_bytes: u64) -> http.ClientResponse needs { std.sys.Env, http.Client } fails { PluginError } {
+    let response = try {
+        http.Client.get(url, http.RequestOptions {
+            headers: github_headers(),
+            max_response_bytes: .Some(max_bytes),
+        })?
+    } catch {
+        _ => fail plugin_fail("failed to reach GitHub"),
+    }
+    if response.status != 200 {
+        fail plugin_fail("GitHub returned HTTP ${response.status}")
+    }
+    response
+}
+
+priv fn resolve_github_commit(src: SourceSpec, ref: str) -> GithubCommit needs { std.sys.Env, http.Client } fails { PluginError } {
+    let wanted = if ref.is_empty() { "HEAD" } else { ref }
+    let response = github_get("${github_base()}/repos/${src.author}/${src.repo}/commits/$wanted", 1024 * 1024)?
+    let text = try {
+        response.text()?
+    } catch {
+        _ => fail plugin_fail("GitHub commit reply was not UTF-8"),
+    }
+    let commit = try {
+        std.json.decode<GithubCommit>(text)?
+    } catch {
+        std.json.Bad { .. } => fail plugin_fail("GitHub commit reply was not valid JSON"),
+    }
+    if commit.sha.is_empty() {
+        fail plugin_fail("GitHub resolved $wanted to no commit")
+    }
+    commit
+}
+
+priv fn download_tarball(src: SourceSpec, sha: str) -> Vec<u8> needs { std.sys.Env, http.Client } fails { PluginError } {
+    let response = github_get("${github_base()}/repos/${src.author}/${src.repo}/tarball/$sha", 128 * 1024 * 1024)?
+    response.body.clone()
+}
+
+priv fn now_text() -> str needs { std.sys.Clock } {
+    std.time.format_rfc3339(std.sys.Clock.wall())
+}
+
+priv fn remove_tree_quiet(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.remove_tree(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn make_dir(path: str) needs { std.sys.Fs } fails { PluginError } {
+    try {
+        std.sys.Fs.make_dir_all(path)?
+    } catch {
+        std.sys.IoError { .. } => fail plugin_fail("could not create directory $path"),
+    }
+}
+
+priv fn write_bytes_file(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { PluginError } {
+    try {
+        std.sys.Fs.write(path, bytes)?
+    } catch {
+        std.sys.IoError { .. } => fail plugin_fail("could not write $path"),
+    }
+}
+
+priv fn publish_scripts(root: str, dir: str, scripts: Vec<ArchiveScript>, manifest: PluginManifest) -> (PluginDiff, PluginManifest) needs { std.sys.Fs } fails { PluginError } {
+    let leaf = std.path.file_name(dir) ?? "plugin"
+    let stage = std.path.join(root, ".${leaf}.stage")
+    let _ = remove_tree_quiet(stage)
+    make_dir(stage)?
+    let files: Vec<PluginFile> = []
+    for script in scripts {
+        let digest = std.crypto.sha256(script.data.view_of())
+        files.push(PluginFile { path: script.path.clone(), sha256: std.enc.hex_str(digest), size: script.data.len() })
+        write_bytes_file(std.path.join(stage, script.path), script.data)?
+    }
+    let previous = try {
+        if load_manifest(dir)? is .Some(old) { old.files } else { [] }
+    } catch {
+        e => {
+            let _ = remove_tree_quiet(stage)
+            fail e
+        },
+    }
+    let diff = PluginDiff {}
+    for file in files {
+        let found = for old in previous {
+            if old.path == file.path {
+                if old.sha256 != file.sha256 { diff.changed.push(file.path.clone()) }
+                break true
+            }
+        } else { false }
+        if !found { diff.added.push(file.path.clone()) }
+    }
+    for old in previous {
+        let found = for file in files {
+            if file.path == old.path { break true }
+        } else { false }
+        if !found { diff.removed.push(old.path.clone()) }
+    }
+    let locked = manifest.clone()
+    locked.files = files
+    try {
+        save_manifest(stage, locked)?
+    } catch {
+        e => {
+            let _ = remove_tree_quiet(stage)
+            fail e
+        },
+    }
+    let _ = remove_tree_quiet(dir)
+    try {
+        std.sys.Fs.rename(stage, dir)?
+    } catch {
+        std.sys.IoError { .. } => fail plugin_fail("could not publish plugin directory $dir"),
+    }
+    diff.added.sort()
+    diff.removed.sort()
+    diff.changed.sort()
+    (diff, locked)
+}
+
+@derive(std.Eq, std.Show)
+pub struct InstallResult {
+    pub dir: str = "",
+    pub manifest: PluginManifest = PluginManifest {},
+    pub previous: str = "",
+    pub diff: PluginDiff = PluginDiff {},
+    pub up_to_date: bool = false,
+}
+
+/// Install or refresh one GitHub plugin repository into `root`.
+pub fn install(root: str, spec: str, force: bool) -> InstallResult
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, http.Client }
+    fails { PluginError }
+{
+    let src = parse_source(spec)?
+    let dir = std.path.join(root, source_dir_name(src))
+    let previous = load_manifest(dir)?
+    let dir_exists = try {
+        std.sys.Fs.exists(dir)?
+    } catch {
+        std.sys.IoError { .. } => fail plugin_fail("could not inspect $dir"),
+    }
+    if previous is .None && dir_exists {
+        fail plugin_fail("$dir exists but is not a managed install; move it aside first")
+    }
+    let previous_commit = ""
+    let previous_ref = ""
+    if previous is .Some(old) {
+        if old.source.lower() != source_key(src).lower() {
+            fail plugin_fail("$dir already holds plugins from ${old.source}")
+        }
+        previous_commit = old.commit.clone()
+        previous_ref = old.ref.clone()
+        let diff = diff_manifest(dir, old)?
+        if !diff.empty() && !force {
+            fail plugin_fail("${source_key(src)} has local plugin changes; use --force to overwrite or plugin trust to accept them")
+        }
+    }
+    let tracked = if !src.ref.is_empty() { src.ref.clone() } else if !previous_ref.is_empty() { previous_ref.clone() } else { "HEAD" }
+    let commit = resolve_github_commit(src, tracked)?
+    if !previous_commit.is_empty() && previous_commit == commit.sha {
+        if previous is .Some(old) {
+            if diff_manifest(dir, old)?.empty() {
+                return InstallResult { dir, manifest: old.clone(), previous: previous_commit, up_to_date: true }
+            }
+        }
+    }
+    let archive = download_tarball(src, commit.sha)?
+    let scripts = try {
+        extract_archive_scripts(archive.view_of())?
+    } catch {
+        _ => fail plugin_fail("GitHub tarball was malformed, hostile, or not valid gzip"),
+    }
+    if scripts.is_empty() {
+        fail plugin_fail("no plugins found: ${source_key(src)} has no .sh files at the repository root")
+    }
+    let now = now_text()
+    let installed_at = if previous is .Some(old) { old.installed_at.clone() } else { now.clone() }
+    let manifest = PluginManifest {
+        version: 1,
+        source: source_key(src),
+        ref: tracked,
+        commit: commit.sha.clone(),
+        commit_url: commit.html_url.clone(),
+        installed_at,
+        updated_at: now,
+    }
+    make_dir(root)?
+    let (diff, locked) = publish_scripts(root, dir, scripts, manifest)?
+    InstallResult { dir, manifest: locked, previous: previous_commit, diff }
+}
+
+/// Accept the current on-disk scripts as the trusted content of an install.
+pub fn trust(dir: str) -> PluginManifest needs { std.sys.Fs, std.sys.Clock } fails { PluginError } {
+    if load_manifest(dir)? is .Some(manifest) {
+        manifest.files = hash_dir(dir)?
+        manifest.updated_at = now_text()
+        save_manifest(dir, manifest)?
+        manifest
+    } else {
+        fail plugin_fail("$dir is not a managed plugin install")
+    }
+}
+
+@derive(std.Eq, std.Show)
+pub struct InstalledPlugin {
+    pub root: str = "",
+    pub dir: str = "",
+    pub manifest: PluginManifest = PluginManifest {},
+    pub modified: bool = false,
+}
+
+/// Discover managed plugin installs directly below one plugins root.
+pub fn discover(root: str) -> Vec<InstalledPlugin> needs { std.sys.Fs } {
+    let out: Vec<InstalledPlugin> = []
+    let exists = try { std.sys.Fs.exists(root)? } catch { std.sys.IoError { .. } => false }
+    if !exists { return out }
+    let entries = try { std.sys.Fs.list(root)? } catch { std.sys.IoError { .. } => return out }
+    for entry in entries {
+        if !(entry.kind is std.sys.FileKind.Dir) || entry.name.starts_with(".") { continue }
+        let dir = std.path.join(root, entry.name)
+        let manifest = try { load_manifest(dir)? } catch { PluginError { .. } => continue, }
+        if manifest is .Some(value) {
+            let modified = if (try { diff_manifest(dir, value)? }) is .Ok(diff) { !diff.empty() } else { true }
+            out.push(InstalledPlugin { root: root.clone(), dir, manifest: value.clone(), modified })
+        }
+    }
+    out
+}
+
+
+test "plugin manifests hash local changes and trust accepts them" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/crush-plugin-manifest-test"
+        let _ = remove_tree_quiet(dir)
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.write_text(std.path.join(dir, "one.sh"), "echo one\n")?
+        let manifest = PluginManifest { source: "example/plugins", ref: "HEAD", commit: "01234567", installed_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" }
+        manifest.files = hash_dir(dir)?
+        save_manifest(dir, manifest)?
+        if load_manifest(dir)? is .Some(loaded) {
+            assert loaded.source == "example/plugins"
+        } else {
+            assert false
+        }
+        let before = hash_dir(dir)?
+        assert before.len() == 1 && before[0].path == "one.sh"
+        std.sys.write_text(std.path.join(dir, "one.sh"), "echo changed\n")?
+        if load_manifest(dir)? is .Some(loaded) {
+            let diff = diff_manifest(dir, loaded)?
+            assert diff.changed == ["one.sh"]
+        } else {
+            assert false
+        }
+        let trusted = trust(dir)?
+        assert trusted.files.len() == 1
+        let clean = diff_manifest(dir, trusted)?
+        assert clean.empty()
+    }
+}
+
+test "plugin source specs reject traversal and parse refs" {
+    let parsed = parse_source("Owner/Repo_123@v1.2.3")?
+    assert parsed.author == "Owner" && parsed.repo == "Repo_123" && parsed.ref == "v1.2.3"
+    assert source_dir_name(parsed) == "owner__repo_123"
+    assert (try parse_source("../repo")) is .Err(_)
+    assert (try parse_source("owner/repo/../main")) is .Err(_)
+}
+
+test "archive extraction strips the repository root and keeps only root shell plugins" {
+    let archive: Vec<u8> = []
+    let writer = tar.Writer.new()
+    writer.write_entry(tar.Header.dir("owner-repo-abc/"), b"", mut archive)?
+    writer.write_entry(tar.Header.file("owner-repo-abc/one.sh", 8), b"echo one", mut archive)?
+    writer.write_entry(tar.Header.file("owner-repo-abc/nested/two.sh", 8), b"echo two", mut archive)?
+    writer.write_entry(tar.Header.file("owner-repo-abc/.hidden.sh", 4), b"hide", mut archive)?
+    writer.write_entry(tar.Header.file("owner-repo-abc/notes.txt", 4), b"note", mut archive)?
+    writer.finish(mut archive)?
+    let compressed = std.compress.gzip.compress(archive.view_of())
+    let scripts = extract_archive_scripts(compressed.view_of())?
+    assert scripts.len() == 1
+    assert scripts[0].path == "one.sh"
+    assert scripts[0].data == b"echo one"
+}

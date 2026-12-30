@@ -749,7 +749,7 @@ priv fn plugin_scripts(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.s
     found
 }
 
-priv fn project_plugins_dir(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn project_plugins_dir(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let dir = root.clone()
     while true {
         let candidate = std.path.join(std.path.join(dir, ".crush"), "plugins")
@@ -762,7 +762,7 @@ priv fn project_plugins_dir(root: str) -> str needs { std.sys.Fs } fails { std.s
     std.path.join(std.path.join(root, ".crush"), "plugins")
 }
 
-priv fn global_config_dir() -> str needs { std.sys.Env } {
+pub fn global_config_dir() -> str needs { std.sys.Env } {
     if std.sys.Env.var("CRUSH_CONFIG_DIR") is .Some(custom) { return custom.clone() }
     if std.sys.Env.var("XDG_CONFIG_HOME") is .Some(xdg) { return std.path.join(xdg, "crush") }
     let home = std.sys.Env.var("HOME") ?? "."

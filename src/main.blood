@@ -19,6 +19,7 @@ Usage:
   crush run [flags] PROMPT...   Run one prompt non-interactively
                                (-m/--model, --small-model, --reasoning-effort, -v/--verbose)
   crush models                  List configured and built-in models
+  crush plugin ...              Install, update, list, remove, and trust plugins
   crush dirs                    Print Crush data, cache, and config directories
   crush schema                  Print the configuration JSON schema
   crush version                 Print version information
@@ -919,6 +920,287 @@ priv fn unimplemented_cmd(command: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
+
+priv struct PluginRootScope {
+    scope: str = "",
+    path: str = "",
+}
+
+@derive(std.Json)
+priv struct PluginListRow {
+    pub scope: str = "",
+    pub dir: str = "",
+    pub source: str = "",
+    pub ref: str = "",
+    pub commit: str = "",
+    pub modified: bool = false,
+}
+
+priv fn short_sha(sha: str) -> str {
+    if sha.len() <= 8 { sha.clone() } else { sha[..8].clone() }
+}
+
+priv fn plugin_roots(cwd: str, global_scope: bool, project_scope: bool) -> Vec<PluginRootScope> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let roots: Vec<PluginRootScope> = []
+    if !project_scope {
+        roots.push(PluginRootScope { scope: "global", path: std.path.join(config.global_config_dir(), "plugins") })
+    }
+    if !global_scope {
+        roots.push(PluginRootScope { scope: "project", path: config.project_plugins_dir(cwd)? })
+    }
+    roots
+}
+
+priv fn print_plugin_diff(diff: plugins.PluginDiff) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for path in diff.added { print_out("  added   $path\n")? }
+    for path in diff.changed { print_out("  changed $path\n")? }
+    for path in diff.removed { print_out("  removed $path\n")? }
+}
+
+priv fn plugin_install_output(result: plugins.InstallResult, source: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if result.up_to_date {
+        print_out("$source is already up to date at ${short_sha(result.manifest.commit)}\n")?
+    } else if !result.previous.is_empty() {
+        print_out("Updated $source: ${short_sha(result.previous)} → ${short_sha(result.manifest.commit)}\n")?
+        print_plugin_diff(result.diff)?
+    } else {
+        print_out("Installed $source at ${short_sha(result.manifest.commit)}\n")?
+        print_plugin_diff(result.diff)?
+    }
+    if !result.up_to_date {
+        print_out("Where:  ${result.dir}\n")?
+        if !result.manifest.commit_url.is_empty() {
+            print_out("Review the plugin before relying on it: ${result.manifest.commit_url}\n")?
+        }
+    }
+}
+
+priv fn plugin_install_cmd(root: str, spec: str, force: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, http.Client } {
+    let result = try {
+        plugins.install(root, spec, force)?
+    } catch {
+        plugins.PluginError { message } => {
+            print_err("crush plugin: $message")
+            return 1
+        },
+    }
+    try {
+        plugin_install_output(result, spec)?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}
+
+priv fn plugin_list_rows(roots: Vec<PluginRootScope>) -> Vec<PluginListRow> needs { std.sys.Fs } {
+    let rows: Vec<PluginListRow> = []
+    for root in roots {
+        for install in plugins.discover(root.path) {
+            rows.push(PluginListRow {
+                scope: root.scope.clone(),
+                dir: install.dir.clone(),
+                source: install.manifest.source.clone(),
+                ref: install.manifest.ref.clone(),
+                commit: install.manifest.commit.clone(),
+                modified: install.modified,
+            })
+        }
+    }
+    rows
+}
+
+priv fn plugin_list_cmd(roots: Vec<PluginRootScope>, json_output: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let rows = plugin_list_rows(roots)
+    try {
+        if json_output {
+            print_out(std.json.encode(rows))?
+            print_out("\n")?
+        } else {
+            if rows.is_empty() {
+                print_out("No plugin repositories are installed.\n")?
+            }
+            for row in rows {
+                let state = if row.modified { " modified" } else { "" }
+                print_out("${row.source} (${row.scope}) ${row.ref}@${short_sha(row.commit)}$state\n  ${row.dir}\n")?
+            }
+        }
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}
+
+priv fn manifest_matches(dir: str, source: str) -> bool needs { std.sys.Fs } {
+    let manifest = try { plugins.load_manifest(dir)? } catch { plugins.PluginError { .. } => return false, }
+    if manifest is .Some(value) {
+        value.source.lower() == source.lower()
+    } else {
+        false
+    }
+}
+
+priv fn plugin_uninstall_cmd(roots: Vec<PluginRootScope>, spec: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let src = try { plugins.parse_source(spec)? } catch {
+        plugins.PluginError { message } => {
+            print_err("crush plugin: $message")
+            return 2
+        },
+    }
+    let key = plugins.source_key(src)
+    let removed = false
+    for root in roots {
+        let dir = std.path.join(root.path, plugins.source_dir_name(src))
+        if !manifest_matches(dir, key) { continue }
+        let io_ok = try {
+            std.sys.Fs.remove_tree(dir)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+        if io_ok {
+            removed = true
+            try { print_out("Removed $key (${root.scope})\n")? } catch { std.sys.IoError { .. } => return 1, }
+        } else {
+            print_err("crush plugin: could not remove $dir")
+            return 1
+        }
+    }
+    if !removed {
+        print_err("crush plugin: $key is not installed")
+        return 1
+    }
+    0
+}
+
+priv fn plugin_trust_cmd(roots: Vec<PluginRootScope>, spec: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let src = try { plugins.parse_source(spec)? } catch {
+        plugins.PluginError { message } => {
+            print_err("crush plugin: $message")
+            return 2
+        },
+    }
+    let key = plugins.source_key(src)
+    let trusted = false
+    for root in roots {
+        let dir = std.path.join(root.path, plugins.source_dir_name(src))
+        if !manifest_matches(dir, key) { continue }
+        let manifest = try { plugins.trust(dir)? } catch {
+            plugins.PluginError { message } => {
+                print_err("crush plugin: $message")
+                return 1
+            },
+        }
+        trusted = true
+        try { print_out("Trusted $key (${root.scope}) with ${manifest.files.len()} file(s)\n")? } catch { std.sys.IoError { .. } => return 1, }
+    }
+    if !trusted {
+        print_err("crush plugin: $key is not installed")
+        return 1
+    }
+    0
+}
+
+priv fn plugin_update_cmd(roots: Vec<PluginRootScope>, spec: str, force: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, http.Client } {
+    let targets: Vec<(str, str)> = []
+    if !spec.is_empty() {
+        let src = try { plugins.parse_source(spec)? } catch {
+            plugins.PluginError { message } => {
+                print_err("crush plugin: $message")
+                return 2
+            },
+        }
+        let key = plugins.source_key(src)
+        for root in roots {
+            let dir = std.path.join(root.path, plugins.source_dir_name(src))
+            if manifest_matches(dir, key) {
+                targets.push((root.path.clone(), spec.clone()))
+            }
+        }
+        if targets.is_empty() {
+            print_err("crush plugin: $key is not installed")
+            return 1
+        }
+    } else {
+        for root in roots {
+            for install in plugins.discover(root.path) {
+                targets.push((root.path.clone(), install.manifest.source.clone()))
+            }
+        }
+        if targets.is_empty() {
+            try { print_out("No plugin repositories are installed.\n")? } catch { std.sys.IoError { .. } => return 1, }
+            return 0
+        }
+    }
+    let failed = false
+    for target in targets {
+        let result = try {
+            plugins.install(target.0, target.1, force)?
+        } catch {
+            plugins.PluginError { message } => {
+                print_err("crush plugin: $message")
+                failed = true
+                continue
+            },
+        }
+        try {
+            plugin_install_output(result, target.1)?
+        } catch {
+            std.sys.IoError { .. } => return 1,
+        }
+    }
+    if failed { 1 } else { 0 }
+}
+
+priv fn plugin_cmd(args: Vec<str>, cwd: str, project_scope: bool, global_scope: bool, force: bool, json_output: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, http.Client } {
+    if args.is_empty() {
+        return usage_error("plugin requires install, update, list, uninstall, or trust")
+    }
+    if global_scope && project_scope {
+        print_err("crush plugin: --global and --project are mutually exclusive")
+        return 2
+    }
+    let subcommand = args[0]
+    if subcommand == "install" {
+        if args.len() != 2 { return usage_error("plugin install requires <author>/<repo>[@ref]") }
+        let root = if project_scope {
+            try { config.project_plugins_dir(cwd)? } catch {
+                std.sys.IoError { .. } => {
+                    print_err("crush plugin: could not inspect project plugin directory")
+                    return 1
+                },
+            }
+        } else {
+            std.path.join(config.global_config_dir(), "plugins")
+        }
+        return plugin_install_cmd(root, args[1], force)
+    }
+    let roots = try {
+        plugin_roots(cwd, global_scope, project_scope)?
+    } catch {
+        std.sys.IoError { .. } => {
+            print_err("crush plugin: could not inspect plugin directories")
+            return 1
+        },
+    }
+    if subcommand == "list" || subcommand == "ls" {
+        if args.len() != 1 { return usage_error("plugin list takes no arguments") }
+        return plugin_list_cmd(roots, json_output)
+    }
+    if subcommand == "update" {
+        if args.len() > 2 { return usage_error("plugin update accepts at most one repository") }
+        return plugin_update_cmd(roots, if args.len() == 2 { args[1].clone() } else { "" }, force)
+    }
+    if subcommand == "uninstall" || subcommand == "remove" || subcommand == "rm" {
+        if args.len() != 2 { return usage_error("plugin uninstall requires <author>/<repo>") }
+        return plugin_uninstall_cmd(roots, args[1])
+    }
+    if subcommand == "trust" {
+        if args.len() != 2 { return usage_error("plugin trust requires <author>/<repo>") }
+        return plugin_trust_cmd(roots, args[1])
+    }
+    usage_error("unknown plugin command: $subcommand")
+}
+
 priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, http.Client } {
     let parsed = try { cli_parse.parse(args)? } catch {
         e => {
@@ -945,7 +1227,8 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
         "stats" => stats_cmd(parsed.data_dir),
         "projects" => projects_cmd(parsed.data_dir, parsed.json),
         "logs" => logs_cmd(parsed.data_dir, parsed.follow, parsed.tail),
-        "acp" | "login" | "logout" | "server" | "usage" | "update-providers" | "plugin" => unimplemented_cmd(parsed.command),
+        "plugin" | "plugins" => plugin_cmd(parsed.args, effective_root(parsed.cwd), parsed.project, parsed.global_scope, parsed.force, parsed.json),
+        "acp" | "login" | "logout" | "server" | "usage" | "update-providers" => unimplemented_cmd(parsed.command),
         _ => usage_error("unknown command: ${parsed.command}"),
     }
 }

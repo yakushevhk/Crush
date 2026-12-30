@@ -28,6 +28,9 @@ pub struct ParsedCli {
     pub reasoning_effort: str = "",
     pub help: bool = false,
     pub version: bool = false,
+    pub project: bool = false,
+    pub global_scope: bool = false,
+    pub force: bool = false,
 }
 
 @derive(std.Eq, std.Show)
@@ -132,6 +135,21 @@ pub fn parse(args: Vec<str>) -> ParsedCli fails { CliError } {
         }
         if word == "--json" {
             parsed.json = true
+            i += 1
+            continue
+        }
+        if word == "--project" {
+            parsed.project = true
+            i += 1
+            continue
+        }
+        if word == "--global" {
+            parsed.global_scope = true
+            i += 1
+            continue
+        }
+        if word == "--force" {
+            parsed.force = true
             i += 1
             continue
         }
