@@ -1,10 +1,16 @@
 {
   "blood_binary": "/tmp/crush-blood-current",
-  "blood_binary_sha256": "1aef03fca3cf8fcb21f3fb468d4c7cb71516b946cd7179bccc0ad777946af197",
+  "blood_binary_sha256": "c4716ed4ffe739255cbf9388812c91c251ec346bbcb4688c4e281fd049246ada",
   "blood_checks": {
+    "delete_mode_seen": true,
+    "delete_persisted": true,
+    "delete_removes_row": true,
     "dialog_seen": true,
     "filter_seen": true,
     "ready": true,
+    "rename_mode_seen": true,
+    "rename_persisted": true,
+    "rename_updates_row": true,
     "rows_seen": true,
     "select_is_silent": true,
     "select_switches_session": true,
@@ -14,9 +20,13 @@
     "times_seen": true
   },
   "checks": {
+    "after_delete_central_equal": true,
+    "after_rename_central_equal": true,
     "blood_passed": true,
+    "delete_mode_central_equal": true,
     "dialog_central_equal": true,
     "filter_central_equal": true,
+    "rename_mode_central_equal": true,
     "upstream_passed": true
   },
   "passed": true,
@@ -24,9 +34,15 @@
   "upstream_binary": "/tmp/crush-upstream-bin",
   "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
   "upstream_checks": {
+    "delete_mode_seen": true,
+    "delete_persisted": true,
+    "delete_removes_row": true,
     "dialog_seen": true,
     "filter_seen": true,
     "ready": true,
+    "rename_mode_seen": true,
+    "rename_persisted": true,
+    "rename_updates_row": true,
     "rows_seen": true,
     "select_is_silent": true,
     "select_switches_session": true,

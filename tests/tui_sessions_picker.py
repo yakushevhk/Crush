@@ -93,6 +93,43 @@ def run(binary, label):
         out["after_select"] = bp.capture(session)
         checks["select_switches_session"] = "stream-token-two" in "".join(out["after_select"].split())
         checks["select_is_silent"] = "switched to session" not in out["after_select"] and "new session" not in out["after_select"]
+        bp.send(session, "C-s")
+        time.sleep(0.25)
+        bp.send(session, "C-r")
+        time.sleep(0.18)
+        out["rename_mode"] = bp.capture(session)
+        checks["rename_mode_seen"] = "Rename this session?" in out["rename_mode"] and "enter confirm" in out["rename_mode"]
+        bp.send(session, "X")
+        time.sleep(0.08)
+        bp.send(session, "Enter")
+        time.sleep(0.35)
+        out["after_rename"] = bp.capture(session)
+        renamed_title = "Bravo debuggingX"
+        checks["rename_updates_row"] = renamed_title in out["after_rename"]
+        if label == "upstream":
+            con = sqlite3.connect(data / "crush.db")
+            rows = list(con.execute("select title from sessions where title=?", (renamed_title,)))
+            con.close()
+            checks["rename_persisted"] = len(rows) == 1
+        else:
+            metas = list((data / "sessions").glob("*/session.json"))
+            checks["rename_persisted"] = any(json.loads(path.read_text()).get("title") == renamed_title for path in metas)
+        bp.send(session, "C-x")
+        time.sleep(0.18)
+        out["delete_mode"] = bp.capture(session)
+        checks["delete_mode_seen"] = "Delete this session?" in out["delete_mode"] and "y delete" in out["delete_mode"]
+        bp.send(session, "y")
+        time.sleep(0.45)
+        out["after_delete"] = bp.capture(session)
+        checks["delete_removes_row"] = renamed_title not in out["after_delete"] and "Alpha work" in out["after_delete"] and "Charlie long session title" in out["after_delete"]
+        if label == "upstream":
+            con = sqlite3.connect(data / "crush.db")
+            rows = list(con.execute("select title from sessions where title=?", (renamed_title,)))
+            con.close()
+            checks["delete_persisted"] = len(rows) == 0
+        else:
+            metas = list((data / "sessions").glob("*/session.json"))
+            checks["delete_persisted"] = not any(json.loads(path.read_text()).get("title") == renamed_title for path in metas)
         out["passed"] = all(checks.values())
         out["checks"] = checks
     finally:
@@ -105,6 +142,10 @@ def compare(upstream, blood):
     return {
         "dialog_central_equal": central_lines(upstream["dialog"]) == central_lines(blood["dialog"]),
         "filter_central_equal": central_lines(upstream["filter"]) == central_lines(blood["filter"]),
+        "rename_mode_central_equal": central_lines(upstream["rename_mode"]) == central_lines(blood["rename_mode"]),
+        "after_rename_central_equal": central_lines(upstream["after_rename"]) == central_lines(blood["after_rename"]),
+        "delete_mode_central_equal": central_lines(upstream["delete_mode"]) == central_lines(blood["delete_mode"]),
+        "after_delete_central_equal": central_lines(upstream["after_delete"]) == central_lines(blood["after_delete"]),
         "upstream_passed": upstream["passed"],
         "blood_passed": blood["passed"],
     }
