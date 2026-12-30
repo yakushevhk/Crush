@@ -1960,44 +1960,19 @@ test "edit empty old string creates files and batches atomically" {
 }
 
 test "whitespace-normalized edit fallback preserves file indentation" {
-    let content = "fn x() {
-	alpha
-	beta
-}
-"
-    let .Some(updated) = normalized_replace(content, "  alpha
-  beta", "  gamma
-  delta", false) else { assert false; return }
-    assert updated == "fn x() {
-	gamma
-	delta
-}
-"
-    let nested = "outer {
-		alpha
-		beta
-}
-"
-    let .Some(reindented) = normalized_replace(nested, "  alpha
-  beta", "  gamma
-  delta", false) else { assert false; return }
-    assert reindented == "outer {
-		gamma
-		delta
-}
-"
-    assert normalized_replace("alpha
-alpha
-", " alpha", "x", false).is_none()
+    let content = "fn x() {\n\talpha\n\tbeta\n}\n"
+    let .Some(updated) = normalized_replace(content, "  alpha\n  beta", "  gamma\n  delta", false) else { assert false; return }
+    assert updated == "fn x() {\n\tgamma\n\tdelta\n}\n"
+    let nested = "outer {\n\t\talpha\n\t\tbeta\n}\n"
+    let .Some(reindented) = normalized_replace(nested, "  alpha\n  beta", "  gamma\n  delta", false) else { assert false; return }
+    assert reindented == "outer {\n\t\tgamma\n\t\tdelta\n}\n"
+    assert normalized_replace("alpha\nalpha\n", " alpha", "x", false).is_none()
 }
 
 test "whitespace normalization collapses runs only within whole lines" {
-    assert collapse_ascii_whitespace("	  alpha   beta  ") == "alpha beta"
-    assert find_normalized_matches("xx alpha beta yy
-", "alpha beta").len() == 0
-    assert find_normalized_matches("  alpha   beta
-next
-", "alpha beta").len() == 1
+    assert collapse_ascii_whitespace("\t  alpha   beta  ") == "alpha beta"
+    assert find_normalized_matches("xx alpha beta yy\n", "alpha beta").len() == 0
+    assert find_normalized_matches("  alpha   beta\nnext\n", "alpha beta").len() == 1
 }
 
 test "edit fallback preserves uniform CRLF line endings" {
@@ -2006,33 +1981,17 @@ test "edit fallback preserves uniform CRLF line endings" {
         let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
         std.sys.Fs.make_dir_all(root)?
         let path = std.path.join(root, "crlf.txt")
-        std.sys.write_text(path, "one
-	alpha
-")?
+        std.sys.write_text(path, "one\r\n\talpha\r\n")?
         let result = edit_file(EditInput { root, path: "crlf.txt", old_string: "  alpha", new_string: "  beta" })
         assert !result.is_error
         assert result.content.contains("whitespace-equivalent")
-        assert std.sys.Fs.read_text(path)? == "one
-	beta
-"
+        assert std.sys.Fs.read_text(path)? == "one\r\n\tbeta\r\n"
     }
 }
 
 test "line ending restoration uses CRLF only for CRLF-majority inputs" {
-    assert restore_line_endings("a
-b
-", "a
-x
-") == "a
-x
-"
-    assert restore_line_endings("a
-b
-", "a
-x
-") == "a
-x
-"
+    assert restore_line_endings("a\r\nb\r\n", "a\nx\n") == "a\r\nx\r\n"
+    assert restore_line_endings("a\nb\n", "a\nx\n") == "a\nx\n"
 }
 
 test "session file tracker requires fresh reads before modification" {
@@ -2060,25 +2019,13 @@ test "view emits upstream numbered file format and limits" {
         let root = "/tmp/crush-view-format-test"
         let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
         std.sys.Fs.make_dir_all(root)?
-        let content = "one
-two
-three
-"
+        let content = "one\r\ntwo\nthree\n"
         std.sys.write_text(std.path.join(root, "sample.txt"), content)?
         let result = view_file(root, "sample.txt", 1, 2)
         assert !result.is_error
-        assert result.content == "<file>
-     1|one
-     2|two
-
-(File has more lines. Use 'offset' parameter to read beyond line 2)
-</file>
-"
+        assert result.content == "<file>\n     1|one\n     2|two\n\n(File has more lines. Use 'offset' parameter to read beyond line 2)\n</file>\n"
         let rest = view_file(root, "sample.txt", 3, 0)
-        assert rest.content == "<file>
-     3|three
-</file>
-"
+        assert rest.content == "<file>\n     3|three\n</file>\n"
         std.sys.write_text(std.path.join(root, "long.txt"), repeat_text("x", 2_005))?
         let long = view_file(root, "long.txt", 1, 1)
         assert long.content.contains("...")
