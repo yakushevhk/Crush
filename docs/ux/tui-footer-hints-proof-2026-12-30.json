@@ -1,0 +1,41 @@
+{
+  "passed": true,
+  "sizes": [
+    "80x24",
+    "100x24",
+    "120x30",
+    "140x30",
+    "160x40"
+  ],
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "blood_binary": "/tmp/crush-blood-footer",
+  "blood_sha256": "0551df998df171a409c1b0620f6e144fe51e05c8c8c78dd9b7173b7699229db8",
+  "matches": {
+    "80x24": true,
+    "100x24": true,
+    "120x30": true,
+    "140x30": true,
+    "160x40": true
+  },
+  "upstream_rows": {
+    "80x24": "  \u25bc NORMAL   tab change focus \u2022 / or ctrl+p commands \u2022 shift+tab mode \u2026",
+    "100x24": "  \u25bc NORMAL   tab change focus \u2022 / or ctrl+p commands \u2022 shift+tab mode \u2022 ctrl+l models \u2026",
+    "120x30": "  \u25bc NORMAL   tab change focus \u2022 / or ctrl+p commands \u2022 shift+tab mode \u2022 ctrl+l models \u2022 ctrl+j newline \u2022 ctrl+c quit \u2026",
+    "140x30": "  \u25bc NORMAL   tab change focus \u2022 / or ctrl+p commands \u2022 shift+tab mode \u2022 ctrl+l models \u2022 ctrl+j newline \u2022 ctrl+c quit \u2022 ctrl+g more",
+    "160x40": "  \u25bc NORMAL   tab change focus \u2022 / or ctrl+p commands \u2022 shift+tab mode \u2022 ctrl+l models \u2022 ctrl+j newline \u2022 ctrl+c quit \u2022 ctrl+g more"
+  },
+  "blood_rows": {
+    "80x24": "  \u25bc NORMAL   tab change focus \u2022 / or ctrl+p commands \u2022 shift+tab mode \u2026",
+    "100x24": "  \u25bc NORMAL   tab change focus \u2022 / or ctrl+p commands \u2022 shift+tab mode \u2022 ctrl+l models \u2026",
+    "120x30": "  \u25bc NORMAL   tab change focus \u2022 / or ctrl+p commands \u2022 shift+tab mode \u2022 ctrl+l models \u2022 ctrl+j newline \u2022 ctrl+c quit \u2026",
+    "140x30": "  \u25bc NORMAL   tab change focus \u2022 / or ctrl+p commands \u2022 shift+tab mode \u2022 ctrl+l models \u2022 ctrl+j newline \u2022 ctrl+c quit \u2022 ctrl+g more",
+    "160x40": "  \u25bc NORMAL   tab change focus \u2022 / or ctrl+p commands \u2022 shift+tab mode \u2022 ctrl+l models \u2022 ctrl+j newline \u2022 ctrl+c quit \u2022 ctrl+g more"
+  },
+  "scope": "physical tmux comparison of the collapsed landing footer NORMAL row at five widths. PASS covers adaptive key-hint packing, separators, truncation ellipsis, and exact row text in the idle landing state.",
+  "known_gaps": [
+    "transcript/running-mode footer packing is not covered by this artifact",
+    "narrow 60x20 landing footer placement is separately unresolved because upstream startup is intermittent in this fixture",
+    "SGR and pixel parity remain outside this plain-row proof"
+  ]
+}
