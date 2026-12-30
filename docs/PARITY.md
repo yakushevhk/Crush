@@ -17,7 +17,7 @@ Statuses:
 | CLI surface | partial | Persistent global flag parser, mutual-exclusion validation, `help`, `version`, `dirs`, `models`, `schema`, placeholder `run`, and initial `session list/show`; many subcommands still missing |
 | Directory resolution | partial | XDG/data/config/cache resolution without full upstream compatibility or `--data-dir` merging |
 | Agent runtime | partial | Bounded streaming-wire coder loop exists with OpenAI-compatible function calling and the growing local/network/job/task tool surface plus synchronous subagents; no incremental rendering, retries, compaction, cancellation, detached subagents, or full multi-agent orchestration |
-| Provider runtime | partial | HTTP/TLS dependencies locked; OpenAI-compatible chat-completions streaming, non-streaming OpenAI Responses, and buffered Anthropic messages wire protocols, SSE accumulation for OpenAI-compatible providers, env/config provider selection, configured extra HTTP headers, large-model max_tokens/reasoning/sampling defaults, provider system_prompt_prefix, bootstrap session-affinity headers, provider extra_body merging, response decoding, and usage model bootstrap implemented; incremental streaming callbacks pending |
+| Provider runtime | partial | HTTP/TLS dependencies locked; OpenAI-compatible chat-completions streaming, non-streaming OpenAI Responses, and streaming Anthropic messages wire protocols, SSE accumulation for OpenAI-compatible and Anthropic providers, env/config provider selection, configured extra HTTP headers, large-model max_tokens/reasoning/sampling defaults, provider system_prompt_prefix, bootstrap session-affinity headers, provider extra_body merging, response decoding, and usage model bootstrap implemented; incremental streaming callbacks pending |
 | Interactive TUI | partial | Line-oriented interactive loop drives the real agent and session continuation; full Bubble Tea-style layout, rendering, editor, pickers, dialogs, mouse, and cancellation pending |
 | Non-interactive run | partial | Executes a bounded tool-using streaming-wire coder loop, persists intermediate transcript events, and can resume by explicit or latest session; incremental output rendering, exact upstream continuation semantics, and full permissions missing |
 | Session persistence | partial | JSONL bootstrap persists user, assistant tool-call, tool-result, and final-assistant messages with resumable metadata; list/show exist; SQLite parity pending |
@@ -133,7 +133,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | Provider area | Status | Notes |
 | --- | --- | --- |
 | OpenAI-compatible chat completions | partial | Non-streaming `/chat/completions` plus streaming SSE with function-call accumulation work against mock servers; incremental rendering, vision, provider extensions, and exact per-provider quirks missing |
-| Anthropic messages | partial | Config/env provider selection, `/messages` requests, x-api-key/version headers, system extraction, alternating block transcript conversion, grouped tool results, tool_use adaptation, sampling/max_tokens, usage adaptation, and extra_body merge work; Anthropic SSE streaming, thinking blocks, images/files, cache control, betas, OAuth, and exact model capabilities pending |
+| Anthropic messages | partial | Config/env provider selection, `/messages` requests, x-api-key/version headers, system extraction, alternating block transcript conversion, grouped tool results, tool_use adaptation, sampling/max_tokens, usage adaptation, and extra_body merge work; incremental SSE callbacks, thinking blocks, images/files, cache control, betas, OAuth, and exact model capabilities pending |
 | Hyper | planned | Auth and catalog behavior required |
 | OpenAI first-party | partial | Non-streaming Responses API requests, instructions extraction, typed input history, flat function tools, function_call/function_call_output adaptation, reasoning effort, max_output_tokens, sampling, usage adaptation, legacy openai type mapping, and env selection implemented; Responses SSE, store/conversation state, images/files, built-in tools, service tiers, and exact model metadata pending |
 | Gemini | planned | Wire format and OAuth/API-key variants |
@@ -145,7 +145,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | custom providers | partial | User-configured base URLs, completions/responses/messages type normalization, headers, body, affinity, and model defaults work for configured providers; full catalog provider types, OAuth, discovery, gateways, and rewrite programs pending |
 | model discovery `/v1/models` | planned | Merge/override semantics missing |
 | Catwalk catalog update | planned | `update-providers` missing |
-| streaming responses | planned | SSE parsing and event normalization |
+| streaming responses | partial | OpenAI-compatible chat-completions SSE and Anthropic messages SSE parse fragmented text/tool deltas into final internal responses; Responses SSE, incremental rendering/callbacks, cancellation, retries, and UI/server event normalization pending |
 | tool calling | planned | Provider-specific schema/result conversion |
 | vision/audio/file inputs | planned | Multimodal content normalization |
 | reasoning/thinking controls | planned | Effort validation and redaction |
