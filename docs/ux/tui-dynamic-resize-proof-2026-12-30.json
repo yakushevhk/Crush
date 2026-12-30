@@ -1,0 +1,37 @@
+{
+  "name": "paired dynamic resize canonical cell+SGR proof",
+  "date": "2026-12-30",
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "blood_binary": "/tmp/crush-blood-dev18",
+  "sizes": {
+    "start": "80x24",
+    "wide": "120x30",
+    "narrow": "60x20"
+  },
+  "replies": {
+    "upstream": true,
+    "blood": true
+  },
+  "comparisons": {
+    "before": {
+      "rows": 0,
+      "cells": 0,
+      "upstream_lines": 24,
+      "blood_lines": 24
+    },
+    "wide": {
+      "rows": 0,
+      "cells": 0,
+      "upstream_lines": 30,
+      "blood_lines": 30
+    },
+    "narrow": {
+      "rows": 0,
+      "cells": 0,
+      "upstream_lines": 20,
+      "blood_lines": 20
+    }
+  },
+  "passed": true,
+  "scope": "deterministic markdown transcript resize lifecycle; canonical tmux cell+SGR, not pixel parity"
+}
