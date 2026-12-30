@@ -34,6 +34,8 @@ while True:
     elif method == "textDocument/didOpen":
         uri = msg["params"]["textDocument"]["uri"]
         write_message({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"diagnostics":[{"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":5}},"severity":1,"source":"fake-lsp","message":"synthetic semantic error " + os.environ.get("FAKE_LSP_ENV", "missing") + " cwd " + os.getcwd()}]}})
+    elif method == "textDocument/documentSymbol":
+        write_message({"jsonrpc":"2.0","id":msg["id"],"result":[{"name":"synthetic_symbol","kind":12,"range":{"start":{"line":0,"character":0},"end":{"line":1,"character":9}},"selectionRange":{"start":{"line":0,"character":4},"end":{"line":0,"character":20}},"children":[{"name":"helper","kind":6,"range":{"start":{"line":1,"character":4},"end":{"line":1,"character":9}},"selectionRange":{"start":{"line":1,"character":4},"end":{"line":1,"character":9}},"children":[]}]}]})
     elif method == "textDocument/definition":
         uri = "file://" + os.path.join(os.getcwd(), "pkg", "target.py")
         write_message({"jsonrpc":"2.0","id":msg["id"],"result":[{"uri":uri,"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":20}}}]})
@@ -85,13 +87,17 @@ class MockProvider:
                             assert 'Found 2 reference(s) in 1 file(s)' in json.dumps(body), json.dumps(body)
                             assert 'Line 1, Column 5' in json.dumps(body), json.dumps(body)
                             assert 'Line 3, Column 9' in json.dumps(body), json.dumps(body)
+                            msg=tool_message('call_lsp_symbols','lsp_symbols',{'file_path':'pkg/target.py'})
+                        elif count == 6:
+                            assert 'Function synthetic_symbol (line 1)' in json.dumps(body), json.dumps(body)
+                            assert 'Method helper (line 2)' in json.dumps(body), json.dumps(body)
                             msg={"role":"assistant","content":"lsp-complete"}
                         else:
                             raise AssertionError('unexpected request')
                     response={"id":"chatcmpl-x","object":"chat.completion","created":1,"model":body['model'],"choices":[{"index":0,"message":msg,"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}
                     raw=json.dumps(response).encode()
                     self.send_response(200); self.send_header('content-type','application/json'); self.send_header('content-length',str(len(raw))); self.end_headers(); self.wfile.write(raw)
-                    if body.get('tools') and count == 5: outer.done.set()
+                    if body.get('tools') and count == 6: outer.done.set()
                 except Exception as exc:
                     outer.errors.append(repr(exc)); outer.done.set()
                     raw=json.dumps({'error':{'message':repr(exc)}}).encode()
@@ -126,7 +132,7 @@ def main():
             'root_marker_workspace':str(project) in json.dumps(provider.requests),
             'exit_zero':proc.returncode==0,
             'final_answer':'lsp-complete' in proc.stdout,
-            'five_agent_requests':provider.agent_requests==5,
+            'six_agent_requests':provider.agent_requests==6,
             'mock_errors_empty':not provider.errors,
         }
         report={'scenario':'lsp_diagnostics','passed':all(checks.values()),'checks':checks,'raw':{'wall_ms':wall_ms,'stdout':proc.stdout,'stderr':proc.stderr,'provider_errors':provider.errors,'agent_requests':provider.agent_requests,'request_count':len(provider.requests),'final_wire_messages':provider.requests[-1].get('messages',[]) if provider.requests else []}}

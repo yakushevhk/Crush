@@ -2,16 +2,16 @@
   "checks": {
     "exit_zero": true,
     "final_answer": true,
-    "five_agent_requests": true,
     "mock_errors_empty": true,
-    "root_marker_workspace": true
+    "root_marker_workspace": true,
+    "six_agent_requests": true
   },
   "passed": true,
   "raw": {
-    "agent_requests": 5,
+    "agent_requests": 6,
     "final_wire_messages": [
       {
-        "content": "You are Crush, an AI coding assistant working in the project at /tmp/crush-lsp-synthetic-3nz1ca08/project. Use the provided tools to inspect and modify the project when needed. Prefer small exact edits. Do not invent file contents; inspect files before changing them. Permission mode is yolo. When the task is complete, answer concisely without calling more tools.",
+        "content": "You are Crush, an AI coding assistant working in the project at /tmp/crush-lsp-synthetic-ts2_wnuh/project. Use the provided tools to inspect and modify the project when needed. Prefer small exact edits. Do not invent file contents; inspect files before changing them. Permission mode is yolo. When the task is complete, answer concisely without calling more tools.",
         "role": "system"
       },
       {
@@ -32,7 +32,7 @@
         ]
       },
       {
-        "content": "\n<project_diagnostics>\nError: /tmp/crush-lsp-synthetic-3nz1ca08/project/fake_lsp.py:1:5 [fake fake-lsp] synthetic semantic error injected cwd /tmp/crush-lsp-synthetic-3nz1ca08/project\nError: /tmp/crush-lsp-synthetic-3nz1ca08/project/pkg/sample.py:1:5 [fake fake-lsp] synthetic semantic error injected cwd /tmp/crush-lsp-synthetic-3nz1ca08/project\nError: /tmp/crush-lsp-synthetic-3nz1ca08/project/pkg/target.py:1:5 [fake fake-lsp] synthetic semantic error injected cwd /tmp/crush-lsp-synthetic-3nz1ca08/project\n</project_diagnostics>\n",
+        "content": "\n<project_diagnostics>\nError: /tmp/crush-lsp-synthetic-ts2_wnuh/project/fake_lsp.py:1:5 [fake fake-lsp] synthetic semantic error injected cwd /tmp/crush-lsp-synthetic-ts2_wnuh/project\nError: /tmp/crush-lsp-synthetic-ts2_wnuh/project/pkg/sample.py:1:5 [fake fake-lsp] synthetic semantic error injected cwd /tmp/crush-lsp-synthetic-ts2_wnuh/project\nError: /tmp/crush-lsp-synthetic-ts2_wnuh/project/pkg/target.py:1:5 [fake fake-lsp] synthetic semantic error injected cwd /tmp/crush-lsp-synthetic-ts2_wnuh/project\n</project_diagnostics>\n",
         "role": "tool",
         "tool_call_id": "call_lsp"
       },
@@ -50,7 +50,7 @@
         ]
       },
       {
-        "content": "Error: /tmp/crush-lsp-synthetic-3nz1ca08/project/pkg/sample.py:1:5 [fake fake-lsp] synthetic semantic error injected cwd /tmp/crush-lsp-synthetic-3nz1ca08/project",
+        "content": "Error: /tmp/crush-lsp-synthetic-ts2_wnuh/project/pkg/sample.py:1:5 [fake fake-lsp] synthetic semantic error injected cwd /tmp/crush-lsp-synthetic-ts2_wnuh/project",
         "role": "tool",
         "tool_call_id": "call_lsp_file"
       },
@@ -68,7 +68,7 @@
         ]
       },
       {
-        "content": "Found 1 definition(s):\n\n/tmp/crush-lsp-synthetic-3nz1ca08/project/pkg/target.py:1\n> 1 | def synthetic_symbol():\n  2 |     pass\n  3 | \n  4 | use = synthetic_symbol\n\n",
+        "content": "Found 1 definition(s):\n\n/tmp/crush-lsp-synthetic-ts2_wnuh/project/pkg/target.py:1\n> 1 | def synthetic_symbol():\n  2 |     pass\n  3 | \n  4 | use = synthetic_symbol\n\n",
         "role": "tool",
         "tool_call_id": "call_lsp_definition"
       },
@@ -86,16 +86,34 @@
         ]
       },
       {
-        "content": "Found 2 reference(s) in 1 file(s):\n\n/tmp/crush-lsp-synthetic-3nz1ca08/project/pkg/target.py (2 reference(s)):\n  Line 1, Column 5\n  Line 3, Column 9\n\n",
+        "content": "Found 2 reference(s) in 1 file(s):\n\n/tmp/crush-lsp-synthetic-ts2_wnuh/project/pkg/target.py (2 reference(s)):\n  Line 1, Column 5\n  Line 3, Column 9\n\n",
         "role": "tool",
         "tool_call_id": "call_lsp_references"
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "function": {
+              "arguments": "{\"file_path\": \"pkg/target.py\"}",
+              "name": "lsp_symbols"
+            },
+            "id": "call_lsp_symbols",
+            "type": "function"
+          }
+        ]
+      },
+      {
+        "content": "Function synthetic_symbol (line 1)\n  Method helper (line 2)\n",
+        "role": "tool",
+        "tool_call_id": "call_lsp_symbols"
       }
     ],
     "provider_errors": [],
-    "request_count": 6,
+    "request_count": 7,
     "stderr": "",
     "stdout": "lsp-complete\n",
-    "wall_ms": 187.185
+    "wall_ms": 160.167
   },
   "scenario": "lsp_diagnostics"
 }

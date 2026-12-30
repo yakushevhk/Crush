@@ -435,6 +435,12 @@ pub struct PositionResult {
 }
 
 priv fn position_params_full(path: str, line: u64, character: u64, method: str) -> str {
+    if method == "textDocument/documentSymbol" {
+        let params = "{\"textDocument\":{\"uri\":"
+        params.push(json_quote(file_uri(path)))
+        params.push("}}")
+        return params
+    }
     let params = "{\"textDocument\":{\"uri\":"
     params.push(json_quote(file_uri(path)))
     params.push("},\"position\":{\"line\":")
@@ -741,6 +747,99 @@ priv fn find_symbol_candidate(root: str, search_path: str, symbol: str, servers:
         }
     }
     .None
+}
+
+
+priv fn symbol_kind_name(kind: u64) -> str {
+    if kind == 1 { return "File" }
+    if kind == 2 { return "Module" }
+    if kind == 3 { return "Namespace" }
+    if kind == 4 { return "Package" }
+    if kind == 5 { return "Class" }
+    if kind == 6 { return "Method" }
+    if kind == 7 { return "Property" }
+    if kind == 8 { return "Field" }
+    if kind == 9 { return "Constructor" }
+    if kind == 10 { return "Enum" }
+    if kind == 11 { return "Interface" }
+    if kind == 12 { return "Function" }
+    if kind == 13 { return "Variable" }
+    if kind == 14 { return "Constant" }
+    if kind == 15 { return "String" }
+    if kind == 16 { return "Number" }
+    if kind == 17 { return "Boolean" }
+    if kind == 18 { return "Array" }
+    if kind == 19 { return "Object" }
+    if kind == 20 { return "Key" }
+    if kind == 21 { return "Null" }
+    if kind == 22 { return "EnumMember" }
+    if kind == 23 { return "Struct" }
+    if kind == 24 { return "Event" }
+    if kind == 25 { return "Operator" }
+    if kind == 26 { return "TypeParameter" }
+    "Symbol"
+}
+
+priv fn symbol_range(symbol: std.json.Value) -> Option<std.json.Value> {
+    if (try symbol.get("range")) is .Ok(range) { return .Some(range) }
+    if (try symbol.get("location")) is .Ok(location) {
+        if (try location.get("range")) is .Ok(range) { return .Some(range) }
+    }
+    .None
+}
+
+priv fn format_symbol_tree(symbol: std.json.Value, indent: u64, mut out: str) {
+    for _ in 0..indent { out.push("  ") }
+    let kind = if (try symbol.get("kind")) is .Ok(raw) { symbol_kind_name(raw.as_u64() ?? 0) } else { "Symbol" }
+    let name = value_string(symbol, "name")
+    let line: u64 = 0
+    if symbol_range(symbol) is .Some(range) {
+        if (try range.get("start")) is .Ok(start) {
+            if (try start.get("line")) is .Ok(raw) { line = raw.as_u64() ?? 0 }
+        }
+    }
+    out.push("$kind $name (line ${line + 1})\n")
+    if (try symbol.get("children")) is .Ok(children) {
+        if children is .List { items } {
+            for i in 0..items.len() {
+                format_symbol_tree(items[i].clone(), indent + 1, mut out)
+            }
+        }
+    }
+}
+
+priv fn document_symbols_output(value: std.json.Value) -> str {
+    if value is .List { items } {
+        if items.len() == 0 { return "" }
+        let out = ""
+        for i in 0..items.len() {
+            format_symbol_tree(items[i].clone(), 0, mut out)
+        }
+        return out
+    }
+    ""
+}
+
+/// List hierarchical document symbols through textDocument/documentSymbol.
+pub fn document_symbols(root: str, full: str, relative_path: str, servers: Vec<config.NamedLspServer>) -> DiagnosticsResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let extension = if (try relative_path.rfind(".")) is .Ok(at) { relative_path[at + 1..relative_path.len()].clone() } else { "" }
+    for named in servers {
+        if named.config.disabled { continue }
+        if named.config.filetypes.len() == 0 || named.config.filetypes.contains(extension) {
+            let text = try {
+                std.sys.Fs.read_text(full)?
+            } catch {
+                std.sys.IoError { .. } => return DiagnosticsResult { error: "could not read file: $relative_path" },
+                std.Malformed { .. } => return DiagnosticsResult { error: "file is not valid UTF-8: $relative_path" },
+            }
+            let result = position_request(PositionRequestInput { server_name: named.name.clone(), server: named.config.clone(), project_root: root.clone(), path: full.clone(), text, method: "textDocument/documentSymbol" })
+            if !result.error.is_empty() { return DiagnosticsResult { error: result.error.clone() } }
+            let output = document_symbols_output(result.value)
+            if output.is_empty() { return DiagnosticsResult { output: "No symbols found in $relative_path" } }
+            return DiagnosticsResult { output }
+        }
+    }
+    DiagnosticsResult { error: "no configured LSP server handles this file type" }
 }
 
 /// Find a symbol by the same grep-then-LSP strategy as upstream, then ask the
