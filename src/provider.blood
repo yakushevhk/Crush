@@ -1395,6 +1395,179 @@ pub fn complete_anthropic(selection: Selection, move request: ChatRequest) -> Ch
     }
 }
 
+
+/// Consume a Responses/Anthropic SSE body incrementally. The protocol-specific
+/// accumulators are reused on the growing event journal; that is intentionally
+/// simple and bounded for this bootstrap, while still exposing text deltas to
+/// the terminal as soon as the wire event containing them arrives.
+priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_text: bool) -> (ChatResponse, bool)
+    needs { http.Client, std.sys.Stdio }
+    fails { ProviderError, http.ClientError, std.json.Bad }
+{
+    let parser = http.SseParser.new()
+    let raw: Vec<u8> = []
+    let event_journal = ""
+    let latest: Option<ChatResponse> = .None
+    let saw_event = false
+    let printed_len: u64 = 0
+    let eof = false
+    while !eof {
+        let chunk = match try http.Client.read_body(mut body, 16_384) {
+            .Ok(value) => value,
+            .Err(err) => {
+                http.Client.close_body_quiet(move body)
+                fail err
+            },
+        }
+        if !chunk.data.is_empty() {
+            if raw.len() + chunk.data.len() > PROVIDER_MAX_RESPONSE_BYTES {
+                http.Client.close_body_quiet(move body)
+                fail ProviderError { message: "provider response exceeded bounded size", status: 0 }
+            }
+            raw.push_bytes(chunk.data.view_of())
+            let at: u64 = 0
+            loop {
+                let stepped: Option<http.SseEvent> = try {
+                    parser.step(chunk.data.view_of(), mut at)?
+                } catch {
+                    http.BadReply { .. } => {
+                        http.Client.close_body_quiet(move body)
+                        fail ProviderError { message: "malformed server-sent event stream", status: 0 }
+                    },
+                }
+                if stepped is .Some(event) {
+                    saw_event = true
+                    let data = event.data.trim()
+                    if data.is_empty() || data == "[DONE]" { continue }
+                    for line in data.lines() {
+                        event_journal.push("data: ")
+                        event_journal.push(line)
+                        event_journal.push("\n")
+                    }
+                    event_journal.push("\n")
+                    let parsed_result: Result<ChatResponse, std.json.Bad> = if protocol == "responses" {
+                        try parse_responses_sse(event_journal)
+                    } else {
+                        try parse_anthropic_sse(event_journal)
+                    }
+                    let parsed = match parsed_result {
+                        .Ok(value) => value,
+                        .Err(err) => {
+                            http.Client.close_body_quiet(move body)
+                            fail err
+                        },
+                    }
+                    if emit_text && parsed.choices.len() > 0 {
+                        if parsed.choices[0].message.content is .Some(text) && text.len() > printed_len {
+                            let delta = text[printed_len..text.len()].clone()
+                            printed_len = text.len()
+                            let _ = try { std.sys.Stdio.write_out(delta)?; true } catch {
+                                std.sys.IoError { .. } => false,
+                            }
+                        }
+                    }
+                    latest = .Some(parsed)
+                } else {
+                    break
+                }
+            }
+        }
+        if chunk.done { eof = true }
+    }
+    http.Client.close_body_quiet(move body)
+    if saw_event && latest is .Some(response) {
+        return (response, true)
+    }
+    let text = try { std.bytes.to_str(raw.view_of())? } catch {
+        std.Malformed { .. } => fail ProviderError { message: "provider response was not valid UTF-8", status: 0 },
+    }
+    if protocol == "responses" {
+        (responses_chat_response(std.json.decode<ResponsesResponse>(text)?), false)
+    } else {
+        (anthropic_chat_response(std.json.decode<AnthropicResponse>(text)?), false)
+    }
+}
+
+priv fn open_protocol_stream(selection: Selection, protocol: str, payload: str) -> http.OpenedResponse
+    needs { http.Client, std.sys.Clock }
+    fails { ProviderError, http.ClientError }
+{
+    if selection.base_url.is_empty() {
+        fail ProviderError { message: "provider base_url is empty" }
+    }
+    let headers = provider_headers(selection)
+    let bearer: Option<str> = .None
+    if protocol == "anthropic" {
+        headers.push(("anthropic-version", "2023-06-01"))
+        if !selection.api_key.is_empty() { headers.push(("x-api-key", selection.api_key.clone())) }
+    } else if !selection.api_key.is_empty() {
+        bearer = .Some(selection.api_key.clone())
+    }
+    let options = http.RequestOptions {
+        bearer,
+        headers,
+        timeout: .Some(http.ClientTimeout.streaming()),
+        max_response_bytes: .Some(PROVIDER_MAX_RESPONSE_BYTES),
+    }
+    let path = if protocol == "anthropic" { "/messages" } else { "/responses" }
+    open_provider_post(endpoint(selection.base_url, path), payload, options)?
+}
+
+/// Execute an incremental OpenAI Responses streaming request.
+pub fn complete_responses_live(selection: Selection, move request: ChatRequest, emit_text: bool) -> (ChatResponse, bool)
+    needs { http.Client, std.sys.Clock, std.sys.Stdio }
+    fails { ProviderError, http.ClientError, std.json.Bad }
+{
+    if selection.model.is_empty() || request.model.is_empty() {
+        fail ProviderError { message: "model is empty" }
+    }
+    let responses = responses_request(selection, request)
+    responses.stream = true
+    let payload = merge_extra_body(selection, std.json.encode(responses))?
+    let opened = open_protocol_stream(selection, "responses", payload)?
+    let (status, _, body): (u16, http.ClientHeaders, http.BodyHandle) = http.OpenedResponse.into_parts(move opened)
+    if status < 200 || status >= 300 {
+        let error_text = read_open_body_text(move body, 65_536)
+        fail ProviderError { message: error_text, status }
+    }
+    consume_sse_incremental(move body, "responses", emit_text)?
+}
+
+/// Execute an incremental Anthropic messages streaming request.
+pub fn complete_anthropic_live(selection: Selection, move request: ChatRequest, emit_text: bool) -> (ChatResponse, bool)
+    needs { http.Client, std.sys.Clock, std.sys.Stdio }
+    fails { ProviderError, http.ClientError, std.json.Bad }
+{
+    if selection.model.is_empty() || request.model.is_empty() {
+        fail ProviderError { message: "model is empty" }
+    }
+    let anthropic = anthropic_request(selection, request)
+    anthropic.stream = true
+    let payload = merge_extra_body(selection, std.json.encode(anthropic))?
+    let opened = open_protocol_stream(selection, "anthropic", payload)?
+    let (status, _, body): (u16, http.ClientHeaders, http.BodyHandle) = http.OpenedResponse.into_parts(move opened)
+    if status < 200 || status >= 300 {
+        let error_text = read_open_body_text(move body, 65_536)
+        fail ProviderError { message: error_text, status }
+    }
+    consume_sse_incremental(move body, "anthropic", emit_text)?
+}
+
+/// Dispatch one incremental top-level completion through the selected provider
+/// protocol. The boolean reports whether output was emitted from SSE events.
+pub fn complete_chat_streaming_live(selection: Selection, move request: ChatRequest, emit_text: bool) -> (ChatResponse, bool)
+    needs { http.Client, std.sys.Clock, std.sys.Stdio }
+    fails { ProviderError, http.ClientError, std.json.Bad }
+{
+    if selection.provider_type == "anthropic" {
+        complete_anthropic_live(selection, request, emit_text)?
+    } else if selection.provider_type == "responses" {
+        complete_responses_live(selection, request, emit_text)?
+    } else {
+        complete_openai_streaming_live(selection, move request, emit_text)?
+    }
+}
+
 /// Dispatch one agent completion through the selected provider protocol.
 pub fn complete_chat_streaming(selection: Selection, move request: ChatRequest) -> ChatResponse
     needs { http.Client, std.sys.Clock }

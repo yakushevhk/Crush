@@ -1405,8 +1405,8 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
         request.frequency_penalty = selection.frequency_penalty
         request.presence_penalty = selection.presence_penalty
         let response = try {
-            if input.depth == 0 && selection.provider_type == "openai" {
-                let (live_response, did_stream) = provider.complete_openai_streaming_live(selection, request, true)?
+            if input.depth == 0 {
+                let (live_response, did_stream) = provider.complete_chat_streaming_live(selection, request, true)?
                 if did_stream { streamed_output = true }
                 live_response
             } else {

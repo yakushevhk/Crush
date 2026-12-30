@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Loopback proof that OpenAI-compatible SSE text reaches stdout incrementally."""
+"""Loopback proof that provider SSE text reaches stdout incrementally."""
 import json
 import os
 import pathlib
@@ -13,11 +13,43 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
-def sse(delta, usage=None, finish=None):
+def openai_sse(delta, usage=None, finish=None):
     chunk = {"id": "chatcmpl-live", "object": "chat.completion.chunk", "created": 1, "model": "synthetic-model", "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
     if usage is not None:
         chunk["usage"] = usage
     return "data: " + json.dumps(chunk, separators=(",", ":")) + "\n\n"
+
+
+def event_lines(events):
+    return "".join("data: " + json.dumps(event, separators=(",", ":")) + "\n\n" for event in events)
+
+
+def body_for_path(path):
+    if path.endswith("/chat/completions"):
+        return (
+            openai_sse({"role": "assistant"})
+            + openai_sse({"content": "hel"})
+            + openai_sse({"content": "lo"})
+            + openai_sse({}, finish="stop")
+            + openai_sse({}, usage={"prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6})
+            + "data: [DONE]\n\n"
+        )
+    if path.endswith("/responses"):
+        return event_lines([
+            {"type": "response.created", "response": {"id": "resp_live", "model": "synthetic-model", "created_at": 1}},
+            {"type": "response.output_text.delta", "delta": "hel"},
+            {"type": "response.output_text.delta", "delta": "lo"},
+            {"type": "response.completed", "response": {"id": "resp_live", "model": "synthetic-model", "created_at": 1, "usage": {"input_tokens": 4, "output_tokens": 2, "total_tokens": 6}}},
+        ])
+    return event_lines([
+        {"type": "message_start", "message": {"id": "msg_live", "model": "synthetic-model", "usage": {"input_tokens": 4, "output_tokens": 1}}},
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "hel"}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "lo"}},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 2}},
+        {"type": "message_stop"},
+    ])
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -32,15 +64,8 @@ class Handler(BaseHTTPRequestHandler):
         count = type(self).request_count
         length = int(self.headers.get("content-length", "0"))
         self.rfile.read(length)
-        body = (
-            sse({"role": "assistant"})
-            + sse({"content": "hel"})
-            + sse({"content": "lo"})
-            + sse({}, finish="stop")
-            + sse({}, usage={"prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6})
-            + "data: [DONE]\n\n"
-        )
-        split = body.index('lo') + 1
+        body = body_for_path(self.path)
+        split = body.index('"lo"') + 1
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
         self.send_header("transfer-encoding", "chunked")
@@ -54,14 +79,14 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
 
-def main():
-    binary = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/crush-blood-dev").resolve()
+def run_case(binary, provider_type):
     root = pathlib.Path(tempfile.mkdtemp(prefix="crush-stream-e2e-"))
+    Handler.request_count = 0
     server = HTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
     project = root / "project"; data = root / "data"; project.mkdir(); data.mkdir()
     config = {
-        "providers": {"local": {"type": "openai-compat", "base_url": f"http://127.0.0.1:{server.server_port}/v1", "api_key": "synthetic", "models": [{"id": "synthetic-model"}]}},
+        "providers": {"local": {"type": provider_type, "base_url": f"http://127.0.0.1:{server.server_port}/v1", "api_key": "synthetic", "models": [{"id": "synthetic-model"}]}},
         "models": {"large": {"provider": "local", "model": "synthetic-model"}},
     }
     (project / "crush.json").write_text(json.dumps(config))
@@ -90,16 +115,25 @@ def main():
     server.shutdown(); server.server_close(); thread.join(3)
     stdout = collected.decode(errors="replace")
     result = {
-        "suite": "streaming_incremental",
         "passed": proc.returncode == 0 and first_at is not None and first_at < 0.45 and end_at > 0.55 and stdout == "hello\n" and not stderr,
         "first_stdout_seconds": first_at,
         "exit_seconds": end_at,
         "stdout": stdout,
         "stderr": stderr,
-        "returncode": proc.returncode, "provider_requests": Handler.request_count,
+        "returncode": proc.returncode,
+        "provider_requests": Handler.request_count,
     }
-    print(json.dumps(result, indent=2, sort_keys=True))
     shutil.rmtree(root, ignore_errors=True)
+    return result
+
+
+def main():
+    binary = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/crush-blood-dev").resolve()
+    cases = {}
+    for name, provider_type in [("openai_compatible", "openai-compat"), ("openai_responses", "openai"), ("anthropic_messages", "anthropic")]:
+        cases[name] = run_case(binary, provider_type)
+    result = {"suite": "streaming_incremental", "passed": all(case["passed"] for case in cases.values()), "cases": cases}
+    print(json.dumps(result, indent=2, sort_keys=True))
     return 0 if result["passed"] else 1
 
 
