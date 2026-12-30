@@ -520,12 +520,41 @@ pub fn position_request(input: PositionRequestInput) -> PositionResult needs { s
         with_name.push("}")
         params = with_name
     }
-    let _ = write_message(mut child, request_payload(3, method, params))
+    let initial_method = if method == "callHierarchy/incomingCalls" || method == "callHierarchy/outgoingCalls" { "textDocument/prepareCallHierarchy" } else { method }
+    let _ = write_message(mut child, request_payload(3, initial_method, params))
     let result = PositionResult { error: "LSP server did not answer $method" }
+    let hierarchy_call = method == "callHierarchy/incomingCalls" || method == "callHierarchy/outgoingCalls"
     while timer.elapsed_ms() < deadline {
         let message = read_message(mut child, mut pending, timer, deadline)
         if message is .Some(value) {
             if message_id_is(value, 3) {
+                if (try value.get("result")) is .Ok(raw) {
+                    if hierarchy_call {
+                        let sent = false
+                        if raw is .List { items } {
+                            if items.len() > 0 {
+                                let _ = write_message(mut child, request_payload(4, method, std.json.encode(items[0].clone())))
+                                sent = true
+                            }
+                        }
+                        if !sent {
+                            result.error = "No call hierarchy information at symbol"
+                            break
+                        }
+                    } else {
+                        result.value = raw
+                        result.error = ""
+                        break
+                    }
+                } else if (try value.get("error")) is .Ok(raw) {
+                    result.error = std.json.encode(raw)
+                    break
+                } else {
+                    result.error = "LSP response had neither result nor error"
+                    break
+                }
+            }
+            if hierarchy_call && message_id_is(value, 4) {
                 if (try value.get("result")) is .Ok(raw) {
                     result.value = raw
                     result.error = ""
@@ -830,6 +859,66 @@ priv fn document_symbols_output(value: std.json.Value) -> str {
 }
 
 
+
+
+/// Inputs for a call-hierarchy lookup; grouping prevents transposing adjacent
+/// symbol/direction/path strings.
+pub struct CallHierarchyInput {
+    pub root: str = "",
+    pub symbol: str = "",
+    pub direction: str = "",
+    pub search_path: str = "",
+    pub servers: Vec<config.NamedLspServer> = [],
+}
+
+priv fn call_hierarchy_output(symbol: str, direction: str, value: std.json.Value) -> str {
+    let out = "Call hierarchy for '$symbol':\n\n"
+    if value is .List { items } {
+        if direction == "incoming" {
+            if items.len() == 0 {
+                out.push("No incoming calls found.\n")
+                return out
+            }
+            out.push("${items.len()} caller(s):\n\n")
+        } else {
+            if items.len() == 0 {
+                out.push("No outgoing calls found.\n")
+                return out
+            }
+            out.push("${items.len()} callee(s):\n\n")
+        }
+        for i in 0..items.len() {
+            let call = items[i].clone()
+            let endpoint_name = if direction == "incoming" { "from" } else { "to" }
+            if (try call.get(endpoint_name)) is .Ok(endpoint) {
+                let path = uri_path(value_string(endpoint, "uri"))
+                let name = value_string(endpoint, "name")
+                let line: u64 = 0
+                if (try endpoint.get("range")) is .Ok(range) {
+                    if (try range.get("start")) is .Ok(start) { line = json_u64_field(start, "line") }
+                }
+                out.push("  $path:${line + 1} — $name\n")
+            }
+        }
+    }
+    out
+}
+
+/// Show incoming or outgoing calls for a grep-resolved symbol through the
+/// three-phase LSP call hierarchy protocol.
+pub fn call_hierarchy(input: CallHierarchyInput) -> DiagnosticsResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if input.symbol.trim().is_empty() { return DiagnosticsResult { error: "symbol is required" } }
+    if input.direction != "incoming" && input.direction != "outgoing" {
+        return DiagnosticsResult { error: "direction must be 'incoming' or 'outgoing'" }
+    }
+    if find_symbol_candidate(input.root, input.search_path, input.symbol, input.servers) is .Some(candidate) {
+        let method = if input.direction == "incoming" { "callHierarchy/incomingCalls" } else { "callHierarchy/outgoingCalls" }
+        let result = position_request(PositionRequestInput { server_name: candidate.server_name.clone(), server: candidate.server.clone(), project_root: input.root.clone(), path: candidate.path.clone(), text: candidate.text.clone(), method, line: candidate.line + 1, character: candidate.character + 1 })
+        if !result.error.is_empty() { return DiagnosticsResult { error: result.error.clone() } }
+        return DiagnosticsResult { output: call_hierarchy_output(input.symbol, input.direction, result.value) }
+    }
+    DiagnosticsResult { output: "Symbol '${input.symbol}' not found" }
+}
 
 priv struct WorkspaceEditSpan {
     path: str = "",

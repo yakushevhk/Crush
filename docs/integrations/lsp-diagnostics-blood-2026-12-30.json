@@ -1,19 +1,19 @@
 {
   "checks": {
-    "eight_agent_requests": true,
     "exit_zero": true,
     "final_answer": true,
     "mock_errors_empty": true,
+    "nine_agent_requests": true,
     "rename_written": true,
     "replacement_written": true,
     "root_marker_workspace": true
   },
   "passed": true,
   "raw": {
-    "agent_requests": 8,
+    "agent_requests": 9,
     "final_wire_messages": [
       {
-        "content": "You are Crush, an AI coding assistant working in the project at /tmp/crush-lsp-synthetic-gy4e4k3d/project. Use the provided tools to inspect and modify the project when needed. Prefer small exact edits. Do not invent file contents; inspect files before changing them. Permission mode is yolo. When the task is complete, answer concisely without calling more tools.",
+        "content": "You are Crush, an AI coding assistant working in the project at /tmp/crush-lsp-synthetic-3owvaipx/project. Use the provided tools to inspect and modify the project when needed. Prefer small exact edits. Do not invent file contents; inspect files before changing them. Permission mode is yolo. When the task is complete, answer concisely without calling more tools.",
         "role": "system"
       },
       {
@@ -34,7 +34,7 @@
         ]
       },
       {
-        "content": "\n<project_diagnostics>\nError: /tmp/crush-lsp-synthetic-gy4e4k3d/project/fake_lsp.py:1:5 [fake fake-lsp] synthetic semantic error injected cwd /tmp/crush-lsp-synthetic-gy4e4k3d/project\nError: /tmp/crush-lsp-synthetic-gy4e4k3d/project/pkg/sample.py:1:5 [fake fake-lsp] synthetic semantic error injected cwd /tmp/crush-lsp-synthetic-gy4e4k3d/project\nError: /tmp/crush-lsp-synthetic-gy4e4k3d/project/pkg/target.py:1:5 [fake fake-lsp] synthetic semantic error injected cwd /tmp/crush-lsp-synthetic-gy4e4k3d/project\n</project_diagnostics>\n",
+        "content": "\n<project_diagnostics>\nError: /tmp/crush-lsp-synthetic-3owvaipx/project/fake_lsp.py:1:5 [fake fake-lsp] synthetic semantic error injected cwd /tmp/crush-lsp-synthetic-3owvaipx/project\nError: /tmp/crush-lsp-synthetic-3owvaipx/project/pkg/sample.py:1:5 [fake fake-lsp] synthetic semantic error injected cwd /tmp/crush-lsp-synthetic-3owvaipx/project\nError: /tmp/crush-lsp-synthetic-3owvaipx/project/pkg/target.py:1:5 [fake fake-lsp] synthetic semantic error injected cwd /tmp/crush-lsp-synthetic-3owvaipx/project\n</project_diagnostics>\n",
         "role": "tool",
         "tool_call_id": "call_lsp"
       },
@@ -52,7 +52,7 @@
         ]
       },
       {
-        "content": "Error: /tmp/crush-lsp-synthetic-gy4e4k3d/project/pkg/sample.py:1:5 [fake fake-lsp] synthetic semantic error injected cwd /tmp/crush-lsp-synthetic-gy4e4k3d/project",
+        "content": "Error: /tmp/crush-lsp-synthetic-3owvaipx/project/pkg/sample.py:1:5 [fake fake-lsp] synthetic semantic error injected cwd /tmp/crush-lsp-synthetic-3owvaipx/project",
         "role": "tool",
         "tool_call_id": "call_lsp_file"
       },
@@ -70,7 +70,7 @@
         ]
       },
       {
-        "content": "Found 1 definition(s):\n\n/tmp/crush-lsp-synthetic-gy4e4k3d/project/pkg/target.py:1\n> 1 | def synthetic_symbol():\n  2 |     pass\n  3 | \n  4 | use = synthetic_symbol\n\n",
+        "content": "Found 1 definition(s):\n\n/tmp/crush-lsp-synthetic-3owvaipx/project/pkg/target.py:1\n> 1 | def synthetic_symbol():\n  2 |     pass\n  3 | \n  4 | use = synthetic_symbol\n\n",
         "role": "tool",
         "tool_call_id": "call_lsp_definition"
       },
@@ -88,7 +88,7 @@
         ]
       },
       {
-        "content": "Found 2 reference(s) in 1 file(s):\n\n/tmp/crush-lsp-synthetic-gy4e4k3d/project/pkg/target.py (2 reference(s)):\n  Line 1, Column 5\n  Line 3, Column 9\n\n",
+        "content": "Found 2 reference(s) in 1 file(s):\n\n/tmp/crush-lsp-synthetic-3owvaipx/project/pkg/target.py (2 reference(s)):\n  Line 1, Column 5\n  Line 3, Column 9\n\n",
         "role": "tool",
         "tool_call_id": "call_lsp_references"
       },
@@ -124,9 +124,27 @@
         ]
       },
       {
-        "content": "Replaced symbol 'helper' in /tmp/crush-lsp-synthetic-gy4e4k3d/project/pkg/target.py (lines 2-2)",
+        "content": "Replaced symbol 'helper' in /tmp/crush-lsp-synthetic-3owvaipx/project/pkg/target.py (lines 2-2)",
         "role": "tool",
         "tool_call_id": "call_lsp_replace"
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "function": {
+              "arguments": "{\"symbol\": \"synthetic_symbol\", \"direction\": \"incoming\", \"path\": \"pkg\"}",
+              "name": "lsp_call_hierarchy"
+            },
+            "id": "call_lsp_hierarchy",
+            "type": "function"
+          }
+        ]
+      },
+      {
+        "content": "Call hierarchy for 'synthetic_symbol':\n\n1 caller(s):\n\n  /tmp/crush-lsp-synthetic-3owvaipx/project/pkg/target.py:4 \u2014 module\n",
+        "role": "tool",
+        "tool_call_id": "call_lsp_hierarchy"
       },
       {
         "role": "assistant",
@@ -142,16 +160,16 @@
         ]
       },
       {
-        "content": "Renamed 'synthetic_symbol' to 'renamed_symbol' in 1 file(s):\n\n  /tmp/crush-lsp-synthetic-gy4e4k3d/project/pkg/target.py\n",
+        "content": "Renamed 'synthetic_symbol' to 'renamed_symbol' in 1 file(s):\n\n  /tmp/crush-lsp-synthetic-3owvaipx/project/pkg/target.py\n",
         "role": "tool",
         "tool_call_id": "call_lsp_rename"
       }
     ],
     "provider_errors": [],
-    "request_count": 9,
+    "request_count": 10,
     "stderr": "",
     "stdout": "lsp-complete\n",
-    "wall_ms": 210.134
+    "wall_ms": 337.406
   },
   "scenario": "lsp_diagnostics"
 }
