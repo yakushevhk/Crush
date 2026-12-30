@@ -137,7 +137,7 @@ def start_server(script, protocol="openai"):
 
 def invoke(binary, project, data, provider_type, port, prompt="adversarial probe", discovery=False, extra_headers=None, extra_options=None, model_extra=None, custom_tools=None, mcp=None):
     provider = {
-        "type": provider_type, "base_url": f"http://127.0.0.1:{port}/v1",
+        "type": provider_type, "base_url": f"http://127.0.0.1:{port}" if provider_type == "anthropic" else f"http://127.0.0.1:{port}/v1",
         "api_key": "synthetic-key",
     }
     config = {"providers": {"local": provider}}
@@ -229,7 +229,7 @@ def child_cleanup_case(binary, tmp):
             return base.tool_message("call_bg", "bash", {"description": "start synthetic child", "command": command, "run_in_background": True}), False
         if count == 2:
             payload = json.dumps(body)
-            match = re.search(r"(?:ID|shell_id)[:=] ?([0-9a-fA-F-]{20,})", payload)
+            match = re.search(r"(?:ID|shell_id)[:=] ?([0-9a-fA-F-]{3,})", payload)
             if not match:
                 raise AssertionError("shell id missing from background output: " + payload[-500:])
             return base.tool_message("call_kill", "job_kill", {"shell_id": match.group(1)}), False

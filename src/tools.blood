@@ -1355,12 +1355,8 @@ priv fn valid_shell_id(shell_id: str) -> bool {
 }
 
 /// Start a detached shell command whose output and exit state live under the session job root.
-pub fn start_background_job(input: BackgroundJobStart) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } {
-    let id = try {
-        std.Uuid.v7()?.text()
-    } catch {
-        std.os.Errno { .. } => "job-${std.time.wall_ns()}",
-    }
+pub fn start_background_job(input: BackgroundJobStart) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let id = next_job_id(input.job_root)
     start_background_job_with_id(input, id)
 }
 
@@ -1655,19 +1651,61 @@ pub fn truncate_shell_output(output: str, job_root: str, shell_id: str) -> str n
     out
 }
 
+priv fn hex_digit_upper(value: u64) -> u8 {
+    if value < 10 { return '0' + value.to_u8() }
+    'A' + (value - 10).to_u8()
+}
+
+priv fn hex_job_id(value: u64) -> str {
+    let digits = ""
+    let remaining = value
+    if remaining == 0 { digits.push("0") }
+    while remaining > 0 {
+        let digit = hex_digit_upper(remaining % 16)
+        if digit < 128u8 { digits.push_byte(digit) }
+        remaining /= 16
+    }
+    let out = ""
+    while out.len() + digits.len() < 3 { out.push("0") }
+    let i = digits.len()
+    while i > 0 {
+        i -= 1
+        out.push(digits[i..i + 1])
+    }
+    out
+}
+
+priv fn parse_hex_job_id(text: str) -> u64 {
+    let value: u64 = 0
+    for c: u32 in text.chars() {
+        let digit: u64 = if c >= '0' && c <= '9' { (c - '0').to_u64() } else if c >= 'A' && c <= 'F' { (c - 'A' + 10).to_u64() } else { return 0 }
+        value = value * 16 + digit
+    }
+    value
+}
+
+priv fn next_job_id(job_root: str) -> str needs { std.sys.Fs } {
+    let highest: u64 = 0
+    if (try { std.sys.Fs.list(job_root)? }) is .Ok(entries) {
+        for entry in entries {
+            if entry.kind is std.sys.FileKind.Dir {
+                let value = parse_hex_job_id(entry.name)
+                if value > highest { highest = value }
+            }
+        }
+    }
+    hex_job_id(highest + 1)
+}
+
 /// Run a shell through the same filesystem-backed job machinery used by
 /// explicit background jobs. Commands that finish before their threshold are
 /// returned synchronously; longer commands remain detached and report their
 /// shell_id. This intentionally mirrors upstream's default 60-second
 /// auto-background behavior.
-priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, auto_background_after: u64, timeout_ms: u64) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } {
+priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, auto_background_after: u64, timeout_ms: u64) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if input.command.trim().is_empty() { return err("command must not be empty") }
     if input.job_root.is_empty() { return run_shell(input.working_root, input.command, 120_000) }
-    let id = try {
-        std.Uuid.v7()?.text()
-    } catch {
-        std.os.Errno { .. } => "job-${std.time.wall_ns()}",
-    }
+    let id = next_job_id(input.job_root)
     let started = start_background_job_with_id(input, id)
     if started.is_error { return started }
     let threshold_ms = if run_in_background { 1_000 } else { (if auto_background_after == 0 { 60 } else { auto_background_after }) * 1_000 }
@@ -1684,17 +1722,21 @@ priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, au
     }
     if job_exit_text(input.job_root, id) is .Some(code) {
         let output = job_log_text(input.job_root, id)
-        let text = if output.is_empty() { "no output" } else { truncate_shell_output(output, input.job_root, id) }
+        let text = truncate_shell_output(output, input.job_root, id)
         if code != "0" {
-            if !text.is_empty() { text.push("\n") }
-            text.push("exit code $code")
+            text.push("\n")
+            text.push("Exit code $code")
         }
+        if text.is_empty() { return ok("no output") }
+        text.push("\n\n<cwd>")
+        text.push(input.working_root)
+        text.push("</cwd>")
         return ok(text)
     }
     if run_in_background {
-        ok("Background shell started with ID: $id\n\nUse job_output with this shell_id to read output, and job_kill to stop it.")
+        ok("Background shell started with ID: $id\n\nUse job_output tool to view output or job_kill to terminate.")
     } else {
-        ok("Command is taking longer than expected and has been moved to background.\n\nBackground shell ID: $id\n\nUse job_output with this shell_id to read output, and job_kill to stop it.")
+        ok("Command is taking longer than expected and has been moved to background.\n\nBackground shell ID: $id\n\nUse job_output tool to view output or job_kill to terminate.")
     }
 }
 
@@ -1847,7 +1889,7 @@ pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root:
 }
 
 /// Execute one built-in tool call by name with a JSON object argument.
-pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, http.Client } {
+pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, http.Client } {
     let saving_fetch = name == "fetch" && file_path_field(args).is_some()
     if (!read_only(name) || saving_fetch) && mode == "normal" {
         let denied = false
@@ -2295,6 +2337,24 @@ test "grep emits upstream grouped newest-first match format" {
         assert grep_path(GrepInput { root: root.clone(), path: ".", pattern: "missing" }).content == "No files found"
         assert grep_path(GrepInput { root: root.clone(), path: ".", pattern: "" }).is_error
         assert grep_path(GrepInput { root: root.clone(), path: ".", pattern: "needle.omega", literal_text: true }).content == "No files found"
+    }
+}
+
+test "bash foreground output uses upstream cwd framing exit status and sequential ids" {
+    provide { std.sys.Host } {
+        let root = "/tmp/crush-bash-shape-test"
+        let jobs = std.path.join(root, "jobs")
+        let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
+        std.sys.Fs.make_dir_all(jobs)?
+        let quick = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "printf quick", job_root: jobs.clone() }, false, 5, 0)
+        assert quick.content == "quick\n\n<cwd>$root</cwd>"
+        let silent = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "true", job_root: jobs.clone() }, false, 5, 0)
+        assert silent.content == "no output"
+        let failed = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "exit 2", job_root: jobs.clone() }, false, 5, 0)
+        assert failed.content == "\nExit code 2\n\n<cwd>$root</cwd>"
+        let background = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "sleep 3", job_root: jobs.clone() }, true, 5, 0)
+        assert background.content.starts_with("Background shell started with ID: 004\n\nUse job_output tool to view output or job_kill to terminate.")
+        let _ = kill_background_job(jobs, "004")
     }
 }
 
