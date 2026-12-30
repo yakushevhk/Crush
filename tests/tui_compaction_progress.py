@@ -46,6 +46,26 @@ def normalize_raw_spinner(text):
     return text
 
 
+def normalize_final_card(capture):
+    lines = capture.splitlines()
+    start = next((index for index, line in enumerate(lines) if ">8" in line), None)
+    if start is None:
+        return []
+    card = lines[start:start + 9]
+    while len(card) < 9:
+        card.append("")
+    out = []
+    for line in card:
+        line = re.sub(r"in \d+s", "in Ns", line)
+        line = re.sub(r"\d\d:\d\d", "TIME", line)
+        line = re.sub(r"/tmp/compaction-progress-proof-[^/\s]+", lambda m: "R" * len(m.group(0)), line)
+        line = re.sub(r"data-progress-(?:upstream|blood)", "SIDE", line)
+        line = re.sub(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", lambda m: "0" * len(m.group(0)), line)
+        line = re.sub(r"\d{10}-[0-9a-f]{12}\.txt", lambda m: "0" * len(m.group(0)), line)
+        out.append(line)
+    return out
+
+
 def run_one(binary, side, project, root):
     data = root / f"data-progress-{side}"
     data.mkdir()
@@ -98,6 +118,9 @@ def main():
     upstream_pill_raw = normalize_raw_spinner(upstream["mid_raw"]).splitlines()[20:23]
     blood_pill_raw = normalize_raw_spinner(blood["mid_raw"]).splitlines()[20:23]
     pill_sgr = compare_sgr_lines(upstream_pill_raw, blood_pill_raw, canonical=True)
+    upstream_final_card = normalize_final_card(upstream["final"])
+    blood_final_card = normalize_final_card(blood["final"])
+    final_card_diffs = [{"row": index + 1, "upstream": upstream_final_card[index], "blood": blood_final_card[index]} for index in range(min(len(upstream_final_card), len(blood_final_card))) if upstream_final_card[index] != blood_final_card[index]]
     structural = {
         "upstream_dialog": "Compact Session" in upstream["dialog"] and "Instructions" in upstream["dialog"],
         "blood_dialog": "Compact Session" in blood["dialog"] and "Instructions" in blood["dialog"],
@@ -112,6 +135,9 @@ def main():
         "upstream_no_child_processes": upstream["stats"] is not None and upstream["stats"].get("children") == 0,
         "blood_no_child_processes": blood["stats"] is not None and blood["stats"].get("children") == 0,
         "pill_canonical_sgr": pill_sgr["rows"] == 0 and pill_sgr["cells"] == 0,
+        "final_card_rows": len(final_card_diffs) == 0 and len(upstream_final_card) == 9 and len(blood_final_card) == 9,
+        "final_estimated_usage": "~0% (0)" in upstream["final"] and "~0% (0)" in blood["final"],
+        "final_token_estimate": "Replaced 2 earlier messages • ~8 tokens" in upstream["final"] and "Replaced 2 earlier messages • ~8 tokens" in blood["final"],
     }
     passed = not diffs and all(structural.values())
     artifact = {
@@ -126,19 +152,22 @@ def main():
         "structural": structural,
         "diffs": diffs,
         "pill_canonical_sgr": pill_sgr,
+        "final_card_diffs": final_card_diffs,
+        "upstream_final_card_normalized": upstream_final_card,
+        "blood_final_card_normalized": blood_final_card,
         "upstream_mid": upstream["mid"],
         "blood_mid": blood["mid"],
         "upstream_final": upstream["final"],
         "blood_final": blood["final"],
         "process_stats": {"upstream": upstream["stats"], "blood": blood["stats"]},
-        "scope": "physical paired loopback proof at 120x30: deterministic streamsetup turn, direct Compact Session command, slowcompact instruction delaying the checkpoint response, mid-flight capture, and final completion. Validates upstream-shaped compaction pill text/position/color-bearing row shape, hidden command echo, Hang on editor placeholder, completion, and child-process audit. Braille spinner phase, scrambled pending glyphs, wall-clock elapsed seconds, and clock digits are normalized because independent processes cannot be cycle-aligned.",
+        "scope": "physical paired loopback proof at 120x30: deterministic streamsetup turn, direct Compact Session command, slowcompact instruction delaying the checkpoint response, mid-flight capture, and final completion. Validates upstream-shaped compaction pill text/position/color-bearing row shape, hidden command echo, Hang on editor placeholder, completion, final card alignment/separator-aware transcript wrapping, ceil-per-message token estimate, zeroed estimated usage after checkpoint adoption, and child-process audit. Braille spinner phase, scrambled pending glyphs, wall-clock elapsed seconds, and clock digits are normalized because independent processes cannot be cycle-aligned.",
         "known_gaps": [
             "streaming checkpoint token progress after the first delta, exact output-token budgets, reasoning phase, compaction progress throttle, truncation/narrow sizes, failure/cancel outcome pill/toast, cross-session visibility, queued/todo priority interactions, and byte/SGR/pixel parity remain open",
         ],
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "tui-compaction-progress-proof-2026-12-30.json"
     out.write_text(json.dumps(artifact, indent=2) + "\n")
-    print(json.dumps({"passed": passed, "visual_rows_match": not diffs, "structural_failed": sorted(k for k, v in structural.items() if not v), "diff_count": len(diffs), "pill_sgr_cells": pill_sgr["cells"]}))
+    print(json.dumps({"passed": passed, "visual_rows_match": not diffs, "structural_failed": sorted(k for k, v in structural.items() if not v), "diff_count": len(diffs), "pill_sgr_cells": pill_sgr["cells"], "final_card_diffs": len(final_card_diffs)}))
     if not passed:
         raise SystemExit(1)
 

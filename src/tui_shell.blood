@@ -98,6 +98,7 @@ priv struct TuiShellState {
     completion_tokens: u64 = 0,
     total_tokens: u64 = 0,
     cost: f64 = 0.0,
+    estimated_usage: bool = false,
     stream_open: bool = false,
     stream_raw: str = "",
     stream_start_index: u64 = 0,
@@ -1788,6 +1789,41 @@ priv fn wrap_hard_text(text: str, width: u64) -> Vec<str> {
     out
 }
 
+priv fn wrap_path_note_text(text: str, width: u64) -> Vec<str> {
+    if width == 0u64 || text.len() <= width { return [text.clone()] }
+    let segments: Vec<str> = []
+    let current = ""
+    for index in 0u64..text.len() {
+        let byte = text.byte(index)
+        current.push_scalar(byte.to_u32())
+        if byte == ' ' || byte == '/' || byte == '\\' || byte == '-' {
+            segments.push(current.clone())
+            current = ""
+        }
+    }
+    if !current.is_empty() { segments.push(current.clone()) }
+    let out: Vec<str> = []
+    let line = ""
+    for segment in segments {
+        if !line.is_empty() && line.len() + segment.len() > width {
+            out.push(line.clone())
+            line = ""
+        }
+        let rest = segment.clone()
+        while rest.len() > width {
+            if !line.is_empty() {
+                out.push(line.clone())
+                line = ""
+            }
+            out.push(rest[..width].clone())
+            rest = rest[width..rest.len()].clone()
+        }
+        line.push(rest)
+    }
+    if !line.is_empty() { out.push(line.clone()) }
+    out
+}
+
 priv fn render_animation_line<Msg>(mut v: tui.View<Msg>, frame: u64, label: str) {
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         v.span("  ", tui.Style {})
@@ -1844,7 +1880,7 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             v.span(line[17u64..line.len()], tui.Style { foreground: ansi256(255u8), bold: true })
         }
     } else if line.starts_with("┃COMPACTNOTE┃") {
-        for wrapped in wrap_hard_text(line[17u64..line.len()].clone(), wrap_width) {
+        for wrapped in wrap_path_note_text(line[17u64..line.len()].clone(), wrap_width) {
             v.rich(tui.TextOptions { width: .Fill }) { mut v =>
                 v.span("  ", tui.Style {})
                 v.span(wrapped, ansi_style(59u8))
@@ -2932,7 +2968,7 @@ priv fn render_sidebar<Msg>(mut v: tui.View<Msg>, state: TuiShellState, height: 
     }
     let cost_text = std.text.fmt_f64_fixed(state.cost, 2u64)
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-        v.span("  0% ", ansi_style(102u8))
+        v.span(if state.estimated_usage { "  ~0% " } else { "  0% " }, ansi_style(102u8))
         v.span("(${state.prompt_tokens + state.completion_tokens}) ", ansi_style(59u8))
         v.span("$$$cost_text", ansi_style(102u8))
     }
@@ -3454,6 +3490,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             if tui_latest_session_meta(state.data_dir) is .Some(latest) {
                 state.session_title = latest.title.clone()
                 state.cost = latest.cost
+                state.estimated_usage = latest.estimated_usage
                 if state.session.is_empty() { state.session = latest.id.clone() }
             }
             .Redraw
@@ -3510,6 +3547,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 state.completion_tokens = latest.completion_tokens
                 state.total_tokens = latest.total_tokens
                 state.cost = latest.cost
+                state.estimated_usage = latest.estimated_usage
                 if state.session.is_empty() { state.session = latest.id.clone() }
                 let completed_model = tui_effective_large_model(state)
                 if !completed_model.model.is_empty() {
@@ -4150,6 +4188,7 @@ priv fn tui_settle_compaction_preview(data_dir: str, session_id: str, keep: bool
         if !found { return false }
         session.save_messages(store, session_id, kept)?
         session.sync_meta(store, session_id)?
+        if keep { session.apply_checkpoint_usage(store, session_id)? }
         true
     } catch {
         std.sys.IoError { .. } => false,
@@ -4168,6 +4207,20 @@ priv fn tui_apply_checkpoint_decision(mut state: TuiShellState, keep: bool) -> b
     state.compact_preview_focused = false
     state.has_checkpoint = tui_compaction_checkpoint_present(state.data_dir, state.session)
     state.lines = tui_transcript_lines(state.data_dir, state.session)
+    let usage_synced = try {
+        let meta = session.load_meta(tui_session_store(state.data_dir), state.session)?
+        state.prompt_tokens = meta.prompt_tokens
+        state.completion_tokens = meta.completion_tokens
+        state.total_tokens = meta.total_tokens
+        state.cost = meta.cost
+        state.estimated_usage = meta.estimated_usage
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+        std.Malformed { .. } => false,
+        std.json.Bad { .. } => false,
+    }
+    let _ = usage_synced
     state.status = if keep { "checkpoint kept" } else { "checkpoint discarded" }
     true
 }
@@ -4360,7 +4413,6 @@ priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys
                     lines.push("")
                 }
             } else if msg.role == session.Role.System && msg.content.contains("checkpoint") {
-                lines.push("")
                 lines.push("┃COMPACTSCI┃")
                 lines.push("")
                 lines.push("┃COMPACTHEAD┃Session Summary")
@@ -6587,6 +6639,16 @@ test "compaction card extracts visible body and deterministic note" {
         assert compaction_attr_str("<compaction_info transcript_path=\"/tmp/full.txt\">", "transcript_path") == "/tmp/full.txt"
     let legacy = "<summary>legacy summary</summary>\n\n<compaction_info>\nThis checkpoint replaces 2 earlier messages.\n</compaction_info>"
     assert compaction_card_body(legacy) == "legacy summary"
+}
+
+test "compaction note wrapping prefers path separators" {
+    let wrapped = wrap_path_note_text("Full transcript: /tmp/compaction-progress-proof-hb9y1flx/data-progress-upstream/compaction/f0f792d0-0798-4c1d-855a-3cc914cc3c64/1798669335-d1a90f6d0373.txt", 82u64)
+    assert wrapped.len() == 2u64
+    assert wrapped[0].ends_with("data-progress-upstream/")
+    assert wrapped[1].starts_with("compaction/")
+    let uuid_wrap = wrap_path_note_text("Full transcript: /tmp/compactpill-5ur8tx7k/data/compaction/e43eb5d2-a473-4646-80e9-4233de33b2f0/1798669528-76cf71614434.txt", 82u64)
+    assert uuid_wrap[0] == "Full transcript: /tmp/compactpill-5ur8tx7k/data/compaction/e43eb5d2-a473-4646-"
+    assert uuid_wrap[1].starts_with("80e9-")
 }
 
 test "compaction pill uses upstream braille order and active state" {

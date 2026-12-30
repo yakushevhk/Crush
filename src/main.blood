@@ -334,11 +334,12 @@ priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Stor
     if summary.is_empty() {
         return CompactionWriteResult { error: "compaction did not produce a summary" }
     }
-    let transcript_bytes: u64 = 0
+    let estimated_tokens: u64 = 0
     for message in opened.messages {
-        transcript_bytes += message.content.len()
+        if !message.content.is_empty() {
+            estimated_tokens += (message.content.len() + 3u64) / 4u64
+        }
     }
-    let estimated_tokens = transcript_bytes / 4u64
     let checkpoint = summary.clone()
     checkpoint.push("
 
@@ -372,6 +373,7 @@ When you need an exact quote, error message, or file body from before this check
     let wrote = try {
         session.append_message(store, message)?
         session.sync_meta(store, session_id)?
+        if !options.preview { session.apply_checkpoint_usage(store, session_id)? }
         true
     } catch {
         std.sys.IoError { .. } => false,
