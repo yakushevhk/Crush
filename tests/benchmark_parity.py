@@ -332,11 +332,11 @@ def wait_token(session, needle, timeout=5.0):
         text = capture(session)
         polls += 1
         if compact_needle in "".join(text.split()):
-            return True, text, polls
+            return True, now() - start, polls
         time.sleep(0.02)
     text = capture(session)
     polls += 1
-    return compact_needle in "".join(text.split()), text, polls
+    return compact_needle in "".join(text.split()), now() - start, polls
 
 
 def wait_idle(session, timeout=5.0):
@@ -393,7 +393,7 @@ def proc_stats(pid):
         return None
 
 
-def launch(binary, side, project, data, width, height, unique):
+def launch(binary, side, project, data, width, height, unique, global_data=None):
     session = f"bench-{side}-{unique}-{os.getpid()}"
     pidfile = pathlib.Path(f"/tmp/{session}.pid")
     try:
@@ -406,6 +406,9 @@ def launch(binary, side, project, data, width, height, unique):
     else:
         env = "TERM=xterm-256color CRUSH_TUI=1"
         args = f"{shlex.quote(str(binary))} --cwd {shlex.quote(str(project))} --data-dir {shlex.quote(str(data))} --normal interactive"
+    if global_data is not None:
+        pathlib.Path(global_data).mkdir(parents=True, exist_ok=True)
+        env += f" CRUSH_GLOBAL_DATA={shlex.quote(str(global_data))}"
     command = f"cd {shlex.quote(str(project))} && echo $$ > {shlex.quote(str(pidfile))} && exec env {env} {args}"
     result = tmux("new-session", "-d", "-s", session, "-x", width, "-y", height, command)
     if result.returncode != 0 and "server exited unexpectedly" in result.stderr:

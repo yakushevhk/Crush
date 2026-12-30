@@ -3691,7 +3691,7 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
     .Redraw
 }
 
-priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<agent_events.PermissionDecision>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc } {
+priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<agent_events.PermissionDecision>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc } {
     if ev is .Background { rgb, .. } {
         if !state.terminal_bg_owned {
             state.original_bg_rgb = rgb
@@ -3794,7 +3794,16 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                         state.provider = selected.provider.clone()
                         state.model = selected.id.clone()
                         state.model_title = selected.title.clone()
+                        let model_type = if state.models_type_small { "small" } else { "large" }
                         state.notice = if state.models_type_small { "Small model changed to ${selected.title}" } else { "Large model changed to ${selected.title}" }
+                        let _saved = try {
+                            config.save_preferred_model(model_type, config.SelectedModel { provider: selected.provider.clone(), model: selected.id.clone() })?
+                            true
+                        } catch {
+                            std.sys.IoError { .. } => false,
+                            std.Malformed { .. } => false,
+                            std.json.Bad { .. } => false,
+                        }
                         state.status = "model switched"
                     }
                 }

@@ -224,6 +224,7 @@ pub struct OptionsConfig {
 pub struct CrushConfig {
     pub providers: Map<str, ProviderConfig> = Map.new(),
     pub models: Map<str, SelectedModel> = Map.new(),
+    pub recent_models: Map<str, Vec<SelectedModel>> = Map.new(),
     pub permissions: PermissionConfig = PermissionConfig {},
     pub options: OptionsConfig = OptionsConfig {},
     pub hooks: Map<str, Vec<HookConfig>> = Map.new(),
@@ -286,6 +287,13 @@ priv fn json_object(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
         values.push(value.clone())
     }
     .Object { keys, values }
+}
+
+priv fn json_object_get(value: std.json.Value, wanted: str) -> Option<std.json.Value> {
+    match value {
+        .Object { keys, values } => json_get(keys, values, wanted),
+        _ => .None,
+    }
 }
 
 priv fn json_object_set(move base: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
@@ -1252,12 +1260,71 @@ pub fn global_config_dir() -> str needs { std.sys.Env } {
     std.path.join(std.path.join(home, ".config"), "crush")
 }
 
+pub fn global_data_config_path() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("CRUSH_GLOBAL_DATA") is .Some(custom) {
+        return std.path.join(custom, "crush.json")
+    }
+    if std.sys.Env.var("XDG_DATA_HOME") is .Some(xdg) {
+        return std.path.join(std.path.join(xdg, "crush"), "crush.json")
+    }
+    let home = std.sys.Env.var("HOME") ?? "."
+    std.path.join(std.path.join(std.path.join(std.path.join(home, ".local"), "share"), "crush"), "crush.json")
+}
+
+/// Persist a preferred model and its type-scoped recents to upstream's
+/// machine-owned global data config. The file is machine state rather than the
+/// user's project config, so project crush.json files are deliberately left
+/// untouched. Existing unknown keys are preserved.
+pub fn save_preferred_model(model_type: str, selected: SelectedModel) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let path = global_data_config_path()
+    let root = if std.sys.Fs.exists(path)? {
+        std.json.Value.parse(std.sys.Fs.read_text(path)?)?
+    } else {
+        json_object([])
+    }
+    let models_base = json_object_get(root, "models") ?? json_object([])
+    let selected_json = json_object([
+        ("model", std.json.Value.Str { value: selected.model.clone() }),
+        ("provider", std.json.Value.Str { value: selected.provider.clone() }),
+    ])
+    let models = json_object_set(move models_base, model_type, selected_json)
+    let root = json_object_set(move root, "models", models)
+
+    let cfg = if std.sys.Fs.exists(path)? { decode_json(std.sys.Fs.read_text(path)?)? } else { CrushConfig.empty() }
+    if !selected.provider.is_empty() && !selected.model.is_empty() {
+        let entry = SelectedModel { provider: selected.provider.clone(), model: selected.model.clone() }
+        let recents: Vec<SelectedModel> = [entry.clone()]
+        if cfg.recent_models.lookup(model_type) is .Some(existing) {
+            for old in existing {
+                if old.provider != entry.provider || old.model != entry.model {
+                    if recents.len() < 5u64 { recents.push(old.clone()) }
+                }
+            }
+        }
+        let recent_objects = std.buf.new<std.json.Value>()
+        for recent in recents {
+            recent_objects.push(json_object([
+                ("model", std.json.Value.Str { value: recent.model.clone() }),
+                ("provider", std.json.Value.Str { value: recent.provider.clone() }),
+            ]))
+        }
+        let recents_json = std.json.Value.List { items: recent_objects }
+        let recents_base = json_object_get(root, "recent_models") ?? json_object([])
+        let recents_obj = json_object_set(move recents_base, model_type, recents_json)
+        root = json_object_set(move root, "recent_models", recents_obj)
+    }
+    let parent = std.path.parent(path) ?? ""
+    if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }
+    std.sys.write_text(path, std.json.encode(root))?
+}
+
 priv fn global_config_candidates() -> Vec<str> needs { std.sys.Env } {
     let dir = global_config_dir()
     [
         "/etc/crush/crush.json",
         std.path.join(dir, "crush.json"),
         std.path.join(dir, "crushrc"),
+        global_data_config_path(),
     ]
 }
 

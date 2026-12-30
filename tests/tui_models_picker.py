@@ -82,7 +82,8 @@ def run_multi(binary, label):
     (project / "crush.json").write_text(json.dumps(cfg))
     data = root / "data"
     data.mkdir()
-    session, _pid = bp.launch(binary, label, project, data, 120, 30, f"modelsw{label}")
+    global_data = root / "global-data"
+    session, _pid = bp.launch(binary, label, project, data, 120, 30, f"modelsw{label}", global_data=global_data)
     out = {"label": label, "passed": False}
     try:
         checks = {}
@@ -100,6 +101,30 @@ def run_multi(binary, label):
         checks["notice_seen"] = "OKAY!  Large model changed to Synthetic Two" in out["after"]
         out["passed"] = all(checks.values())
         out["checks"] = checks
+        subprocess.run(["tmux", "kill-session", "-t", session], capture_output=True)
+        global_file = global_data / "crush.json"
+        out["global_config_text"] = global_file.read_text() if global_file.exists() else ""
+        try:
+            out["global_config"] = json.loads(out["global_config_text"])
+        except Exception:
+            out["global_config"] = {}
+        session2, _pid2 = bp.launch(binary, label, project, data, 120, 30, f"modelre{label}", global_data=global_data)
+        try:
+            checks["restart_ready"] = bp.wait_text(session2, "NORMAL", timeout=5)[0]
+            time.sleep(0.35)
+            out["restart"] = bp.capture(session2)
+            # The project fixture explicitly pins models.large, so upstream's
+            # higher-priority project config intentionally overrides the
+            # machine-owned preference on restart. This check is therefore a
+            # precedence check, not a failure of persistence.
+            checks["restart_project_precedence"] = "◇ Synthetic One via local" in out["restart"]
+            checks["global_large_saved"] = out["global_config"].get("models", {}).get("large", {}).get("model") == "synthetic-two"
+            checks["global_recent_saved"] = (out["global_config"].get("recent_models", {}).get("large") or [{}])[0].get("model") == "synthetic-two"
+            checks["project_config_untouched"] = cfg == json.loads((project / "crush.json").read_text())
+            out["passed"] = all(checks.values())
+            out["checks"] = checks
+        finally:
+            subprocess.run(["tmux", "kill-session", "-t", session2], capture_output=True)
     finally:
         subprocess.run(["tmux", "kill-session", "-t", session], capture_output=True)
         server.shutdown()
@@ -114,6 +139,8 @@ def compare(upstream, blood, upstream_multi, blood_multi):
         "multi_initial_central_equal": central_lines(upstream_multi["initial"]) == central_lines(blood_multi["initial"]),
         "upstream_multi_passed": upstream_multi["passed"],
         "blood_multi_passed": blood_multi["passed"],
+        "global_large_equal": upstream_multi["global_config"].get("models", {}).get("large") == blood_multi["global_config"].get("models", {}).get("large"),
+        "global_recent_large_equal": upstream_multi["global_config"].get("recent_models", {}).get("large") == blood_multi["global_config"].get("recent_models", {}).get("large"),
         "upstream_passed": upstream["passed"],
         "blood_passed": blood["passed"],
     }
