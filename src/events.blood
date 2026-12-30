@@ -29,6 +29,7 @@ pub enum AgentEvent {
 pub struct AgentBridge {
     pub events: Option<std.sync.Sink<AgentEvent>> = .None,
     pub permission_decisions: Option<std.sync.Receiver<PermissionDecision>> = .None,
+    pub cancel_file: str = "",
 }
 
 
@@ -39,6 +40,7 @@ pub fn AgentBridge.share(bridge: view AgentBridge) -> AgentBridge {
     AgentBridge {
         events: if bridge.events is .Some(sink) { .Some(sink.share()) } else { .None },
         permission_decisions: if bridge.permission_decisions is .Some(receiver) { .Some(receiver.share()) } else { .None },
+        cancel_file: bridge.cancel_file.clone(),
     }
 }
 

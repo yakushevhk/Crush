@@ -1250,6 +1250,7 @@ pub struct BackgroundJobStart {
     pub command: str = "",
     pub description: str = "",
     pub job_root: str = "",
+    pub cancel_file: str = "",
 }
 
 priv fn hex_nibble(value: u8) -> u8 {
@@ -1403,7 +1404,7 @@ priv fn start_background_job_with_id(input: BackgroundJobStart, id: str) -> Tool
             stdin: std.sys.StdinMode.Null,
             stdout: std.sys.Stream.File { path: log_path.clone(), append: false },
             stderr: std.sys.Stream.MergeStdout,
-            own_group: false,
+            own_group: true,
             reset_sigpipe: true,
             detached: true,
         }
@@ -1718,6 +1719,11 @@ priv fn next_job_id(job_root: str) -> str needs { std.sys.Fs } {
     hex_job_id(highest + 1)
 }
 
+priv fn cancel_file_requested(path: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() { return false }
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
 /// Run a shell through the same filesystem-backed job machinery used by
 /// explicit background jobs. Commands that finish before their threshold are
 /// returned synchronously; longer commands remain detached and report their
@@ -1734,6 +1740,10 @@ priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, au
     let waited: u64 = 0
     while waited < wait_limit_ms {
         if job_exit_text(input.job_root, id).is_some() { break }
+        if cancel_file_requested(input.cancel_file) {
+            let _ = kill_background_job(input.job_root, id)
+            return err("command cancelled")
+        }
         std.sys.Clock.sleep(std.time.millis(100))
         waited += 100
     }
@@ -1938,6 +1948,7 @@ pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root:
 
 /// Execute one built-in tool call by name with a JSON object argument.
 pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>, move bridge: agent_events.AgentBridge) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, http.Client } {
+    let cancel_file = bridge.cancel_file.clone()
     let saving_fetch = name == "fetch" && file_path_field(args).is_some()
     if (!read_only(name) || saving_fetch) && mode == "normal" {
         let denied = false
@@ -2064,7 +2075,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
                     std.Malformed { .. } => return err("unsafe working_dir: $working_dir"),
                 }
             }
-            run_shell_managed(BackgroundJobStart { working_root, command, description: string_field(args, "description") ?? "", job_root: job_root.clone() }, bool_field(args, "run_in_background") ?? false, u64_field(args, "auto_background_after") ?? 0, u64_field(args, "timeout_ms") ?? 0)
+            run_shell_managed(BackgroundJobStart { working_root, command, description: string_field(args, "description") ?? "", job_root: job_root.clone(), cancel_file }, bool_field(args, "run_in_background") ?? false, u64_field(args, "auto_background_after") ?? 0, u64_field(args, "timeout_ms") ?? 0)
         },
         "job_output" => background_job_output(job_root, string_field(args, "shell_id") ?? "", bool_field(args, "wait") ?? false),
         "job_kill" => kill_background_job(job_root, string_field(args, "shell_id") ?? ""),

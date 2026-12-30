@@ -1737,6 +1737,7 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
                     let bridge = agent_events.AgentBridge {
                         events: .Some(event_sink.share()),
                         permission_decisions: .Some(decision_receiver.share()),
+                        cancel_file: job.cancel_file.clone(),
                     }
                     run_cmd(RunOptions {
                         words: [job.prompt.clone()],

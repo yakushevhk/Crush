@@ -1424,6 +1424,11 @@ pub fn should_auto_compact(used_tokens: u64, context_window: u64, max_output_tok
     context_window - used_tokens <= compaction_reserve(context_window, max_output_tokens)
 }
 
+priv fn bridge_cancel_requested(bridge: view agent_events.AgentBridge) -> bool needs { std.sys.Fs } {
+    if bridge.cancel_file.is_empty() { return false }
+    try { std.sys.Fs.exists(bridge.cancel_file)? } catch { std.sys.IoError { .. } => false }
+}
+
 /// Execute the first bounded coder-agent loop. It is intentionally small: one
 /// agent, one model, non-streaming requests, and a fixed step ceiling. It is
 /// nevertheless a real tool-use loop rather than a provider-only completion.
@@ -1458,6 +1463,9 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
         fire_turn_hooks(turn_hook_input(turn_hook_base, "TurnStart", input.turn_start_hooks, ""))
     }
     while steps < MAX_STEPS {
+        if bridge_cancel_requested(bridge) {
+            return failure("cancelled", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+        }
         steps += 1
         if input.max_cost_usd > 0.0 && input.starting_cost_usd + cost >= input.max_cost_usd {
             let error = "session cost limit reached: $${input.starting_cost_usd + cost} of $${input.max_cost_usd}"
@@ -1629,6 +1637,9 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                     if !result.content.is_empty() { result.content.push("\n") }
                     result.content.push("Hook feedback: ${post_outcome.deny_reason}")
                 }
+            }
+            if bridge_cancel_requested(bridge) {
+                return failure("cancelled", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
             }
             if verbose {
                 let state = if result.is_error { "error" } else { "ok" }

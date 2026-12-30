@@ -635,6 +635,11 @@ priv fn run_elapsed_parts(started_ns: i64) -> (u64, str) needs { std.sys.Clock }
     (elapsed_seconds, if finished_rfc.len() >= 16u64 { finished_rfc[11u64..16u64].clone() } else { "00:00" })
 }
 
+priv fn bridge_cancel_requested(bridge: view agent_events.AgentBridge) -> bool needs { std.sys.Fs } {
+    if bridge.cancel_file.is_empty() { return false }
+    try { std.sys.Fs.exists(bridge.cancel_file)? } catch { std.sys.IoError { .. } => false }
+}
+
 priv fn emit_run_failure(bridge: view agent_events.AgentBridge, text: str, started_ns: i64) -> bool needs { std.sys.Clock } {
     if bridge.events is .Some(sink) {
         let (elapsed_seconds, finished_hhmm) = run_elapsed_parts(started_ns)
@@ -914,6 +919,9 @@ $arg_prompt" }
             agent.run_lifecycle_hooks(agent.LifecycleHookInput { hooks: session_end_hooks, event: "SessionEnd", session_id: session_id.clone(), root: root.clone(), reason: "exit" })
         }
         if outcome.failed {
+            if bridge_cancel_requested(bridge) {
+                return 1
+            }
             if bridge.events is .Some(sink) {
                 let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .Done { text: outcome.error.clone(), failed: true, cancelled: false, elapsed_seconds: run_elapsed_parts(started_ns).0, finished_hhmm: run_elapsed_parts(started_ns).1 })
             } else {
