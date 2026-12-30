@@ -68,6 +68,7 @@ class BenchHandler(BaseHTTPRequestHandler):
     lock = threading.Lock()
     close_times = {}
     drop_attempts = {}
+    retry_attempt_times = {}
     request_count = 0
     agent_count = 0
     request_models = []
@@ -233,6 +234,28 @@ class BenchHandler(BaseHTTPRequestHandler):
                     except OSError:
                         return
                     time.sleep(0.05)
+                return
+            if text.startswith("retryafter"):
+                key = text.strip()
+                now = time.perf_counter()
+                with type(self).lock:
+                    type(self).retry_attempt_times.setdefault(key, []).append(now)
+                    attempts = len(type(self).retry_attempt_times[key])
+                if attempts == 1:
+                    body = b"rate limited"
+                    self.send_response(503)
+                    self.send_header("content-type", "text/plain")
+                    self.send_header("retry-after-ms", "120")
+                    self.send_header("content-length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                body = self.finish_payload("retry after ok").encode()
+                self.send_response(200)
+                self.send_header("content-type", "text/event-stream")
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
                 return
             if text.startswith("openpartial"):
                 self.send_headers()

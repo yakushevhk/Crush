@@ -1813,6 +1813,49 @@ priv fn retryable_provider_status(status: u16) -> bool {
     status == 408 || status == 429 || status == 500 || status == 502 || status == 503 || status == 504
 }
 
+
+priv fn parse_provider_float(text: str) -> Option<f64> {
+    try {
+        .Some(std.num.parse_f64(text)?)
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+}
+
+priv fn retry_date_delay_ns_at(value: str, now_ns: i64) -> u64 {
+    // Go's time.Parse(time.RFC1123) accepts the fixed IMF-fixdate shape only;
+    // do that narrow shape check before using the broader HTTP-date parser.
+    if value.len() != 29u64 { return 0u64 }
+    if value.byte(3) != ',' || value.byte(4) != ' ' || value.byte(7) != ' ' || value.byte(11) != ' ' || value.byte(16) != ' ' || value.byte(19) != ':' || value.byte(22) != ':' || value.byte(25) != ' ' { return 0u64 }
+    if http.parse_date(value) is .Some(timestamp) {
+        if timestamp.ns > now_ns { return (timestamp.ns - now_ns).to_u64() }
+    }
+    0u64
+}
+
+/// Fantasy-compatible retry delay selection at one explicit clock reading.
+/// Millisecond headers take precedence; fractional values truncate to whole
+/// nanoseconds like Go's time.Duration conversion, and unreasonable,
+/// zero, or negative values fall back to exponential backoff.
+priv fn provider_retry_delay_ns_at(retry_after_ms: str, retry_after: str, fallback_ns: u64, now_ns: i64) -> u64 {
+    let delay_ns = 0u64
+    if !retry_after_ms.is_empty() && parse_provider_float(retry_after_ms) is .Some(ms) && ms > 0.0 {
+        delay_ns = (ms * 1_000_000.0).to_u64()
+    }
+    if delay_ns == 0u64 && !retry_after.is_empty() {
+        if parse_provider_float(retry_after) is .Some(seconds) && seconds > 0.0 {
+            delay_ns = (seconds * 1_000_000_000.0).to_u64()
+        } else {
+            delay_ns = retry_date_delay_ns_at(retry_after, now_ns)
+        }
+    }
+    if delay_ns > 0u64 && (delay_ns < 60_000_000_000u64 || delay_ns < fallback_ns) { delay_ns } else { fallback_ns }
+}
+
+priv fn provider_retry_delay_ns(retry_after_ms: str, retry_after: str, fallback_ns: u64) -> u64 needs { std.sys.Clock } {
+    provider_retry_delay_ns_at(retry_after_ms, retry_after, fallback_ns, std.time.wall_ns())
+}
+
 priv fn provider_cancel_requested(cancel_file: str) -> bool needs { std.sys.Fs } {
     if cancel_file.is_empty() { return false }
     try { std.sys.Fs.exists(cancel_file)? } catch { std.sys.IoError { .. } => false }
@@ -1869,9 +1912,12 @@ priv fn open_provider_post(url: str, payload: str, options: http.RequestOptions,
             try {
                 let opened = http.Client.open(req)?
                 if retryable_provider_status(opened.status) {
+                    let retry_ms = http.OpenedResponse.header(opened, "retry-after-ms") ?? ""
+                    let retry_after = http.OpenedResponse.header(opened, "retry-after") ?? ""
                     let (_, _, body): (u16, http.ClientHeaders, http.BodyHandle) = http.OpenedResponse.into_parts(move opened)
                     discard_open_body(move body)
-                    cancel_during_retry = sleep_or_provider_cancel(if attempt == 0 { 5_000_000_000u64 } else if attempt == 1 { 10_000_000_000u64 } else { 20_000_000_000u64 }, cancel_file)
+                    let fallback = if attempt == 0 { 5_000_000_000u64 } else if attempt == 1 { 10_000_000_000u64 } else { 20_000_000_000u64 }
+                    cancel_during_retry = sleep_or_provider_cancel(provider_retry_delay_ns(retry_ms, retry_after, fallback), cancel_file)
                     if !cancel_during_retry { continue }
                 } else {
                     return opened
@@ -2444,6 +2490,19 @@ test "configured catalog metadata feeds model selection" {
     }
 }
 
+
+test "provider retry delay headers match fantasy precedence bounds and fallback" {
+    assert provider_retry_delay_ns_at("120", "5", 5_000_000_000u64, 0) == 120_000_000u64
+    assert provider_retry_delay_ns_at("1.5", "5", 5_000_000_000u64, 0) == 1_500_000u64
+    assert provider_retry_delay_ns_at("invalid", "1.5", 5_000_000_000u64, 0) == 1_500_000_000u64
+    assert provider_retry_delay_ns_at("", "0.5", 5_000_000_000u64, 0) == 500_000_000u64
+    assert provider_retry_delay_ns_at("0.5", "2", 5_000_000_000u64, 0) == 500_000u64
+    assert provider_retry_delay_ns_at("0", "2", 5_000_000_000u64, 0) == 2_000_000_000u64
+    assert provider_retry_delay_ns_at("-1", "", 5_000_000_000u64, 0) == 5_000_000_000u64
+    assert provider_retry_delay_ns_at("60000", "", 5_000_000_000u64, 0) == 5_000_000_000u64
+    assert provider_retry_delay_ns_at("", "invalid", 5_000_000_000u64, 0) == 5_000_000_000u64
+    assert provider_retry_delay_ns_at("", "Wed, 21 Oct 2015 07:28:00 GMT", 5_000_000_000u64, 0) == 5_000_000_000u64
+}
 
 test "provider retry matrix matches upstream retryable statuses" {
     assert retryable_provider_status(408)
