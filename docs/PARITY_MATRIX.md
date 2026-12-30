@@ -26,7 +26,7 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 | P0-MCP-01 | MCP stdio tools | Persistent stdio servers, tools, health, approvals | partial | Mock stdio end-to-end discovery/call; stdio servers now start in the workspace directory like upstream | Persistent lifecycle, health, notifications, exact approval |
 | P0-MCP-02 | MCP Streamable HTTP tools | Dual-era negotiation, headers, retries, calls | partial | Mock HTTP end-to-end initialize/list/call | Persistent lifecycle, OAuth, SSE legacy, exact errors |
 | P0-MCP-03 | MCP resources | list/read resources with safe text/blob behavior | partial | HTTP resource mock and formatting/binary unit tests | Spill/caching, stdio integration proof, subscriptions |
-| P0-MCP-04 | MCP prompts | list/get prompts and expose to users/agents | partial | Native `list_mcp_prompts`/`get_mcp_prompt` implementations exist for both stdio and Streamable HTTP; synthetic stdio auto-probe/list/get/provider transcript proof passes in `docs/integrations/mcp-prompts-blood-2026-12-30.json` | End-to-end HTTP fixture, upstream TUI/slash-command exposure, subscriptions/pagination |
+| P0-MCP-04 | MCP prompts | list/get prompts and expose to users/agents | partial | Native `list_mcp_prompts`/`get_mcp_prompt` implementations exist for both stdio and Streamable HTTP; synthetic stdio and Streamable HTTP auto-probe/list/get/provider transcript proof passes in `docs/integrations/mcp-prompts-blood-2026-12-30.json` | Upstream TUI/slash-command exposure, persistent lifecycle reuse, subscriptions/pagination |
 
 ## CLI command and flag matrix
 
