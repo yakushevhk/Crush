@@ -31,8 +31,7 @@ pub fn tool_specs() -> Vec<provider.ChatTool> {
         spec("grep", "Find regex matches in a project file or recursively in a directory. Non-UTF-8 files are skipped.", r#"{"type":"object","properties":{"path":{"type":"string"},"pattern":{"type":"string"},"include":{"type":"string"},"literal_text":{"type":"boolean"}},"required":["pattern"],"additionalProperties":false}"#),
         spec("glob", "Find files by glob pattern; skips hidden files and common ignored paths; max 100 files. Use grep to search contents.", r#"{"type":"object","properties":{"pattern":{"type":"string"},"path":{"type":"string"}},"required":["pattern"],"additionalProperties":false}"#),
         spec("bash", "Run a shell command in the project and return captured stdout and stderr.", r#"{"type":"object","properties":{"description":{"type":"string"},"command":{"type":"string"},"working_dir":{"type":"string"},"run_in_background":{"type":"boolean"},"auto_background_after":{"type":"integer","minimum":0},"timeout_ms":{"type":"integer","minimum":1}},"required":["description","command"],"additionalProperties":false}"#),
-        spec("fetch", "Retrieve an HTTP or HTTPS URL as UTF-8 text. Large responses are truncated.", r#"{"type":"object","properties":{"url":{"type":"string"},"file_path":{"type":"string"},"timeout":{"type":"integer","minimum":1},"max_bytes":{"type":"integer","minimum":1}},"required":["url"],"additionalProperties":false}"#),
-        spec("download", "Download an HTTP or HTTPS URL into a project-relative file.", r#"{"type":"object","properties":{"url":{"type":"string"},"file_path":{"type":"string"}},"required":["url","file_path"],"additionalProperties":false}"#),
+        spec("fetch", "Fetch a URL as markdown, text, or HTML; set file_path to save it instead. Large responses are truncated at 100KB.", r#"{"type":"object","properties":{"url":{"type":"string"},"format":{"type":"string","enum":["text","markdown","html"]},"timeout":{"type":"integer","minimum":1},"file_path":{"type":"string"}},"required":["url"],"additionalProperties":false}"#),
         spec("job_output", "Get stdout/stderr from a background shell by ID; omit shell_id to list this session's jobs. Set wait=true to block until it finishes, at most 2 minutes.", r#"{"type":"object","properties":{"shell_id":{"type":"string"},"wait":{"type":"boolean"}},"additionalProperties":false}"#),
         spec("job_kill", "Stop a background job by its shell ID. It ends at once (like SIGTERM) and the ID stops working.", r#"{"type":"object","properties":{"shell_id":{"type":"string"}},"required":["shell_id"],"additionalProperties":false}"#),
         spec("list_mcp_resources", "List available resource URIs from an MCP server by name; use before read_mcp_resource.", r#"{"type":"object","properties":{"mcp_name":{"type":"string","description":"The MCP server name"}},"required":["mcp_name"],"additionalProperties":false}"#),
@@ -1039,23 +1038,33 @@ pub fn truncate_bytes_boundary(text: str, max_bytes: u64) -> str {
 }
 
 /// Retrieve an HTTP(S) URL as UTF-8 text with a model-visible byte cap.
-pub fn fetch_url(url: str, max_bytes: u64) -> ToolResult needs { http.Client } {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return err("url must start with https:// or http://")
+pub fn fetch_url(url: str, format: str) -> ToolResult needs { http.Client } {
+    if url.is_empty() { return err("URL parameter is required") }
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return err("URL must start with http:// or https://")
+    }
+    let selected = if format.is_empty() { "markdown" } else { format }
+    if selected != "text" && selected != "markdown" && selected != "html" {
+        return err("Format must be one of: text, markdown, html")
     }
     try {
         let options = http.RequestOptions { timeout: .Some(http.ClientTimeout.streaming()) }
         let response = http.Client.get(url, options)?
         let text = response.text()?
-        if response.status < 200 || response.status >= 300 {
-            return err("HTTP ${response.status}: ${truncate_bytes_boundary(text, 500)}")
+        if response.status != 200 {
+            return err("Request failed with status code: ${response.status}")
         }
-        let cap = if max_bytes == 0 { 20_000 } else { max_bytes }
-        let truncated = truncate_bytes_boundary(text, cap)
-        if truncated.len() < text.len() {
-            truncated.push("\n[truncated]\n")
+        let content = truncate_bytes_boundary(text, 102_400)
+        if content.len() < text.len() {
+            content.push("\n\n[Content truncated to 102400 bytes]")
         }
-        ok(truncated)
+        if selected == "markdown" {
+            let wrapped = "```\n"
+            wrapped.push(content)
+            wrapped.push("\n```")
+            return ok(wrapped)
+        }
+        ok(content)
     } catch {
         http.ClientError.Request { .. } => err("fetch request failed"),
         http.ClientError.Response { .. } => err("fetch response failed"),
@@ -1073,14 +1082,18 @@ pub fn download_file(url: str, root: str, path: str) -> ToolResult needs { http.
     try {
         let options = http.RequestOptions { timeout: .Some(http.ClientTimeout.streaming()) }
         let response = http.Client.get(url, options)?
-        if response.status < 200 || response.status >= 300 {
-            return err("download returned HTTP ${response.status}")
+        if response.status != 200 {
+            return err("Request failed with status code: ${response.status}")
         }
         ensure_parent(full)?
         let data: Vec<u8> = []
         data.push_bytes(response.bytes())
         std.sys.Fs.write(full, data)?
-        ok("downloaded ${data.len()} bytes to $path\n")
+        let message = "Successfully downloaded ${data.len()} bytes to $path"
+        if response.headers.get("content-type") is .Some(content_type) {
+            message.push(" (Content-Type: $content_type)")
+        }
+        ok(message)
     } catch {
         http.ClientError.Request { .. } => err("download request failed"),
         http.ClientError.Response { .. } => err("download response failed"),
@@ -2026,7 +2039,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
             if file_path_field(args) is .Some(path) {
                 download_file(url, root, path)
             } else {
-                fetch_url(url, u64_field(args, "max_bytes") ?? 20_000)
+                fetch_url(url, string_field(args, "format") ?? "markdown")
             }
         },
         "download" => {
@@ -2377,7 +2390,7 @@ test "json field extraction reads scalars" {
 
 test "tool schemas are valid JSON objects" {
     let specs = tool_specs()
-    assert specs.len() == 25
+    assert specs.len() == 24
     assert specs[0].function.parameters.is_object()
     let encoded = std.json.encode(specs[0])
     assert encoded.contains("\"name\":\"view\"")
