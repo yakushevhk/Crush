@@ -38,6 +38,9 @@ priv struct TuiShellState {
     model: str = "",
     provider: str = "",
     model_id: str = "",
+    logo_index: u64 = 0,
+    logo_step5: u64 = 0,
+    logo_step4: u64 = 0,
     session_title: str = "",
     prompt_tokens: u64 = 0,
     completion_tokens: u64 = 0,
@@ -396,6 +399,168 @@ priv fn render_upstream_header<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
     }
 }
 
+priv fn push_repeated(mut out: str, piece: str, count: u64) {
+    out.push(repeat_piece(piece, count))
+}
+
+priv fn pad_cells(out: str, width: u64) -> str {
+    let measured = out.clone()
+    let current = ui.tokens.str_width_with(measured, .Wcwidth)
+    let padded = out.clone()
+    if current < width { padded.push(repeat_piece(" ", width - current)) }
+    padded
+}
+
+priv fn logo_c_rows(n: u64) -> Vec<str> {
+    let rows: Vec<str> = []
+    let row0 = "▄"
+    push_repeated(mut row0, "▀", n)
+    rows.push(row0)
+    let row1 = "█"
+    push_repeated(mut row1, " ", n)
+    rows.push(row1)
+    let row2 = " "
+    push_repeated(mut row2, "▀", n)
+    rows.push(row2)
+    rows
+}
+
+priv fn logo_r_rows(n: u64) -> Vec<str> {
+    let rows: Vec<str> = []
+    let row0 = "█"
+    push_repeated(mut row0, "▀", n)
+    row0.push("▄")
+    rows.push(row0)
+    rows.push(rows[0].clone())
+    let row2 = "▀"
+    push_repeated(mut row2, " ", n)
+    row2.push("▀")
+    rows.push(row2)
+    rows
+}
+
+priv fn logo_u_rows(n: u64) -> Vec<str> {
+    let rows: Vec<str> = []
+    let row0 = "█"
+    push_repeated(mut row0, " ", n)
+    row0.push("█")
+    rows.push(row0)
+    rows.push(rows[0].clone())
+    let row2 = " "
+    push_repeated(mut row2, "▀", n)
+    rows.push(row2)
+    rows
+}
+
+priv fn logo_s_rows(n: u64) -> Vec<str> {
+    let rows: Vec<str> = []
+    let row0 = "▄"
+    push_repeated(mut row0, "▀", n)
+    row0.push("▀")
+    rows.push(row0)
+    let row1 = "▀"
+    push_repeated(mut row1, "▀", n)
+    row1.push("█")
+    rows.push(row1)
+    let row2 = "▀"
+    push_repeated(mut row2, "▀", n)
+    rows.push(row2)
+    rows
+}
+
+priv fn logo_h_rows(n: u64) -> Vec<str> {
+    let rows: Vec<str> = []
+    let row0 = "█"
+    push_repeated(mut row0, " ", n)
+    row0.push("█")
+    rows.push(row0)
+    let row1 = "█"
+    push_repeated(mut row1, "▀", n)
+    row1.push("█")
+    rows.push(row1)
+    let row2 = "▀"
+    push_repeated(mut row2, " ", n)
+    row2.push("▀")
+    rows.push(row2)
+    rows
+}
+
+priv fn logo_letter_rows(index: u64, n: u64) -> Vec<str> {
+    match index {
+        0u64 => logo_c_rows(n),
+        1u64 => logo_r_rows(n),
+        2u64 => logo_u_rows(n),
+        3u64 => logo_s_rows(n),
+        _ => logo_h_rows(n),
+    }
+}
+
+priv fn logo_base_center(index: u64) -> u64 {
+    if index == 0u64 { 4u64 } else { 3u64 }
+}
+
+priv fn logo_letter_width(index: u64, n: u64) -> u64 {
+    if index == 0u64 { n + 1u64 } else { n + 2u64 }
+}
+
+priv struct LogoLine {
+    content: str = "",
+    right: str = "",
+}
+
+priv fn upstream_logo_rows(state: TuiShellState, width: u64) -> Vec<LogoLine> {
+    let widths: Vec<u64> = []
+    let letters: Vec<Vec<str>> = []
+    for index in 0u64..5u64 {
+        let n = if index == state.logo_index {
+            if index == 4u64 { state.logo_step4 + 8u64 } else { state.logo_step5 + 7u64 }
+        } else {
+            logo_base_center(index)
+        }
+        widths.push(logo_letter_width(index, n))
+        letters.push(logo_letter_rows(index, n))
+    }
+    let rows: Vec<str> = ["", "", "", ""]
+    for index in 0u64..5u64 {
+        for row_index in 1u64..4u64 {
+            if index > 0u64 { rows[row_index].push(" ") }
+            let part = pad_cells(letters[index][row_index - 1u64], widths[index])
+            rows[row_index].push(part)
+        }
+    }
+    let crush_width = ui.tokens.str_width_with(rows[1], .Wcwidth)
+    for row_index in 2u64..4u64 {
+        let row_width = ui.tokens.str_width_with(rows[row_index], .Wcwidth)
+        if row_width > crush_width { crush_width = row_width }
+    }
+    let version_full = "v0.0.0-20261230041952-b97e2cce1646"
+    let max_version_width = if crush_width > 8u64 { crush_width - 8u64 } else { 1u64 }
+    let version = if version_full.len() > max_version_width && max_version_width > 1u64 {
+        let truncated = version_full[..max_version_width - 1u64].clone()
+        truncated.push("…")
+        truncated
+    } else {
+        version_full.clone()
+    }
+    let version_width = ui.tokens.str_width_with(version, .Wcwidth)
+    let gap = if crush_width > 7u64 + version_width { crush_width - 7u64 - version_width } else { 0u64 }
+    rows[0] = pad_cells(" Charm™", 7u64)
+    rows[0].push(repeat_piece(" ", gap))
+    rows[0].push(version)
+    let right_width = if width > crush_width + 8u64 && width - crush_width - 8u64 > 15u64 { width - crush_width - 8u64 } else { 15u64 }
+    let out: Vec<LogoLine> = []
+    for row_index in 0u64..4u64 {
+        let line = repeat_piece("╱", 6u64)
+        line.push(" ")
+        line.push(pad_cells(rows[row_index], crush_width))
+        line.push(" ")
+        let right_count = if right_width > row_index { right_width - row_index } else { 0u64 }
+        let right = repeat_piece("╱", right_count)
+        out.push(LogoLine { content: pad_cells(rows[row_index], crush_width), right })
+    }
+    out
+}
+
 priv fn render_landing_logo_line<Msg>(mut v: tui.View<Msg>, left: str, right_fill: u64) {
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         v.span(" ", tui.Style {})
@@ -408,10 +573,17 @@ priv fn render_landing_logo_line<Msg>(mut v: tui.View<Msg>, left: str, right_fil
 }
 
 priv fn render_upstream_landing<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16) {
-    render_landing_logo_line(mut v, " Charm™ v0.0.0-20261230041952-b97e2…", if width >= 80u16 { 34u64 } else { 4u64 })
-    render_landing_logo_line(mut v, " ▄▀▀▀▀ █▀▀▀▀▀▀▀▀▄ █   █ ▄▀▀▀▀ █   █", if width >= 80u16 { 34u64 } else { 4u64 })
-    render_landing_logo_line(mut v, " █     █▀▀▀▀▀▀▀▀▄ █   █ ▀▀▀▀█ █▀▀▀█", if width >= 80u16 { 33u64 } else { 4u64 })
-    render_landing_logo_line(mut v, "  ▀▀▀▀ ▀        ▀  ▀▀▀  ▀▀▀▀  ▀   ▀", if width >= 80u16 { 32u64 } else { 4u64 })
+    let logo_width = if width > 4u16 { width.to_u64() - 4u64 } else { width.to_u64() }
+    for line in upstream_logo_rows(state, logo_width) {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span(" ", tui.Style {})
+            v.span(repeat_piece("╱", 6u64), ansi_style(63u8))
+            v.span(" ", tui.Style {})
+            v.span(line.content, ansi_style(207u8))
+            v.span(" ", tui.Style {})
+            v.span(line.right, ansi_style(63u8))
+        }
+    }
     v.text("")
     v.text_untrusted(" ${state.root}", foreground: ansi256(102u8))
     v.text("")
@@ -515,7 +687,7 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
 
 priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme, terminal_width: u16) {
     if line.is_empty() {
-        v.text(" ")
+        v.text("")
     } else if line.starts_with("┃META┃") {
         let parts = line.split("┃")
         let model = if parts.len() > 2u64 { parts[2].clone() } else { "unknown" }
@@ -558,7 +730,7 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             push_inline_markup_spans(mut v, line[2..line.len()], theme)
         }
     } else if line.starts_with("> ") {
-        v.text(" ")
+        v.text("")
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span("  │ ", ansi_style(251u8))
             push_inline_markup_spans(mut v, line[2..line.len()], theme)
@@ -1192,7 +1364,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
 /// Run the bootstrapped full-screen shell. It currently proves native
 /// terminal rendering, resize handling, keyboard editing, scroll layout, and
 /// submission state without replacing the proven line-oriented agent path.
-pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.Tasks } {
+pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.Tasks } {
     let run_config = tui.RunConfig { title: "Crush" }
     let rt = tui.Runtime.new<TuiShellMsg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), run_config)
     let upstream_theme = rt.theme()
@@ -1200,7 +1372,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     upstream_theme.sunken = ui.tokens.PackedColor.default()
     upstream_theme.raised = ui.tokens.PackedColor.default()
     upstream_theme.overlay = ui.tokens.PackedColor.default()
-    upstream_theme.text.foreground = ansi256(251u8)
+    upstream_theme.text.foreground = ui.tokens.PackedColor.default()
     upstream_theme.quiet.foreground = ansi256(102u8)
     upstream_theme.faint.foreground = ansi256(59u8)
     upstream_theme.accent.foreground = ansi256(207u8)
@@ -1228,7 +1400,10 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let invoked_as = if std.os.args().len() > 0 { std.os.args()[0].clone() } else { "crush" }
     let binary = try { std.os.self_path()? } catch { std.os.Errno { .. } => invoked_as }
     let cancel_file = std.path.join(options.data_dir, "tui-agent-cancel-${std.os.current_pid()}")
-    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model, provider, model_id, cancel_file }
+    let logo_index = try { std.rand.below(5)? } catch { std.os.Errno { .. } => 0u64 }
+    let logo_step5 = logo_index
+    let logo_step4 = try { std.rand.below(4)? } catch { std.os.Errno { .. } => 0u64 }
+    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model, provider, model_id, cancel_file, logo_index, logo_step5, logo_step4 }
     let jobs = std.sync.Channel.new<TuiAgentJob>(16)
     defer std.sync.Channel.release(jobs)
     let answers = std.sync.Channel.new<str>(16)
@@ -1257,6 +1432,20 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         run_status
     }
     if status == 0 { 0 } else { 1 }
+}
+
+test "upstream logo letterforms compose deterministic stretched word" {
+    let state = TuiShellState { input: tui.TextInputState.single_line(), logo_index: 2u64, logo_step5: 2u64, logo_step4: 0u64 }
+    let rows = upstream_logo_rows(state, 76u64)
+    assert rows.len() == 4u64
+    assert rows[0].content == " Charm™ v0.0.0-20261230041952-b97e…"
+    assert rows[1].content == "▄▀▀▀▀ █▀▀▀▄ █         █ ▄▀▀▀▀ █   █"
+    assert rows[2].content == "█     █▀▀▀▄ █         █ ▀▀▀▀█ █▀▀▀█"
+    assert rows[3].content == " ▀▀▀▀ ▀   ▀  ▀▀▀▀▀▀▀▀▀  ▀▀▀▀  ▀   ▀"
+    assert rows[0].right == repeat_piece("╱", 33u64)
+    assert rows[1].right == repeat_piece("╱", 32u64)
+    assert rows[2].right == repeat_piece("╱", 31u64)
+    assert rows[3].right == repeat_piece("╱", 30u64)
 }
 
 test "tui shell draws bootstrapped transcript and prompt" {
@@ -1423,3 +1612,4 @@ test "fullscreen permission answer routes to child stdin channel" {
         assert jobs.try_recv() is .Err(_)
     }
 }
+
