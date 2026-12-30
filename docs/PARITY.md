@@ -27,7 +27,7 @@ Statuses:
 | LSP | planned | Client, discovery, lifecycle, tools pending |
 | Server/client mode | planned | HTTP API and workspace sharing pending |
 | ACP | planned | Editor protocol pending |
-| Hooks | partial | PreToolUse/PostToolUse/PostToolUseFailure plus top-level TurnStart/TurnEnd/StopFailure execution, tolerant event-name lookup, stdin payloads, allow/deny decisions, exit 2/49 handling, timeout, and on_error=deny implemented; TurnEnd carries last_assistant_message and lifecycle payloads omit tool fields; parallel execution, halt propagation, non-string output rewriting, hookSpecificOutput compatibility, session/compaction/permission/interrupt events, and exact non-interactive semantics pending |
+| Hooks | partial | PreToolUse/PostToolUse/PostToolUseFailure plus SessionStart/SessionEnd and top-level TurnStart/TurnEnd/StopFailure execution, tolerant event-name lookup, stdin payloads, allow/deny decisions, exit 2/49 handling, timeout, and on_error=deny implemented; TurnEnd carries last_assistant_message, SessionStart carries startup/resume source, SessionEnd carries exit reason, and lifecycle payloads omit tool fields; parallel execution, halt propagation, non-string output rewriting, hookSpecificOutput compatibility, compaction/permission/interrupt events, precise app-exit ordering, and exact non-interactive semantics pending |
 | Plugins | planned | Install/update/lock/digest behavior pending |
 | Skills/custom commands | partial | Agent Skill discovery in conventional project/global roots, metadata parsing, deduplication, disabled filtering, and available_skills prompt injection implemented; full YAML validation, builtins, tracking, invocation, and instructions loading pending |
 | OAuth/login | planned | Provider-specific flows pending |
@@ -194,7 +194,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | MCP channels | planned | Server-initiated events into sessions |
 | LSP auto-discovery | planned | Per-language server detection |
 | LSP document synchronization | planned | Open/change/save and workspace state |
-| hooks | partial | Sequential tool/turn stdin payloads and first decision parsing implemented; parallel execution, halt propagation, non-string output rewrites, and session/compaction/permission/interrupt events pending |
+| hooks | partial | Sequential tool/turn stdin payloads and first decision parsing implemented; parallel execution, halt propagation, non-string output rewrites, and compaction/permission/interrupt events pending |
 | skills | partial | Project/global recursive discovery and prompt metadata injection implemented; full spec validation, builtin catalog, repo toggles, tracking, and invocation pending |
 | custom commands | planned | Markdown/command definitions and execution |
 | plugins | partial | Trusted shell loading/order plus GitHub install/update/list/uninstall/trust, commit pinning, SHA-256 digest locks, local edit detection, and project/global scopes implemented; atomic rollback hardness, exact CLI polish/diagnostics, private endpoint configurability, and custom-tool precedence exception pending |

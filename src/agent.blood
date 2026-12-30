@@ -306,6 +306,8 @@ priv struct PreToolHookInput {
     tool_response: str = "",
     error: str = "",
     last_assistant_message: str = "",
+    source: str = "",
+    reason: str = "",
 }
 
 
@@ -416,6 +418,12 @@ priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { st
         }
         if !input.last_assistant_message.is_empty() {
             payload.push(",\"last_assistant_message\":${std.json.encode(input.last_assistant_message)}")
+        }
+        if !input.source.is_empty() {
+            payload.push(",\"source\":${std.json.encode(input.source)}")
+        }
+        if !input.reason.is_empty() {
+            payload.push(",\"reason\":${std.json.encode(input.reason)}")
         }
         payload.push("}")
         let decision = run_hook(HookExecution { command: hook.command.clone(), root: input.root.clone(), payload, timeout_seconds: hook.timeout, on_error: hook.on_error.clone(), env_prefix: hook_env_prefix(input, current_input) })
@@ -850,6 +858,30 @@ priv fn run_agent_tool(input: RunInput, args: std.json.Value) -> tools.ToolResul
     } else {
         tools.ToolResult { content: outcome.text.clone() }
     }
+}
+
+/// Inputs for a session-lifecycle observer hook run by the CLI shell.
+pub struct LifecycleHookInput {
+    pub hooks: Vec<config.HookConfig> = [],
+    pub event: str = "",
+    pub session_id: str = "",
+    pub root: str = "",
+    pub source: str = "",
+    pub reason: str = "",
+}
+
+/// Run SessionStart/SessionEnd-style observer hooks. Their output decisions
+/// are intentionally ignored because these events are observational.
+pub fn run_lifecycle_hooks(input: LifecycleHookInput) needs { std.sys.Env, std.sys.Process } {
+    if input.hooks.len() == 0 { return }
+    let _ = run_tool_hooks(PreToolHookInput {
+        hooks: input.hooks.clone(),
+        event: input.event.clone(),
+        session_id: input.session_id.clone(),
+        root: input.root.clone(),
+        source: input.source.clone(),
+        reason: input.reason.clone(),
+    })
 }
 
 priv fn turn_hook_input(base: PreToolHookInput, event: str, hooks: Vec<config.HookConfig>, message: str) -> PreToolHookInput {
