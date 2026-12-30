@@ -265,8 +265,7 @@ def main():
         "transcript_sidecars_written": bool(upstream["transcript_file_sizes"]) and bool(blood["transcript_file_sizes"]),
         "no_child_processes": upstream["stats"] is not None and upstream["stats"].get("children") == 0 and blood["stats"] is not None and blood["stats"].get("children") == 0,
     }
-    scoped_structural = {key: value for key, value in structural.items() if key != "post_compaction_payloads_equal_after_path_normalization"}
-    passed = all(scoped_structural.values())
+    passed = all(structural.values())
     artifact = {
         "passed": passed,
         "upstream_binary": sys.argv[1],
@@ -290,8 +289,7 @@ def main():
         "process_stats": {"upstream": upstream["stats"], "blood": blood["stats"]},
         "scope": "physical paired loopback proof at exact upstream SHA, scoped to compaction cut/checkpoint/tail wire behavior: four large deterministic plain-text turns trigger the default 20k tail policy, direct Compact Session runs with slowcompact instructions, then one post-compaction turn is sent. Compares complete normalized compaction and post-compaction chat JSON upstream vs Blood. The only normalization is the machine/session-specific transcript sidecar path. Validates cut reduction, footer replaced count, checkpoint-as-user post-compaction ordering, absence of the oldest region from later context, verbatim tail retention, post-adoption usage-counter equality, preview-commit prompt-token bookkeeping, sidecar presence, and child-process audit.",
         "known_gaps": [
-            "full post-compaction regular-agent wire parity is measured but not gated in this scoped proof because the ordinary coder system prompt/tool catalog/reminder lifecycle is not yet fully upstream-identical",
-            "tool-call interior split-turn physical proof, pruning, memory/todo/system-prefix cases, exact token overhead accounting with nonzero windows, sidecar permissions/pruning/format, region limits, auto-compaction lifecycle, and cost accounting remain open",
+            "tool-call interior split-turn physical proof, pruning binary/error dimensions, memory/todo/system-prefix cases, exact token overhead accounting with nonzero windows, sidecar permissions/pruning/format, region limits, auto-compaction lifecycle, and cost accounting remain open",
         ],
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "tui-compaction-cut-proof-2026-12-30.json"
