@@ -112,9 +112,9 @@ Each row corresponds to a tool implementation or closely related tool family in 
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| `crush.json` loading | partial | Typed decode, user-config discovery, upward project discovery to the git boundary, crush.json/.crush.json precedence, and provider/model map merging implemented; validation, full deep-merge semantics, crushrc, plugin layering, and exact system/data config layering pending |
-| `crushrc` Bash config | planned | Major upstream feature; requires shellconfig-compatible evaluator |
-| `.crush` project config | partial | `.crush.json` participates in upward project merging and overrides `crush.json` in the same directory; `.crush` plugins/skills directories pending |
+| `crush.json` loading | partial | Typed decode, system/user-config discovery, upward project discovery to the git boundary, crush.json/.crush.json precedence, and provider/model map merging implemented; validation, full deep-merge semantics, plugin layering, machine-owned data config, and exact migration behavior pending |
+| `crushrc` Bash config | partial | crushrc/.crushrc files execute through Bash with shell semantics and Crush-shaped builtins for provider/model/mcp/hook/permissions/option/tool/export records; user stdout is separated from the config wire, values may use shell expansion and multiline quoting, and shell files override JSON in the same directory; full builtin surface, removal merging nuances, stateful query builtins, LSP/OAuth/gateway/prompt/compaction options, exact export application, diagnostics, and plugin ordering pending |
+| `.crush` project config | partial | `.crush.json` participates in upward project merging and overrides `crush.json` in the same directory; `.crushrc` is also executed and takes precedence over JSON; `.crush` plugins/skills directories pending |
 | user config directory | partial | crush.json discovery implemented; XDG/CRUSH_CONFIG_DIR layering is partial |
 | environment variable expansion | partial | `$VAR` and `${VAR}` expansion implemented for credential templates; command substitution and full shell semantics pending |
 | provider definitions | planned | Full provider/model schema pending |

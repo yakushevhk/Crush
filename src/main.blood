@@ -91,7 +91,7 @@ priv fn dirs_cmd(custom_data_dir: str) -> u8 needs { std.sys.Env, std.sys.Stdio 
     }
 }
 
-priv fn models_cmd(root: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+priv fn models_cmd(root: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let cfg = try { config.load_project_config(root)? } catch {
         std.sys.IoError { .. } => {
             print_err("crush: could not read crush.json")
