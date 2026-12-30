@@ -927,6 +927,24 @@ priv fn document_symbols_output(value: std.json.Value) -> str {
 
 
 
+
+/// Validate grep candidates with definition lookups and return the first one
+/// the server does not reject as a non-identifier, matching upstream's
+/// resolveSymbol behavior. Non-identifier failures are cheap semantic filters;
+/// any other result still selects the candidate so the caller's own operation
+/// reports the meaningful server error.
+priv fn resolve_valid_symbol_candidate(root: str, candidates: Vec<SymbolCandidate>) -> Option<SymbolCandidate> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let first: Option<SymbolCandidate> = .None
+    for candidate in candidates {
+        if first.is_none() { first = .Some(candidate.clone()) }
+        let probe = position_request(PositionRequestInput { server_name: candidate.server_name.clone(), server: candidate.server.clone(), project_root: root.clone(), path: candidate.path.clone(), text: candidate.text.clone(), method: "textDocument/definition", line: candidate.line + 1, character: candidate.character + 1 })
+        if probe.error.is_empty() || !probe.error.lower().contains("no identifier found") {
+            return .Some(candidate.clone())
+        }
+    }
+    first
+}
+
 /// Inputs for a call-hierarchy lookup; grouping prevents transposing adjacent
 /// symbol/direction/path strings.
 pub struct CallHierarchyInput {
@@ -977,7 +995,8 @@ pub fn call_hierarchy(input: CallHierarchyInput) -> DiagnosticsResult needs { st
     if input.direction != "incoming" && input.direction != "outgoing" {
         return DiagnosticsResult { error: "direction must be 'incoming' or 'outgoing'" }
     }
-    if find_symbol_candidate(input.root, input.search_path, input.symbol, input.servers) is .Some(candidate) {
+    let candidates = find_symbol_candidates(input.root, input.search_path, input.symbol, input.servers)
+    if resolve_valid_symbol_candidate(input.root, candidates) is .Some(candidate) {
         let method = if input.direction == "incoming" { "callHierarchy/incomingCalls" } else { "callHierarchy/outgoingCalls" }
         let result = position_request(PositionRequestInput { server_name: candidate.server_name.clone(), server: candidate.server.clone(), project_root: input.root.clone(), path: candidate.path.clone(), text: candidate.text.clone(), method, line: candidate.line + 1, character: candidate.character + 1 })
         if !result.error.is_empty() { return DiagnosticsResult { error: result.error.clone() } }
@@ -1183,7 +1202,8 @@ pub fn rename_symbol(input: RenameSymbolInput) -> DiagnosticsResult needs { std.
     let servers = input.servers
     if symbol.trim().is_empty() { return DiagnosticsResult { error: "symbol is required" } }
     if new_name.trim().is_empty() { return DiagnosticsResult { error: "new_name is required" } }
-    if find_symbol_candidate(root, search_path, symbol, servers) is .Some(candidate) {
+    let candidates = find_symbol_candidates(root, search_path, symbol, servers)
+    if resolve_valid_symbol_candidate(root, candidates) is .Some(candidate) {
         let result = position_request(PositionRequestInput { server_name: candidate.server_name.clone(), server: candidate.server.clone(), project_root: root.clone(), path: candidate.path.clone(), text: candidate.text.clone(), method: "textDocument/rename", new_name: new_name.clone(), line: candidate.line + 1, character: candidate.character + 1 })
         if !result.error.is_empty() { return DiagnosticsResult { error: "rename failed: ${result.error}" } }
         if result.value is .Null { return DiagnosticsResult { output: "No rename edits generated for symbol '$symbol'" } }
