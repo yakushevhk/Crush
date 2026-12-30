@@ -1015,6 +1015,76 @@ pub struct BackgroundJobStart {
     pub job_root: str = "",
 }
 
+priv fn hex_nibble(value: u8) -> u8 {
+    if value < 10u8 { return '0' + value }
+    'a' + (value - 10u8)
+}
+
+priv fn file_tracker_key(path: str) -> str {
+    let out = ""
+    for i in 0..path.len() {
+        let byte = path.byte(i)
+        let hi = hex_nibble(byte / 16u8)
+        let lo = hex_nibble(byte % 16u8)
+        if hi < 128u8 { out.push_byte(hi) }
+        if lo < 128u8 { out.push_byte(lo) }
+    }
+    out
+}
+
+priv fn file_tracker_path(job_root: str, full_path: str) -> str {
+    std.path.join(std.path.join(job_root, "filetracker"), file_tracker_key(full_path))
+}
+
+/// Record a successful read/write observation for this session. The tracker is
+/// deliberately fail-open for I/O because it is a safety check, not user data.
+priv fn record_file_read(job_root: str, root: str, path: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let full = try { project_path(root, path)? } catch {
+        std.Malformed { .. } => return false,
+    }
+    let stamp_path = file_tracker_path(job_root, full)
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(stamp_path)?)?
+        let stamp = ""
+        stamp.push_i64(std.time.wall_ns())
+        std.sys.write_text(stamp_path, stamp)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+        NotFound { .. } => false,
+    }
+}
+
+priv fn missing_read_error(path: str, edit: bool) -> str {
+    if edit { return "you must read the file before editing it. Use the View tool first" }
+    "File $path has been modified since it was last read.\n\nPlease read the file again before modifying it."
+}
+
+/// Return an upstream-style freshness error when an existing file has never
+/// been viewed in this session or changed after the latest recorded view.
+priv fn file_freshness_error(job_root: str, root: str, path: str, edit: bool) -> str needs { std.sys.Fs } {
+    let full = try { project_path(root, path)? } catch {
+        std.Malformed { .. } => return "unsafe path: $path",
+    }
+    let exists = try { std.sys.Fs.exists(full)? } catch { std.sys.IoError { .. } => false }
+    if !exists { return "" }
+    let stamp_path = file_tracker_path(job_root, full)
+    let stamped = try { std.sys.Fs.exists(stamp_path)? } catch { std.sys.IoError { .. } => false }
+    if !stamped { return missing_read_error(path, edit) }
+    try {
+        let stamp_text = std.sys.Fs.read_text(stamp_path)?
+        let stamp = std.num.parse_i64(stamp_text.trim()) ?? 0
+        let stat = std.sys.Fs.stat(full)?
+        if stat.modified.ns > stamp {
+            return "File $path has been modified since it was last read.\n\nPlease read the file again before modifying it."
+        }
+        ""
+    } catch {
+        std.sys.IoError { .. } => missing_read_error(path, edit),
+        std.Malformed { .. } => missing_read_error(path, edit),
+    }
+}
+
 /// Persisted metadata for one filesystem-backed background shell.
 @derive(std.Eq, std.Show, std.Json)
 pub struct BackgroundJobMeta {
@@ -1584,12 +1654,21 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
     match name {
         "view" => {
             let .Some(path) = file_path_field(args) else { return err("view requires file_path") }
-            view_file(root, path, (u64_field(args, "offset") ?? 0) + 1, u64_field(args, "limit") ?? 0)
+            let result = view_file(root, path, (u64_field(args, "offset") ?? 0) + 1, u64_field(args, "limit") ?? 0)
+            if !result.is_error { let _ = record_file_read(job_root, root, path) }
+            result
         },
         "write" => {
             let .Some(path) = file_path_field(args) else { return err("write requires file_path") }
             let .Some(content) = string_field(args, "content") else { return err("write requires content") }
-            write_file(root, path, content)
+            let freshness = file_freshness_error(job_root, root, path, false)
+            if !freshness.is_empty() {
+                err(freshness)
+            } else {
+                let result = write_file(root, path, content)
+                if !result.is_error { let _ = record_file_read(job_root, root, path) }
+                result
+            }
         },
         "edit" => {
             let .Some(path) = file_path_field(args) else { return err("edit requires file_path") }
@@ -1600,24 +1679,49 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
                 }
                 let first = batch.at(0) ?? std.json.Value.Null
                 if (string_field(first, "old_string") ?? "").is_empty() {
-                    create_file_with_edits(root, path, batch)
+                    let result = create_file_with_edits(root, path, batch)
+                    if !result.is_error { let _ = record_file_read(job_root, root, path) }
+                    result
                 } else {
-                    multiedit_file(root, path, batch)
+                    let freshness = file_freshness_error(job_root, root, path, true)
+                    if !freshness.is_empty() {
+                        err(freshness)
+                    } else {
+                        let result = multiedit_file(root, path, batch)
+                        if !result.is_error { let _ = record_file_read(job_root, root, path) }
+                        result
+                    }
                 }
             } else {
                 let .Some(old) = string_field(args, "old_string") else { return err("edit requires old_string") }
                 let .Some(new) = string_field(args, "new_string") else { return err("edit requires new_string") }
                 if old.is_empty() {
-                    create_file_edit(root, path, new)
+                    let result = create_file_edit(root, path, new)
+                    if !result.is_error { let _ = record_file_read(job_root, root, path) }
+                    result
                 } else {
-                    edit_file(EditInput { root: root.clone(), path, old_string: old, new_string: new, replace_all: bool_field(args, "replace_all") ?? false })
+                    let freshness = file_freshness_error(job_root, root, path, true)
+                    if !freshness.is_empty() {
+                        err(freshness)
+                    } else {
+                        let result = edit_file(EditInput { root: root.clone(), path: path.clone(), old_string: old, new_string: new, replace_all: bool_field(args, "replace_all") ?? false })
+                        if !result.is_error { let _ = record_file_read(job_root, root, path) }
+                        result
+                    }
                 }
             }
         },
         "multiedit" => {
             let .Some(path) = file_path_field(args) else { return err("multiedit requires file_path") }
             let edits = args.get("edits") ?? std.json.Value.Null
-            multiedit_file(root, path, edits)
+            let freshness = file_freshness_error(job_root, root, path, true)
+            if !freshness.is_empty() {
+                err(freshness)
+            } else {
+                let result = multiedit_file(root, path, edits)
+                if !result.is_error { let _ = record_file_read(job_root, root, path) }
+                result
+            }
         },
         "ls" => list_dir(root, string_field(args, "path") ?? "."),
         "grep" => {
@@ -1680,8 +1784,13 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
             }
             let action = string_field(args, "action") ?? "replace"
             let replacement = string_field(args, "replacement") ?? ""
-            let result = lsp_client.replace_symbol(lsp_client.ReplaceSymbolInput { root: root.clone(), full, relative_path: path, symbol, replacement, action, servers: lsp_servers.clone() })
-            if !result.error.is_empty() { err(result.error) } else { ok(result.output) }
+            let result = lsp_client.replace_symbol(lsp_client.ReplaceSymbolInput { root: root.clone(), full, relative_path: path.clone(), symbol, replacement, action, servers: lsp_servers.clone() })
+            if !result.error.is_empty() {
+                err(result.error)
+            } else {
+                let _ = record_file_read(job_root, root, path)
+                ok(result.output)
+            }
         },
         "lsp_symbols" => {
             let .Some(path) = file_path_field(args) else { return err("lsp_symbols requires file_path") }
@@ -1883,6 +1992,25 @@ x
 ") == "a
 x
 "
+}
+
+test "session file tracker requires fresh reads before modification" {
+    provide { std.sys.Host } {
+        let root = "/tmp/crush-file-tracker-test"
+        let job_root = "/tmp/crush-file-tracker-test-state/jobs/session1"
+        let _ = try { std.sys.Fs.remove_tree("/tmp/crush-file-tracker-test-state")?; true } catch { std.sys.IoError { .. } => false }
+        let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
+        std.sys.Fs.make_dir_all(root)?
+        let full = std.path.join(root, "tracked.txt")
+        std.sys.write_text(full, "one")?
+        assert file_freshness_error(job_root, root, "tracked.txt", true).contains("must read")
+        assert file_freshness_error(job_root, root, "tracked.txt", false).contains("modified since")
+        assert record_file_read(job_root, root, "tracked.txt")
+        assert file_freshness_error(job_root, root, "tracked.txt", true).is_empty()
+        std.sys.write_text(full, "two")?
+        assert file_freshness_error(job_root, root, "tracked.txt", true).contains("modified since")
+        assert file_freshness_error(job_root, root, "missing.txt", true).is_empty()
+    }
 }
 
 test "json field extraction reads scalars" {
