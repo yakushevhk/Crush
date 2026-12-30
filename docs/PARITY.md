@@ -77,7 +77,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 
 | Tool/family | Status | Required behavior |
 | --- | --- | --- |
-| `bash` | partial | Synchronous shell execution, cwd, timeout, captured output, nonzero propagation, and `run_in_background` detached jobs; `auto_background_after`, output capping/spilling, live completion reports, and exact job lifecycle pending |
+| `bash` | partial | Shell commands now start through the background-job machinery, finish synchronously when fast, and migrate automatically after `auto_background_after` (default 60 seconds), with a one-second fast-failure wait for explicit background jobs; output capping is a plain 30 KiB prefix, while middle-preserving spill files, live completion reports, separate stderr/exit metadata, cancellation semantics, and exact job lifecycle pending |
 | `view` | partial | UTF-8 line-numbered reads with offset/limit and strict project-path validation; binary/image handling pending |
 | `write` | partial | Create/overwrite UTF-8 files with parent creation, project confinement, and first permission checks; file tracking pending |
 | `edit` / `edit_batch` | partial | Exact replacement and atomic `multiedit` batch exist; whitespace-insensitive matching and line-ending preservation pending |
@@ -221,7 +221,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 2. Implement config model/discovery/merge for `crush.json`, context-file discovery, and global flag parsing. **(partially landed)**
 3. Implement session/message domain types and JSONL journal persistence behind a storage trait/layer. **(bootstrap landed)**
 4. Implement local file tools (`view`, `write`, `edit`, `ls`, `glob`, `grep`) with permission hooks. **(first recursive/atomic versions landed)**
-5. Implement shell execution and background jobs. **(synchronous execution and first filesystem-backed detached jobs landed; auto-background/report lifecycle pending)**
+5. Implement shell execution and background jobs. **(synchronous execution and first filesystem-backed detached jobs landed; report lifecycle pending)**
 6. Add HTTP/TLS dependencies and implement OpenAI-compatible non-streaming then streaming calls.
 7. Implement a minimal coder agent loop using tool schemas and OpenAI-compatible providers. **(bounded function-calling loop landed)**
 8. Implement `run` end-to-end. **(single-turn provider-only path landed; full agent loop pending)**
