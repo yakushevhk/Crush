@@ -348,10 +348,9 @@ pub fn diagnostics(root: str, full: str, relative_path: str, servers: Vec<config
         std.sys.IoError { .. } => return DiagnosticsResult { error: "could not read file: $relative_path" },
         std.Malformed { .. } => return DiagnosticsResult { error: "file is not valid UTF-8: $relative_path" },
     }
-    let extension = if (try relative_path.rfind(".")) is .Ok(at) { relative_path[at + 1..relative_path.len()].clone() } else { "" }
     for named in servers {
         if named.config.disabled { continue }
-        if named.config.filetypes.len() == 0 || named.config.filetypes.contains(extension) {
+        if server_handles_file(named.config, root, relative_path) {
             let result = diagnostics_for_text(named.name, named.config, root, full, text)
             return result
         }
@@ -359,10 +358,48 @@ pub fn diagnostics(root: str, full: str, relative_path: str, servers: Vec<config
     DiagnosticsResult { error: "no configured LSP server handles this file type" }
 }
 
-priv fn server_handles_file(server: config.LspConfig, path: str) -> bool {
+priv fn language_for_file(path: str) -> str {
+    let base = if (try path.rfind("/")) is .Ok(at) { path[at + 1..path.len()].clone() } else { path.clone() }
+    if base == "go.mod" { return "gomod" }
+    if base == "go.work" { return "gowork" }
+    let extension = if (try base.rfind(".")) is .Ok(at) { base[at + 1..base.len()].clone() } else { "" }
+    if extension == "py" || extension == "pyi" { return "python" }
+    if extension == "rs" { return "rust" }
+    if extension == "md" || extension == "markdown" { return "markdown" }
+    if extension == "mdx" { return "markdown.mdx" }
+    if extension == "sh" || extension == "bash" { return "bash" }
+    extension
+}
+
+priv fn root_marker_present(root: str, markers: Vec<str>) -> bool needs { std.sys.Fs } {
+    if markers.len() == 0 { return true }
+    let entries = try {
+        std.sys.Fs.list(root)?
+    } catch {
+        std.sys.IoError { .. } => return false,
+    }
+    for marker in markers {
+        if marker.contains("*") || marker.contains("?") {
+            let matched = try { regex.Matcher.compile(tools.glob_to_regex(marker), regex.CompileOptions {})? } catch {
+                regex.Refused { .. } => continue,
+            }
+            for entry in entries {
+                if matched.matches(entry.name) { return true }
+            }
+        } else if (try { std.sys.Fs.exists(std.path.join(root, marker))? } catch { std.sys.IoError { .. } => false }) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn server_handles_file(server: config.LspConfig, root: str, path: str) -> bool needs { std.sys.Fs } {
     if server.disabled { return false }
+    if !root_marker_present(root, server.root_markers) { return false }
+    if server.filetypes.len() == 0 { return true }
+    let language = language_for_file(path)
     let extension = if (try path.rfind(".")) is .Ok(at) { path[at + 1..path.len()].clone() } else { "" }
-    server.filetypes.len() == 0 || server.filetypes.contains(extension)
+    server.filetypes.contains(language) || server.filetypes.contains(extension)
 }
 
 /// Bounded whole-project diagnostics. Each file currently uses a fresh bounded
@@ -378,7 +415,7 @@ pub fn project_diagnostics(root: str, servers: Vec<config.NamedLspServer>) -> Di
     for path in files {
         if scanned >= 32 { break }
         for named in servers {
-            if !server_handles_file(named.config, path) { continue }
+            if !server_handles_file(named.config, root, path) { continue }
             let full = std.path.join(root, path)
             let maybe_text: Option<str> = try { std.sys.Fs.read_text(full)? }
             if maybe_text is .Some(text) {
@@ -742,12 +779,13 @@ priv struct SymbolCandidate {
 }
 
 priv fn scan_symbol_in_file(input: SymbolScanInput) -> Option<SymbolCandidate> needs { std.sys.Fs } {
+    let root = input.root
     let full = input.full
     let rel = input.rel
     let symbol = input.symbol
     let servers = input.servers
     for named in servers {
-        if !server_handles_file(named.config, rel) { continue }
+        if !server_handles_file(named.config, root, rel) { continue }
         let maybe_text: Option<str> = try { std.sys.Fs.read_text(full)? }
         if maybe_text is .Some(text) {
             let line_index: u64 = 0
@@ -1217,10 +1255,9 @@ pub fn replace_symbol(input: ReplaceSymbolInput) -> DiagnosticsResult needs { st
     if action != "delete" && replacement.is_empty() {
         return DiagnosticsResult { error: "replacement is required for action \"$action\"" }
     }
-    let extension = if (try relative_path.rfind(".")) is .Ok(at) { relative_path[at + 1..relative_path.len()].clone() } else { "" }
     for named in servers {
         if named.config.disabled { continue }
-        if !(named.config.filetypes.len() == 0 || named.config.filetypes.contains(extension)) { continue }
+        if !server_handles_file(named.config, root, relative_path) { continue }
         let text = try {
             std.sys.Fs.read_text(full)?
         } catch {
@@ -1267,10 +1304,9 @@ pub fn replace_symbol(input: ReplaceSymbolInput) -> DiagnosticsResult needs { st
 
 /// List hierarchical document symbols through textDocument/documentSymbol.
 pub fn document_symbols(root: str, full: str, relative_path: str, servers: Vec<config.NamedLspServer>) -> DiagnosticsResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    let extension = if (try relative_path.rfind(".")) is .Ok(at) { relative_path[at + 1..relative_path.len()].clone() } else { "" }
     for named in servers {
         if named.config.disabled { continue }
-        if named.config.filetypes.len() == 0 || named.config.filetypes.contains(extension) {
+        if server_handles_file(named.config, root, relative_path) {
             let text = try {
                 std.sys.Fs.read_text(full)?
             } catch {

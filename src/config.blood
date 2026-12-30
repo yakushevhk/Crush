@@ -1388,6 +1388,55 @@ pub fn resolve_credential(template: str) -> str needs { std.sys.Env } {
 
 
 
+
+/// Return whether a command name exists in PATH. The spawn step remains the
+/// executable-bit oracle; this is only the cheap upstream-style prefilter.
+pub fn command_on_path(command: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if command.contains("/") { return (try { std.sys.Fs.exists(command)? } catch { std.sys.IoError { .. } => false }) }
+    for pair in std.sys.Env.vars() {
+        let (key, value) = pair
+        if key == "PATH" {
+            for dir in value.split(":") {
+                if dir.is_empty() { continue }
+                if (try { std.sys.Fs.exists(std.path.join(dir, command))? } catch { std.sys.IoError { .. } => false }) { return true }
+            }
+        }
+    }
+    false
+}
+
+priv fn discovered_lsp(name: str, command: str, args: Vec<str>, filetypes: Vec<str>, root_markers: Vec<str>) -> NamedLspServer {
+    NamedLspServer { name: name.clone(), config: LspConfig { command: command.clone(), args: args.clone(), filetypes: filetypes.clone(), root_markers: root_markers.clone() } }
+}
+
+/// Merge configured servers with the bounded built-in powernap-style registry.
+/// User configuration wins by name; `options.auto_lsp=false` disables only the
+/// discovered entries, matching upstream's user-configured/discovered split.
+pub fn effective_lsp_servers(cfg: CrushConfig) -> Vec<NamedLspServer> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<NamedLspServer> = []
+    for name in cfg.lsp.keys_view() {
+        if cfg.lsp.lookup(name) is .Some(server) {
+            if !server.disabled { out.push(NamedLspServer { name: name.clone(), config: server.clone() }) }
+        }
+    }
+    if !cfg.options.auto_lsp { return out }
+    let discovered: Vec<NamedLspServer> = [
+        discovered_lsp("gopls", "gopls", [], ["go", "gomod", "gowork", "gotmpl"], ["go.work", "go.mod", ".git"]),
+        discovered_lsp("pylsp", "pylsp", [], ["python"], ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile", ".git"]),
+        discovered_lsp("basedpyright", "basedpyright-langserver", ["--stdio"], ["python"], ["pyrightconfig.json", "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile", ".git"]),
+        discovered_lsp("bashls", "bash-language-server", ["start"], ["bash", "sh"], [".git"]),
+        discovered_lsp("rust_analyzer", "rust-analyzer", [], ["rust"], []),
+        discovered_lsp("lua_ls", "lua-language-server", [], ["lua"], [".emmyrc.json", ".luarc.json", ".luarc.jsonc", ".luacheckrc", ".stylua.toml", "stylua.toml", "selene.toml", "selene.yml", ".git"]),
+        discovered_lsp("zls", "zls", [], ["zig", "zir"], ["zls.json", "build.zig", ".git"]),
+        discovered_lsp("marksman", "marksman", ["server"], ["markdown", "markdown.mdx"], [".marksman.toml", ".git"]),
+    ]
+    for server in discovered {
+        if cfg.lsp.lookup(server.name).is_some() { continue }
+        if command_on_path(server.config.command) { out.push(server.clone()) }
+    }
+    out
+}
+
 test "plugin discovery orders root and one-level scripts and skips hidden or deep files" {
     provide { std.sys.Host } {
         let root = "/tmp/crush-plugin-order-test"

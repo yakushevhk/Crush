@@ -849,12 +849,7 @@ $arg_prompt" }
                 mcp_servers.push(config.NamedMcpServer { name: name.clone(), config: mcp_config.clone() })
             }
         }
-        let lsp_servers: Vec<config.NamedLspServer> = []
-        for name in cfg.lsp.keys_view() {
-            if cfg.lsp.lookup(name) is .Some(lsp_config) {
-                lsp_servers.push(config.NamedLspServer { name: name.clone(), config: lsp_config.clone() })
-            }
-        }
+        let lsp_servers = config.effective_lsp_servers(cfg)
         if options.fire_session_start {
             agent.run_lifecycle_hooks(agent.LifecycleHookInput { hooks: session_start_hooks, event: "SessionStart", session_id: session_id.clone(), root: root.clone(), source: if resumed { "resume" } else { "startup" } })
         }

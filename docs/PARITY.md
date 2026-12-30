@@ -210,6 +210,7 @@ Real local X11 xterm screenshots at exact 80, 120, and 160 column geometry are s
 | LSP document synchronization | partial | One-shot didOpen plus publishDiagnostics wait and clean shutdown/exit for file or capped project scans; persistent open/change/save/workspace state pending |
 | hooks | partial | Sequential tool/turn stdin payloads and first decision parsing implemented; parallel execution, halt propagation, non-string output rewrites, and compaction/permission/interrupt events pending |
 | skills | partial | Project/global recursive discovery and prompt metadata injection implemented; full spec validation, builtin catalog, repo toggles, tracking, and invocation pending |
+| LSP server discovery/config | partial | Configured servers plus bounded auto-discovery for common powernap servers with PATH/root-marker/filetype gating; persistent lifecycle and full registry pending |
 | custom commands | planned | Markdown/command definitions and execution |
 | plugins | partial | Trusted shell loading/order plus GitHub install/update/list/uninstall/trust, commit pinning, SHA-256 digest locks, local edit detection, and project/global scopes implemented; atomic rollback hardness, exact CLI polish/diagnostics, private endpoint configurability, and custom-tool precedence exception pending |
 | clipboard/terminal hyperlinks | planned | Platform terminal integration |

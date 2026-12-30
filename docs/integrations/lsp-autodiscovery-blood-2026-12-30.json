@@ -1,0 +1,45 @@
+{
+  "checks": {
+    "exit_zero": true,
+    "final_answer": true,
+    "mock_errors_empty": true,
+    "two_agent_requests": true
+  },
+  "passed": true,
+  "raw": {
+    "agent_requests": 2,
+    "final_wire_messages": [
+      {
+        "content": "You are Crush, an AI coding assistant working in the project at /tmp/crush-lsp-autodiscovery-vvydjqd2/project. Use the provided tools to inspect and modify the project when needed. Prefer small exact edits. Do not invent file contents; inspect files before changing them. Permission mode is yolo. When the task is complete, answer concisely without calling more tools.",
+        "role": "system"
+      },
+      {
+        "content": "check auto lsp",
+        "role": "user"
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "function": {
+              "arguments": "{\"file_path\": \"sample.py\"}",
+              "name": "lsp_diagnostics"
+            },
+            "id": "auto_lsp",
+            "type": "function"
+          }
+        ]
+      },
+      {
+        "content": "Error: /tmp/crush-lsp-autodiscovery-vvydjqd2/project/sample.py:1:2 [pylsp auto-pylsp] auto discovered diagnostic",
+        "role": "tool",
+        "tool_call_id": "auto_lsp"
+      }
+    ],
+    "provider_errors": [],
+    "stderr": "",
+    "stdout": "auto-lsp-complete\n",
+    "wall_ms": 42.758
+  },
+  "scenario": "lsp_autodiscovery"
+}
