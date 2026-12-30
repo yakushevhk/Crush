@@ -48,6 +48,11 @@ pub struct ChatTool {
     pub function: ChatToolFunction = ChatToolFunction {},
 }
 
+@derive(Copy, std.Eq, std.Show, std.Json)
+pub struct ChatStreamOptions {
+    pub include_usage: bool = false,
+}
+
 /// Non-streaming OpenAI-compatible chat completion request.
 @derive(std.Eq, std.Show, std.Json)
 pub struct ChatRequest {
@@ -56,6 +61,8 @@ pub struct ChatRequest {
     @std.Json(omit_empty: true)
     pub tools: Vec<ChatTool> = [],
     pub stream: bool = false,
+    @std.Json(omit_empty: true)
+    pub stream_options: Option<ChatStreamOptions>,
     @std.Json(omit_empty: true)
     pub temperature: Option<f64>,
     @std.Json(omit_empty: true)
@@ -220,6 +227,7 @@ pub fn chat_request(model: str, move messages: Vec<ChatMessage>, move tools: Vec
         messages,
         tools,
         stream: false,
+        stream_options: .None,
         temperature: .None,
         max_tokens: .None,
         reasoning_effort: .None,
@@ -2008,6 +2016,19 @@ priv fn build_stream_response(id: str, model: str, content: str, builders: Vec<T
     }
 }
 
+/// Return the upstream encoding/json-shaped detail for the malformed stream
+/// forms Crush surfaces verbatim in provider error cards.
+priv fn json_stream_error_detail(data: str) -> str {
+    if data.trim().is_empty() { return "unexpected end of JSON input" }
+    if data.starts_with("{") && data.ends_with("}") && !data.contains(":") {
+        return "invalid character '}' after object key"
+    }
+    if data.starts_with("{") && !data.ends_with("}") {
+        return "unexpected end of JSON input"
+    }
+    "invalid JSON in provider stream"
+}
+
 /// Execute a genuinely incremental OpenAI-compatible SSE request using the
 /// HTTP client's streaming body API. Complete events are accumulated as they
 /// arrive; when `emit_text` is true, content deltas are written immediately.
@@ -2021,6 +2042,7 @@ pub fn complete_openai_streaming_live(selection: Selection, move request: ChatRe
         fail ProviderError { message: "provider model or base_url is empty" }
     }
     request.stream = true
+    request.stream_options = .Some(ChatStreamOptions { include_usage: true })
     let headers = provider_headers(selection)
     let options = http.RequestOptions {
         bearer: if selection.api_key.is_empty() { .None } else { .Some(selection.api_key.clone()) },
@@ -2083,7 +2105,10 @@ pub fn complete_openai_streaming_live(selection: Selection, move request: ChatRe
                     let parsed: Option<StreamChunk> = try {
                         .Some(std.json.decode<StreamChunk>(data)?)
                     } catch {
-                        std.json.Bad { .. } => .None,
+                        std.json.Bad { .. } => {
+                            http.Client.close_body_quiet(move body)
+                            fail ProviderError { message: json_stream_error_detail(data), status: 0 }
+                        },
                     }
                     if parsed is .Some(stream_chunk) {
                         if !stream_chunk.id.is_empty() { id = stream_chunk.id.clone() }
@@ -2125,6 +2150,7 @@ pub fn complete_openai_streaming(selection: Selection, move request: ChatRequest
         fail ProviderError { message: "model is empty" }
     }
     request.stream = true
+    request.stream_options = .Some(ChatStreamOptions { include_usage: true })
     let text = post_chat(selection, encode_chat_payload(selection, request)?)?
     if text.trim().starts_with("data:") {
         parse_sse_chat(text)?

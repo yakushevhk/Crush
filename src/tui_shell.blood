@@ -1706,11 +1706,10 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         if !state.notice.is_empty() {
             if state.notice_warning {
-                v.span("WARNING  ", tui.Style { foreground: ansi256(235u8), background: ansi256(190u8), bold: true })
             } else {
                 v.span("OKAY!  ", tui.Style { foreground: ansi256(235u8), background: ansi256(42u8), bold: true })
+                v.span(state.notice, ansi_style(251u8))
             }
-            v.span(state.notice, ansi_style(251u8))
             return
         }
         let mode_label = if plan_mode { "PLAN" } else if normal_mode { "NORMAL" } else if sysadmin_mode { "SYSADMIN" } else { "YOLO" }
@@ -1912,6 +1911,18 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
                 v.span("  ", tui.Style {})
                 v.span(wrapped, ansi_style(59u8))
             }
+        }
+    } else if line.starts_with("┃COMPACTERRHEAD┃") {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("  ", tui.Style {})
+            v.span(" ERROR ", tui.Style { foreground: ansi256(231u8), background: ansi256(204u8) })
+            v.span(" ", tui.Style {})
+            v.span(line[20u64..line.len()], ansi_style(251u8))
+        }
+    } else if line.starts_with("┃COMPACTERRTEXT┃") {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("  ", tui.Style {})
+            v.span(line[20u64..line.len()], ansi_style(59u8))
         }
     } else if line.starts_with("┃TOOLDONE┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -3109,6 +3120,38 @@ priv fn render_compact_preview_prompt<Msg>(mut v: tui.View<Msg>, state: TuiShell
     v.text("")
 }
 
+priv fn render_notice_overlay<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
+    if state.notice.is_empty() || !state.notice_warning || height < 2u16 { return }
+    let wide = state.lines.len() > 0u64 && width >= 120u16 && height >= 30u16 && !state.force_compact_mode
+    let notice_width = if wide && width > 33u16 { width - 33u16 } else { width }
+    let warning_bg = ansi256(227u8)
+    let message_bg = ansi256(192u8)
+    v.overlay("warning-notice",
+        width: .fixed(notice_width),
+        height: .fixed(1),
+        border: .None,
+        padding: .all(0),
+        backdrop: false,
+        trap_focus: false,
+        anchor: .Absolute,
+        offset_x: 0i16,
+        offset_y: (height - 2u16).to_i16(),
+    ) { mut v =>
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            let text_width = ui.tokens.str_width_with(state.notice, .Wcwidth)
+            v.span(" ", tui.Style { background: warning_bg })
+            v.span("WARNING", tui.Style { foreground: ansi256(239u8), background: warning_bg, bold: true })
+            v.span(" ", tui.Style { background: warning_bg })
+            v.span(" ", tui.Style { background: message_bg })
+            v.span(state.notice, tui.Style { foreground: ansi256(239u8), background: message_bg })
+            let used_width = text_width + 10u64
+            if notice_width.to_u64() > used_width {
+                v.span(repeat_piece(" ", notice_width.to_u64() - used_width), tui.Style { background: message_bg })
+            }
+        }
+    }
+}
+
 priv fn transcript_scroll_geometry(state: TuiShellState, width: u16, height: u16) -> (u16, u16, u16, u64, u64) {
     let wide = state.lines.len() > 0u64 && width >= 120u16 && height >= 30u16 && !state.force_compact_mode
     let x = if wide { if width > 35u16 { width - 35u16 } else { 0u16 } } else { if width > 3u16 { width - 3u16 } else { 0u16 } }
@@ -3202,6 +3245,7 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
             render_chat_main(mut v, state, theme, width, height)
         }
     }
+    render_notice_overlay(mut v, state, width, height)
     render_transcript_scrollbar(mut v, state, width, height)
     render_completions_popup(mut v, state, width, height)
     if state.api_key_dialog_open {
@@ -3597,7 +3641,25 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 }
             }
             if !rebuilt_transcript {
-                if cancelled && state.stream_compaction_card {
+                if failed && !cancelled && state.compaction_active {
+                    while state.lines.len() > state.stream_start_index && state.stream_compaction_card {
+                        let _ = state.lines.remove(state.lines.len() - 1) ?? ""
+                    }
+                    if state.stream_compaction_card {
+                        let partial = state.stream_raw.trim()
+                        if !partial.is_empty() {
+                            append_cancelled_stream_markdown_lines(mut state, partial)
+                            state.lines.push("")
+                        }
+                    }
+                    let detail = text.trim()
+                    if detail.starts_with("crush: ") { detail = detail[7u64..detail.len()].clone() }
+                    state.lines.push("┃COMPACTERRHEAD┃Summarization Error")
+                    state.lines.push("")
+                    state.lines.push("┃COMPACTERRTEXT┃$detail")
+                    state.notice = "Compaction failed"
+                    state.notice_warning = true
+                } else if cancelled && state.stream_compaction_card {
                     while state.lines.len() > state.stream_start_index {
                         let _ = state.lines.remove(state.lines.len() - 1) ?? ""
                     }
@@ -6778,6 +6840,51 @@ test "cancelled streaming compaction drops the open card without partial text" {
         assert !state.lines.contains("compact-tok")
         assert !state.lines.contains("Canceled")
         assert state.notice == "Compaction canceled"
+        assert state.notice_warning
+    }
+}
+
+test "failed streaming compaction renders upstream error and warning state" {
+    provide { std.sys.Host } {
+        let state = TuiShellState { input: tui.TextInputState.single_line(), agent_busy: true, compaction_active: true, animation_active: true, animation_label: "Summarizing" }
+        state.lines.push("before")
+        state.lines.push("")
+        state.lines.push("┃ANIM┃")
+        let jobs = std.sync.Channel.new<TuiAgentJob>(1)
+        defer std.sync.Channel.release(jobs)
+        let job_sink = jobs.sink()
+        defer std.sync.Sink.release<TuiAgentJob>(move job_sink)
+        let anim_control = std.sync.Channel.new<bool>(1)
+        defer std.sync.Channel.release(anim_control)
+        let anim_sink = anim_control.sink()
+        defer std.sync.Sink.release<bool>(move anim_sink)
+        let _ = tui_shell_message(mut state, .AgentOutput { text: "crush: bad request: synthetic checkpoint failure", failed: true, cancelled: false, meta: true, elapsed_seconds: 0u64, finished_hhmm: "00:00" }, job_sink, anim_sink)
+        assert state.lines == ["before", "", "┃COMPACTERRHEAD┃Summarization Error", "", "┃COMPACTERRTEXT┃bad request: synthetic checkpoint failure"]
+        assert state.notice == "Compaction failed"
+        assert state.notice_warning
+        assert !state.animation_active
+    }
+}
+
+test "failed streaming compaction retains partial text before the upstream error" {
+    provide { std.sys.Host } {
+        let state = TuiShellState { input: tui.TextInputState.single_line(), agent_busy: true, compaction_active: true, animation_active: true, animation_label: "Summarizing" }
+        state.lines.push("before")
+        state.lines.push("")
+        state.lines.push("┃ANIM┃")
+        append_compaction_stream_text(mut state, "compact-")
+        assert state.stream_compaction_card
+        let jobs = std.sync.Channel.new<TuiAgentJob>(1)
+        defer std.sync.Channel.release(jobs)
+        let job_sink = jobs.sink()
+        defer std.sync.Sink.release<TuiAgentJob>(move job_sink)
+        let anim_control = std.sync.Channel.new<bool>(1)
+        defer std.sync.Channel.release(anim_control)
+        let anim_sink = anim_control.sink()
+        defer std.sync.Sink.release<bool>(move anim_sink)
+        let _ = tui_shell_message(mut state, .AgentOutput { text: "crush: invalid character '}' after object key", failed: true, cancelled: false, meta: true, elapsed_seconds: 0u64, finished_hhmm: "00:00" }, job_sink, anim_sink)
+        assert state.lines == ["before", "", "compact-", "", "┃COMPACTERRHEAD┃Summarization Error", "", "┃COMPACTERRTEXT┃invalid character '}' after object key"]
+        assert state.notice == "Compaction failed"
         assert state.notice_warning
     }
 }

@@ -72,6 +72,7 @@ class BenchHandler(BaseHTTPRequestHandler):
     request_count = 0
     agent_count = 0
     request_models = []
+    compaction_payloads = []
 
     def log_message(self, *args):
         pass
@@ -133,12 +134,35 @@ class BenchHandler(BaseHTTPRequestHandler):
             type(self).agent_count += 1
         text = self.user_text(payload)
         messages = payload.get("messages", [])
+        if text.startswith("Write the checkpoint"):
+            with type(self).lock:
+                type(self).compaction_payloads.append(payload)
         # A tool continuation is distinguished by the latest wire message, not
         # by whether any earlier transcript entry was a tool result. Using `any`
         # makes every later first-step request look like a continuation after
         # the first tool use in a long session.
         has_tool_result = bool(messages and messages[-1].get("role") == "tool")
         try:
+            if "partialfailcompact" in text:
+                chunks = [base.sse_chunk({"role": "assistant"}), base.sse_chunk({"content": "compact-"}), 'data: {"bad"}\n\n']
+                body = "".join(chunks).encode()
+                self.send_response(200)
+                self.send_header("content-type", "text/event-stream")
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                for chunk in chunks:
+                    self.wfile.write(chunk.encode())
+                    self.wfile.flush()
+                    time.sleep(0.25)
+                return
+            if "failcompact" in text:
+                self.send_response(400)
+                self.send_header("content-type", "application/json")
+                body = json.dumps({"error": {"message": "synthetic checkpoint failure", "type": "invalid_request_error"}}).encode()
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if "slowcompact" in text:
                 chunks = [base.sse_chunk({"role": "assistant"})]
                 for piece in ("compact-", "tok", "en"):

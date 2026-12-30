@@ -1082,55 +1082,87 @@ $prompt
     result
 }
 
+pub struct ConversationSummary {
+    pub text: str = "",
+    pub error: str = "",
+}
+
+/// Extract the provider-controlled error message and pair it with the
+/// upstream-style HTTP status phrase rendered in compaction error cards.
+priv fn provider_error_detail(status: u16, body: str) -> str {
+    let detail = ""
+    if (try std.json.Value.parse(body)) is .Ok(value) {
+        if (try value.get("error")) is .Ok(error_value) {
+            if (try error_value.get("message")) is .Ok(message_value) {
+                if message_value.as_str() is .Some(message) { detail = message.clone() }
+            }
+        }
+    }
+    if detail.is_empty() { detail = body.trim() }
+    if detail.is_empty() { detail = "provider request failed" }
+    let phrase = if status == 400u16 { "bad request" } else if status == 401u16 { "unauthorized" } else if status == 403u16 { "forbidden" } else if status == 404u16 { "not found" } else if status == 429u16 { "too many requests" } else if status >= 500u16 { "internal server error" } else { "provider error" }
+    if detail.starts_with("$phrase: ") { detail.clone() } else { "$phrase: $detail" }
+}
+
 /// Generate a compaction summary with the configured small-model selection.
 /// This is intentionally a small bootstrap around the normal provider path;
 /// upstream's exact checkpoint splitting, prompt template, sidecar transcript,
 /// Instructions and transcript-path guidance now follow the upstream opening
 /// shape; memory ledger, previous-checkpoint merging, token accounting, and
-/// undo flow remain separate parity work. Failure returns an empty string so callers can refuse to write
+/// undo flow remain separate parity work. Failure returns structured detail so callers can refuse to write
 /// a checkpoint rather than silently discarding context.
-pub fn summarize_conversation(selection: provider.Selection, messages: Vec<provider.ChatMessage>, instructions: str, transcript_path: str, bridge: view agent_events.AgentBridge) -> str needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
-    if messages.len() < 2 { return "" }
-    let transcript = ""
-    for message in messages {
-        if message.role == "system" { continue }
-        transcript.push("<")
-        transcript.push(message.role)
-        transcript.push(">
-")
-        if message.content is .Some(content) { transcript.push(content) }
-        for call in message.tool_calls {
-            transcript.push("
-<tool_call name='")
-            transcript.push(call.function.name)
-            transcript.push("'>")
-            transcript.push(call.function.arguments)
-            transcript.push("</tool_call>")
-        }
-        transcript.push("
-</")
-        transcript.push(message.role)
-        transcript.push(">
+pub fn summarize_conversation(selection: provider.Selection, messages: Vec<provider.ChatMessage>, instructions: str, transcript_path: str, bridge: view agent_events.AgentBridge) -> ConversationSummary needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    if messages.len() < 2 { return ConversationSummary {} }
+    let system = r#"You are writing the checkpoint for a coding session. Every message above is about to be deleted. The next model sees only your text and, usually, the last few turns verbatim.
 
-")
-        if transcript.len() > 96_000 {
-            transcript = transcript[transcript.len() - 96_000..].clone()
-        }
-    }
-    if transcript.trim().is_empty() { return "" }
-    let system = "You compact an AI coding-assistant conversation. Preserve concrete user requirements, decisions, file paths, commands, errors, TODOs, and unresolved work. Be concise, factual, and do not invent results."
-    let user = "Write the checkpoint for the conversation above.
-"
-    if !instructions.trim().is_empty() {
+It must not redo finished work, reopen a rejected approach, or break a constraint the user gave.
+
+Write these sections in this order, most important first. Skip one that has nothing in it.
+
+## Current State
+
+- The task, in the user's words
+- Constraints that still apply, quoted
+- What is done, and what is half done
+
+## Next Steps
+
+Numbered and specific: "Update the login handler in src/routes/user.js:45 to return a token", not "implement authentication".
+
+## Decisions
+
+- What was decided, and why
+- What was tried and rejected, and why
+
+## Files
+
+- Changed files and what changed, with line numbers that matter
+- Files still to change
+
+## Technical Notes
+
+- Commands that worked, and ones that failed and why
+- Gotchas, assumptions, and open risks
+
+Rules:
+
+- Keep exact identifiers: paths, symbols, error strings, hashes, config keys.
+- Keep security instructions from the user verbatim.
+- Say when something is unverified. Never guess that a step succeeded.
+- Leave out what the recent turns or the files already show. No transcripts, file bodies, or history of how you got here.
+- Prefer one line per point. No emojis.
+"#
+    let user = "Write the checkpoint for the conversation above."
+    if !instructions.is_empty() {
         user.push("
 
 <instructions>
 ")
-        user.push(instructions.trim())
+        user.push(instructions)
         user.push("
 </instructions>
 
-The user asked that this checkpoint emphasize the above. It changes what to foreground, not what to preserve: every constraint the user stated and every rejected approach still have to survive.")
+The user asked that this checkpoint emphasize the above. It changes what to foreground, not what to preserve: every constraint the user stated and every rejected approach still have to survive. ")
     }
     if !transcript_path.is_empty() {
         user.push("
@@ -1143,31 +1175,56 @@ The full text of the conversation being replaced is saved at:
 
 Do not copy that transcript into the checkpoint. Record its path so the next model can look something up verbatim, and prefer keeping exact identifiers, error strings, and file paths over paraphrasing them.")
     }
-    user.push("
-
-Preserve concrete user requirements, decisions, file paths, commands, errors, TODOs, and unresolved work. Be concise, factual, and do not invent results. Include enough detail for the coding assistant to continue without the hidden messages.
-
-$transcript")
-    let request = provider.chat_request(selection.model, [
-        provider.ChatMessage { role: "system", content: .Some(system.clone()) },
-        provider.ChatMessage { role: "user", content: .Some(user.clone()) },
-    ], [])
+    let wire_messages: Vec<provider.ChatMessage> = [provider.ChatMessage { role: "system", content: .Some(system.clone()) }]
+    let prompt_estimate = (system.len() + 3u64) / 4u64 + (user.len() + 3u64) / 4u64
+    for message in messages {
+        if message.content is .Some(content) { prompt_estimate += (content.len() + 3u64) / 4u64 }
+        for call in message.tool_calls { prompt_estimate += (call.function.arguments.len() + 3u64) / 4u64 }
+        wire_messages.push(message.clone())
+    }
     let budget = 8_192u64
     if selection.default_max_tokens > 0 && selection.default_max_tokens < budget { budget = selection.default_max_tokens }
     if selection.context_window > 0 {
-        let prompt_estimate = (user.len() + 3u64) / 4u64 + (system.len() + 3u64) / 4u64
         let room = if selection.context_window > prompt_estimate { selection.context_window - prompt_estimate } else { 0u64 }
         if room < budget { budget = room }
     }
     if budget < 1_024u64 { budget = 1_024u64 }
+    user.push("
+
+Write at most ")
+    user.push_u64(budget / 5u64)
+    user.push(" words. Anything past the limit is cut off, so if the session is long, shorten every section rather than dropping the last ones.")
+    wire_messages.push(provider.ChatMessage { role: "user", content: .Some(user.clone()) })
+    let request = provider.chat_request(selection.model, wire_messages, [])
     request.max_tokens = .Some(budget)
-    let response: Option<(provider.ChatResponse, bool)> = try { provider.complete_chat_streaming_live(selection, move request, false, bridge.events, bridge.cancel_file)? }
+    let failure_detail = ""
+    let response: Option<(provider.ChatResponse, bool)> = try {
+        .Some(provider.complete_chat_streaming_live(selection, move request, false, bridge.events, bridge.cancel_file)?)
+    } catch {
+        provider.ProviderError { message, status } => {
+            failure_detail = if status == 0u16 { message.clone() } else { provider_error_detail(status, message) }
+            .None
+        },
+        http.ClientError.Request { .. } => {
+            failure_detail = "provider error: provider request failed"
+            .None
+        },
+        http.ClientError.Response { .. } => {
+            failure_detail = "provider error: provider response failed"
+            .None
+        },
+        std.json.Bad { .. } => {
+            failure_detail = "provider error: invalid chat completion JSON"
+            .None
+        },
+    }
     if response is .Some(pair) && pair.0.choices.len() > 0 {
         if pair.0.choices[0].message.content is .Some(raw) {
-            return raw.trim()
+            return ConversationSummary { text: raw.trim() }
         }
     }
-    ""
+    if failure_detail.is_empty() { failure_detail = "compaction did not produce a summary" }
+    ConversationSummary { error: failure_detail.clone() }
 }
 
 /// Diagnostic output for the built-in crush_info tool. This is intentionally
@@ -1967,4 +2024,10 @@ test "file mention parser supports backslash-escaped spaces" {
     assert paths.len() == 2
     assert paths[0] == "src/deep file.txt"
     assert paths[1] == "plain.txt"
+}
+
+test "provider error detail extracts OpenAI-style error messages" {
+    assert provider_error_detail(400u16, r#"{"error":{"message":"synthetic checkpoint failure","type":"invalid_request_error"}}"#) == "bad request: synthetic checkpoint failure"
+    assert provider_error_detail(400u16, "bad request: already phrased") == "bad request: already phrased"
+    assert provider_error_detail(503u16, "backend unavailable") == "internal server error: backend unavailable"
 }

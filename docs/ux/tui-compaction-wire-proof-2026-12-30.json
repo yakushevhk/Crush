@@ -1,0 +1,96 @@
+{
+  "passed": true,
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "blood_binary": "/tmp/crush-blood-compactwirefinal",
+  "blood_sha256": "7018af0716f07976ddb63d230755c0bbe8d5022c016cb9f5dd517686c2db6c17",
+  "structural": {
+    "one_payload_each": true,
+    "completed_both": true,
+    "payloads_equal_after_path_normalization": true,
+    "roles_are_wire_messages": true,
+    "no_tools": true,
+    "stream_usage_options": true,
+    "unknown_context_budget": true,
+    "instructions_exact": true,
+    "upstream_system_prompt_exact": true,
+    "not_serialized_transcript_user_message": true,
+    "no_child_processes": true
+  },
+  "upstream_payload": {
+    "messages": [
+      {
+        "content": "You are writing the checkpoint for a coding session. Every message above is about to be deleted. The next model sees only your text and, usually, the last few turns verbatim.\n\nIt must not redo finished work, reopen a rejected approach, or break a constraint the user gave.\n\nWrite these sections in this order, most important first. Skip one that has nothing in it.\n\n## Current State\n\n- The task, in the user's words\n- Constraints that still apply, quoted\n- What is done, and what is half done\n\n## Next Steps\n\nNumbered and specific: \"Update the login handler in src/routes/user.js:45 to return a token\", not \"implement authentication\".\n\n## Decisions\n\n- What was decided, and why\n- What was tried and rejected, and why\n\n## Files\n\n- Changed files and what changed, with line numbers that matter\n- Files still to change\n\n## Technical Notes\n\n- Commands that worked, and ones that failed and why\n- Gotchas, assumptions, and open risks\n\nRules:\n\n- Keep exact identifiers: paths, symbols, error strings, hashes, config keys.\n- Keep security instructions from the user verbatim.\n- Say when something is unverified. Never guess that a step succeeded.\n- Leave out what the recent turns or the files already show. No transcripts, file bodies, or history of how you got here.\n- Prefer one line per point. No emojis.\n",
+        "role": "system"
+      },
+      {
+        "content": "streamsetup",
+        "role": "user"
+      },
+      {
+        "content": "stream-token-setup",
+        "role": "assistant"
+      },
+      {
+        "content": "Write the checkpoint for the conversation above.\n\n<instructions>\nslowcompact\n</instructions>\n\nThe user asked that this checkpoint emphasize the above. It changes what to foreground, not what to preserve: every constraint the user stated and every rejected approach still have to survive. \n\nThe full text of the conversation being replaced is saved at:\n\n<transcript-path>\n\nDo not copy that transcript into the checkpoint. Record its path so the next model can look something up verbatim, and prefer keeping exact identifiers, error strings, and file paths over paraphrasing them.\n\nWrite at most 1638 words. Anything past the limit is cut off, so if the session is long, shorten every section rather than dropping the last ones.",
+        "role": "user"
+      }
+    ],
+    "model": "synthetic-model",
+    "max_tokens": 8192,
+    "stream_options": {
+      "include_usage": true
+    },
+    "stream": true
+  },
+  "blood_payload": {
+    "model": "synthetic-model",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are writing the checkpoint for a coding session. Every message above is about to be deleted. The next model sees only your text and, usually, the last few turns verbatim.\n\nIt must not redo finished work, reopen a rejected approach, or break a constraint the user gave.\n\nWrite these sections in this order, most important first. Skip one that has nothing in it.\n\n## Current State\n\n- The task, in the user's words\n- Constraints that still apply, quoted\n- What is done, and what is half done\n\n## Next Steps\n\nNumbered and specific: \"Update the login handler in src/routes/user.js:45 to return a token\", not \"implement authentication\".\n\n## Decisions\n\n- What was decided, and why\n- What was tried and rejected, and why\n\n## Files\n\n- Changed files and what changed, with line numbers that matter\n- Files still to change\n\n## Technical Notes\n\n- Commands that worked, and ones that failed and why\n- Gotchas, assumptions, and open risks\n\nRules:\n\n- Keep exact identifiers: paths, symbols, error strings, hashes, config keys.\n- Keep security instructions from the user verbatim.\n- Say when something is unverified. Never guess that a step succeeded.\n- Leave out what the recent turns or the files already show. No transcripts, file bodies, or history of how you got here.\n- Prefer one line per point. No emojis.\n"
+      },
+      {
+        "role": "user",
+        "content": "streamsetup"
+      },
+      {
+        "role": "assistant",
+        "content": "stream-token-setup"
+      },
+      {
+        "role": "user",
+        "content": "Write the checkpoint for the conversation above.\n\n<instructions>\nslowcompact\n</instructions>\n\nThe user asked that this checkpoint emphasize the above. It changes what to foreground, not what to preserve: every constraint the user stated and every rejected approach still have to survive. \n\nThe full text of the conversation being replaced is saved at:\n\n<transcript-path>\n\nDo not copy that transcript into the checkpoint. Record its path so the next model can look something up verbatim, and prefer keeping exact identifiers, error strings, and file paths over paraphrasing them.\n\nWrite at most 1638 words. Anything past the limit is cut off, so if the session is long, shorten every section rather than dropping the last ones."
+      }
+    ],
+    "stream": true,
+    "stream_options": {
+      "include_usage": true
+    },
+    "max_tokens": 8192
+  },
+  "process_stats": {
+    "upstream": {
+      "pid": 1053633,
+      "utime_ticks": 53,
+      "stime_ticks": 11,
+      "cpu_ticks": 64,
+      "threads": 14,
+      "rss_kb": 95376,
+      "children": 0
+    },
+    "blood": {
+      "pid": 1054840,
+      "utime_ticks": 16,
+      "stime_ticks": 2,
+      "cpu_ticks": 18,
+      "threads": 6,
+      "rss_kb": 13628,
+      "children": 0
+    }
+  },
+  "scope": "physical paired loopback wire proof at exact upstream SHA: deterministic streamsetup turn followed by direct Compact Session with slowcompact instructions. Compares the complete normalized chat-completion JSON payload upstream vs Blood. The only normalization is the machine/session-specific transcript sidecar path; JSON object key order is semantic and not significant. Validates exact summary system prompt, transcript messages as wire messages rather than serialized XML, final dynamic checkpoint prompt, instructions block, transcript-path guidance, max_tokens 8192/word note, stream include_usage option, absence of tools, one payload per side, completion, and child-process audit.",
+  "known_gaps": [
+    "tail cut planning/kept messages, previous checkpoint merge, durable memory appendix, todos, custom summary prompt override, system prompt prefix, non-unknown context budgets, provider type variants, structured multimodal/tool wire conversion, and cost accounting remain open"
+  ]
+}

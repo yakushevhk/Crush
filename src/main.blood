@@ -330,9 +330,9 @@ priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Stor
         std.os.Errno { .. } => return CompactionWriteResult { error: "could not allocate a compaction checkpoint id" },
     }
     let transcript_path = write_compaction_transcript(options.data_root, session_id, message.id, opened.messages) ?? ""
-    let summary = agent.summarize_conversation(selection, agent.transcript_history(opened.messages), options.instructions, transcript_path, bridge)
-    if summary.is_empty() {
-        return CompactionWriteResult { error: "compaction did not produce a summary" }
+    let summary_result = agent.summarize_conversation(selection, agent.transcript_history(opened.messages), options.instructions, transcript_path, bridge)
+    if summary_result.text.is_empty() {
+        return CompactionWriteResult { error: summary_result.error.clone() }
     }
     let estimated_tokens: u64 = 0
     for message in opened.messages {
@@ -340,7 +340,7 @@ priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Stor
             estimated_tokens += (message.content.len() + 3u64) / 4u64
         }
     }
-    let checkpoint = summary.clone()
+    let checkpoint = summary_result.text.clone()
     checkpoint.push("
 
 <compaction_info replaced_messages=\"")
