@@ -29,6 +29,7 @@ pub struct TuiAgentJob {
     pub mode: str = "normal",
     pub instructions: str = "",
     pub compaction_preview: bool = true,
+    pub hidden_user: bool = false,
 }
 
 pub enum TuiShellMsg {
@@ -169,6 +170,11 @@ priv struct TuiShellState {
     attachments: Vec<str> = [],
     mode_menu_mouse_pressed: bool = false,
     project_default_mode: str = "",
+    plan_handoff_open: bool = false,
+    plan_handoff_pending: bool = false,
+    plan_handoff_selected: u64 = 0,
+    plan_handoff_editing: bool = false,
+    plan_handoff_feedback: str = "",
 }
 
 
@@ -1516,11 +1522,51 @@ priv fn render_mode_menu<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width:
     }
 }
 
+priv fn render_plan_handoff<Msg>(mut v: tui.View<Msg>, state: TuiShellState) {
+    if !state.plan_handoff_editing { v.text("") }
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span("   ", tui.Style {})
+        v.span("?", ansi_style(49u8))
+        v.span("  ", tui.Style {})
+        v.span(if state.plan_handoff_editing { "What should change?" } else { "Ready to start coding?" }, ansi_style(251u8))
+    }
+    v.text("")
+    if state.plan_handoff_editing {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("  > ", ansi_style(59u8))
+            if state.plan_handoff_feedback.is_empty() {
+                v.span("Describe the changes...", ansi_style(59u8))
+            } else {
+                v.span(state.plan_handoff_feedback, ansi_style(255u8))
+            }
+        }
+        v.text("")
+        v.text("")
+    } else {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("    ", tui.Style {})
+            let labels = ["Start coding", "Code with YOLO", "Revise plan"]
+            for index in 0u64..3u64 {
+                if index > 0u64 { v.span("     ", tui.Style {}) }
+                let selected = state.plan_handoff_selected == index
+                let style = if selected { tui.Style { foreground: ansi256(235u8), background: ansi256(255u8), bold: true } } else { ansi_style(102u8) }
+                v.span(" ", style)
+                v.span(labels[index], style)
+                v.span(" ", style)
+            }
+        }
+        v.text("")
+    }
+}
+
 priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, terminal_width: u16, terminal_height: u16) {
     let normal_mode = state.mode == "normal"
     let plan_mode = state.mode == "plan"
     let sysadmin_mode = state.mode == "sysadmin"
     let running = state.agent_busy || state.permission_pending
+    if state.plan_handoff_open {
+        render_plan_handoff(mut v, state)
+    } else {
     if state.attachments.len() > 0u64 {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span(" ≡  ", ansi_style(102u8))
@@ -1565,6 +1611,7 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
             v.span(" ", tui.Style {})
             v.span(" ", ansi_style(255u8))
         }
+    }
     }
     v.text("")
     if state.help_expanded {
@@ -1725,6 +1772,8 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
         }
     } else if line.starts_with("┃ANIM┃") {
         render_animation_line(mut v, animation_frame, animation_label)
+    } else if line.starts_with("┃PLAN") {
+        render_plan_card_line(mut v, line, wrap_width)
     } else if line.starts_with("┃COMPACTSCI┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             let width = wrap_width
@@ -3170,14 +3219,20 @@ priv fn tui_small_model_override(state: TuiShellState) -> str {
 }
 
 priv fn tui_start_agent_prompt(mut state: TuiShellState, prompt: str, instructions: str, compaction_preview: bool, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> bool needs { std.sys.Fs, std.sys.Random } {
-    tui_push_line(mut state, "┃USER┃$prompt")
-    tui_push_line(mut state, "")
+    tui_start_agent_prompt_ex(mut state, prompt, instructions, compaction_preview, false, job_sink, anim_sink)
+}
+
+priv fn tui_start_agent_prompt_ex(mut state: TuiShellState, prompt: str, instructions: str, compaction_preview: bool, hide_user: bool, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> bool needs { std.sys.Fs, std.sys.Random } {
+    if !hide_user {
+        tui_push_line(mut state, "┃USER┃$prompt")
+        tui_push_line(mut state, "")
+    }
     tui_push_line(mut state, "┃ANIM┃")
     state.animation_active = true
     state.animation_frame = 0u64
     state.animation_label = if prompt == "/compact" { "Summarizing" } else { "" }
     let inprocess = state.inprocess
-    let command = if prompt == "/compact" { tui_child_compact_command(state) } else { tui_child_command(state, prompt) }
+    let command = if prompt == "/compact" { tui_child_compact_command(state) } else { tui_child_command(state, prompt, hide_user) }
     let fresh_session = state.session == "-"
     let requested_session = if fresh_session || state.session.is_empty() { "" } else { state.session.clone() }
     let continue_recent = state.session.is_empty()
@@ -3186,7 +3241,7 @@ priv fn tui_start_agent_prompt(mut state: TuiShellState, prompt: str, instructio
     if !turn_model.model.is_empty() {
         tui_set_session_pin(mut state, state.session, turn_model.provider, turn_model.model)
     }
-    if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone(), meta: prompt != "/compact", inprocess, prompt: prompt.clone(), data_dir: state.data_dir.clone(), requested_session, continue_recent, model: tui_large_model_override(state), small_model: tui_small_model_override(state), mode: state.mode.clone(), instructions: instructions.clone(), compaction_preview }) is .Ok {
+    if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone(), meta: prompt != "/compact", inprocess, prompt: prompt.clone(), data_dir: state.data_dir.clone(), requested_session, continue_recent, model: tui_large_model_override(state), small_model: tui_small_model_override(state), mode: state.mode.clone(), instructions: instructions.clone(), compaction_preview, hidden_user: hide_user }) is .Ok {
         randomize_tui_placeholders(mut state)
         tui_sync_animation_clock(state, anim_sink)
         state.agent_busy = true
@@ -3370,7 +3425,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                     let _ = state.lines.remove(state.lines.len() - 1) ?? ""
                 }
             }
-            if meta && !failed && !cancelled {
+            if meta && !failed && !cancelled && !rebuilt_transcript {
                 let model = if state.model_title.is_empty() { if state.model_id.is_empty() { "unknown" } else { state.model_id.clone() } } else { state.model_title.clone() }
                 let provider = if state.provider.is_empty() { "unknown" } else { state.provider.clone() }
                 tui_push_line(mut state, "")
@@ -3382,6 +3437,13 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             state.status = if was_cancelled { "cancelled" } else if failed { "child agent failed" } else { "ready" }
             state.cancel_requested = false
             state.agent_busy = false
+            if state.mode == "plan" && !failed && !cancelled && plan_ready_marker_present(text) {
+                state.plan_handoff_pending = true
+                state.plan_handoff_open = true
+                state.plan_handoff_selected = 0u64
+                state.plan_handoff_editing = false
+                state.plan_handoff_feedback = ""
+            }
             clear_animation_line(mut state)
             tui_sync_animation_clock(state, anim_sink)
             if was_cancelled {
@@ -3983,6 +4045,139 @@ priv fn tui_abandon_pending_preview(mut state: TuiShellState) -> bool needs { st
     dropped
 }
 
+priv fn plan_marker_line(line: str, marker: str) -> bool {
+    let trimmed = line.trim()
+    while trimmed.starts_with("`") { trimmed = trimmed[1u64..trimmed.len()].clone() }
+    while trimmed.ends_with("`") { trimmed = trimmed[..trimmed.len() - 1u64].clone() }
+    trimmed.trim() == marker
+}
+
+priv fn plan_ready_marker_present(text: str) -> bool {
+    if !text.contains("<!-- CRUSH_PLAN_READY -->") { return false }
+    for line in text.lines() {
+        if plan_marker_line(line, "<!-- CRUSH_PLAN_READY -->") { return true }
+    }
+    false
+}
+
+priv fn plan_start_marker_present(text: str) -> bool {
+    if !text.contains("<!-- CRUSH_PLAN_START -->") { return false }
+    for line in text.lines() {
+        if plan_marker_line(line, "<!-- CRUSH_PLAN_START -->") { return true }
+    }
+    false
+}
+
+priv fn strip_plan_marker_lines(text: str) -> str {
+    let out = ""
+    let first = true
+    for line in text.lines() {
+        if plan_marker_line(line, "<!-- CRUSH_PLAN_START -->") || plan_marker_line(line, "<!-- CRUSH_PLAN_READY -->") { continue }
+        if !first { out.push("\n") }
+        out.push(line)
+        first = false
+    }
+    out
+}
+
+priv fn plan_card_content_lines(text: str) -> Vec<str> {
+    let stripped = strip_plan_marker_lines(text).trim()
+    let out: Vec<str> = []
+    out.push("┃PLANTOP┃")
+    out.push("┃PLANBLANK┃")
+    if !stripped.is_empty() {
+        for raw in stripped.lines() {
+            let line = raw.trim_end()
+            if line.is_empty() {
+                out.push("┃PLANBLANK┃")
+            } else if line.starts_with("# ") {
+                out.push("┃PLANH1┃${line[2u64..line.len()]}")
+            } else if line.starts_with("## ") {
+                out.push("┃PLANH2┃${line[3u64..line.len()]}")
+            } else if line.starts_with("### ") {
+                out.push("┃PLANH3┃${line[4u64..line.len()]}")
+            } else if line.starts_with("- ") {
+                out.push("┃PLANBULLET┃${line[2u64..line.len()]}")
+            } else {
+                out.push("┃PLANTEXT┃$line")
+            }
+        }
+    }
+    out.push("┃PLANBLANK┃")
+    out.push("┃PLANBOTTOM┃")
+    out
+}
+
+priv fn plan_fit_text(text: str, width: u64) -> str {
+    let out = text.clone()
+    let measured = ui.tokens.str_width_with(out, .Wcwidth)
+    if measured < width { out.push(repeat_piece(" ", width - measured)) }
+    out
+}
+
+priv fn render_plan_card_line<Msg>(mut v: tui.View<Msg>, line: str, wrap_width: u64) {
+    let border_width = if wrap_width > 82u64 { 82u64 } else { wrap_width }
+    if border_width < 12u64 { return }
+    let inner_width = border_width - 6u64
+    let border_style = ansi_style(99u8)
+    if line == "┃PLANTOP┃" || line == "┃PLANBOTTOM┃" {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("  ", tui.Style {})
+            v.span(if line == "┃PLANTOP┃" { "╭" } else { "╰" }, border_style)
+            v.span(repeat_piece("─", border_width - 2u64), border_style)
+            v.span(if line == "┃PLANTOP┃" { "╮" } else { "╯" }, border_style)
+        }
+        return
+    }
+    let kind = "text"
+    let content = ""
+    if line.starts_with("┃PLANH1┃") {
+        kind = "h1"
+        content = line[12u64..line.len()].clone()
+    } else if line.starts_with("┃PLANH2┃") {
+        kind = "h2"
+        content = line[12u64..line.len()].clone()
+    } else if line.starts_with("┃PLANH3┃") {
+        kind = "h3"
+        content = line[12u64..line.len()].clone()
+    } else if line.starts_with("┃PLANBULLET┃") {
+        kind = "bullet"
+        content = line[16u64..line.len()].clone()
+    } else if line.starts_with("┃PLANTEXT┃") {
+        content = line[14u64..line.len()].clone()
+    }
+    let (display, style) = if kind == "h1" {
+        (" ${content}", tui.Style { foreground: ansi256(255u8), background: ansi256(99u8), bold: true })
+    } else if kind == "h2" {
+        (content.clone(), tui.Style { foreground: ansi256(110u8), bold: true })
+    } else if kind == "h3" {
+        ("  $content", tui.Style { foreground: ansi256(110u8), bold: true })
+    } else if kind == "bullet" {
+        ("• $content", ansi_style(251u8))
+    } else {
+        (content.clone(), ansi_style(251u8))
+    }
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span("  ", tui.Style {})
+        v.span("│", border_style)
+        v.span("  ", tui.Style {})
+        if kind == "h1" {
+            let plain_width = display.len()
+            v.span(display, style)
+            if inner_width > plain_width { v.span(repeat_piece(" ", inner_width - plain_width), tui.Style {}) }
+        } else {
+            v.span(plan_fit_text(display, inner_width), style)
+        }
+        v.span("  ", tui.Style {})
+        v.span("│", border_style)
+    }
+}
+
+priv fn transcript_message_hhmm(unix_ms: i64) -> str {
+    let rfc = session.rfc3339_unix_ms(unix_ms)
+    if rfc.len() >= 16u64 { rfc[11u64..16u64].clone() } else { "00:00" }
+}
+
 priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys.Fs } {
     let lines: Vec<str> = []
     try {
@@ -3990,6 +4185,7 @@ priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys
         let messages = session.load_messages(store, id)?
         for msg in messages {
             if msg.role == session.Role.User {
+                if msg.metadata_json.contains("crush_hidden_user_message") { continue }
                 let first = true
                 for line in msg.content.lines() {
                     lines.push(if first { "┃USER┃$line" } else { line.clone() })
@@ -4002,9 +4198,16 @@ priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys
                     tui_push_tool_card_lines(mut lines, messages, call.function.name, call.id, call.function.arguments, true)
                 }
                 if !msg.content.trim().is_empty() {
-                    for line in msg.content.lines() {
-                        lines.push(line.clone())
+                    if plan_ready_marker_present(msg.content) {
+                        for line in plan_card_content_lines(msg.content) { lines.push(line.clone()) }
+                    } else {
+                        for line in strip_plan_marker_lines(msg.content).lines() {
+                            lines.push(line.clone())
+                        }
                     }
+                    lines.push("")
+                    lines.push("┃META┃${if msg.model.is_empty() { "unknown" } else { msg.model.clone() }}┃${if msg.provider.is_empty() { "unknown" } else { msg.provider.clone() }}┃0┃${transcript_message_hhmm(msg.created_unix_ms)}")
+                    lines.push("")
                 }
             } else if msg.role == session.Role.System && msg.content.contains("checkpoint") {
                 lines.push("")
@@ -4086,25 +4289,27 @@ priv fn tui_child_base_command(state: TuiShellState) -> str needs { std.sys.Fs }
     command
 }
 
-priv fn tui_wrap_child_command(state: TuiShellState, command: str) -> str {
+priv fn tui_wrap_child_command(state: TuiShellState, command: str, hidden_user: bool) -> str {
     let wrapped = "rm -f "
     wrapped.push(shell_quote(state.cancel_file))
-    wrapped.push("; exec ")
+    wrapped.push("; ")
+    if hidden_user { wrapped.push("CRUSH_RUN_HIDDEN_USER=1 ") }
+    wrapped.push("exec ")
     wrapped.push(command)
     wrapped
 }
 
-priv fn tui_child_command(state: TuiShellState, prompt: str) -> str needs { std.sys.Fs } {
+priv fn tui_child_command(state: TuiShellState, prompt: str, hidden_user: bool) -> str needs { std.sys.Fs } {
     let command = tui_child_base_command(state)
     command.push(" run ")
     command.push(shell_quote(prompt))
-    tui_wrap_child_command(state, command)
+    tui_wrap_child_command(state, command, hidden_user)
 }
 
 priv fn tui_child_compact_command(state: TuiShellState) -> str needs { std.sys.Fs } {
     let command = tui_child_base_command(state)
     command.push(" compact")
-    tui_wrap_child_command(state, command)
+    tui_wrap_child_command(state, command, false)
 }
 
 priv fn append_output_lines(mut state: TuiShellState, output: str) {
@@ -4341,6 +4546,7 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
                         compact_only: job.prompt == "/compact",
                         compaction_instructions: job.instructions.clone(),
                         compaction_preview: job.compaction_preview,
+                        hidden_user: job.hidden_user,
                     }, move bridge)
                 }
                 loop {
@@ -5245,6 +5451,77 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             }
             return .Redraw
         }
+        if kind != terminal.KEY_RELEASE && state.plan_handoff_open {
+            if state.plan_handoff_editing {
+                if code == terminal.KEY_ESCAPE {
+                    state.plan_handoff_editing = false
+                    state.plan_handoff_feedback = ""
+                    return .Redraw
+                }
+                if code == terminal.KEY_BACKSPACE {
+                    if state.plan_handoff_feedback.len() > 0u64 {
+                        state.plan_handoff_feedback = state.plan_handoff_feedback[..state.plan_handoff_feedback.len() - 1u64].clone()
+                    }
+                    return .Redraw
+                }
+                if code == terminal.KEY_ENTER {
+                    let feedback = state.plan_handoff_feedback.trim()
+                    if !feedback.is_empty() && state.agent_enabled && !state.agent_busy {
+                        state.plan_handoff_open = false
+                        state.plan_handoff_editing = false
+                        state.plan_handoff_feedback = ""
+                        let _ = tui_start_agent_prompt(mut state, feedback, "", true, job_sink, anim_sink)
+                    }
+                    return .Redraw
+                }
+                if code >= 32u32 && code < 127u32 && (mods & terminal.MOD_CTRL) == 0 {
+                    state.plan_handoff_feedback.push_char(std.text.Char(code))
+                    return .Redraw
+                }
+                return .Redraw
+            }
+            if code == terminal.KEY_LEFT || code == 'h' {
+                state.plan_handoff_selected = (state.plan_handoff_selected + 2u64) % 3u64
+                return .Redraw
+            }
+            if code == terminal.KEY_RIGHT || code == 'l' {
+                state.plan_handoff_selected = (state.plan_handoff_selected + 1u64) % 3u64
+                return .Redraw
+            }
+            if code == 'n' {
+                state.plan_handoff_editing = true
+                state.plan_handoff_selected = 2u64
+                return .Redraw
+            }
+            let confirm: u64 = 99u64
+            if code == 'c' {
+                confirm = 0u64
+            } else if code == 'y' {
+                confirm = 1u64
+            } else if code == terminal.KEY_ENTER {
+                confirm = state.plan_handoff_selected
+            }
+            if confirm < 2u64 {
+                state.plan_handoff_open = false
+                state.plan_handoff_pending = false
+                state.mode = if confirm == 1u64 { "yolo" } else { "normal" }
+                state.mode_banner = if confirm == 1u64 { "System level commands stay blocked. The rest run unprompted." } else { "Back to coding. Tools that need permission ask first." }
+                if state.agent_enabled && !state.agent_busy {
+                    let _ = tui_start_agent_prompt_ex(mut state, "Implement the plan.", "", true, true, job_sink, anim_sink)
+                }
+                return .Redraw
+            }
+            if confirm == 2u64 {
+                state.plan_handoff_editing = true
+                return .Redraw
+            }
+            if code == terminal.KEY_ESCAPE {
+                state.plan_handoff_open = false
+                state.plan_handoff_pending = true
+                return .Redraw
+            }
+            return .Redraw
+        }
         if kind != terminal.KEY_RELEASE && state.permission_pending {
             let answer = ""
             let navigate = false
@@ -5454,7 +5731,14 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
         }
         if action is .Submit {
             let prompt = state.input.text().trim()
-            if prompt.is_empty() { return .Redraw }
+            if prompt.is_empty() {
+                if state.mode == "plan" && state.plan_handoff_pending && !state.plan_handoff_open {
+                    state.plan_handoff_open = true
+                    state.plan_handoff_selected = 0u64
+                    state.plan_handoff_editing = false
+                }
+                return .Redraw
+            }
             state.input.clear()
             state.transcript_scrollback = 0u32
             state.transcript_scrollbar_seen = false
@@ -5797,6 +6081,26 @@ test "tui shell enter records a submission" {
     assert state.lines[2] == "┃ANIM┃"
 }
 
+test "plan card encoding strips exact markers" {
+    let lines = plan_card_content_lines("intro
+<!-- CRUSH_PLAN_START -->
+
+# Plan
+
+## Critical Files
+
+- src/example.py
+
+<!-- CRUSH_PLAN_READY -->")
+    assert lines.contains("┃PLANH1┃Plan")
+    assert lines.contains("┃PLANH2┃Critical Files")
+    assert lines.contains("┃PLANBULLET┃src/example.py")
+    for line in lines { assert !line.contains("CRUSH_PLAN") || line.starts_with("┃PLAN") }
+    assert plan_ready_marker_present("plan
+<!-- CRUSH_PLAN_READY -->")
+    assert !plan_ready_marker_present("mention <!-- CRUSH_PLAN_READY --> inline")
+}
+
 test "streaming text appends partial lines and utf8 boundaries" {
     let state = TuiShellState { input: tui.TextInputState.single_line() }
     append_stream_text(mut state, "hel")
@@ -5903,10 +6207,12 @@ test "fullscreen session slash commands list switch and restore transcript" {
         assert listing[0].contains(session.hash_id(id)[..7])
         assert listing[0].contains("synthetic")
         let transcript = tui_transcript_lines(data_dir, id)
-        assert transcript.len() == 3
+        assert transcript.len() == 5
         assert transcript[0] == "┃USER┃hello"
         assert transcript[1] == ""
         assert transcript[2] == "reply"
+        assert transcript[3] == ""
+        assert transcript[4].starts_with("┃META┃unknown┃unknown┃0┃")
 
         let jobs = std.sync.Channel.new<TuiAgentJob>(1)
         defer std.sync.Channel.release(jobs)
@@ -5929,18 +6235,20 @@ test "fullscreen session slash commands list switch and restore transcript" {
         let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink, anim_sink)
         assert action is .Redraw
         assert state.session == id
-        assert state.lines.len() == 4
+        assert state.lines.len() == 6
         assert state.lines[0] == "┃USER┃hello"
         assert state.lines[1] == ""
         assert state.lines[2] == "reply"
-        assert state.lines[3].contains("switched to session")
+        assert state.lines[3] == ""
+        assert state.lines[4].starts_with("┃META┃unknown┃unknown┃0┃")
+        assert state.lines[5].contains("switched to session")
     }
 }
 
 test "fullscreen new and compact child commands have correct session shape" {
     let state = TuiShellState { input: tui.TextInputState.single_line(), root: "/tmp/project", data_dir: "/tmp/data", binary: "/tmp/crush", session: "-", cancel_file: "/tmp/cancel" }
     provide { std.sys.Host } {
-        let command = tui_child_command(state, "hello")
+        let command = tui_child_command(state, "hello", false)
         assert !command.contains("--continue")
         assert !command.contains("--session")
         assert command.contains(" run ")

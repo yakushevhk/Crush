@@ -730,6 +730,7 @@ pub struct RunOptions {
     pub compact_only: bool = false,
     pub compaction_instructions: str = "",
     pub compaction_preview: bool = false,
+    pub hidden_user: bool = false,
 }
 
 priv fn run_elapsed_parts(started_ns: i64) -> (u64, str) needs { std.sys.Clock } {
@@ -811,6 +812,7 @@ pub fn run_cmd(options: RunOptions, move bridge: agent_events.AgentBridge) -> u8
     let model_override = options.model
     let reasoning_effort = options.reasoning_effort.clone()
     let small_model_override = options.small_model.clone()
+    let hidden_user = options.hidden_user || (std.sys.Env.var("CRUSH_RUN_HIDDEN_USER") is .Some(hidden_flag) && hidden_flag == "1")
     let root = effective_root(flag_cwd)
     let cfg = try { config.load_project_config(root)? } catch {
         std.sys.IoError { .. } => {
@@ -973,7 +975,9 @@ $arg_prompt" }
             meta.message_count = 1
             session.save_meta(store, meta)?
         }
-        session.append_message(store, session.make_message(session_id, session.Role.User, prompt)?)?
+        let user_message = session.make_message(session_id, session.Role.User, prompt)?
+        if hidden_user { user_message.metadata_json = r#"{"crush_hidden_user_message":true}"# }
+        session.append_message(store, user_message)?
         session.sync_meta(store, session_id)?
     } catch {
         std.sys.IoError { .. } => {
