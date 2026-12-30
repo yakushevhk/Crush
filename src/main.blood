@@ -192,10 +192,51 @@ priv fn schema_cmd() -> u8 needs { std.sys.Stdio } {
     }
 }
 
-priv fn interactive_cmd() -> u8 needs { std.sys.Stdio } {
-    print_err("crush interactive TUI is not implemented yet in the Blood port")
-    print_err("use 'crush run PROMPT' once the agent runtime lands; see docs/PARITY.md")
-    1
+priv fn interactive_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, http.Client } {
+    try {
+        print_out("crush interactive (line-oriented bootstrap; full TUI pending)\ntype /exit or press EOF to quit\n")?
+        let reader = std.io.StdinLineReader.new(std.io.Options {})
+        while true {
+            print_out("crush> ")?
+            if reader.next_line()? is .Some(line) {
+            let prompt = line.trim()
+            if prompt.is_empty() { continue }
+            if prompt == "/exit" || prompt == "/quit" { break }
+            let run_options = RunOptions {
+                words: [prompt],
+                custom_data_dir: options.custom_data_dir.clone(),
+                flag_cwd: options.flag_cwd.clone(),
+                mode: options.mode.clone(),
+                requested_session: options.requested_session.clone(),
+                continue_recent: options.requested_session.is_empty(),
+                model: options.model.clone(),
+                small_model: options.small_model.clone(),
+                reasoning_effort: options.reasoning_effort.clone(),
+                verbose: options.verbose,
+                explicit_normal: options.explicit_normal,
+                read_stdin: false,
+            }
+            let _ = run_cmd(run_options)
+            } else {
+                break
+            }
+        }
+        print_out("\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => {
+            print_err("crush: interactive input/output failed")
+            1
+        },
+        std.Malformed { .. } => {
+            print_err("crush: interactive input is not valid UTF-8")
+            1
+        },
+        std.io.TooLong { .. } => {
+            print_err("crush: interactive input line is too long")
+            1
+        },
+    }
 }
 
 priv fn sessions_root(custom_data_dir: str) -> str needs { std.sys.Env } {
@@ -265,6 +306,7 @@ priv struct RunOptions {
     reasoning_effort: str = "",
     verbose: bool = false,
     explicit_normal: bool = false,
+    read_stdin: bool = true,
 }
 
 priv fn run_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, http.Client } {
@@ -309,7 +351,7 @@ priv fn run_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.
         },
     }
     let arg_prompt = std.text.join(words, " ")
-    let stdin_prompt = piped_stdin_text().trim()
+    let stdin_prompt = if options.read_stdin { piped_stdin_text().trim() } else { "" }
     let prompt = if stdin_prompt.is_empty() { arg_prompt } else if arg_prompt.is_empty() { stdin_prompt } else { "$stdin_prompt
 
 $arg_prompt" }
@@ -869,7 +911,7 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
         return version_cmd()
     }
     match parsed.command {
-        "interactive" => interactive_cmd(),
+        "interactive" => interactive_cmd(RunOptions { words: parsed.args.clone(), custom_data_dir: parsed.data_dir.clone(), flag_cwd: parsed.cwd.clone(), mode: cli_parse.permission_mode(parsed), requested_session: parsed.session.clone(), continue_recent: parsed.continue_recent, model: parsed.model.clone(), small_model: parsed.small_model.clone(), reasoning_effort: parsed.reasoning_effort.clone(), verbose: parsed.verbose, explicit_normal: parsed.normal }),
         "help" => help_cmd(),
         "version" => version_cmd(),
         "dirs" => dirs_cmd(parsed.data_dir),

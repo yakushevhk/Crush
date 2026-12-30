@@ -18,7 +18,7 @@ Statuses:
 | Directory resolution | partial | XDG/data/config/cache resolution without full upstream compatibility or `--data-dir` merging |
 | Agent runtime | partial | Bounded streaming-wire coder loop exists with OpenAI-compatible function calling and ten local/network tools; no incremental rendering, retries, compaction, cancellation, subagents, or multi-agent orchestration |
 | Provider runtime | partial | HTTP/TLS dependencies locked; OpenAI-compatible non-streaming and streaming chat-completion wire protocols, SSE accumulation, env/config provider selection, configured extra HTTP headers, large-model max_tokens/reasoning/sampling defaults, provider system_prompt_prefix, bootstrap session-affinity headers, provider extra_body merging, response decoding, and usage model bootstrap implemented; incremental streaming callbacks pending |
-| Interactive TUI | planned | Placeholder exits with explanation |
+| Interactive TUI | partial | Line-oriented interactive loop drives the real agent and session continuation; full Bubble Tea-style layout, rendering, editor, pickers, dialogs, mouse, and cancellation pending |
 | Non-interactive run | partial | Executes a bounded tool-using streaming-wire coder loop, persists intermediate transcript events, and can resume by explicit or latest session; incremental output rendering, exact upstream continuation semantics, and full permissions missing |
 | Session persistence | partial | JSONL bootstrap persists user, assistant tool-call, tool-result, and final-assistant messages with resumable metadata; list/show exist; SQLite parity pending |
 | Built-in tools | partial | Ten core local/network tools exist; file-mutating and view/download schemas now use upstream file_path names, and fetch can save file_path bodies with legacy path input accepted internally; registry coverage, upstream edge semantics, grep include/literal_text implemented, comprehensive capping, file tracking, and remaining tool families pending |
@@ -38,7 +38,7 @@ Statuses:
 
 | Upstream command/flag | Status | Blood implementation notes |
 | --- | --- | --- |
-| `crush` interactive root | planned | Placeholder currently returns a clear error |
+| `crush` interactive root | partial | Starts a line-oriented interactive loop; full terminal UI pending |
 | `crush run PROMPT` | partial | Executes a bounded tool-using coder loop when a provider is configured; positional prompts plus piped/redirected stdin work, while cancellation of never-closing pipes and exact stdin file-type behavior are pending |
 | `crush --cwd/-c` | partial | Parsed globally before or after subcommands and used as the project root |
 | `crush --data-dir/-D` | partial | Parsed globally and used for session storage; full upstream merging semantics missing |
@@ -205,7 +205,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 
 | Interface | Status | Notes |
 | --- | --- | --- |
-| interactive chat TUI | planned | Chat/editor/status/model picker/permission dialogs |
+| interactive chat TUI | partial | Basic prompt/response loop exists; chat/editor/status/model picker/permission dialogs still pending |
 | markdown/syntax rendering | planned | Blood `md`/`syntax`/terminal packages under evaluation |
 | diff rendering | planned | Edit previews and file diffs |
 | spinner/progress/elapsed time | planned | Agent/tool progress |
