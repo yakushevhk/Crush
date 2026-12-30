@@ -479,9 +479,12 @@ $arg_prompt" }
         } else {
             prompt.clone()
         }
-        let pre_tool_hooks = cfg.hooks.lookup("PreToolUse") ?? []
-        let post_tool_hooks = cfg.hooks.lookup("PostToolUse") ?? []
-        let post_tool_failure_hooks = cfg.hooks.lookup("PostToolUseFailure") ?? []
+        let pre_tool_hooks = config.hook_event(cfg.hooks, "PreToolUse")
+        let post_tool_hooks = config.hook_event(cfg.hooks, "PostToolUse")
+        let post_tool_failure_hooks = config.hook_event(cfg.hooks, "PostToolUseFailure")
+        let turn_start_hooks = config.hook_event(cfg.hooks, "TurnStart")
+        let turn_end_hooks = config.hook_event(cfg.hooks, "TurnEnd")
+        let stop_failure_hooks = config.hook_event(cfg.hooks, "StopFailure")
         let small_model_text = if cfg.models.lookup("small") is .Some(selected_small) { "${selected_small.provider}/${selected_small.model}" } else { "" }
         let custom_tools: Vec<config.NamedCustomTool> = []
         for name in cfg.custom_tools.keys_view() {
@@ -496,7 +499,7 @@ $arg_prompt" }
             }
         }
         let mcp_tools = mcp_client.discover_all(mcp_servers)
-        let outcome = agent.run_coder(agent.RunInput { selection: selection.clone(), prompt: effective_prompt, root: root.clone(), mode: mode.clone(), reasoning_effort, verbose: options.verbose, allowed_commands: cfg.permissions.allowed_commands.clone(), allowed_write_paths: cfg.permissions.allowed_write_paths.clone(), allowed_tools: cfg.permissions.allowed_tools.clone(), disabled_tools: cfg.options.disabled_tools.clone(), mcp_servers, mcp_tools, context_paths: cfg.options.context_paths.clone(), global_context_paths: cfg.options.global_context_paths.clone(), pre_tool_hooks, post_tool_hooks, post_tool_failure_hooks, custom_tools, skills_paths: cfg.options.skills_paths.clone(), global_skills_paths: cfg.options.global_skills_paths.clone(), disabled_skills: cfg.options.disabled_skills.clone(), small_model: small_model_text, data_dir: data_dir(custom_data_dir), session_id: session_id.clone(), interactive: options.interactive }, move agent.transcript_history(prior))
+        let outcome = agent.run_coder(agent.RunInput { selection: selection.clone(), prompt: effective_prompt, root: root.clone(), mode: mode.clone(), reasoning_effort, verbose: options.verbose, allowed_commands: cfg.permissions.allowed_commands.clone(), allowed_write_paths: cfg.permissions.allowed_write_paths.clone(), allowed_tools: cfg.permissions.allowed_tools.clone(), disabled_tools: cfg.options.disabled_tools.clone(), mcp_servers, mcp_tools, context_paths: cfg.options.context_paths.clone(), global_context_paths: cfg.options.global_context_paths.clone(), pre_tool_hooks, post_tool_hooks, post_tool_failure_hooks, turn_start_hooks, turn_end_hooks, stop_failure_hooks, custom_tools, skills_paths: cfg.options.skills_paths.clone(), global_skills_paths: cfg.options.global_skills_paths.clone(), disabled_skills: cfg.options.disabled_skills.clone(), small_model: small_model_text, data_dir: data_dir(custom_data_dir), session_id: session_id.clone(), interactive: options.interactive }, move agent.transcript_history(prior))
         if outcome.failed {
             print_err("crush: ${outcome.error}")
             return 1

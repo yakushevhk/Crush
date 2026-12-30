@@ -159,6 +159,9 @@ pub struct RunInput {
     pub pre_tool_hooks: Vec<config.HookConfig> = [],
     pub post_tool_hooks: Vec<config.HookConfig> = [],
     pub post_tool_failure_hooks: Vec<config.HookConfig> = [],
+    pub turn_start_hooks: Vec<config.HookConfig> = [],
+    pub turn_end_hooks: Vec<config.HookConfig> = [],
+    pub stop_failure_hooks: Vec<config.HookConfig> = [],
     pub custom_tools: Vec<config.NamedCustomTool> = [],
     pub skills_paths: Vec<str> = [],
     pub global_skills_paths: Vec<str> = [],
@@ -302,6 +305,7 @@ priv struct PreToolHookInput {
     arguments_json: str = "{}",
     tool_response: str = "",
     error: str = "",
+    last_assistant_message: str = "",
 }
 
 
@@ -400,12 +404,18 @@ priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { st
             }
         }
         if !matched { continue }
-        let payload = "{\"event\":\"${input.event}\",\"hook_event_name\":\"${input.event}\",\"session_id\":${std.json.encode(input.session_id)},\"cwd\":${std.json.encode(input.root)},\"tool_name\":${std.json.encode(input.tool_name)},\"tool_use_id\":${std.json.encode(input.tool_call_id)},\"tool_input\":$current_input"
+        let payload = "{\"event\":\"${input.event}\",\"hook_event_name\":\"${input.event}\",\"session_id\":${std.json.encode(input.session_id)},\"cwd\":${std.json.encode(input.root)}"
+        if !input.tool_name.is_empty() {
+            payload.push(",\"tool_name\":${std.json.encode(input.tool_name)},\"tool_use_id\":${std.json.encode(input.tool_call_id)},\"tool_input\":$current_input")
+        }
         if !input.tool_response.is_empty() {
             payload.push(",\"tool_response\":${std.json.encode(input.tool_response)}")
         }
         if !input.error.is_empty() {
             payload.push(",\"error\":${std.json.encode(input.error)}")
+        }
+        if !input.last_assistant_message.is_empty() {
+            payload.push(",\"last_assistant_message\":${std.json.encode(input.last_assistant_message)}")
         }
         payload.push("}")
         let decision = run_hook(HookExecution { command: hook.command.clone(), root: input.root.clone(), payload, timeout_seconds: hook.timeout, on_error: hook.on_error.clone(), env_prefix: hook_env_prefix(input, current_input) })
@@ -799,6 +809,9 @@ priv fn subagent_input(input: RunInput, prompt: str, access: str) -> RunInput {
         pre_tool_hooks: input.pre_tool_hooks.clone(),
         post_tool_hooks: input.post_tool_hooks.clone(),
         post_tool_failure_hooks: input.post_tool_failure_hooks.clone(),
+        turn_start_hooks: input.turn_start_hooks.clone(),
+        turn_end_hooks: input.turn_end_hooks.clone(),
+        stop_failure_hooks: input.stop_failure_hooks.clone(),
         custom_tools: input.custom_tools.clone(),
         skills_paths: input.skills_paths.clone(),
         global_skills_paths: input.global_skills_paths.clone(),
@@ -839,6 +852,20 @@ priv fn run_agent_tool(input: RunInput, args: std.json.Value) -> tools.ToolResul
     }
 }
 
+priv fn turn_hook_input(base: PreToolHookInput, event: str, hooks: Vec<config.HookConfig>, message: str) -> PreToolHookInput {
+    let out = base.clone()
+    out.event = event.clone()
+    out.hooks = hooks.clone()
+    if event == "TurnEnd" { out.last_assistant_message = message.clone() }
+    if event == "StopFailure" { out.error = message.clone() }
+    out
+}
+
+priv fn fire_turn_hooks(input: PreToolHookInput) needs { std.sys.Env, std.sys.Process } {
+    if input.hooks.len() == 0 { return }
+    let _ = run_tool_hooks(input)
+}
+
 /// Execute the first bounded coder-agent loop. It is intentionally small: one
 /// agent, one model, non-streaming requests, and a fixed step ceiling. It is
 /// nevertheless a real tool-use loop rather than a provider-only completion.
@@ -865,6 +892,10 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
     let prompt_tokens: u64 = 0
     let completion_tokens: u64 = 0
     let total_tokens: u64 = 0
+    let turn_hook_base = PreToolHookInput { session_id: input.session_id.clone(), root: root.clone() }
+    if input.depth == 0 {
+        fire_turn_hooks(turn_hook_input(turn_hook_base, "TurnStart", input.turn_start_hooks, ""))
+    }
     while steps < MAX_STEPS {
         steps += 1
         let request = provider.chat_request(selection.model, messages.clone(), agent_tool_specs(input.custom_tools, input.depth == 0, input.agent_access == "read", input.disabled_tools, input.mcp_tools))
@@ -877,10 +908,23 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
         request.frequency_penalty = selection.frequency_penalty
         request.presence_penalty = selection.presence_penalty
         let response = try { provider.complete_chat_streaming(selection, request)? } catch {
-            provider.ProviderError { message, status } => return failure("provider returned HTTP $status: $message", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens),
-            http.ClientError.Request { .. } => return failure("provider request failed", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens),
-            http.ClientError.Response { .. } => return failure("provider response failed", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens),
-            std.json.Bad { .. } => return failure("provider returned invalid chat completion JSON", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens),
+            provider.ProviderError { message, status } => {
+                let error = "provider returned HTTP $status: $message"
+                if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, error)) }
+                return failure(error, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+            },
+            http.ClientError.Request { .. } => {
+                if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, "provider request failed")) }
+                return failure("provider request failed", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+            },
+            http.ClientError.Response { .. } => {
+                if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, "provider response failed")) }
+                return failure("provider response failed", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+            },
+            std.json.Bad { .. } => {
+                if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, "provider returned invalid chat completion JSON")) }
+                return failure("provider returned invalid chat completion JSON", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+            },
         }
         if response.usage is .Some(usage) {
             prompt_tokens += usage.prompt_tokens
@@ -888,6 +932,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
             total_tokens += usage.total_tokens
         }
         if response.choices.len() == 0 {
+            if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, "provider returned no choices")) }
             return failure("provider returned no choices", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
         }
         let message = response.choices[0].message.clone()
@@ -900,6 +945,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
             metadata_json: if message.tool_calls.len() == 0 { "" } else { std.json.encode(message.tool_calls) },
         })
         if message.tool_calls.len() == 0 {
+            if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "TurnEnd", input.turn_end_hooks, assistant_text)) }
             return success(assistant_text, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
         }
         for call in message.tool_calls {
@@ -980,7 +1026,27 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
             messages.push(provider.tool_message(call.id, result.content))
         }
     }
+    if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, "agent reached the maximum of 12 steps")) }
     failure("agent reached the maximum of 12 steps", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+}
+
+
+test "turn hook payloads omit tool fields and include the assistant reply" {
+    provide { std.sys.Host } {
+        let path = "/tmp/crush-turn-hook-payload.json"
+        let outcome = run_tool_hooks(PreToolHookInput {
+            hooks: [config.HookConfig { command: "cat > /tmp/crush-turn-hook-payload.json" }],
+            event: "TurnEnd",
+            session_id: "s1",
+            root: "/tmp",
+            last_assistant_message: "done",
+        })
+        assert outcome.deny_reason.is_empty()
+        let payload = std.sys.Fs.read_text(path)?
+        assert payload.contains("\"event\":\"TurnEnd\"")
+        assert payload.contains("\"last_assistant_message\":\"done\"")
+        assert !payload.contains("tool_name")
+    }
 }
 
 test "system prompt names project and permission mode" {

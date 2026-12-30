@@ -133,6 +133,32 @@ pub struct CrushConfig {
     pub env: Map<str, str> = Map.new(),
 }
 
+
+priv fn canonical_hook_event_name(name: str) -> str {
+    let out = ""
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            out.push_byte(b + 32)
+        } else if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') {
+            out.push_byte(b)
+        }
+    }
+    out
+}
+
+/// Look up hooks using upstream's tolerant event spelling: case, underscores,
+/// hyphens, and spaces do not matter (`pre_tool_use` and `PreToolUse` match).
+pub fn hook_event(hooks: Map<str, Vec<HookConfig>>, event: str) -> Vec<HookConfig> {
+    let wanted = canonical_hook_event_name(event)
+    for key in hooks.keys_view() {
+        if canonical_hook_event_name(key) == wanted {
+            if hooks.lookup(key) is .Some(found) { return found.clone() }
+        }
+    }
+    []
+}
+
 pub fn CrushConfig.empty() -> CrushConfig {
     CrushConfig {}
 }
@@ -921,6 +947,15 @@ test "plugin discovery orders root and one-level scripts and skips hidden or dee
         assert got[1] == std.path.join(std.path.join(root, "repo"), "b.sh")
         assert got[2] == std.path.join(root, "z.sh")
     }
+}
+
+
+test "hook event lookup accepts upstream spelling variants" {
+    let hooks: Map<str, Vec<HookConfig>> = Map.new()
+    hooks.insert("pre_tool_use", [HookConfig { command: "echo hi" }])
+    assert hook_event(hooks, "PreToolUse").len() == 1
+    assert hook_event(hooks, "pre-tool-use").len() == 1
+    assert hook_event(hooks, "TurnEnd").len() == 0
 }
 
 test "shell config builtins execute bash and decode core entities" {

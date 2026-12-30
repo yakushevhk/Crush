@@ -27,7 +27,7 @@ Statuses:
 | LSP | planned | Client, discovery, lifecycle, tools pending |
 | Server/client mode | planned | HTTP API and workspace sharing pending |
 | ACP | planned | Editor protocol pending |
-| Hooks | partial | PreToolUse/PostToolUse/PostToolUseFailure matcher/command execution, stdin payload, allow/deny decisions, exit 2/49 handling, timeout, and on_error=deny implemented; parallel execution, halt propagation, non-string output rewriting, hookSpecificOutput compatibility, and other hook events pending |
+| Hooks | partial | PreToolUse/PostToolUse/PostToolUseFailure plus top-level TurnStart/TurnEnd/StopFailure execution, tolerant event-name lookup, stdin payloads, allow/deny decisions, exit 2/49 handling, timeout, and on_error=deny implemented; TurnEnd carries last_assistant_message and lifecycle payloads omit tool fields; parallel execution, halt propagation, non-string output rewriting, hookSpecificOutput compatibility, session/compaction/permission/interrupt events, and exact non-interactive semantics pending |
 | Plugins | planned | Install/update/lock/digest behavior pending |
 | Skills/custom commands | partial | Agent Skill discovery in conventional project/global roots, metadata parsing, deduplication, disabled filtering, and available_skills prompt injection implemented; full YAML validation, builtins, tracking, invocation, and instructions loading pending |
 | OAuth/login | planned | Provider-specific flows pending |
@@ -122,7 +122,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | permissions config | partial | default_mode selects normal/yolo/sysadmin when no explicit mode flag is present, allowed_commands exact/prefix rules allow otherwise-denied bash commands in normal mode, and allowed_write_paths exact/directory-boundary rules allow otherwise-denied write/edit/multiedit/download paths in normal mode, allowed_tools preapproves named builtin/custom tools in normal mode, and options.disabled_tools removes tools from the schema plus defensively rejects direct calls; full rule language, persistent/session prompt approvals, rich prompt UI, and audit state pending |
 | MCP server config | partial | `mcp` maps decode and merge command/args/type/disabled/enabled_tools/disabled_tools/timeout/tool_timeout/url/env shapes; stdio command/args/filtering/timeouts are used, while env expansion, HTTP/SSE, headers, and OAuth remain pending |
 | LSP server config | planned | Command, filetypes, initialization options |
-| hooks config | partial | hooks.PreToolUse/PostToolUse/PostToolUseFailure entries decode/merge with name, matcher, command, timeout, and on_error |
+| hooks config | partial | Tool and turn hook entries decode/merge with name, matcher, command, timeout, and on_error; event lookup accepts case/underscore/hyphen spelling variants |
 | keybindings/themes/options | planned | TUI integration dependent |
 | plugins as trusted shell config | partial | Non-hidden *.sh files in global and project plugins directories, including exactly one directory down, are discovered in upstream path order and executed through the crushrc Bash harness before project config; custom-tool precedence exception and exact trust diagnostics pending |
 | schema generation | partial | Placeholder schema output only |
@@ -164,7 +164,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | cancellation/interruption | planned | Ctrl-C/ACP/server cancellation semantics |
 | parallel tool execution | planned | Upstream semantics need mirror tests |
 | permission prompts | partial | Interactive line prompts can approve one otherwise-denied bash/write/download/fetch-save call for that call only; session/persistent approvals, rich dialogs, diffs, command previews, per-tool choices, audit state, cancellation, and ACP forms pending |
-| hook pre-tool decisions | planned | Allow/deny/modify/ask behavior |
+| hook pre-tool decisions | partial | Allow/deny plus shallow updated_input rewriting implemented; rich ask flow, halt propagation, exact Claude compatibility, and non-string output rewriting pending |
 | file tracking | planned | Files touched per session |
 | usage tracking | planned | Token/cost aggregation |
 | queued user messages | planned | Interactive steering while running |
@@ -194,7 +194,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | MCP channels | planned | Server-initiated events into sessions |
 | LSP auto-discovery | planned | Per-language server detection |
 | LSP document synchronization | planned | Open/change/save and workspace state |
-| hooks | partial | Sequential tool-lifecycle stdin payloads and first decision parsing implemented; parallel execution, halt propagation, non-string output rewrites, and remaining events pending |
+| hooks | partial | Sequential tool/turn stdin payloads and first decision parsing implemented; parallel execution, halt propagation, non-string output rewrites, and session/compaction/permission/interrupt events pending |
 | skills | partial | Project/global recursive discovery and prompt metadata injection implemented; full spec validation, builtin catalog, repo toggles, tracking, and invocation pending |
 | custom commands | planned | Markdown/command definitions and execution |
 | plugins | partial | Trusted shell loading/order plus GitHub install/update/list/uninstall/trust, commit pinning, SHA-256 digest locks, local edit detection, and project/global scopes implemented; atomic rollback hardness, exact CLI polish/diagnostics, private endpoint configurability, and custom-tool precedence exception pending |
