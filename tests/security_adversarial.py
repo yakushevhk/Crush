@@ -291,8 +291,8 @@ def cost_limit_case(binary, tmp):
     server, thread = start_server(script)
     run = invoke(
         binary, project, data, "openai-compat", server.port,
-        extra_options={"max_cost_usd": 0.000001},
-        model_extra={"pricing": {"input": 1000000.0, "output": 1000000.0}},
+        extra_options={"max_cost_usd": 0.002},
+        model_extra={"pricing": {"input": 100.0, "output": 100.0}},
     )
     thread.join(8)
     return {

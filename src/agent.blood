@@ -1069,10 +1069,11 @@ $prompt
 /// Generate a compaction summary with the configured small-model selection.
 /// This is intentionally a small bootstrap around the normal provider path;
 /// upstream's exact checkpoint splitting, prompt template, sidecar transcript,
-/// memory ledger, preview, token accounting, and undo flow remain separate
-/// parity work. Failure returns an empty string so callers can refuse to write
+/// Instructions and transcript-path guidance now follow the upstream opening
+/// shape; memory ledger, previous-checkpoint merging, token accounting, and
+/// undo flow remain separate parity work. Failure returns an empty string so callers can refuse to write
 /// a checkpoint rather than silently discarding context.
-pub fn summarize_conversation(selection: provider.Selection, messages: Vec<provider.ChatMessage>) -> str needs { http.Client, std.sys.Clock } {
+pub fn summarize_conversation(selection: provider.Selection, messages: Vec<provider.ChatMessage>, instructions: str, transcript_path: str) -> str needs { http.Client, std.sys.Clock } {
     if messages.len() < 2 { return "" }
     let transcript = ""
     for message in messages {
@@ -1102,9 +1103,35 @@ pub fn summarize_conversation(selection: provider.Selection, messages: Vec<provi
     }
     if transcript.trim().is_empty() { return "" }
     let system = "You compact an AI coding-assistant conversation. Preserve concrete user requirements, decisions, file paths, commands, errors, TODOs, and unresolved work. Be concise, factual, and do not invent results."
-    let user = "Write a compaction summary for this transcript. Include enough detail for the coding assistant to continue without the hidden messages.
+    let user = "Write the checkpoint for the conversation above.
+"
+    if !instructions.trim().is_empty() {
+        user.push("
 
-$transcript"
+<instructions>
+")
+        user.push(instructions.trim())
+        user.push("
+</instructions>
+
+The user asked that this checkpoint emphasize the above. It changes what to foreground, not what to preserve: every constraint the user stated and every rejected approach still have to survive.")
+    }
+    if !transcript_path.is_empty() {
+        user.push("
+
+The full text of the conversation being replaced is saved at:
+
+")
+        user.push(transcript_path)
+        user.push("
+
+Do not copy that transcript into the checkpoint. Record its path so the next model can look something up verbatim, and prefer keeping exact identifiers, error strings, and file paths over paraphrasing them.")
+    }
+    user.push("
+
+Preserve concrete user requirements, decisions, file paths, commands, errors, TODOs, and unresolved work. Be concise, factual, and do not invent results. Include enough detail for the coding assistant to continue without the hidden messages.
+
+$transcript")
     let request = provider.chat_request(selection.model, [
         provider.ChatMessage { role: "system", content: .Some(system) },
         provider.ChatMessage { role: "user", content: .Some(user) },
@@ -1489,7 +1516,8 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
         }
         steps += 1
         if input.max_cost_usd > 0.0 && input.starting_cost_usd + cost >= input.max_cost_usd {
-            let error = "session cost limit reached: $${input.starting_cost_usd + cost} of $${input.max_cost_usd}"
+            let projected_cost = input.starting_cost_usd + cost
+            let error = "session cost limit reached: $projected_cost of ${input.max_cost_usd}"
             if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, error)) }
             return failure(error, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
         }

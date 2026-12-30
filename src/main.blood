@@ -210,6 +210,83 @@ priv fn fire_interactive_session_end(options: RunOptions) needs { std.sys.Env, s
     }
 }
 
+priv fn compaction_role_name(role: session.Role) -> str {
+    match role {
+        .System => "system",
+        .User => "user",
+        .Assistant => "assistant",
+        .Tool => "tool",
+    }
+}
+
+priv fn compaction_short_id(id: str) -> str {
+    let out = ""
+    for i in 0u64..id.len() {
+        let b = id.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '.' { out.push_byte(b) }
+    }
+    if out.len() > 12u64 { return out[..12u64].clone() }
+    out
+}
+
+priv fn serialize_compaction_transcript(messages: Vec<session.Message>) -> str {
+    let out = ""
+    for i in 0u64..messages.len() {
+        let message = messages[i].clone()
+        out.push("--- [")
+        out.push_u64(i + 1u64)
+        out.push("] ")
+        out.push(compaction_role_name(message.role))
+        if !message.model.is_empty() {
+            out.push(" model=")
+            out.push(message.model)
+        }
+        out.push(" ---\n")
+        if message.role is .Tool && !message.tool_name.is_empty() {
+            out.push("<tool_result name=\"")
+            out.push(message.tool_name)
+            out.push("\" id=\"")
+            out.push(message.tool_call_id)
+            out.push("\">\n")
+            out.push(message.content)
+            out.push("\n</tool_result>\n")
+        } else if !message.content.is_empty() {
+            out.push(message.content)
+            out.push("\n")
+        }
+        out.push("\n")
+    }
+    out
+}
+
+priv fn write_compaction_transcript(data_root: str, session_id: str, summary_id: str, messages: Vec<session.Message>) -> Option<str> needs { std.sys.Fs, std.sys.Clock } {
+    if data_root.is_empty() || messages.len() == 0 { return .None }
+    let dir = std.path.join(std.path.join(data_root, "compaction"), session_id)
+    let made = try {
+        std.sys.Fs.make_dir_all(dir)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !made { return .None }
+    let seconds = session.now_unix_ms() / 1000i64
+    let filename = "$seconds-${compaction_short_id(summary_id)}.txt"
+    let path = std.path.join(dir, filename)
+    try {
+        std.sys.write_text(path, serialize_compaction_transcript(messages))?
+        .Some(path)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+}
+
+priv struct CompactionWriteOptions {
+    small_model_override: str = "",
+    instructions: str = "",
+    data_root: str = "",
+    preview: bool = false,
+}
+
 priv struct CompactionWriteResult {
     hidden_count: u64 = 0,
     error: str = "",
@@ -217,7 +294,7 @@ priv struct CompactionWriteResult {
 
 /// Generate and append one checkpoint for an already resolved session id. The
 /// journal remains append-only; the checkpoint is a provider-view boundary.
-priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Store, session_id: str, small_model_override: str) -> CompactionWriteResult needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, http.Client } {
+priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Store, session_id: str, options: CompactionWriteOptions) -> CompactionWriteResult needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, http.Client } {
     let maybe_opened: Option<session.Opened> = try {
         .Some(session.open(store, session_id)?)
     } catch {
@@ -242,32 +319,56 @@ priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Stor
         return CompactionWriteResult { error: "no configured provider can compact this session" }
     }
     let selection = maybe_selection ?? provider.Selection {}
-    if !small_model_override.is_empty() {
-        let overridden = provider.resolve_model_override(cfg, selection, small_model_override)
+    if !options.small_model_override.is_empty() {
+        let overridden = provider.resolve_model_override(cfg, selection, options.small_model_override)
         if overridden is .Err(message) {
             return CompactionWriteResult { error: "invalid --small-model override: $message" }
         }
         selection = overridden.unwrap_or(selection)
     }
-    let summary = agent.summarize_conversation(selection, agent.transcript_history(opened.messages))
+    let message = try { session.make_message(session_id, session.Role.System, "")? } catch {
+        std.os.Errno { .. } => return CompactionWriteResult { error: "could not allocate a compaction checkpoint id" },
+    }
+    let transcript_path = write_compaction_transcript(options.data_root, session_id, message.id, opened.messages) ?? ""
+    let summary = agent.summarize_conversation(selection, agent.transcript_history(opened.messages), options.instructions, transcript_path)
     if summary.is_empty() {
         return CompactionWriteResult { error: "compaction did not produce a summary" }
     }
-    let checkpoint = "<summary>
-"
-    checkpoint.push(summary)
-    checkpoint.push("
-</summary>
-
-<compaction_info>
-The ")
-    checkpoint.push_u64(hidden_count)
-    checkpoint.push(" messages before this checkpoint were summarized and are hidden from future provider requests; they remain in the local journal.
-</compaction_info>")
-    let message = try { session.make_message(session_id, session.Role.System, checkpoint)? } catch {
-        std.os.Errno { .. } => return CompactionWriteResult { error: "could not allocate a compaction checkpoint id" },
+    let transcript_bytes: u64 = 0
+    for message in opened.messages {
+        transcript_bytes += message.content.len()
     }
-    message.metadata_json = r#"{"crush_compaction_checkpoint":true,"format":"blood-bootstrap-v1"}"#
+    let estimated_tokens = transcript_bytes / 4u64
+    let checkpoint = summary.clone()
+    checkpoint.push("
+
+<compaction_info replaced_messages=\"")
+    checkpoint.push_u64(hidden_count)
+    checkpoint.push("\" replaced_tokens=\"")
+    checkpoint.push_u64(estimated_tokens)
+    checkpoint.push("\" kept_messages=\"0\" kept_tokens=\"0\"")
+    if !transcript_path.is_empty() {
+        checkpoint.push(" transcript_path=\"")
+        checkpoint.push(transcript_path)
+        checkpoint.push("\"")
+    }
+    checkpoint.push(">
+This checkpoint replaces ")
+    checkpoint.push_u64(hidden_count)
+    checkpoint.push(" earlier messages (~")
+    checkpoint.push_u64(estimated_tokens)
+    checkpoint.push(" tokens).")
+    if !transcript_path.is_empty() {
+        checkpoint.push("
+Full text of the replaced region: ")
+        checkpoint.push(transcript_path)
+        checkpoint.push("
+When you need an exact quote, error message, or file body from before this checkpoint, read that file instead of guessing at it.")
+    }
+    checkpoint.push("
+</compaction_info>")
+    message.content = checkpoint.clone()
+    message.metadata_json = if options.preview { r#"{"crush_compaction_preview":true,"format":"blood-bootstrap-v1"}"# } else { r#"{"crush_compaction_checkpoint":true,"format":"blood-bootstrap-v1"}"# }
     let wrote = try {
         session.append_message(store, message)?
         session.sync_meta(store, session_id)?
@@ -329,7 +430,7 @@ priv fn compact_session_cmd(input: CompactCommandInput) -> u8 needs { std.sys.En
         print_err("crush: no session available to compact")
         return 1
     }
-    let compacted = write_compaction_checkpoint(cfg, store, session_id, small_model_override)
+    let compacted = write_compaction_checkpoint(cfg, store, session_id, CompactionWriteOptions { small_model_override: small_model_override.clone(), data_root: data_dir(custom_data_dir) })
     if !compacted.error.is_empty() {
         print_err("crush: ${compacted.error}")
         return 1
@@ -627,6 +728,8 @@ pub struct RunOptions {
     pub fire_session_start: bool = true,
     pub defer_session_end: bool = false,
     pub compact_only: bool = false,
+    pub compaction_instructions: str = "",
+    pub compaction_preview: bool = false,
 }
 
 priv fn run_elapsed_parts(started_ns: i64) -> (u64, str) needs { std.sys.Clock } {
@@ -813,7 +916,7 @@ $arg_prompt" }
             print_err(text)
             return 1
         }
-        let compacted = write_compaction_checkpoint(cfg, store, session_id, small_model_override)
+        let compacted = write_compaction_checkpoint(cfg, store, session_id, CompactionWriteOptions { small_model_override, instructions: options.compaction_instructions.clone(), data_root: data_dir(options.custom_data_dir), preview: options.compaction_preview })
         if bridge_cancel_requested(bridge) { return 1 }
         if !compacted.error.is_empty() {
             let text = "crush: ${compacted.error}"
@@ -1028,7 +1131,7 @@ $arg_prompt" }
             },
         }
         if agent.should_auto_compact(last_prompt_tokens, selection.context_window, selection.max_tokens) {
-            let auto_compacted = write_compaction_checkpoint(cfg, store, session_id, small_model_override)
+            let auto_compacted = write_compaction_checkpoint(cfg, store, session_id, CompactionWriteOptions { small_model_override: small_model_override.clone(), data_root: data_dir(custom_data_dir) })
             if auto_compacted.error.is_empty() {
                 run_warn(bridge, "crush: auto-compacted session $session_id (${auto_compacted.hidden_count} messages summarized)")
             } else {
@@ -2006,4 +2109,17 @@ test "fuzzy file search ranks project paths" {
         assert matches.len() > 0
         assert matches[0] == "src/deep/needle.txt"
     }
+}
+
+test "compaction transcript serialization preserves roles models and tool envelopes" {
+    let messages = [
+        session.Message { role: session.Role.User, content: "fix it" },
+        session.Message { role: session.Role.Assistant, content: "done", model: "synthetic-model" },
+        session.Message { role: session.Role.Tool, content: "out", tool_name: "bash", tool_call_id: "call1" },
+    ]
+    let text = serialize_compaction_transcript(messages.to_vec())
+    assert text.contains("--- [1] user ---\nfix it")
+    assert text.contains("--- [2] assistant model=synthetic-model ---")
+    assert text.contains("<tool_result name=\"bash\" id=\"call1\">\nout\n</tool_result>")
+    assert compaction_short_id("01234567-89ab-cdef-0123-456789abcdef") == "0123456789ab"
 }

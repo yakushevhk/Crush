@@ -93,18 +93,29 @@ def launch_xterm(binary, project, data, width, height, upstream, xoffset):
     return proc, window
 
 
+def activate(window):
+    subprocess.run(["xdotool", "windowactivate", window], stderr=subprocess.DEVNULL)
+    time.sleep(0.08)
+
+
 def type_text(window, text):
-    subprocess.run(["xdotool", "type", "--window", window, "--delay", "8", text], stderr=subprocess.DEVNULL)
+    # Bubble Tea upstream does not reliably consume xdotool synthetic events
+    # targeted at an unfocused xterm. Activate the real window first; this is
+    # still an identical xterm/font/DPI fixture for both implementations.
+    activate(window)
+    subprocess.run(["xdotool", "type", "--delay", "8", text], stderr=subprocess.DEVNULL)
 
 
 def key(window, name):
-    subprocess.run(["xdotool", "key", "--window", window, name], stderr=subprocess.DEVNULL)
+    activate(window)
+    subprocess.run(["xdotool", "key", name], stderr=subprocess.DEVNULL)
 
 
 def key_parallel(windows, name):
-    processes = [subprocess.Popen(["xdotool", "key", "--window", window, name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for window in windows]
-    for proc in processes:
-        proc.wait(2)
+    # Focused X input is inherently single-window, so "parallel" here means the
+    # same short sequential action sequence on both deterministic instances.
+    for window in windows:
+        key(window, name)
 
 
 def pixel_diff(up_path, blood_path):

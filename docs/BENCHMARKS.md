@@ -6,6 +6,10 @@ Date: 2026-12-30. Host: Linux `devin-box` 6.8.0-1060-aws, x86_64, 8 online CPUs,
 
 The current primary performance evidence is the committed paired upstream/Blood report in [benchmarks/paired-2026-12-30/report.md](benchmarks/paired-2026-12-30/report.md), with raw before/after JSON beside it. It uses the exact upstream revision `b97e2cce1646ced0bcce9429ddc1ac8035cd56e9`, a deterministic loopback provider, identical terminal geometry, 15 interleaved repeats, behavior/output-count equivalence before timing, cancellation/reconnect rows, stream-rate rows, and explicit negative results. The older microbenchmarks below remain historical context and are not the current interactive-performance verdict.
 
+## Mixed-workload harness smoke, 2026-12-30
+
+Raw data: [workload-smoke180-2026-12-30.json](benchmarks/workload-smoke180-2026-12-30.json). This is a **180-second per side harness validation smoke**, not the required final 30-minute workload and not a final candidate comparison: the Blood binary was SHA-256 `13f2be123cfd853dcb11704461071f5db0649578bfb429d5c5b8bb47ad4cee86`, before the staged-compaction preview milestone. Both sides completed the same 64 turns, 5 cancellation turns, 3 tool turns, 2 large-transcript turns, 1 compaction, 1 resume, and 8 resizes with zero harness failures and zero end child processes. Blood/upstream ratios in that smoke were CPU-seconds 0.149x, peak RSS 0.098x, end RSS 0.090x, memory growth 0.307x, wall 0.999x. These numbers must not be cited as the final benchmark verdict because the workload duration and candidate binary are not final.
+
 ## Binaries
 
 | Binary | Source | Size | SHA-256 |

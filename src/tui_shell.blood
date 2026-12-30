@@ -24,9 +24,11 @@ pub struct TuiAgentJob {
     pub continue_recent: bool = false,
     pub model: str = "",
     pub mode: str = "normal",
+    pub instructions: str = "",
 }
 
 pub enum TuiShellMsg {
+    AnimTick,
     AgentDelta { text: str },
     AgentUsage { prompt_tokens: u64, completion_tokens: u64 },
     PermissionPrompt { tool: str, detail: str, description: str },
@@ -78,6 +80,15 @@ priv struct TuiShellState {
     active_tool_call_id: str = "",
     active_tool_marker_line: u64 = 0,
     active_tool_wait_line: u64 = 0,
+    compact_dialog_open: bool = false,
+    compact_instructions: str = "",
+    animation_active: bool = false,
+    animation_frame: u64 = 0,
+    animation_label: str = "",
+    compact_preview_pending: bool = false,
+    compact_preview_selected: u64 = 0,
+    compact_preview_redo_open: bool = false,
+    compact_preview_notes: str = "",
 }
 
 
@@ -1086,9 +1097,85 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
     }
 }
 
-priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme, terminal_width: u16, wrap_width: u64) {
+priv fn animation_color(index: u64, frame: u64) -> u8 {
+    let palette = [207u8, 207u8, 171u8, 171u8, 135u8, 135u8, 99u8, 99u8, 63u8, 99u8, 99u8, 135u8, 135u8, 171u8, 171u8]
+    palette[(index + frame) % palette.len()]
+}
+
+priv fn animation_char(index: u64, frame: u64) -> str {
+    let chars = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f", "A", "B", "C", "D", "E", "F", "~", "!", "@", "#", "£", "€", "%", "^", "&", "*", "(", ")", "+", "=", "_"]
+    let birth = (index * 7u64 + 3u64) % 20u64
+    if frame < birth { return "." }
+    let mixed = (frame % 4096u64) * 1103515245u64 + index * 12345u64 + 97u64
+    chars[(mixed / 17u64) % chars.len()].clone()
+}
+
+priv fn wrap_hard_text(text: str, width: u64) -> Vec<str> {
+    if width == 0u64 || text.len() <= width { return [text.clone()] }
+    let out: Vec<str> = []
+    let rest = text.clone()
+    while rest.len() > width {
+        out.push(rest[..width].clone())
+        rest = rest[width..rest.len()].clone()
+    }
+    if !rest.is_empty() { out.push(rest.clone()) }
+    out
+}
+
+priv fn render_animation_line<Msg>(mut v: tui.View<Msg>, frame: u64, label: str) {
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span("  ", tui.Style {})
+        for index in 0u64..15u64 {
+            v.span(animation_char(index, frame), ansi_style(animation_color(index, frame)))
+        }
+        if !label.is_empty() {
+            v.span(" ", tui.Style {})
+            v.span(label, ansi_style(102u8))
+        }
+        v.span(" ", tui.Style {})
+        v.span("${frame / 20u64}s", ansi_style(59u8))
+    }
+}
+
+priv fn clear_animation_line(mut state: TuiShellState) {
+    if !state.animation_active { return }
+    let rebuilt: Vec<str> = []
+    for line in state.lines {
+        if !line.starts_with("┃ANIM┃") { rebuilt.push(line.clone()) }
+    }
+    state.lines = rebuilt
+    state.animation_active = false
+    state.animation_label = ""
+}
+
+priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme, terminal_width: u16, wrap_width: u64, animation_frame: u64, animation_label: str) {
     if line.is_empty() {
         v.text("")
+    } else if line.starts_with("┃ANIM┃") {
+        render_animation_line(mut v, animation_frame, animation_label)
+    } else if line.starts_with("┃COMPACTSCI┃") {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            let width = wrap_width
+            let scissors = " >8 "
+            let dash_total = if width > scissors.len() { width - scissors.len() } else { 0u64 }
+            let left = dash_total / 2u64
+            v.span("  ", tui.Style {})
+            v.span(repeat_piece("-", left), ansi_style(237u8))
+            v.span(scissors, ansi_style(59u8))
+            v.span(repeat_piece("-", dash_total - left), ansi_style(237u8))
+        }
+    } else if line.starts_with("┃COMPACTHEAD┃") {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("  ", tui.Style {})
+            v.span(line[17u64..line.len()], tui.Style { foreground: ansi256(255u8), bold: true })
+        }
+    } else if line.starts_with("┃COMPACTNOTE┃") {
+        for wrapped in wrap_hard_text(line[17u64..line.len()].clone(), wrap_width) {
+            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                v.span("  ", tui.Style {})
+                v.span(wrapped, ansi_style(59u8))
+            }
+        }
     } else if line.starts_with("┃TOOLDONE┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span("  ", tui.Style {})
@@ -1358,6 +1445,52 @@ priv fn push_permission_help<Msg>(mut v: tui.View<Msg>) {
     }
 }
 
+priv fn render_compact_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
+    let dialog_width = if width >= 58u16 { 54u16 } else if width > 20u16 { width - 4u16 } else { width }
+    if dialog_width < 20u16 { return }
+    v.overlay("compact-dialog",
+        width: .fixed(dialog_width),
+        height: .Hug,
+        border: .Rounded,
+        border_color: ansi256(63u8),
+        padding: .x(1),
+        offset_y: 1,
+        backdrop: false,
+        trap_focus: true,
+    ) { mut v =>
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("Compact (Preview First)", tui.Style { foreground: ansi256(255u8), bold: true })
+        }
+        v.text("")
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("Optional", ansi_style(59u8))
+            v.span(" tell the checkpoint what to emphasize.", ansi_style(102u8))
+        }
+        v.text_untrusted("The result is written for reading, and only", foreground: ansi256(102u8))
+        v.text_untrusted("applied if you keep it.", foreground: ansi256(102u8))
+        v.text("")
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("Instructions", ansi_style(102u8))
+            v.span(" optional", ansi_style(59u8))
+        }
+        if state.compact_instructions.is_empty() {
+            v.text_untrusted("> e.g. \"focus on the failing tests\"", foreground: ansi256(59u8))
+        } else {
+            let prompt_line = "> ${state.compact_instructions}"
+            v.text_untrusted(prompt_line, foreground: ansi256(255u8))
+        }
+        v.text("")
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("enter", ansi_style(102u8))
+            v.span(" confirm • ", ansi_style(59u8))
+            v.span("esc", ansi_style(102u8))
+            v.span(" exit • ", ansi_style(59u8))
+            v.span("↓/tab", ansi_style(102u8))
+            v.span(" next", ansi_style(59u8))
+        }
+    }
+}
+
 priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
     let force = width <= 77u16 || height <= 20u16
     let dialog_width = if force { width } else {
@@ -1517,9 +1650,41 @@ priv fn render_transcript_lines<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
             }
             render_code_line(mut v, line, theme, mut lexer, mut spans)
         } else {
-            render_transcript_markup_line(mut v, line, theme, terminal_width, wrap_width)
+            render_transcript_markup_line(mut v, line, theme, terminal_width, wrap_width, state.animation_frame, state.animation_label)
         }
     }
+}
+
+priv fn render_compact_preview_prompt<Msg>(mut v: tui.View<Msg>, state: TuiShellState) {
+    if !state.compact_preview_pending { return }
+    v.text("")
+    if state.compact_preview_redo_open {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("  ", tui.Style {})
+            v.span("?", ansi_style(49u8))
+            v.span(" What should the next one do differently?", ansi_style(251u8))
+        }
+        v.text("")
+        let notes = if state.compact_preview_notes.is_empty() { "  > Describe what to change..." } else { "  > ${state.compact_preview_notes}" }
+        v.text_untrusted(notes, foreground: if state.compact_preview_notes.is_empty() { ansi256(59u8) } else { ansi256(251u8) })
+        return
+    }
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span("  ", tui.Style {})
+        v.span("?", ansi_style(49u8))
+        v.span("  Keep this checkpoint?", ansi_style(251u8))
+    }
+    v.text("")
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span("    ", tui.Style {})
+        let labels = ["Keep", "Discard", "Redo with notes"]
+        for i in 0u64..3u64 {
+            if i > 0u64 { v.span("       ", tui.Style {}) }
+            let selected = state.compact_preview_selected == i
+            v.span(labels[i], if selected { tui.Style { foreground: ansi256(235u8), background: ansi256(255u8), bold: true } } else { ansi_style(102u8) })
+        }
+    }
+    v.text("")
 }
 
 priv fn render_chat_main<Msg>(mut v: tui.View<Msg>, state: TuiShellState, theme: tui.Theme, terminal_width: u16, terminal_height: u16) {
@@ -1528,6 +1693,7 @@ priv fn render_chat_main<Msg>(mut v: tui.View<Msg>, state: TuiShellState, theme:
         render_transcript_lines(mut v, state, theme, terminal_width, wrap_width)
     }
     render_queue_pills(mut v, state, terminal_width, terminal_height)
+    render_compact_preview_prompt(mut v, state)
     render_upstream_editor(mut v, state, terminal_width)
 }
 
@@ -1556,25 +1722,35 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
             render_chat_main(mut v, state, theme, width, height)
         }
     }
+    if state.compact_dialog_open {
+        render_compact_dialog(mut v, state, width, height)
+    }
     if state.permission_pending {
         render_permission_dialog(mut v, state, width, height)
     }
 }
 
-priv fn tui_start_agent_prompt(mut state: TuiShellState, prompt: str, job_sink: std.sync.Sink<TuiAgentJob>) -> bool needs { std.sys.Random } {
+priv fn tui_start_agent_prompt(mut state: TuiShellState, prompt: str, instructions: str, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> bool needs { std.sys.Random } {
     tui_push_line(mut state, "┃USER┃$prompt")
+    tui_push_line(mut state, "")
+    tui_push_line(mut state, "┃ANIM┃")
+    state.animation_active = true
+    state.animation_frame = 0u64
+    state.animation_label = if prompt == "/compact" { "Summarizing" } else { "" }
     let inprocess = state.inprocess
     let command = if prompt == "/compact" { tui_child_compact_command(state) } else { tui_child_command(state, prompt) }
     let fresh_session = state.session == "-"
     let requested_session = if fresh_session || state.session.is_empty() { "" } else { state.session.clone() }
     let continue_recent = state.session.is_empty()
     if fresh_session { state.session = "" }
-    if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone(), meta: prompt != "/compact", inprocess, prompt: prompt.clone(), data_dir: state.data_dir.clone(), requested_session, continue_recent, model: state.model.clone(), mode: state.mode.clone() }) is .Ok {
+    if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone(), meta: prompt != "/compact", inprocess, prompt: prompt.clone(), data_dir: state.data_dir.clone(), requested_session, continue_recent, model: state.model.clone(), mode: state.mode.clone(), instructions: instructions.clone() }) is .Ok {
         randomize_tui_placeholders(mut state)
+        tui_animation_control(anim_sink, true)
         state.agent_busy = true
         state.status = "running child agent"
         true
     } else {
+        tui_animation_control(anim_sink, false)
         state.agent_busy = false
         state.status = "agent worker unavailable"
         false
@@ -1649,8 +1825,16 @@ priv fn finish_active_tool_line(mut state: TuiShellState, marker: str, replaceme
     state.active_tool_call_id = ""
 }
 
-priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>) -> tui.Action needs { std.sys.Fs, std.sys.Random } {
+priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Fs, std.sys.Random } {
     match msg {
+        .AnimTick => {
+            if state.animation_active {
+                state.animation_frame += 1u64
+                .Redraw
+            } else {
+                .None
+            }
+        },
         .AgentDelta { text } => {
             append_stream_text(mut state, strip_usage_sentinels(text))
             .Redraw
@@ -1667,6 +1851,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             .Redraw
         },
         .ToolStart { id, name, arguments_json } => {
+            clear_animation_line(mut state)
             if state.lines.len() > 0 && !state.lines[state.lines.len() - 1].is_empty() {
                 state.lines.push("")
             }
@@ -1708,7 +1893,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 finish_active_tool_line(mut state, "┃TOOLINT┃", ["┃TOOLWARN┃Tool call interrupted."])
             }
             let rebuilt_transcript = false
-            if meta && !failed && !cancelled && tui_latest_session_meta(state.data_dir) is .Some(latest) {
+            if !failed && !cancelled && tui_latest_session_meta(state.data_dir) is .Some(latest) {
                 state.lines = tui_transcript_lines(state.data_dir, latest.id)
                 rebuilt_transcript = true
                 state.session_title = latest.title.clone()
@@ -1717,6 +1902,8 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 state.total_tokens = latest.total_tokens
                 state.cost = latest.cost
                 if state.session.is_empty() { state.session = latest.id.clone() }
+                state.compact_preview_pending = tui_compaction_preview_pending(state.data_dir, latest.id)
+                if state.compact_preview_pending { state.compact_preview_selected = 0u64 }
             }
             if !rebuilt_transcript {
                 append_output_lines(mut state, text)
@@ -1736,12 +1923,14 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             state.status = if was_cancelled { "cancelled" } else if failed { "child agent failed" } else { "ready" }
             state.cancel_requested = false
             state.agent_busy = false
+            clear_animation_line(mut state)
+            tui_animation_control(anim_sink, false)
             if was_cancelled {
                 state.queued_prompts = []
                 state.queue_expanded = false
             } else if state.queued_prompts.len() > 0u64 {
                 let next = state.queued_prompts.remove(0) ?? ""
-                if tui_start_agent_prompt(mut state, next, job_sink) && state.queued_prompts.len() == 0u64 {
+                if tui_start_agent_prompt(mut state, next, "", job_sink, anim_sink) && state.queued_prompts.len() == 0u64 {
                     state.queue_expanded = false
                 }
             }
@@ -1837,6 +2026,130 @@ priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Mess
     lines.push("")
 }
 
+priv fn compaction_card_body(content: str) -> str {
+    let without_info = if find_substr_from(content, "<compaction_info", 0u64) is .Some(info_at) {
+        content[..info_at].clone()
+    } else {
+        content.clone()
+    }
+    if without_info.starts_with("<summary>") {
+        let start = "<summary>".len()
+        if find_substr_from(without_info, "</summary>", start) is .Some(close) {
+            return without_info[start..close].trim()
+        }
+    }
+    without_info.trim()
+}
+
+priv fn compaction_attr_u64(content: str, name: str) -> u64 {
+    let needle = " $name=\""
+    if find_substr_from(content, needle, 0u64) is .Some(start) {
+        let rest = content[start + needle.len()..content.len()]
+        return parse_decimal_prefix(rest)
+    }
+    0u64
+}
+
+priv fn compaction_attr_str(content: str, name: str) -> str {
+    let needle = " $name=\""
+    if find_substr_from(content, needle, 0u64) is .Some(start) {
+        let rest = content[start + needle.len()..content.len()]
+        if find_substr_from(rest, "\"", 0u64) is .Some(end) {
+            return rest[..end].clone()
+        }
+    }
+    ""
+}
+
+priv fn compaction_token_count(tokens: u64) -> str {
+    if tokens >= 1_000_000u64 {
+        let whole = tokens / 1_000_000u64
+        let tenth = (tokens % 1_000_000u64) / 100_000u64
+        if tenth == 0u64 { return "${whole}M" }
+        return "${whole}.${tenth}M"
+    }
+    if tokens >= 1_000u64 {
+        let whole = tokens / 1_000u64
+        let tenth = (tokens % 1_000u64) / 100u64
+        if tenth == 0u64 { return "${whole}K" }
+        return "${whole}.${tenth}K"
+    }
+    "$tokens"
+}
+
+priv fn compaction_card_note(content: str) -> str {
+    let replaced_messages = compaction_attr_u64(content, "replaced_messages")
+    let replaced_tokens = compaction_attr_u64(content, "replaced_tokens")
+    let kept_messages = compaction_attr_u64(content, "kept_messages")
+    let kept_tokens = compaction_attr_u64(content, "kept_tokens")
+    if replaced_messages > 0u64 {
+        let out = "Replaced $replaced_messages earlier messages • ~${compaction_token_count(replaced_tokens)} tokens"
+        if kept_messages > 0u64 {
+            out.push("\nKept the $kept_messages most recent verbatim • ~${compaction_token_count(kept_tokens)} tokens")
+        }
+        let transcript_path = compaction_attr_str(content, "transcript_path")
+        if !transcript_path.is_empty() {
+            out.push("\nFull transcript: ")
+            out.push(transcript_path)
+        }
+        return out
+    }
+    if find_substr_from(content, "This checkpoint replaces ", 0u64) is .Some(start) {
+        let rest = content[start..content.len()]
+        if find_substr_from(rest, "\n", 0u64) is .Some(line_end) {
+            return rest[..line_end].trim()
+        }
+        return rest.trim()
+    }
+    ""
+}
+
+priv fn tui_compaction_preview_pending(data_dir: str, session_id: str) -> bool needs { std.sys.Fs } {
+    if session_id.is_empty() { return false }
+    try {
+        let store = tui_session_store(data_dir)
+        let messages = session.load_messages(store, session_id)?
+        for message in messages {
+            if message.metadata_json.contains("\"crush_compaction_preview\":true") { return true }
+        }
+        false
+    } catch {
+        std.sys.IoError { .. } => false,
+        std.Malformed { .. } => false,
+        std.json.Bad { .. } => false,
+    }
+}
+
+priv fn tui_settle_compaction_preview(data_dir: str, session_id: str, keep: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if session_id.is_empty() { return false }
+    try {
+        let store = tui_session_store(data_dir)
+        let messages = session.load_messages(store, session_id)?
+        let kept: Vec<session.Message> = []
+        let found = false
+        for message in messages {
+            if message.metadata_json.contains("\"crush_compaction_preview\":true") {
+                found = true
+                if keep {
+                    let adopted = message.clone()
+                    adopted.metadata_json = r#"{"crush_compaction_checkpoint":true,"format":"blood-bootstrap-v1"}"#
+                    kept.push(adopted)
+                }
+            } else {
+                kept.push(message.clone())
+            }
+        }
+        if !found { return false }
+        session.save_messages(store, session_id, kept)?
+        session.sync_meta(store, session_id)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+        std.Malformed { .. } => false,
+        std.json.Bad { .. } => false,
+    }
+}
+
 priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys.Fs } {
     let lines: Vec<str> = []
     try {
@@ -1861,7 +2174,24 @@ priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys
                     }
                 }
             } else if msg.role == session.Role.System && msg.content.contains("checkpoint") {
-                lines.push("[compaction checkpoint]")
+                if msg.metadata_json.contains("\"crush_compaction_checkpoint\":true") {
+                    lines = []
+                }
+                lines.push("")
+                lines.push("┃COMPACTSCI┃")
+                lines.push("")
+                lines.push("┃COMPACTHEAD┃Session Summary")
+                let body = compaction_card_body(msg.content)
+                if !body.is_empty() {
+                    lines.push("")
+                    for line in body.lines() { lines.push(line.clone()) }
+                }
+                let note = compaction_card_note(msg.content)
+                if !note.is_empty() {
+                    lines.push("")
+                    for note_line in note.lines() { lines.push("┃COMPACTNOTE┃$note_line") }
+                }
+                lines.push("")
             }
         }
     } catch {
@@ -1993,6 +2323,7 @@ priv fn strip_usage_sentinels(text: str) -> str {
 
 priv fn append_stream_text(mut state: TuiShellState, text: str) {
     if text.is_empty() { return }
+    clear_animation_line(mut state)
     if state.lines.len() == 0 || !state.stream_open {
         state.lines.push("")
         state.lines.push("")
@@ -2041,7 +2372,7 @@ priv fn agent_event_to_forwarded(move ev: agent_events.AgentEvent) -> ForwardedA
         .Usage { prompt_tokens, completion_tokens } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentUsage { prompt_tokens, completion_tokens } },
         .PermissionRequest { tool, detail, description } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.PermissionPrompt { tool: move tool, detail: move detail, description: move description } },
         .Done { text, failed, cancelled, elapsed_seconds, finished_hhmm } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentOutput { text: move text, failed, cancelled, meta: true, elapsed_seconds, finished_hhmm: move finished_hhmm } },
-        .CompactDone { text, failed, cancelled, elapsed_seconds, finished_hhmm } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentOutput { text: move text, failed, cancelled, meta: false, elapsed_seconds, finished_hhmm: move finished_hhmm } },
+        .CompactDone { text, failed, cancelled, elapsed_seconds, finished_hhmm } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentOutput { text: move text, failed, cancelled, meta: true, elapsed_seconds, finished_hhmm: move finished_hhmm } },
         .Error { text } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentOutput { text: move text, failed: true, cancelled: false, meta: true, elapsed_seconds: 0u64, finished_hhmm: "00:00" } },
         .Warning { text } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.Warning { text: move text } },
         .ToolStart { id, name, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolStart { id: move id, name: move name, arguments_json: move arguments_json } },
@@ -2107,6 +2438,34 @@ priv fn agent_event_forwarder(events_channel: std.sync.Channel<agent_events.Agen
     0
 }
 
+priv fn tui_animation_control(sink: std.sync.Sink<bool>, running: bool) {
+    let _ = std.sync.Sink.try_send<bool>(sink, running)
+}
+
+priv fn tui_animation_clock(control: std.sync.Channel<bool>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Clock, terminal.TermWakeSys } {
+    let out_sink = inbox.sink()
+    defer std.sync.Sink.release<TuiShellMsg>(move out_sink)
+    let running = false
+    loop {
+        if !running {
+            running = try { control.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+            continue
+        }
+        std.sys.Clock.sleep(std.time.millis(50))
+        match control.try_recv() {
+            .Ok(next) => running = next,
+            .Err(err) => {
+                if err == std.sync.TryRecvError.Closed { break }
+            },
+        }
+        if running {
+            if std.sync.Sink.send<TuiShellMsg>(out_sink, TuiShellMsg.AnimTick) is .Err { break }
+            let _ = waker.wake()
+        }
+    }
+    0
+}
+
 priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.Channel<str>, decisions: std.sync.Channel<agent_events.PermissionDecision>, event_transfer: std.sync.Channel<std.sync.Sink<agent_events.AgentEvent>>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, http.Client, terminal.TermWakeSys, std.tasks.Tasks } {
     let out_sink = inbox.sink()
     defer std.sync.Sink.release<TuiShellMsg>(move out_sink)
@@ -2139,6 +2498,8 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
                         interactive: true,
                         fire_session_start: true,
                         compact_only: job.prompt == "/compact",
+                        compaction_instructions: job.instructions.clone(),
+                        compaction_preview: job.prompt == "/compact",
                     }, move bridge)
                 }
                 loop {
@@ -2337,7 +2698,7 @@ priv fn tui_send_permission_answer(state: TuiShellState, move answer: str, answe
     }
 }
 
-priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<agent_events.PermissionDecision>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.os.Libc } {
+priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<agent_events.PermissionDecision>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.os.Libc } {
     if ev is .Background { rgb, .. } {
         if !state.terminal_bg_owned {
             state.original_bg_rgb = rgb
@@ -2350,6 +2711,109 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
         return .None
     }
     if ev is .Key { code, mods, kind, .. } {
+        if kind != terminal.KEY_RELEASE && state.compact_dialog_open {
+            if code == terminal.KEY_ESCAPE {
+                state.compact_dialog_open = false
+                state.compact_instructions = ""
+                state.status = "ready"
+                return .Redraw
+            }
+            if code == terminal.KEY_ENTER {
+                state.compact_dialog_open = false
+                let instructions = state.compact_instructions.clone()
+                state.compact_instructions = ""
+                if tui_start_agent_prompt(mut state, "/compact", instructions, job_sink, anim_sink) {
+                    state.status = if instructions.is_empty() { "compacting session" } else { "compacting session with instructions" }
+                }
+                return .Redraw
+            }
+            if code == terminal.KEY_BACKSPACE {
+                if state.compact_instructions.len() > 0u64 {
+                    state.compact_instructions = state.compact_instructions[..state.compact_instructions.len() - 1u64].clone()
+                }
+                return .Redraw
+            }
+            if code >= 32u32 && code < 127u32 && (mods & terminal.MOD_CTRL) == 0 {
+                state.compact_instructions.push_char(std.text.Char(code))
+                return .Redraw
+            }
+            return .Redraw
+        }
+        if kind != terminal.KEY_RELEASE && state.compact_preview_pending {
+            if state.compact_preview_redo_open {
+                if code == terminal.KEY_ESCAPE {
+                    state.compact_preview_redo_open = false
+                    state.compact_preview_notes = ""
+                    return .Redraw
+                }
+                if code == terminal.KEY_ENTER {
+                    let notes = state.compact_preview_notes.trim()
+                    if !notes.is_empty() {
+                        let _ = tui_settle_compaction_preview(state.data_dir, state.session, false)
+                        state.compact_preview_pending = false
+                        state.compact_preview_redo_open = false
+                        state.compact_preview_notes = ""
+                        if tui_start_agent_prompt(mut state, "/compact", notes, job_sink, anim_sink) {
+                            state.status = "rewriting checkpoint"
+                        }
+                    }
+                    return .Redraw
+                }
+                if code == terminal.KEY_BACKSPACE {
+                    if state.compact_preview_notes.len() > 0u64 {
+                        state.compact_preview_notes = state.compact_preview_notes[..state.compact_preview_notes.len() - 1u64].clone()
+                    }
+                    return .Redraw
+                }
+                if code >= 32u32 && code < 127u32 && (mods & terminal.MOD_CTRL) == 0 {
+                    state.compact_preview_notes.push_char(std.text.Char(code))
+                    return .Redraw
+                }
+                return .Redraw
+            }
+            let choice: u64 = 99u64
+            if code == terminal.KEY_LEFT || code == 'h' {
+                state.compact_preview_selected = (state.compact_preview_selected + 2u64) % 3u64
+                return .Redraw
+            }
+            if code == terminal.KEY_RIGHT || code == 'l' {
+                state.compact_preview_selected = (state.compact_preview_selected + 1u64) % 3u64
+                return .Redraw
+            }
+            if code == 'k' {
+                choice = 0u64
+            } else if code == 'd' {
+                choice = 1u64
+            } else if code == 'r' {
+                state.compact_preview_redo_open = true
+                state.compact_preview_selected = 2u64
+                return .Redraw
+            } else if code == terminal.KEY_ENTER {
+                choice = state.compact_preview_selected
+            } else if code == terminal.KEY_ESCAPE {
+                state.compact_preview_pending = false
+                state.status = "checkpoint preview collapsed"
+                return .Redraw
+            }
+            if choice == 2u64 {
+                state.compact_preview_redo_open = true
+                return .Redraw
+            }
+            if choice == 0u64 || choice == 1u64 {
+                let keep = choice == 0u64
+                if tui_settle_compaction_preview(state.data_dir, state.session, keep) {
+                    state.compact_preview_pending = false
+                    if tui_latest_session_meta(state.data_dir) is .Some(latest) {
+                        state.lines = tui_transcript_lines(state.data_dir, latest.id)
+                    }
+                    state.status = if keep { "checkpoint kept" } else { "checkpoint discarded" }
+                } else {
+                    state.status = "checkpoint decision failed"
+                }
+                return .Redraw
+            }
+            return .Redraw
+        }
         if kind != terminal.KEY_RELEASE && state.permission_pending {
             let answer = ""
             let navigate = false
@@ -2424,6 +2888,12 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             state.input.clear()
             state.stream_open = false
             state.cancel_armed = false
+            if prompt == "/compact" && state.agent_enabled && !state.agent_busy {
+                state.compact_dialog_open = true
+                state.compact_instructions = ""
+                state.status = "compact instructions"
+                return .Redraw
+            }
             let local_control = prompt == "/exit" || prompt == "/quit" || prompt == "/sessions" || prompt == "/new" || prompt == "/session" || prompt.starts_with("/session ")
             if state.agent_enabled && state.agent_busy && !local_control {
                 state.queued_prompts.push(prompt.clone())
@@ -2487,7 +2957,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 return .Redraw
             }
             if state.agent_enabled {
-                let _ = tui_start_agent_prompt(mut state, prompt, job_sink)
+                let _ = tui_start_agent_prompt(mut state, prompt, "", job_sink, anim_sink)
             }
         }
         if action is .Cancel { return .Quit }
@@ -2550,6 +3020,9 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     defer std.sync.Channel.release(agent_events_channel)
     let event_transfer = std.sync.Channel.new<std.sync.Sink<agent_events.AgentEvent>>(1)
     let event_transfer_sink = event_transfer.sink()
+    let anim_control = std.sync.Channel.new<bool>(16)
+    defer std.sync.Channel.release(anim_control)
+    let anim_sink = anim_control.sink()
     let job_sink = jobs.sink()
     let answer_sink = answers.sink()
     let decision_sink = decisions.sink()
@@ -2558,6 +3031,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         let waker = wake.waker()
         let worker = fork { tui_agent_worker(jobs, answers, decisions, event_transfer, inbox, waker) }
         let forwarder = fork { agent_event_forwarder(agent_events_channel, inbox, waker) }
+        let animator = fork { tui_animation_clock(anim_control, inbox, waker) }
         release_agent_sink_send(std.sync.Sink.send<std.sync.Sink<agent_events.AgentEvent>>(event_transfer_sink, move agent_event_sink))
         let run_status = tui.run(
             mut rt,
@@ -2566,21 +3040,24 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
             wake,
             inbox,
             { mut s, mut v => tui_shell_draw(mut s, mut v) },
-            { mut s, move msg => tui_shell_message(mut s, msg, job_sink) },
-            { mut s, ev, rx => tui_shell_event(mut s, ev, rx, job_sink, answer_sink, decision_sink) },
+            { mut s, move msg => tui_shell_message(mut s, msg, job_sink, anim_sink) },
+            { mut s, ev, rx => tui_shell_event(mut s, ev, rx, job_sink, answer_sink, decision_sink, anim_sink) },
         )
         std.sync.Channel.close(jobs)
         std.sync.Channel.close(answers)
         std.sync.Channel.close(decisions)
         std.sync.Channel.close(agent_events_channel)
         std.sync.Channel.close(event_transfer)
+        std.sync.Channel.close(anim_control)
         std.sync.Channel.close(inbox)
         std.sync.Sink.release<TuiAgentJob>(move job_sink)
         std.sync.Sink.release<str>(move answer_sink)
         std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
         std.sync.Sink.release<std.sync.Sink<agent_events.AgentEvent>>(move event_transfer_sink)
+        std.sync.Sink.release<bool>(move anim_sink)
         let _ = std.tasks.Task.join_ok<u8>(move worker)
         let _ = std.tasks.Task.join_ok<u8>(move forwarder)
+        let _ = std.tasks.Task.join_ok<u8>(move animator)
         run_status
     }
     event_transfer.close_drain(|move leftover: std.sync.Sink<agent_events.AgentEvent>| { std.sync.Sink.release<agent_events.AgentEvent>(move leftover) })
@@ -2626,12 +3103,17 @@ test "tui shell enter records a submission" {
         defer std.sync.Channel.release(decisions)
         let decision_sink = decisions.sink()
         defer std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
-        let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink)
+        let anim_control = std.sync.Channel.new<bool>(1)
+        defer std.sync.Channel.release(anim_control)
+        let anim_sink = anim_control.sink()
+        defer std.sync.Sink.release<bool>(move anim_sink)
+        let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink, anim_sink)
         assert action is .Redraw
     }
     assert state.input.is_empty()
-    assert state.lines.len() == 1
+    assert state.lines.len() == 3
     assert state.lines[0] == "┃USER┃hello"
+    assert state.lines[2] == "┃ANIM┃"
 }
 
 test "streaming text appends partial lines and utf8 boundaries" {
@@ -2684,13 +3166,17 @@ test "double escape arms then requests child cancellation" {
         defer std.sync.Channel.release(decisions)
         let decision_sink = decisions.sink()
         defer std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
+        let anim_control = std.sync.Channel.new<bool>(1)
+        defer std.sync.Channel.release(anim_control)
+        let anim_sink = anim_control.sink()
+        defer std.sync.Sink.release<bool>(move anim_sink)
         let path = "/tmp/crush-tui-cancel-unit-${std.os.current_pid()}"
         let state = TuiShellState { input: tui.TextInputState.single_line(), agent_enabled: true, agent_busy: true, status: "running child agent", cancel_file: path.clone() }
-        let first = tui_shell_event(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink)
+        let first = tui_shell_event(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink, anim_sink)
         assert first is .Redraw
         assert state.cancel_armed
         assert state.status == "press esc again to cancel"
-        let second = tui_shell_event(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink)
+        let second = tui_shell_event(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink, anim_sink)
         assert second is .Redraw
         assert !state.cancel_armed
         assert state.cancel_requested
@@ -2713,8 +3199,12 @@ test "ctrl c remains the fullscreen quit key" {
         defer std.sync.Channel.release(decisions)
         let decision_sink = decisions.sink()
         defer std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
+        let anim_control = std.sync.Channel.new<bool>(1)
+        defer std.sync.Channel.release(anim_control)
+        let anim_sink = anim_control.sink()
+        defer std.sync.Sink.release<bool>(move anim_sink)
         let state = TuiShellState { input: tui.TextInputState.single_line() }
-        let action = tui_shell_event(mut state, .Key { code: 'c', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink)
+        let action = tui_shell_event(mut state, .Key { code: 'c', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink, anim_sink)
         assert action is .Quit
     }
 }
@@ -2749,9 +3239,13 @@ test "fullscreen session slash commands list switch and restore transcript" {
         defer std.sync.Channel.release(decisions)
         let decision_sink = decisions.sink()
         defer std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
+        let anim_control = std.sync.Channel.new<bool>(1)
+        defer std.sync.Channel.release(anim_control)
+        let anim_sink = anim_control.sink()
+        defer std.sync.Sink.release<bool>(move anim_sink)
         let prefix = session.hash_id(id)[..7]
         let state = TuiShellState { input: tui.TextInputState.single_line().with_text("/session $prefix"), data_dir: data_dir.clone(), agent_enabled: true }
-        let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink)
+        let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink, anim_sink)
         assert action is .Redraw
         assert state.session == id
         assert state.lines.len() == 4
@@ -2789,8 +3283,12 @@ test "fullscreen permission enter confirms the selected allow action" {
         defer std.sync.Channel.release(decisions)
         let decision_sink = decisions.sink()
         defer std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
+        let anim_control = std.sync.Channel.new<bool>(1)
+        defer std.sync.Channel.release(anim_control)
+        let anim_sink = anim_control.sink()
+        defer std.sync.Sink.release<bool>(move anim_sink)
         let state = TuiShellState { input: tui.TextInputState.single_line().with_text("s"), agent_enabled: true, permission_pending: true, status: "permission required" }
-        let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink)
+        let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink, anim_sink)
         assert action is .Redraw
         assert !state.permission_pending
         assert state.status == "running child agent"
@@ -2803,3 +3301,44 @@ test "fullscreen permission enter confirms the selected allow action" {
 }
 
 
+
+test "compaction card extracts visible body and deterministic note" {
+    let content = "compact-token\n\n<compaction_info replaced_messages=\"7\" replaced_tokens=\"90\" kept_messages=\"0\" kept_tokens=\"0\">\nThis checkpoint replaces 7 earlier messages (~90 tokens).\n</compaction_info>"
+    assert compaction_card_body(content) == "compact-token"
+    assert compaction_card_note(content) == "Replaced 7 earlier messages • ~90 tokens"
+        assert compaction_attr_u64(content, "replaced_messages") == 7u64
+        assert compaction_token_count(1500u64) == "1.5K"
+        assert compaction_attr_str("<compaction_info transcript_path=\"/tmp/full.txt\">", "transcript_path") == "/tmp/full.txt"
+    let legacy = "<summary>legacy summary</summary>\n\n<compaction_info>\nThis checkpoint replaces 2 earlier messages.\n</compaction_info>"
+    assert compaction_card_body(legacy) == "legacy summary"
+}
+
+test "assistant animation has deterministic birth dots scramble and elapsed suffix shape" {
+    assert animation_char(0u64, 0u64) == "."
+    assert animation_char(0u64, 25u64) != "."
+    assert animation_char(4u64, 25u64) == animation_char(4u64, 25u64)
+    assert animation_color(0u64, 0u64) == 207u8
+}
+
+test "compaction preview keeps original transcript until keep adoption" {
+    provide { std.sys.Host, std.os.Libc } {
+        let data_dir = "/tmp/crush-tui-preview-${std.os.current_pid()}"
+        let store = tui_session_store(data_dir)
+        let id = "01a2c850-0000-7000-8000-000000000001"
+        session.save_meta(store, session.make_meta(id, "preview", "/tmp/project"))?
+        session.append_message(store, session.make_message(id, session.Role.User, "before")?)?
+        session.append_message(store, session.make_message(id, session.Role.Assistant, "reply")?)?
+        let preview = session.make_message(id, session.Role.System, "summary\n\n<compaction_info replaced_messages=\"2\" replaced_tokens=\"8\" kept_messages=\"0\" kept_tokens=\"0\">\nThis checkpoint replaces 2 earlier messages (~8 tokens).\n</compaction_info>")?
+        preview.metadata_json = r#"{"crush_compaction_preview":true,"format":"blood-bootstrap-v1"}"#
+        session.append_message(store, preview)?
+        let before = tui_transcript_lines(data_dir, id)
+        assert before.contains("┃USER┃before")
+        assert before.contains("┃COMPACTHEAD┃Session Summary")
+        assert tui_compaction_preview_pending(data_dir, id)
+        assert tui_settle_compaction_preview(data_dir, id, true)
+        let after = tui_transcript_lines(data_dir, id)
+        assert !after.contains("┃USER┃before")
+        assert after.contains("┃COMPACTHEAD┃Session Summary")
+        assert !tui_compaction_preview_pending(data_dir, id)
+    }
+}

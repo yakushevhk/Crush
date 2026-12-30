@@ -239,12 +239,16 @@ class BenchHandler(BaseHTTPRequestHandler):
                 return
             if has_tool_result:
                 token = "tool-final"
-                cancel_match = re.search(r"cancelcall_([A-Za-z0-9_-]+)", json.dumps(payload))
-                if cancel_match:
-                    token = "cancel-final-" + cancel_match.group(1)
-                match = re.search(r"tool-complete-([A-Za-z0-9_-]+)", json.dumps(payload))
-                if match:
-                    token = "tool-final-" + match.group(1)
+                # Use the newest occurrence in the serialized transcript. Earlier
+                # turns remain embedded in the request history, so the first regex
+                # match can belong to an old tool call rather than the continuation
+                # currently being answered.
+                cancel_matches = re.findall(r"cancelcall_([A-Za-z0-9_-]+)", json.dumps(payload))
+                if cancel_matches:
+                    token = "cancel-final-" + cancel_matches[-1]
+                matches = re.findall(r"tool-complete-([A-Za-z0-9_-]+)", json.dumps(payload))
+                if matches:
+                    token = "tool-final-" + matches[-1]
                 body = self.finish_payload(token).encode()
                 self.send_response(200)
                 self.send_header("content-type", "text/event-stream")
@@ -935,6 +939,11 @@ def run_mixed_workload(binary, side, project, root, width, height, duration, han
                 if wait_text(session, "Instructions", timeout=1.5)[0]:
                     send(session, "Enter")
                 if wait_token(session, "compact-token", timeout=20)[0]:
+                    # Upstream preview mode stages the checkpoint and asks the
+                    # user to keep it before adoption. Accept that prompt when
+                    # present; direct compaction implementations do not show it.
+                    if wait_text(session, "Keep this checkpoint?", timeout=0.8)[0]:
+                        send(session, "Enter")
                     compact_count += 1
                     wait_idle(session, timeout=5)
                 else:

@@ -1,0 +1,182 @@
+{
+  "binaries": {
+    "blood": {
+      "path": "/tmp/crush-blood-current",
+      "sha256": "13f2be123cfd853dcb11704461071f5db0649578bfb429d5c5b8bb47ad4cee86",
+      "size_bytes": 6508152
+    },
+    "upstream": {
+      "path": "/tmp/crush-upstream-bin",
+      "sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+      "size_bytes": 163650782
+    }
+  },
+  "created_unix": 1798657091.1138196,
+  "fixture": {
+    "affinity": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "cpu_count": 8,
+    "height": 30,
+    "ordering": "upstream then Blood; sampler belongs to each measured process only",
+    "provider": "deterministic loopback OpenAI-compatible SSE; no external network or keys",
+    "requested_seconds_per_side": 180.0,
+    "width": 120
+  },
+  "memory_growth_after_session_switch_close": {
+    "blood": {
+      "max_growth_kb": 0,
+      "mean_growth_kb": -2034,
+      "min_growth_kb": -4068,
+      "n": 2,
+      "rows": [
+        {
+          "after_resume_rss_kb": 6624,
+          "before_close_rss_kb": 10692,
+          "growth_kb": -4068,
+          "index": 45
+        },
+        {
+          "after_new_rss_kb": 9004,
+          "before_new_rss_kb": 9004,
+          "growth_kb": 0,
+          "index": 60
+        }
+      ],
+      "status": "measured"
+    },
+    "upstream": {
+      "max_growth_kb": 776,
+      "mean_growth_kb": -8508,
+      "min_growth_kb": -17792,
+      "n": 2,
+      "rows": [
+        {
+          "after_resume_rss_kb": 88292,
+          "before_close_rss_kb": 106084,
+          "growth_kb": -17792,
+          "index": 45
+        },
+        {
+          "after_new_rss_kb": 103528,
+          "before_new_rss_kb": 102752,
+          "growth_kb": 776,
+          "index": 60
+        }
+      ],
+      "status": "measured"
+    }
+  },
+  "mixed_30_minute_workload": {
+    "blood": {
+      "big_turns": 2,
+      "cancel_turns": 5,
+      "children_end": 0,
+      "compact_count": 1,
+      "completed_turns": 64,
+      "cpu_percent_of_wall": 0.5048596059240583,
+      "cpu_seconds": 0.91,
+      "end_rss_kb": 9008,
+      "failure_debug_tail": {},
+      "failures": [],
+      "memory_growth_kb": 2256,
+      "memory_switch_rows": [
+        {
+          "after_resume_rss_kb": 6624,
+          "before_close_rss_kb": 10692,
+          "growth_kb": -4068,
+          "index": 45
+        },
+        {
+          "after_new_rss_kb": 9004,
+          "before_new_rss_kb": 9004,
+          "growth_kb": 0,
+          "index": 60
+        }
+      ],
+      "passed": true,
+      "peak_children": 0,
+      "peak_rss_kb": 10692,
+      "peak_threads": 6,
+      "requested_seconds": 180.0,
+      "resize_count": 8,
+      "resume_count": 1,
+      "start_rss_kb": 6752,
+      "threads_end": 6,
+      "tool_turns": 3,
+      "wall_seconds": 180.2481302369997
+    },
+    "upstream": {
+      "big_turns": 2,
+      "cancel_turns": 5,
+      "children_end": 0,
+      "compact_count": 1,
+      "completed_turns": 64,
+      "cpu_percent_of_wall": 3.380301052973439,
+      "cpu_seconds": 6.1,
+      "end_rss_kb": 100572,
+      "failure_debug_tail": {},
+      "failures": [],
+      "memory_growth_kb": 7344,
+      "memory_switch_rows": [
+        {
+          "after_resume_rss_kb": 88292,
+          "before_close_rss_kb": 106084,
+          "growth_kb": -17792,
+          "index": 45
+        },
+        {
+          "after_new_rss_kb": 103528,
+          "before_new_rss_kb": 102752,
+          "growth_kb": 776,
+          "index": 60
+        }
+      ],
+      "passed": true,
+      "peak_children": 0,
+      "peak_rss_kb": 108948,
+      "peak_threads": 15,
+      "requested_seconds": 180.0,
+      "resize_count": 8,
+      "resume_count": 1,
+      "start_rss_kb": 93228,
+      "threads_end": 14,
+      "tool_turns": 3,
+      "wall_seconds": 180.457299643007
+    }
+  },
+  "mixed_workload_comparison": {
+    "children_end": {
+      "blood": 0,
+      "upstream": 0
+    },
+    "completed_turns": {
+      "blood": 64,
+      "upstream": 64
+    },
+    "cpu_seconds_ratio_blood_over_upstream": 0.14918032786885246,
+    "end_rss_ratio_blood_over_upstream": 0.08956767291094937,
+    "failures": {
+      "blood": [],
+      "upstream": []
+    },
+    "memory_growth_ratio_blood_over_upstream": 0.30718954248366015,
+    "peak_rss_ratio_blood_over_upstream": 0.09813856151558542,
+    "status": "measured",
+    "wall_ratio_blood_over_upstream": 0.9988408925190554
+  },
+  "provider": {
+    "agent_requests": 138,
+    "requests": 145
+  },
+  "suite": "benchmark_mixed_workload_only",
+  "upstream_reference_sha": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9",
+  "wall_seconds": 361.03083777427673
+}
