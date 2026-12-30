@@ -266,59 +266,142 @@ priv fn wrap_ascii_text(text: str, width: u64) -> Vec<str> {
     rows
 }
 
-priv fn push_inline_markup_spans<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme) {
+priv struct InlineSegment {
+    text: str = "",
+    style: tui.Style = tui.Style {},
+}
+
+priv fn push_inline_segment(mut segments: Vec<InlineSegment>, text: str, style: tui.Style) {
+    if !text.is_empty() { segments.push(InlineSegment { text: text.clone(), style }) }
+}
+
+priv fn push_inline_segment_range(mut segments: Vec<InlineSegment>, line: str, start: u64, end: u64, style: tui.Style) {
+    if end > start && end <= line.len() {
+        segments.push(InlineSegment { text: line[start..end].clone(), style })
+    }
+}
+
+priv fn inline_markup_segments(line: str, theme: tui.Theme) -> Vec<InlineSegment> {
+    let segments: Vec<InlineSegment> = []
     let plain = tui.Style { foreground: ansi256(251u8) }
-        let pos: u64 = 0
-        while pos < line.len() {
-            let found = line.len()
-            let found_kind = InlineMarkupKind.Bold
-            let scan = pos
-            while scan < line.len() {
-                if inline_markup_at(line, scan) is .Some(kind) {
-                    found = scan
-                    found_kind = kind
-                    scan = line.len()
-                } else {
-                    scan += 1
-                }
-            }
-            if found == line.len() {
-                push_text_span(mut v, line, pos, line.len(), plain)
-                pos = line.len()
-                continue
-            }
-            push_text_span(mut v, line, pos, found, plain)
-            let marker_len = inline_markup_len(found_kind)
-            if inline_markup_close(line, found, found_kind) is .Some(close) {
-                if found_kind is .Link {
-                    if close > found + 1 && find_substr_from(line, ")", close + 2) is .Some(url_close) {
-                        push_text_span(mut v, line, found + 1, close, inline_markup_style(theme, .Link))
-                        v.span(" ", plain)
-                        push_text_span(mut v, line, close + 2, url_close, tui.Style { foreground: ansi256(37u8), underline: true })
-                        pos = url_close + 1
-                    } else {
-                        push_text_span(mut v, line, found, found + 1, plain)
-                        pos = found + 1
-                    }
-                } else if close > found + marker_len {
-                    if found_kind is .Code {
-                        v.span(" ", inline_markup_style(theme, found_kind))
-                        push_text_span(mut v, line, found + marker_len, close, inline_markup_style(theme, found_kind))
-                        v.span(" ", inline_markup_style(theme, found_kind))
-                    } else {
-                        push_text_span(mut v, line, found + marker_len, close, inline_markup_style(theme, found_kind))
-                    }
-                    pos = close + marker_len
-                } else {
-                    push_text_span(mut v, line, found, found + marker_len, plain)
-                    pos = found + marker_len
-                }
+    let pos: u64 = 0
+    while pos < line.len() {
+        let found = line.len()
+        let found_kind = InlineMarkupKind.Bold
+        let scan = pos
+        while scan < line.len() {
+            if inline_markup_at(line, scan) is .Some(kind) {
+                found = scan
+                found_kind = kind
+                scan = line.len()
             } else {
-                push_text_span(mut v, line, found, found + marker_len, plain)
-                pos = found + marker_len
+                scan += 1
             }
         }
-    if line.is_empty() { v.span("", plain) }
+        if found == line.len() {
+            push_inline_segment_range(mut segments, line, pos, line.len(), plain)
+            pos = line.len()
+            continue
+        }
+        push_inline_segment_range(mut segments, line, pos, found, plain)
+        let marker_len = inline_markup_len(found_kind)
+        if inline_markup_close(line, found, found_kind) is .Some(close) {
+            if found_kind is .Link {
+                if close > found + 1 && find_substr_from(line, ")", close + 2) is .Some(url_close) {
+                    push_inline_segment_range(mut segments, line, found + 1, close, inline_markup_style(theme, .Link))
+                    push_inline_segment(mut segments, " ", plain)
+                    push_inline_segment_range(mut segments, line, close + 2, url_close, tui.Style { foreground: ansi256(37u8), underline: true })
+                    pos = url_close + 1
+                } else {
+                    push_inline_segment_range(mut segments, line, found, found + 1, plain)
+                    pos = found + 1
+                }
+            } else if close > found + marker_len {
+                if found_kind is .Code {
+                    push_inline_segment(mut segments, " ", inline_markup_style(theme, found_kind))
+                    push_inline_segment_range(mut segments, line, found + marker_len, close, inline_markup_style(theme, found_kind))
+                    push_inline_segment(mut segments, " ", inline_markup_style(theme, found_kind))
+                } else {
+                    push_inline_segment_range(mut segments, line, found + marker_len, close, inline_markup_style(theme, found_kind))
+                }
+                pos = close + marker_len
+            } else {
+                push_inline_segment_range(mut segments, line, found, found + marker_len, plain)
+                pos = found + marker_len
+            }
+        } else {
+            push_inline_segment_range(mut segments, line, found, found + marker_len, plain)
+            pos = found + marker_len
+        }
+    }
+    segments
+}
+
+priv fn emit_inline_segments<Msg>(mut v: tui.View<Msg>, segments: Vec<InlineSegment>) {
+    if segments.len() == 0 { v.span("", tui.Style { foreground: ansi256(251u8) }) }
+    for segment in segments {
+        v.span(segment.text, segment.style)
+    }
+}
+
+priv fn same_inline_style(a: tui.Style, b: tui.Style) -> bool {
+    a.foreground.raw() == b.foreground.raw()
+        && a.background.raw() == b.background.raw()
+        && a.attributes == b.attributes
+        && a.bold == b.bold
+        && a.dim == b.dim
+        && a.italic == b.italic
+        && a.underline == b.underline
+        && a.reverse == b.reverse
+        && a.strike == b.strike
+}
+
+priv fn ascii_only(text: str) -> bool {
+    for i in 0u64..text.len() {
+        if text.byte(i) >= 0x80u8 { return false }
+    }
+    true
+}
+
+priv fn push_wrapped_inline_segments<Msg>(mut v: tui.View<Msg>, segments: Vec<InlineSegment>, width: u64) {
+    let visible = ""
+    let styles: Vec<tui.Style> = []
+    for segment in segments {
+        for i in 0u64..segment.text.len() {
+            visible.push(segment.text[i..i + 1u64])
+            styles.push(segment.style)
+        }
+    }
+    if width == 0u64 || visible.len() == 0u64 { return }
+    let pos: u64 = 0
+    while pos < visible.len() {
+        let remaining = visible.len() - pos
+        let row_len = if remaining > width { width } else { remaining }
+        let end = pos + row_len
+        if end < visible.len() {
+            let space = 0u64
+            for i in pos..end {
+                if visible.byte(i) == 32u8 { space = i }
+            }
+            if space > pos { end = space }
+        }
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("  ", tui.Style {})
+            let group = pos
+            for i in pos..end {
+                if !same_inline_style(styles[i], styles[group]) {
+                    v.span(visible[group..i], styles[group])
+                    group = i
+                }
+            }
+            if end > group { v.span(visible[group..end], styles[group]) }
+        }
+        pos = if end < visible.len() && visible.byte(end) == 32u8 { end + 1u64 } else { end }
+    }
+}
+
+priv fn push_inline_markup_spans<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme) {
+    emit_inline_segments(mut v, inline_markup_segments(line, theme))
 }
 
 priv fn render_inline_markup<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme) {
@@ -739,10 +822,14 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
         let plain = inline_plain_text(line)
         let narrow_width = if terminal_width > 6u16 { (terminal_width - 6u16).to_u64() } else { terminal_width.to_u64() }
         if terminal_width < 80u16 && plain.len() > narrow_width {
-            for chunk in wrap_ascii_text(plain, narrow_width) {
-                v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-                    v.span("  ", tui.Style {})
-                    v.span(chunk, ansi_style(251u8))
+            if ascii_only(line) {
+                push_wrapped_inline_segments(mut v, inline_markup_segments(line, theme), narrow_width)
+            } else {
+                for chunk in wrap_ascii_text(plain, narrow_width) {
+                    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                        v.span("  ", tui.Style {})
+                        v.span(chunk, ansi_style(251u8))
+                    }
                 }
             }
         } else {
@@ -768,6 +855,30 @@ priv fn push_wrapped_ascii_lines<Msg>(mut v: tui.View<Msg>, text: str, width: u6
         }
         v.text_untrusted(text[pos..end], foreground: style.foreground, background: style.background, attributes: style.attributes)
         pos = end
+    }
+}
+
+priv fn sidebar_logo_gradient_color(col: u64) -> u8 {
+    if col < 5u64 { 207u8 } else if col < 14u64 { 171u8 } else if col < 21u64 { 135u8 } else if col < 27u64 { 99u8 } else { 63u8 }
+}
+
+priv fn utf8_step_at(text: str, pos: u64) -> u64 {
+    if pos >= text.len() { return 1u64 }
+    let b = text.byte(pos)
+    if b < 0x80u8 { 1u64 } else if b < 0xe0u8 { 2u64 } else if b < 0xf0u8 { 3u64 } else { 4u64 }
+}
+
+priv fn render_sidebar_logo_gradient_line<Msg>(mut v: tui.View<Msg>, line: str) {
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        let pos: u64 = 0
+        let col: u64 = 0
+        while pos < line.len() {
+            let step = utf8_step_at(line, pos)
+            let end = if pos + step > line.len() { line.len() } else { pos + step }
+            v.span(line[pos..end], ansi_style(sidebar_logo_gradient_color(col)))
+            pos = end
+            col += 1
+        }
     }
 }
 
@@ -808,24 +919,28 @@ priv fn render_sidebar<Msg>(mut v: tui.View<Msg>, state: TuiShellState, height: 
             v.span(" Charm™ ", ansi_style(207u8))
             v.span("v0.0.0-2026123004195…", ansi_style(63u8))
         }
-        v.text_untrusted("▄▀▀▀▀ █▀▀▀▄ █   █ ▄▀▀▀▀ █   █", foreground: ansi256(207u8))
-        v.text_untrusted("█     █▀▀▀▄ █   █ ▀▀▀▀█ █▀▀▀█", foreground: ansi256(171u8))
-        v.text_untrusted(" ▀▀▀▀ ▀   ▀  ▀▀▀  ▀▀▀▀  ▀   ▀", foreground: ansi256(135u8))
+        render_sidebar_logo_gradient_line(mut v, "▄▀▀▀▀ █▀▀▀▄ █   █ ▄▀▀▀▀ █   █")
+        render_sidebar_logo_gradient_line(mut v, "█     █▀▀▀▄ █   █ ▀▀▀▀█ █▀▀▀█")
+        render_sidebar_logo_gradient_line(mut v, " ▀▀▀▀ ▀   ▀  ▀▀▀  ▀▀▀▀  ▀   ▀")
         v.text_untrusted(repeat_piece("╱", width), foreground: ansi256(63u8))
         v.text(" ")
     }
     let title = if state.session_title.is_empty() { "reply to request" } else { state.session_title.clone() }
-    push_wrapped_ascii_lines(mut v, title, width, ansi_style(251u8))
+    push_wrapped_ascii_lines(mut v, title, width, ansi_style(102u8))
     v.text(" ")
     push_wrapped_ascii_lines(mut v, state.root, width, ansi_style(102u8))
     v.text(" ")
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         v.span("◇", ansi_style(59u8))
-        v.span("  via ", ansi_style(59u8))
+        v.span("  via ", ansi_style(102u8))
         v.span(if state.provider.is_empty() { "local" } else { state.provider }, ansi_style(102u8))
     }
     let cost_text = std.text.fmt_f64_fixed(state.cost, 2u64)
-    v.text_untrusted("  0% (${state.total_tokens}) $$$cost_text", foreground: ansi256(59u8))
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span("  0% ", ansi_style(102u8))
+        v.span("(${state.total_tokens}) ", ansi_style(59u8))
+        v.span("$$$cost_text", ansi_style(102u8))
+    }
     v.text(" ")
     render_sidebar_heading(mut v, "Modified Files", width)
     v.text(" ")

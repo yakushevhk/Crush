@@ -1,0 +1,111 @@
+"""Cell-level comparison for tmux `capture-pane -e` output.
+
+The canonical mode compares visually significant cell state. Blood's terminal
+encoder deliberately treats foreground/bold/italic on plain blanks as
+don't-care state; tmux still records the pen state, so raw SGR comparison
+reports differences nobody can see. Background, underline, and strike remain
+significant on blanks and are still compared.
+"""
+
+import re
+
+DEFAULT_STYLE = {
+    "fg": None,
+    "bg": None,
+    "bold": False,
+    "italic": False,
+    "underline": False,
+    "strike": False,
+    "reverse": False,
+}
+
+
+def parse_cells(text):
+    style = dict(DEFAULT_STYLE)
+    out = []
+    i = 0
+    while i < len(text):
+        if text[i] == "\x1b":
+            match = re.match(r"\x1b\[([0-9;]*)m", text[i:])
+            if match:
+                parts = [int(x) if x else 0 for x in match.group(1).split(";")]
+                j = 0
+                while j < len(parts):
+                    code = parts[j]
+                    if code == 0:
+                        style = dict(DEFAULT_STYLE)
+                    elif code == 1:
+                        style["bold"] = True
+                    elif code == 3:
+                        style["italic"] = True
+                    elif code == 4:
+                        style["underline"] = True
+                    elif code == 7:
+                        style["reverse"] = True
+                    elif code == 9:
+                        style["strike"] = True
+                    elif code == 22:
+                        style["bold"] = False
+                    elif code == 23:
+                        style["italic"] = False
+                    elif code == 24:
+                        style["underline"] = False
+                    elif code == 27:
+                        style["reverse"] = False
+                    elif code == 29:
+                        style["strike"] = False
+                    elif code == 39:
+                        style["fg"] = None
+                    elif code == 49:
+                        style["bg"] = None
+                    elif code == 38 and j + 2 < len(parts) and parts[j + 1] == 5:
+                        style["fg"] = parts[j + 2]
+                        j += 2
+                    elif code == 48 and j + 2 < len(parts) and parts[j + 1] == 5:
+                        style["bg"] = parts[j + 2]
+                        j += 2
+                    j += 1
+                i += len(match.group(0))
+                continue
+        out.append((text[i], dict(style)))
+        i += 1
+    return out
+
+
+def canonical_cell(cell):
+    char, style = cell
+    merged = dict(DEFAULT_STYLE)
+    merged.update(style)
+    if char == " ":
+        merged["fg"] = None
+        merged["bold"] = False
+        merged["italic"] = False
+    return char, merged
+
+
+def compare_sgr_lines(upstream_lines, blood_lines, canonical=False):
+    rows = []
+    total = 0
+    for row, (upstream, blood) in enumerate(zip(upstream_lines, blood_lines)):
+        left = parse_cells(upstream)
+        right = parse_cells(blood)
+        count = max(len(left), len(right))
+        mismatches = []
+        for col in range(count):
+            a = left[col] if col < len(left) else (" ", {})
+            b = right[col] if col < len(right) else (" ", {})
+            if canonical:
+                a = canonical_cell(a)
+                b = canonical_cell(b)
+            else:
+                a = (a[0], {**DEFAULT_STYLE, **a[1]})
+                b = (b[0], {**DEFAULT_STYLE, **b[1]})
+            if a != b:
+                mismatches.append({"col": col, "upstream": repr(a), "blood": repr(b)})
+        if mismatches:
+            rows.append({"row": row, "count": len(mismatches), "cells": mismatches[:20]})
+            total += len(mismatches)
+    extra = abs(len(upstream_lines) - len(blood_lines))
+    if extra:
+        total += extra
+    return {"rows": len(rows), "cells": total, "details": rows}

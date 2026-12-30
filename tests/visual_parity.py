@@ -5,6 +5,7 @@ Uses deterministic loopback provider traffic and identical terminal dimensions.
 The artifacts are terminal grids with SGR state, not font-dependent screenshots.
 """
 import difflib
+from cell_sgr_compare import compare_sgr_lines
 import hashlib
 import json
 import os
@@ -132,6 +133,10 @@ def main():
         diff_path = out_dir / f"final-diff-{width}x{height}.txt"
         diff_path.write_text("\n".join(diff) + ("\n" if diff else ""))
         files = sorted(out_dir.glob(f"*{width}x{height}*"))
+        upstream_sgr_lines = artifacts["upstream_final"].splitlines()
+        blood_sgr_lines = artifacts["blood_final"].splitlines()
+        raw_sgr = compare_sgr_lines(upstream_sgr_lines, blood_sgr_lines, canonical=False)
+        canonical_sgr = compare_sgr_lines(upstream_sgr_lines, blood_sgr_lines, canonical=True)
         report = {
             "suite": "visual_parity_cell_sgr",
             "width": width,
@@ -144,6 +149,11 @@ def main():
             "request_prompts": VisualHandler.request_prompts,
             "files": {p.name: {"sha256": sha(p), "bytes": p.stat().st_size} for p in files},
             "final_diff_lines": len(diff),
+            "raw_sgr_mismatch_rows": raw_sgr["rows"],
+            "raw_sgr_mismatch_cells": raw_sgr["cells"],
+            "canonical_sgr_mismatch_rows": canonical_sgr["rows"],
+            "canonical_sgr_mismatch_cells": canonical_sgr["cells"],
+            "canonical_sgr_details": canonical_sgr["details"],
             "passed": False,
             "scope": "paired deterministic terminal cell+SGR capture inventory; PASS is intentionally false until upstream/Blood final grids match",
         }
