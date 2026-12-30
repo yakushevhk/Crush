@@ -36,14 +36,15 @@ pub struct AgentOutcome {
     pub prompt_tokens: u64 = 0,
     pub completion_tokens: u64 = 0,
     pub total_tokens: u64 = 0,
+    pub streamed_output: bool = false,
 }
 
 priv fn failure(message: str, steps: u64, tool_calls: u64, move events: Vec<TranscriptEvent>, prompt_tokens: u64, completion_tokens: u64, total_tokens: u64) -> AgentOutcome {
     AgentOutcome { error: message.clone(), steps, tool_calls, failed: true, events, prompt_tokens, completion_tokens, total_tokens }
 }
 
-priv fn success(message: str, steps: u64, tool_calls: u64, move events: Vec<TranscriptEvent>, prompt_tokens: u64, completion_tokens: u64, total_tokens: u64) -> AgentOutcome {
-    AgentOutcome { text: message.clone(), steps, tool_calls, events, prompt_tokens, completion_tokens, total_tokens }
+priv fn success(message: str, steps: u64, tool_calls: u64, move events: Vec<TranscriptEvent>, prompt_tokens: u64, completion_tokens: u64, total_tokens: u64, streamed_output: bool) -> AgentOutcome {
+    AgentOutcome { text: message.clone(), steps, tool_calls, events, prompt_tokens, completion_tokens, total_tokens, streamed_output }
 }
 
 
@@ -1377,6 +1378,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
     let completion_tokens: u64 = 0
     let total_tokens: u64 = 0
     let cost: f64 = 0.0
+    let streamed_output = false
     let turn_hook_base = PreToolHookInput { session_id: input.session_id.clone(), root: root.clone() }
     if input.depth == 0 {
         fire_turn_hooks(turn_hook_input(turn_hook_base, "TurnStart", input.turn_start_hooks, ""))
@@ -1402,7 +1404,15 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
         request.top_k = selection.top_k
         request.frequency_penalty = selection.frequency_penalty
         request.presence_penalty = selection.presence_penalty
-        let response = try { provider.complete_chat_streaming(selection, request)? } catch {
+        let response = try {
+            if input.depth == 0 && selection.provider_type == "openai" {
+                let (live_response, did_stream) = provider.complete_openai_streaming_live(selection, request, true)?
+                if did_stream { streamed_output = true }
+                live_response
+            } else {
+                provider.complete_chat_streaming(selection, request)?
+            }
+        } catch {
             provider.ProviderError { message, status } => {
                 let error = "provider returned HTTP $status: $message"
                 if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, error)) }
@@ -1456,7 +1466,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
         })
         if message.tool_calls.len() == 0 {
             if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "TurnEnd", input.turn_end_hooks, assistant_text)) }
-            return success(assistant_text, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+            return success(assistant_text, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens, streamed_output)
         }
         for call in message.tool_calls {
             tool_calls += 1

@@ -82,7 +82,7 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 
 | Surface | Status | Evidence | Missing exactness |
 |---|---|---|---|
-| OpenAI-compatible completions | partial | live mock tool loops, fragmented SSE, truncated-tail containment, bounded bodies, transient-retry integration | incremental callbacks/cost caps/exact upstream retry policy |
+| OpenAI-compatible completions | partial | live mock tool loops, fragmented SSE, genuinely incremental chunked-body SSE consumption, stdout text deltas before response completion, truncated-tail containment, bounded bodies, transient-retry integration; timing proof passes in `docs/integrations/streaming-incremental-blood-2026-12-30.json` | streaming tool-call/diff UI events, Responses/Anthropic incremental rendering, exact upstream retry/cancellation policy |
 | OpenAI Responses | partial | typed input/output, tools, streaming SSE accumulation tests | store/conversation/files/images/built-in tools/service tier |
 | Anthropic messages | partial | block conversion, grouped tool results, SSE accumulation live mock | thinking/images/cache/betas/OAuth/incremental callbacks |
 | `/models` discovery | partial | live mock discovery test | provider-specific enrichment/catalog programs/caching |

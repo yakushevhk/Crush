@@ -210,8 +210,18 @@ priv fn fire_interactive_session_end(options: RunOptions) needs { std.sys.Env, s
     }
 }
 
-priv fn compact_session_cmd(custom_data_dir: str, flag_cwd: str, requested_session_input: str, small_model_override: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, http.Client } {
-    let root = effective_root(flag_cwd)
+priv struct CompactCommandInput {
+    custom_data_dir: str = "",
+    flag_cwd: str = "",
+    requested_session_input: str = "",
+    small_model_override: str = "",
+}
+
+priv fn compact_session_cmd(input: CompactCommandInput) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, http.Client } {
+    let custom_data_dir = input.custom_data_dir
+    let requested_session_input = input.requested_session_input
+    let small_model_override = input.small_model_override
+    let root = effective_root(input.flag_cwd)
     let cfg = try { config.load_project_config(root)? } catch {
         std.sys.IoError { .. } => {
             print_err("crush: could not read project crush.json")
@@ -334,7 +344,7 @@ priv fn interactive_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.
             if prompt.is_empty() { continue }
             if prompt == "/exit" || prompt == "/quit" { break }
             if prompt == "/compact" {
-                let _ = compact_session_cmd(options.custom_data_dir, options.flag_cwd, active_session, options.small_model)
+                let _ = compact_session_cmd(CompactCommandInput { custom_data_dir: options.custom_data_dir.clone(), flag_cwd: options.flag_cwd.clone(), requested_session_input: active_session.clone(), small_model_override: options.small_model.clone() })
                 continue
             }
             if prompt == "/model" {
@@ -760,7 +770,11 @@ $arg_prompt" }
             },
         }
         try {
-            print_out("$answer\n")?
+            if outcome.streamed_output {
+                print_out("\n")?
+            } else {
+                print_out("$answer\n")?
+            }
             0
         } catch {
             std.sys.IoError { .. } => 1,
@@ -1671,7 +1685,7 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
         "models" => models_cmd(effective_root(parsed.cwd)),
         "schema" => schema_cmd(),
         "run" => run_cmd(RunOptions { words: parsed.args.clone(), custom_data_dir: parsed.data_dir.clone(), flag_cwd: parsed.cwd.clone(), mode: cli_parse.permission_mode(parsed), requested_session: parsed.session.clone(), continue_recent: parsed.continue_recent, model: parsed.model.clone(), small_model: parsed.small_model.clone(), reasoning_effort: parsed.reasoning_effort.clone(), verbose: parsed.verbose, explicit_normal: parsed.normal }),
-        "compact" => compact_session_cmd(parsed.data_dir, parsed.cwd, parsed.session, parsed.small_model),
+        "compact" => compact_session_cmd(CompactCommandInput { custom_data_dir: parsed.data_dir, flag_cwd: parsed.cwd, requested_session_input: parsed.session, small_model_override: parsed.small_model }),
         "session" | "sessions" | "s" => session_cmd(parsed.args, parsed.data_dir, parsed.json),
         "stats" => stats_cmd(parsed.data_dir, parsed.all, parsed.crawl_dir),
         "projects" => projects_cmd(parsed.data_dir, parsed.json),

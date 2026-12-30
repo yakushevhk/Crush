@@ -1170,7 +1170,7 @@ pub fn parse_responses_sse(text: str) -> ChatResponse fails { std.json.Bad } {
             index: 0,
             message: ChatChoiceMessage {
                 role: "assistant",
-                content: if content.is_empty() { .None } else { .Some(content) },
+                content: if content.is_empty() { .None } else { .Some(content.clone()) },
                 tool_calls: calls,
             },
             finish_reason: if saw_calls || call_count > 0 { "tool_calls" } else { "stop" },
@@ -1358,10 +1358,10 @@ pub fn parse_anthropic_sse(text: str) -> ChatResponse fails { std.json.Bad } {
             index: 0,
             message: ChatChoiceMessage {
                 role: "assistant",
-                content: if content.is_empty() { .None } else { .Some(content) },
+                content: if content.is_empty() { .None } else { .Some(content.clone()) },
                 tool_calls: calls,
             },
-            finish_reason: finish,
+            finish_reason: finish.clone(),
         }],
         usage: .Some(ChatUsage {
             prompt_tokens: input_tokens,
@@ -1517,13 +1517,211 @@ pub fn parse_sse_chat(text: str) -> ChatResponse fails { std.json.Bad } {
             index: 0,
             message: ChatChoiceMessage {
                 role: "assistant",
-                content: if content.is_empty() { .None } else { .Some(content) },
+                content: if content.is_empty() { .None } else { .Some(content.clone()) },
                 tool_calls: calls,
             },
-            finish_reason: finish,
+            finish_reason: finish.clone(),
         }],
         usage,
     }
+}
+
+
+priv fn retryable_provider_status(status: u16) -> bool {
+    status == 408 || status == 425 || status == 429 || status == 500 || status == 502 || status == 503 || status == 504
+}
+
+priv fn discard_open_body(move handle: http.BodyHandle) needs { http.Client } {
+    loop {
+        let read_result: Option<http.ClientBodyChunk> = try {
+            .Some(http.Client.read_body(mut handle, 16_384)?)
+        } catch {
+            http.ClientError.Request { .. } | http.ClientError.Response { .. } => .None,
+        }
+        if read_result is .Some(chunk) {
+            if chunk.done { break }
+        } else {
+            break
+        }
+    }
+    http.Client.close_body_quiet(move handle)
+}
+
+/// Open one streaming provider POST. Retryable HTTP statuses are bounded before
+/// response-body consumption starts; once bytes have been accepted the stream
+/// is never silently replayed, avoiding duplicate side-effecting tool output.
+priv fn open_provider_post(url: str, payload: str, options: http.RequestOptions) -> http.OpenedResponse
+    needs { http.Client, std.sys.Clock }
+    fails { ProviderError, http.ClientError }
+{
+    for attempt in 0..4 {
+        let req0 = http.ClientRequest.post(url).with_json_body(payload)
+        let req = try {
+            req0.with_options(options)?
+        } catch {
+            err => fail ProviderError { message: "invalid provider HTTP header", status: 0 },
+        }
+        let opened = http.Client.open(req)?
+        if retryable_provider_status(opened.status) && attempt < 3 {
+            let (_, _, body): (u16, http.ClientHeaders, http.BodyHandle) = http.OpenedResponse.into_parts(move opened)
+            discard_open_body(move body)
+            std.sys.Clock.sleep(std.time.nanos(100_000_000 * (attempt + 1)))
+            continue
+        }
+        return opened
+    }
+    fail ProviderError { message: "provider retry budget exhausted", status: 0 }
+}
+
+priv fn read_open_body_text(move handle: http.BodyHandle, cap: u64) -> str needs { http.Client } {
+    let bytes: Vec<u8> = []
+    loop {
+        let read_result: Option<http.ClientBodyChunk> = try {
+            .Some(http.Client.read_body(mut handle, 16_384)?)
+        } catch {
+            http.ClientError.Request { .. } | http.ClientError.Response { .. } => .None,
+        }
+        if read_result is .Some(chunk) {
+            if bytes.len() + chunk.data.len() <= cap {
+                bytes.push_bytes(chunk.data.view_of())
+            }
+            if chunk.done { break }
+        } else {
+            break
+        }
+    }
+    http.Client.close_body_quiet(move handle)
+    try { std.bytes.to_str(bytes.view_of())? } catch {
+        std.Malformed { .. } => "<non-utf8 provider error body>",
+    }
+}
+
+priv fn build_stream_response(id: str, model: str, content: str, builders: Vec<ToolBuilder>, finish: str, usage: Option<ChatUsage>) -> ChatResponse {
+    let calls: Vec<ChatToolCall> = []
+    for builder in builders {
+        calls.push(ChatToolCall {
+            id: builder.id.clone(),
+            type: if builder.type.is_empty() { "function" } else { builder.type.clone() },
+            function: ToolCallFunction { name: builder.name.clone(), arguments: builder.arguments.clone() },
+        })
+    }
+    ChatResponse {
+        id: id.clone(),
+        object: "chat.completion",
+        created: 0,
+        model: model.clone(),
+        choices: [ChatChoice {
+            index: 0,
+            message: ChatChoiceMessage {
+                role: "assistant",
+                content: if content.is_empty() { .None } else { .Some(content.clone()) },
+                tool_calls: calls,
+            },
+            finish_reason: finish.clone(),
+        }],
+        usage,
+    }
+}
+
+/// Execute a genuinely incremental OpenAI-compatible SSE request using the
+/// HTTP client's streaming body API. Complete events are accumulated as they
+/// arrive; when `emit_text` is true, content deltas are written immediately.
+/// The boolean result reports whether at least one SSE event was consumed so
+/// callers can avoid duplicating already-rendered text.
+pub fn complete_openai_streaming_live(selection: Selection, move request: ChatRequest, emit_text: bool) -> (ChatResponse, bool)
+    needs { http.Client, std.sys.Clock, std.sys.Stdio }
+    fails { ProviderError, http.ClientError, std.json.Bad }
+{
+    if selection.base_url.is_empty() || selection.model.is_empty() || request.model.is_empty() {
+        fail ProviderError { message: "provider model or base_url is empty" }
+    }
+    request.stream = true
+    let headers = provider_headers(selection)
+    let options = http.RequestOptions {
+        bearer: if selection.api_key.is_empty() { .None } else { .Some(selection.api_key.clone()) },
+        headers,
+        timeout: .Some(http.ClientTimeout.streaming()),
+        max_response_bytes: .Some(PROVIDER_MAX_RESPONSE_BYTES),
+    }
+    let opened = open_provider_post(endpoint(selection.base_url, "/chat/completions"), encode_chat_payload(selection, request)?, options)?
+    let (status, _, body): (u16, http.ClientHeaders, http.BodyHandle) = http.OpenedResponse.into_parts(move opened)
+    if status < 200 || status >= 300 {
+        let error_text = read_open_body_text(move body, 65_536)
+        fail ProviderError { message: error_text, status }
+    }
+
+    let parser = http.SseParser.new()
+    let raw: Vec<u8> = []
+    let content = ""
+    let builders: Vec<ToolBuilder> = []
+    let finish = ""
+    let usage: Option<ChatUsage> = .None
+    let id = ""
+    let model = ""
+    let saw_event = false
+    let eof = false
+    while !eof {
+        let chunk = match try http.Client.read_body(mut body, 16_384) {
+            .Ok(value) => value,
+            .Err(err) => {
+                http.Client.close_body_quiet(move body)
+                fail err
+            },
+        }
+        if chunk.data.len() > 0 {
+            if raw.len() + chunk.data.len() > PROVIDER_MAX_RESPONSE_BYTES {
+                http.Client.close_body_quiet(move body)
+                fail ProviderError { message: "provider response exceeded bounded size", status: 0 }
+            }
+            raw.push_bytes(chunk.data.view_of())
+            let at: u64 = 0
+            loop {
+                let stepped: Option<http.SseEvent> = try {
+                    parser.step(chunk.data.view_of(), mut at)?
+                } catch {
+                    http.BadReply { at } => {
+                        http.Client.close_body_quiet(move body)
+                        fail ProviderError { message: "malformed server-sent event stream", status: 0 }
+                    },
+                }
+                if stepped is .Some(event) {
+                    saw_event = true
+                    let data = event.data.trim()
+                    if data.is_empty() || data == "[DONE]" { continue }
+                    let parsed: Option<StreamChunk> = try {
+                        .Some(std.json.decode<StreamChunk>(data)?)
+                    } catch {
+                        std.json.Bad { .. } => .None,
+                    }
+                    if parsed is .Some(stream_chunk) {
+                        if !stream_chunk.id.is_empty() { id = stream_chunk.id.clone() }
+                        if !stream_chunk.model.is_empty() { model = stream_chunk.model.clone() }
+                        let before = content.len()
+                        let new_usage = process_stream_chunk(stream_chunk, mut content, mut builders, mut finish)
+                        if new_usage is .Some(u) { usage = .Some(u) }
+                        if emit_text && content.len() > before {
+                            let delta = content[before..content.len()].clone()
+                            let _ = try { std.sys.Stdio.write_out(delta)?; true } catch {
+                                std.sys.IoError { .. } => false,
+                            }
+                        }
+                    }
+                } else {
+                    break
+                }
+            }
+        }
+        if chunk.done { eof = true }
+    }
+    http.Client.close_body_quiet(move body)
+
+    if !saw_event {
+        let text = try { std.bytes.to_str(raw.view_of())? } catch {
+            std.Malformed { .. } => fail ProviderError { message: "provider response was not valid UTF-8", status: 0 },
+        }
+        return (std.json.decode<ChatResponse>(text)?, false)
+    }
+    (build_stream_response(id, model, content, builders, finish, usage), true)
 }
 
 /// Execute a streaming OpenAI-compatible request and accumulate its SSE chunks.
