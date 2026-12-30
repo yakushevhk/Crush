@@ -28,6 +28,7 @@ def sse_chunk(delta, finish=None, usage=None):
 class Handler(BaseHTTPRequestHandler):
     request_count = 0
     request_prompts = []
+    hello_started = 0.0
 
     def log_message(self, *args):
         pass
@@ -49,20 +50,39 @@ class Handler(BaseHTTPRequestHandler):
             pass
         type(self).request_prompts.append(prompt or "other")
         if prompt == "hello":
+            type(self).hello_started = time.time()
             time.sleep(1.4)
         reply = "reply to " + (prompt or "request")
-        body = (
-            sse_chunk({"role": "assistant"})
-            + sse_chunk({"content": reply})
-            + sse_chunk({}, "stop")
-            + sse_chunk({}, usage={"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3})
-            + "data: [DONE]\n\n"
-        ).encode()
+        if prompt == "hello":
+            first = (sse_chunk({"role": "assistant"}) + sse_chunk({"content": "reply to "})).encode()
+            rest = (
+                sse_chunk({"content": "hello"})
+                + sse_chunk({}, "stop")
+                + sse_chunk({}, usage={"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3})
+                + "data: [DONE]\n\n"
+            ).encode()
+            body = first + rest
+        else:
+            first = b""
+            body = (
+                sse_chunk({"role": "assistant"})
+                + sse_chunk({"content": reply})
+                + sse_chunk({}, "stop")
+                + sse_chunk({}, usage={"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3})
+                + "data: [DONE]\n\n"
+            ).encode()
+            rest = body
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
         self.send_header("content-length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if prompt == "hello":
+            self.wfile.write(first)
+            self.wfile.flush()
+            time.sleep(0.35)
+            self.wfile.write(rest)
+        else:
+            self.wfile.write(body)
 
 def xterm_ids():
     proc = subprocess.run(["xdotool", "search", "--class", "xterm"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
@@ -76,6 +96,9 @@ def main():
     if not os.environ.get("DISPLAY"):
         raise SystemExit("DISPLAY is required for real xterm TUI proof")
     root = pathlib.Path(tempfile.mkdtemp(prefix="crush-tui-agent-"))
+    Handler.request_count = 0
+    Handler.request_prompts = []
+    Handler.hello_started = 0.0
     server = HTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -113,6 +136,12 @@ def main():
         subprocess.run(["xdotool", "key", "Return"], stderr=subprocess.DEVNULL)
         time.sleep(0.25)
         mid_png = out_dir / "tui-agent-responsive-proof.png"
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            started = Handler.hello_started
+            if started and time.time() >= started + 1.5:
+                break
+            time.sleep(0.03)
         subprocess.run(["import", "-window", window, str(mid_png)], check=True)
         transcripts = []
         deadline = time.time() + 8
