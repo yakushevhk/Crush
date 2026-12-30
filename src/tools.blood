@@ -1271,6 +1271,14 @@ pub fn explicitly_safe_command(command: str, safe: Vec<str>) -> bool {
     false
 }
 
+/// Upstream's yolo refusal names the dangerous command and the supported way
+/// out. This covers the flat command-list findings represented by
+/// dangerous_reason; opaque-wrapper wording remains part of the full shell AST
+/// analyzer work.
+pub fn yolo_blocked_message(reason: str) -> str {
+    "blocked: $reason is a dangerous command, and yolo mode blocks dangerous commands without asking. Tell the user: they can switch to normal mode to be asked about it or use sysadmin mode to allow it, or drop it from the block list with `permissions unblock $reason`."
+}
+
 /// Conservative read-only shell subset that may run in normal mode without an
 /// interactive prompt. Chaining, substitution, redirection, dangerous words,
 /// and protected credential paths are all excluded.
@@ -2117,8 +2125,15 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
             denied = !permitted
         }
         if denied {
-            if !interactive_permission_allowed(name, args, job_root, interactive, move bridge) {
-                return err("permission denied in normal mode; approve interactively, rerun with --yolo, or configure permissions")
+            if interactive {
+                if !interactive_permission_allowed(name, args, job_root, interactive, move bridge) {
+                    return err("permission denied in normal mode; approve interactively, rerun with --yolo, or configure permissions")
+                }
+            } else {
+                // `crush run` has no user who can answer a prompt; upstream
+                // auto-approves the session rather than denying every mutating
+                // non-yolo tool outright.
+                agent_events.AgentBridge.release(move bridge)
             }
         } else {
             agent_events.AgentBridge.release(move bridge)
@@ -2214,7 +2229,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
             let .Some(command) = string_field(args, "command") else { return err("bash requires command") }
             if dangerous_reason(command) is .Some(reason) {
                 if mode == "yolo" {
-                    return err("$reason is a dangerous command and is blocked in yolo mode; rerun with --sysadmin only when intended")
+                    return err(yolo_blocked_message(reason))
                 }
             }
             let working_root = root.clone()
@@ -2624,6 +2639,7 @@ test "dangerous command detection covers upstream bootstrap cases" {
     assert dangerous_reason("ls -la").is_none()
     assert dangerous_reason("npm install typescript").is_none()
     assert dangerous_reason("go test ./...").is_none()
+    assert yolo_blocked_message("curl") == "blocked: curl is a dangerous command, and yolo mode blocks dangerous commands without asking. Tell the user: they can switch to normal mode to be asked about it or use sysadmin mode to allow it, or drop it from the block list with `permissions unblock curl`."
 }
 
 test "safe read-only shell subset is conservative" {
