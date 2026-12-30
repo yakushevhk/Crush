@@ -56,6 +56,14 @@ pub struct ChatRequest {
     pub max_tokens: Option<u64>,
     @std.Json(omit_empty: true)
     pub reasoning_effort: Option<str>,
+    @std.Json(omit_empty: true)
+    pub top_p: Option<f64>,
+    @std.Json(omit_empty: true)
+    pub top_k: Option<u64>,
+    @std.Json(omit_empty: true)
+    pub frequency_penalty: Option<f64>,
+    @std.Json(omit_empty: true)
+    pub presence_penalty: Option<f64>,
 }
 
 @derive(std.Eq, std.Show, std.Json)
@@ -189,6 +197,10 @@ pub fn chat_request(model: str, move messages: Vec<ChatMessage>, move tools: Vec
         temperature: .None,
         max_tokens: .None,
         reasoning_effort: .None,
+        top_p: .None,
+        top_k: .None,
+        frequency_penalty: .None,
+        presence_penalty: .None,
     }
 }
 
@@ -202,6 +214,11 @@ pub struct Selection {
     pub model: str = "",
     pub reasoning_effort: str = "",
     pub max_tokens: u64 = 0,
+    pub temperature: Option<f64> = .None,
+    pub top_p: Option<f64> = .None,
+    pub top_k: Option<u64> = .None,
+    pub frequency_penalty: Option<f64> = .None,
+    pub presence_penalty: Option<f64> = .None,
     pub system_prompt_prefix: str = "",
     pub session_affinity_header: str = "",
     pub session_id: str = "",
@@ -248,6 +265,11 @@ pub fn resolve_configured(cfg: config.CrushConfig) -> Option<Selection> needs { 
                 if (selected.provider.is_empty() || selected.provider == key) && !selected.model.is_empty() {
                     selection.reasoning_effort = selected.reasoning_effort.clone()
                     selection.max_tokens = selected.max_tokens
+                    selection.temperature = selected.temperature
+                    selection.top_p = selected.top_p
+                    selection.top_k = selected.top_k
+                    selection.frequency_penalty = selected.frequency_penalty
+                    selection.presence_penalty = selected.presence_penalty
                 }
             }
             return .Some(selection)

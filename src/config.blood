@@ -8,6 +8,11 @@ pub struct SelectedModel {
     pub reasoning_effort: str = "",
     pub think: bool = false,
     pub max_tokens: u64 = 0,
+    pub temperature: Option<f64> = .None,
+    pub top_p: Option<f64> = .None,
+    pub top_k: Option<u64> = .None,
+    pub frequency_penalty: Option<f64> = .None,
+    pub presence_penalty: Option<f64> = .None,
 }
 
 /// Static provider configuration as represented by upstream `crush.json`.
