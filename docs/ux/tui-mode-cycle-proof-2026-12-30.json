@@ -1,0 +1,112 @@
+{
+  "passed": true,
+  "width": 120,
+  "height": 30,
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "blood_binary": "/tmp/crush-blood-mode",
+  "blood_sha256": "4dc2ab2d72ee02f589b51eaadc026994c0005c8d447a4a2619f78c51d80ec91c",
+  "states": [
+    "base",
+    "step0",
+    "step1",
+    "step2",
+    "step3"
+  ],
+  "matches": {
+    "base": true,
+    "step0": true,
+    "step1": true,
+    "step2": true,
+    "step3": true
+  },
+  "upstream_rows": {
+    "base": [
+      "   > <placeholder>",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc NORMAL   tab change focus \u2022 / or ctrl+p commands \u2022 shift+tab mode \u2022 ctrl+l models \u2022 ctrl+j newline \u2022 ctrl+c quit \u2026",
+      ""
+    ],
+    "step0": [
+      "  \u23f8  Let's plan",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc PLAN  Plan with Crush before generating any code.",
+      ""
+    ],
+    "step1": [
+      "  !  Go crazy",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc YOLO  System level commands stay blocked. The rest run unprompted.",
+      ""
+    ],
+    "step2": [
+      "   > <placeholder>",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc NORMAL  Back to coding. Tools that need permission ask first.",
+      ""
+    ],
+    "step3": [
+      "  \u23f8  Let's plan",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc PLAN  Plan with Crush before generating any code.",
+      ""
+    ]
+  },
+  "blood_rows": {
+    "base": [
+      "   > <placeholder>",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc NORMAL   tab change focus \u2022 / or ctrl+p commands \u2022 shift+tab mode \u2026",
+      ""
+    ],
+    "step0": [
+      "  \u23f8  Let's plan",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc PLAN  Plan with Crush before generating any code.",
+      ""
+    ],
+    "step1": [
+      "  !  Go crazy",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc YOLO  System level commands stay blocked. The rest run unprompted.",
+      ""
+    ],
+    "step2": [
+      "   > <placeholder>",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc NORMAL  Back to coding. Tools that need permission ask first.",
+      ""
+    ],
+    "step3": [
+      "  \u23f8  Let's plan",
+      " :::",
+      " :::",
+      "",
+      "  \u25bc PLAN  Plan with Crush before generating any code.",
+      ""
+    ]
+  },
+  "scope": "physical tmux comparison of BTab (shift+tab) while idle at 120x30: code->plan, plan->YOLO, YOLO->code, and repeated plan entry, including editor prompt rows and persistent mode banner text. Random ready placeholder wording is masked. PASS is visual/input-mode state cycling only.",
+  "known_gaps": [
+    "the Plan agent/tool permission lifecycle, plan handoff inline editor, async mode switching failure semantics, sysadmin preservation, busy-agent warning behavior, ctrl+y direct binding, broad sizes, and SGR/pixel parity remain open",
+    "the base normal footer key-hint packing mismatch is acknowledged and not part of this PASS"
+  ]
+}

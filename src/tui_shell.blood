@@ -60,6 +60,7 @@ priv struct TuiShellState {
     root: str = ".",
     data_dir: str = "",
     mode: str = "normal",
+    mode_banner: str = "",
     agent_enabled: bool = false,
     binary: str = "",
     session: str = "",
@@ -1154,8 +1155,8 @@ priv fn render_expanded_help_line<Msg>(mut v: tui.View<Msg>, width: u16, ellipsi
     }
 }
 
-priv fn render_expanded_help<Msg>(mut v: tui.View<Msg>, normal_mode: bool, width: u16) {
-    let badge = if normal_mode { " ▼ NORMAL " } else { " ▼ YOLO " }
+priv fn render_expanded_help<Msg>(mut v: tui.View<Msg>, normal_mode: bool, width: u16, plan_mode: bool = false) {
+    let badge = if plan_mode { " ▼ PLAN " } else if normal_mode { " ▼ NORMAL " } else { " ▼ YOLO " }
     render_expanded_help_line(mut v, width, true, badge, "shift+tab", "mode", "ctrl+j", "newline", "ctrl+g", "less")
     render_expanded_help_line(mut v, width, false, "", "alt+m", "modes", "@", "mention file", "ctrl+c", "quit")
     render_expanded_help_line(mut v, width, false, "", "/ or ctrl+p", "commands", "ctrl+o", "open editor", "", "")
@@ -1167,10 +1168,18 @@ priv fn render_expanded_help<Msg>(mut v: tui.View<Msg>, normal_mode: bool, width
 
 priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, terminal_width: u16, terminal_height: u16) {
     let normal_mode = state.mode == "normal"
+    let plan_mode = state.mode == "plan"
     let running = state.agent_busy || state.permission_pending
     v.text("")
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-        if normal_mode {
+        if plan_mode {
+            v.span(" ⏸ ", ansi_style(102u8))
+            if running {
+                v.span(state.working_placeholder, ansi_style(59u8))
+            } else {
+                v.span(" Let's plan", ansi_style(59u8))
+            }
+        } else if normal_mode {
             if state.chat_focused {
                 v.span("::: ", ansi_style(59u8))
             } else {
@@ -1189,7 +1198,7 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
     let text = state.input.text()
     for row in 0u64..2u64 {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-            v.span(":::", ansi_style(if normal_mode { 42u8 } else { 192u8 }))
+            v.span(":::", ansi_style(if normal_mode { 42u8 } else if plan_mode { 102u8 } else { 192u8 }))
             v.span(" ", tui.Style {})
             if row == 0u64 {
                 if text.is_empty() {
@@ -1204,7 +1213,7 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
     }
     v.text("")
     if state.help_expanded {
-        render_expanded_help(mut v, normal_mode, terminal_width)
+        render_expanded_help(mut v, normal_mode, terminal_width, plan_mode)
         return
     }
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -1213,10 +1222,17 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
             v.span(state.notice, ansi_style(251u8))
             return
         }
-        if normal_mode {
+        if plan_mode {
+            v.span(" ▼ PLAN ", tui.Style { foreground: ansi256(235u8), background: ansi256(110u8), bold: true })
+        } else if normal_mode {
             v.span(" ▼ NORMAL ", tui.Style { foreground: ansi256(235u8), background: ansi256(49u8), bold: true })
         } else {
             v.span(" ▼ YOLO ", tui.Style { foreground: ansi256(235u8), background: ansi256(190u8), bold: true })
+        }
+        if !state.mode_banner.is_empty() {
+            v.span(" ", tui.Style {})
+            v.span(state.mode_banner, ansi_style(59u8))
+            return
         }
         v.span("  ", tui.Style {})
         if state.lines.len() == 0 {
@@ -4780,6 +4796,21 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                     state.status = "permission answer channel unavailable"
                 }
                 return .Redraw
+            }
+            return .Redraw
+        }
+        if kind != terminal.KEY_RELEASE && code == terminal.KEY_TAB && (mods & terminal.MOD_SHIFT) != 0 {
+            if state.agent_busy {
+                state.mode_banner = "Agent is busy, please wait before switching input mode..."
+            } else if state.mode == "plan" {
+                state.mode = "yolo"
+                state.mode_banner = "System level commands stay blocked. The rest run unprompted."
+            } else if state.mode == "yolo" || state.mode == "sysadmin" {
+                state.mode = "normal"
+                state.mode_banner = "Back to coding. Tools that need permission ask first."
+            } else {
+                state.mode = "plan"
+                state.mode_banner = "Plan with Crush before generating any code."
             }
             return .Redraw
         }
