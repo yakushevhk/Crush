@@ -138,6 +138,25 @@ lmstudio                Local LM Studio models
             out.push(", ")
             out.push(auth)
             out.push(")\n")
+            for model in provider.models {
+                out.push("    - ")
+                out.push(model)
+                out.push("\n")
+            }
+        }
+    }
+    out.push("\nSelected models:\n")
+    for role in cfg.models.keys_view() {
+        if cfg.models.lookup(role) is .Some(selected) {
+            out.push("  ")
+            out.push(role)
+            out.push(": ")
+            if !selected.provider.is_empty() {
+                out.push(selected.provider)
+                out.push("/")
+            }
+            out.push(selected.model)
+            out.push("\n")
         }
     }
     try {
