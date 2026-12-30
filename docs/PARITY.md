@@ -77,7 +77,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 
 | Tool/family | Status | Required behavior |
 | --- | --- | --- |
-| `bash` | partial | Synchronous shell execution, cwd, timeout, captured output, nonzero propagation; output capping and background jobs pending |
+| `bash` | partial | Synchronous shell execution, cwd, timeout, captured output, nonzero propagation, and `run_in_background` detached jobs; `auto_background_after`, output capping/spilling, live completion reports, and exact job lifecycle pending |
 | `view` | partial | UTF-8 line-numbered reads with offset/limit and strict project-path validation; binary/image handling pending |
 | `write` | partial | Create/overwrite UTF-8 files with parent creation, project confinement, and first permission checks; file tracking pending |
 | `edit` / `edit_batch` | partial | Exact replacement and atomic `multiedit` batch exist; whitespace-insensitive matching and line-ending preservation pending |
@@ -105,7 +105,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | `terminal` | planned | Terminal/session interaction support |
 | `crush_info` | partial | Reports active model/provider, small model, permission mode, hooks, custom tools, skill count, optional logs/models sections; MCP/LSP health, config staleness, exact upstream formatting, and subagent catalog pending |
 | `crush_logs` | planned | Log retrieval tool |
-| `job_output`, `job_kill` | planned | Background process inspection and termination |
+| `job_output`, `job_kill` | partial | Filesystem-backed session jobs can be listed/read with optional bounded wait and terminated; terminal-state reattachment, progress events, completion reports, redaction, and exact output formatting pending |
 | custom configured tools | partial | Shell-backed custom_tools decode, expose dynamic schemas to the model, pass params as shell variables and JSON stdin, honor required/timeout/env/skip_permission basics; actions, templates, full schema merging, and exact permission prompts pending |
 
 ## Configuration parity
@@ -178,7 +178,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | sessions CRUD | planned | Required for resume/list/show/delete |
 | messages/tool results persistence | planned | Large content and binary metadata |
 | prompt history | planned | Shell-like history behavior |
-| background job records | planned | Reattach/output lifecycle |
+| background job records | partial | Per-session detached job metadata/output/exit files persist under the data directory; cross-process reattachment is file-based, but upstream in-memory terminal state and event lifecycle remain pending |
 | file tracker records | planned | Session diff/file list |
 | usage ledger | planned | Costs and tokens by model/session |
 | logs | planned | Structured ring/file logging |
@@ -221,7 +221,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 2. Implement config model/discovery/merge for `crush.json`, context-file discovery, and global flag parsing. **(partially landed)**
 3. Implement session/message domain types and JSONL journal persistence behind a storage trait/layer. **(bootstrap landed)**
 4. Implement local file tools (`view`, `write`, `edit`, `ls`, `glob`, `grep`) with permission hooks. **(first recursive/atomic versions landed)**
-5. Implement shell execution and background jobs. **(synchronous shell execution landed; jobs pending)**
+5. Implement shell execution and background jobs. **(synchronous execution and first filesystem-backed detached jobs landed; auto-background/report lifecycle pending)**
 6. Add HTTP/TLS dependencies and implement OpenAI-compatible non-streaming then streaming calls.
 7. Implement a minimal coder agent loop using tool schemas and OpenAI-compatible providers. **(bounded function-calling loop landed)**
 8. Implement `run` end-to-end. **(single-turn provider-only path landed; full agent loop pending)**

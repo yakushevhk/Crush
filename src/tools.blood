@@ -31,16 +31,18 @@ pub fn tool_specs() -> Vec<provider.ChatTool> {
         spec("ls", "List a project directory. Directory names end with a slash.", r#"{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}"#),
         spec("grep", "Find regex matches in a project file or recursively in a directory. Non-UTF-8 files are skipped.", r#"{"type":"object","properties":{"path":{"type":"string"},"pattern":{"type":"string"},"include":{"type":"string"},"literal_text":{"type":"boolean"},"max_results":{"type":"integer","minimum":1}},"required":["pattern"],"additionalProperties":false}"#),
         spec("glob", "Find project files by relative-path glob. Supports *, **, and ?.", r#"{"type":"object","properties":{"pattern":{"type":"string"}},"required":["pattern"],"additionalProperties":false}"#),
-        spec("bash", "Run a shell command in the project and return captured stdout and stderr.", r#"{"type":"object","properties":{"description":{"type":"string"},"command":{"type":"string"},"working_dir":{"type":"string"},"timeout_ms":{"type":"integer","minimum":1}},"required":["description","command"],"additionalProperties":false}"#),
+        spec("bash", "Run a shell command in the project and return captured stdout and stderr.", r#"{"type":"object","properties":{"description":{"type":"string"},"command":{"type":"string"},"working_dir":{"type":"string"},"run_in_background":{"type":"boolean"},"auto_background_after":{"type":"integer","minimum":0},"timeout_ms":{"type":"integer","minimum":1}},"required":["description","command"],"additionalProperties":false}"#),
         spec("fetch", "Retrieve an HTTP or HTTPS URL as UTF-8 text. Large responses are truncated.", r#"{"type":"object","properties":{"url":{"type":"string"},"file_path":{"type":"string"},"timeout":{"type":"integer","minimum":1},"max_bytes":{"type":"integer","minimum":1}},"required":["url"],"additionalProperties":false}"#),
         spec("download", "Download an HTTP or HTTPS URL into a project-relative file.", r#"{"type":"object","properties":{"url":{"type":"string"},"file_path":{"type":"string"}},"required":["url","file_path"],"additionalProperties":false}"#),
+        spec("job_output", "Get stdout/stderr from a background shell by ID; omit shell_id to list this session's jobs. Set wait=true to block briefly until it finishes.", r#"{"type":"object","properties":{"shell_id":{"type":"string"},"wait":{"type":"boolean"}},"additionalProperties":false}"#),
+        spec("job_kill", "Stop a background job by its shell ID. It ends at once (like SIGTERM) and the ID stops working.", r#"{"type":"object","properties":{"shell_id":{"type":"string"}},"required":["shell_id"],"additionalProperties":false}"#),
         spec("todos", "Manage a structured task list for multi-step work; each task has pending/in_progress/completed state. Keep exactly one task in_progress at a time.", r#"{"type":"object","properties":{"todos":{"type":"array","items":{"type":"object","properties":{"content":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","completed"]},"active_form":{"type":"string"}},"required":["content","status","active_form"],"additionalProperties":false}}},"required":["todos"],"additionalProperties":false}"#),
         spec("crush_info", "Get Crush runtime state for diagnostics: active model/provider, permissions, hooks, custom tools, skills, and optionally recent logs.", r#"{"type":"object","properties":{"models":{"type":"boolean"},"logs":{"type":"integer","minimum":0,"maximum":100}},"additionalProperties":false}"#),
     ]
 }
 
 priv fn read_only(name: str) -> bool {
-    name == "view" || name == "ls" || name == "grep" || name == "glob" || name == "fetch" || name == "crush_info"
+    name == "view" || name == "ls" || name == "grep" || name == "glob" || name == "fetch" || name == "job_output" || name == "job_kill" || name == "crush_info"
 }
 
 priv fn protected_path(path: str) -> bool {
@@ -685,8 +687,200 @@ pub fn run_shell(root: str, command: str, timeout_ms: u64) -> ToolResult needs {
     }
 }
 
+
+/// Inputs for one filesystem-backed background shell start.
+pub struct BackgroundJobStart {
+    pub working_root: str = "",
+    pub command: str = "",
+    pub description: str = "",
+    pub job_root: str = "",
+}
+
+/// Persisted metadata for one filesystem-backed background shell.
+@derive(std.Eq, std.Show, std.Json)
+pub struct BackgroundJobMeta {
+    pub shell_id: str = "",
+    pub pid: i64 = 0,
+    pub command: str = "",
+    pub description: str = "",
+    pub working_dir: str = "",
+    pub started_unix_ms: i64 = 0,
+}
+
+priv fn shell_quote_single(text: str) -> str {
+    let out = "'"
+    for ch in text.chars() {
+        if ch == '\'' { out.push("'\\''") } else { out.push_scalar(ch) }
+    }
+    out.push("'")
+    out
+}
+
+priv fn detach_io_child(move child: std.sys.IoChild) -> u32 needs { std.sys.Process } fails { std.sys.IoError } {
+    match std.sys.IoChild.detach(move child) {
+        std.Result.Ok { value } => value,
+        std.Result.Err { error: std.sys.IoDetachError { child: failed_child, error } } => {
+            failed_child.abort()
+            fail error
+        },
+    }
+}
+
+priv fn job_dir(job_root: str, shell_id: str) -> str {
+    std.path.join(job_root, shell_id)
+}
+
+priv fn valid_shell_id(shell_id: str) -> bool {
+    if shell_id.is_empty() { return false }
+    let i: u64 = 0
+    while i < shell_id.len() {
+        let b = shell_id.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+        if !ok { return false }
+        i += 1
+    }
+    true
+}
+
+/// Start a detached shell command whose output and exit state live under the session job root.
+pub fn start_background_job(input: BackgroundJobStart) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } {
+    if input.job_root.is_empty() { return err("background jobs require a session job root") }
+    let id = try {
+        std.Uuid.v7()?.text()
+    } catch {
+        std.os.Errno { .. } => "job-${std.time.wall_ns()}",
+    }
+    let dir = job_dir(input.job_root, id)
+    if try {
+        std.sys.Fs.make_dir_all(dir)?
+        false
+    } catch {
+        std.sys.IoError { .. } => true,
+    } {
+        return err("failed to create background job directory")
+    }
+    let log_path = std.path.join(dir, "output.log")
+    let exit_path = std.path.join(dir, "exit_code")
+    let wrapped = "(\n"
+    wrapped.push(input.command)
+    wrapped.push("\n)\ncode=$$?\nprintf '%s' \"$$code\" > ")
+    wrapped.push(shell_quote_single(exit_path))
+    wrapped.push("\nexit \"$$code\"\n")
+    try {
+        let cmd = std.sys.shell_command(wrapped)
+        cmd.cwd = input.working_root.clone()
+        let options = std.sys.SpawnOptions {
+            stdin: std.sys.StdinMode.Null,
+            stdout: std.sys.Stream.File { path: log_path.clone(), append: false },
+            stderr: std.sys.Stream.MergeStdout,
+            own_group: false,
+            reset_sigpipe: true,
+            detached: true,
+        }
+        let child = std.sys.spawn_io(cmd, options)?
+        let pid = detach_io_child(move child)?
+        let meta = BackgroundJobMeta {
+            shell_id: id.clone(),
+            pid: pid.to_i64(),
+            command: input.command.clone(),
+            description: input.description.clone(),
+            working_dir: input.working_root.clone(),
+            started_unix_ms: std.time.wall_ns() / 1_000_000,
+        }
+        std.sys.write_text(std.path.join(dir, "meta.json"), std.json.encode(meta))?
+        ok("Background job started. shell_id: $id")
+    } catch {
+        std.sys.IoError { .. } => err("failed to start background job"),
+    }
+}
+
+priv fn load_job_meta(job_root: str, shell_id: str) -> Option<BackgroundJobMeta> needs { std.sys.Fs } {
+    if !valid_shell_id(shell_id) { return .None }
+    let path = std.path.join(job_dir(job_root, shell_id), "meta.json")
+    if try { !std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => true } { return .None }
+    let text = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } => return .None, std.Malformed { .. } => return .None }
+    let decoded = try { std.json.decode<BackgroundJobMeta>(text)? } catch { std.json.Bad { .. } => return .None }
+    .Some(decoded)
+}
+
+priv fn job_exit_text(job_root: str, shell_id: str) -> Option<str> needs { std.sys.Fs } {
+    let path = std.path.join(job_dir(job_root, shell_id), "exit_code")
+    if try { !std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => true } { return .None }
+    let text = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } => return .None, std.Malformed { .. } => return .None }
+    .Some(text.trim())
+}
+
+priv fn job_log_text(job_root: str, shell_id: str) -> str needs { std.sys.Fs } {
+    let path = std.path.join(job_dir(job_root, shell_id), "output.log")
+    if try { !std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => true } { return "" }
+    try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } => "[error reading job output]\n", std.Malformed { .. } => "[error reading job output]\n" }
+}
+
+priv fn list_background_jobs(job_root: str) -> ToolResult needs { std.sys.Fs } {
+    if try { !std.sys.Fs.exists(job_root)? } catch { std.sys.IoError { .. } => true } {
+        return ok("No background jobs in this session.")
+    }
+    let files: Vec<str> = []
+    let scan_failed = try {
+        walk_files(job_root, ".", mut files, 0)?
+        false
+    } catch {
+        std.sys.IoError { .. } => true,
+        std.Malformed { .. } => true,
+    }
+    if scan_failed { return err("failed to list background jobs") }
+    let out = ""
+    for file in files {
+        if !file.ends_with("/meta.json") { continue }
+        let shell_id = try { std.text.strip_suffix(file, "/meta.json")? } catch { std.NotFound { .. } => file.clone() }
+        if load_job_meta(job_root, shell_id) is .Some(meta) {
+            let status = if job_exit_text(job_root, shell_id) is .Some(code) { "exited $code" } else { "running" }
+            let label = if meta.description.is_empty() { meta.command.clone() } else { meta.description.clone() }
+            out.push("$shell_id  $status  $label\n")
+        }
+    }
+    if out.is_empty() { ok("No background jobs in this session.") } else { ok(std.text.trim_end(out)) }
+}
+
+/// Read one background job's current output, optionally waiting briefly for completion.
+pub fn background_job_output(job_root: str, shell_id: str, wait_for_finish: bool) -> ToolResult needs { std.sys.Fs, std.sys.Clock } {
+    if shell_id.is_empty() { return list_background_jobs(job_root) }
+    if load_job_meta(job_root, shell_id) is .None { return err("background shell not found: $shell_id") }
+    let waited: u64 = 0
+    while wait_for_finish && job_exit_text(job_root, shell_id).is_none() && waited < 30_000 {
+        std.sys.Clock.sleep(std.time.millis(250))
+        waited += 250
+    }
+    let output = job_log_text(job_root, shell_id)
+    let status = if job_exit_text(job_root, shell_id) is .Some(code) { "exited with code $code" } else { "running" }
+    if output.is_empty() {
+        ok("status: $status\n<no output>")
+    } else {
+        ok("status: $status\n$output")
+    }
+}
+
+/// Terminate the process group of one session-owned background job.
+pub fn kill_background_job(job_root: str, shell_id: str) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if shell_id.is_empty() { return err("missing shell_id") }
+    if load_job_meta(job_root, shell_id) is .Some(meta) {
+        if job_exit_text(job_root, shell_id).is_none() {
+            let _ = run_shell(job_root, "kill -TERM -${meta.pid} 2>/dev/null || kill -TERM ${meta.pid} 2>/dev/null || true", 2_000)
+            let _ = try {
+                std.sys.write_text(std.path.join(job_dir(job_root, shell_id), "exit_code"), "143")?
+                true
+            } catch {
+                std.sys.IoError { .. } => false,
+            }
+        }
+        ok("Background shell $shell_id terminated successfully")
+    } else {
+        err("background shell not found: $shell_id")
+    }
+}
+
 /// Execute one built-in tool call by name with a JSON object argument.
-pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, allowed_write_paths: Vec<str>) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, http.Client } {
+pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, http.Client } {
     let saving_fetch = name == "fetch" && file_path_field(args).is_some()
     if (!read_only(name) || saving_fetch) && mode == "normal" {
         if name == "bash" {
@@ -756,8 +950,14 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
                     std.Malformed { .. } => return err("unsafe working_dir: $working_dir"),
                 }
             }
-            run_shell(working_root, command, u64_field(args, "timeout_ms") ?? 120_000)
+            if bool_field(args, "run_in_background") ?? false {
+                start_background_job(BackgroundJobStart { working_root, command, description: string_field(args, "description") ?? "", job_root: job_root.clone() })
+            } else {
+                run_shell(working_root, command, u64_field(args, "timeout_ms") ?? 120_000)
+            }
         },
+        "job_output" => background_job_output(job_root, string_field(args, "shell_id") ?? "", bool_field(args, "wait") ?? false),
+        "job_kill" => kill_background_job(job_root, string_field(args, "shell_id") ?? ""),
         "fetch" => {
             let .Some(url) = string_field(args, "url") else { return err("fetch requires url") }
             if file_path_field(args) is .Some(path) {
@@ -797,7 +997,7 @@ test "json field extraction reads scalars" {
 
 test "tool schemas are valid JSON objects" {
     let specs = tool_specs()
-    assert specs.len() == 12
+    assert specs.len() == 14
     assert specs[0].function.parameters.is_object()
     let encoded = std.json.encode(specs[0])
     assert encoded.contains("\"name\":\"view\"")
