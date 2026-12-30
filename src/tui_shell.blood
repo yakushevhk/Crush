@@ -25,6 +25,7 @@ pub struct TuiAgentJob {
     pub model: str = "",
     pub mode: str = "normal",
     pub instructions: str = "",
+    pub compaction_preview: bool = true,
 }
 
 pub enum TuiShellMsg {
@@ -81,7 +82,11 @@ priv struct TuiShellState {
     active_tool_marker_line: u64 = 0,
     active_tool_wait_line: u64 = 0,
     compact_dialog_open: bool = false,
+    compact_dialog_preview: bool = true,
     compact_instructions: str = "",
+    commands_dialog_open: bool = false,
+    commands_filter: str = "",
+    commands_selected: u64 = 0,
     animation_active: bool = false,
     animation_frame: u64 = 0,
     animation_label: str = "",
@@ -1445,6 +1450,151 @@ priv fn push_permission_help<Msg>(mut v: tui.View<Msg>) {
     }
 }
 
+priv struct CommandPaletteItem {
+    id: str = "",
+    title: str = "",
+    shortcut: str = "",
+}
+
+priv fn ascii_lower(text: str) -> str {
+    let out = ""
+    for i in 0u64..text.len() {
+        let b = text.byte(i)
+        if b >= 'A' && b <= 'Z' { out.push_byte(b + 32u8) } else if b < 128u8 { out.push_byte(b) }
+    }
+    out
+}
+
+priv fn command_fuzzy_match(filter: str, title: str) -> bool {
+    if filter.is_empty() { return true }
+    let needle = ascii_lower(filter)
+    let haystack = ascii_lower(title)
+    let at: u64 = 0
+    for i in 0u64..needle.len() {
+        let b = needle.byte(i)
+        let found = false
+        while at < haystack.len() {
+            let current = haystack.byte(at)
+            at += 1u64
+            if current == b {
+                found = true
+                break
+            }
+        }
+        if !found { return false }
+    }
+    true
+}
+
+priv fn command_palette_items(state: TuiShellState) -> Vec<CommandPaletteItem> {
+    let items: Vec<CommandPaletteItem> = []
+    items.push(CommandPaletteItem { id: "new_session", title: "New Session", shortcut: "ctrl+n" })
+    items.push(CommandPaletteItem { id: "switch_session", title: "Sessions", shortcut: "ctrl+s" })
+    items.push(CommandPaletteItem { id: "switch_model", title: "Switch Model", shortcut: "ctrl+l" })
+    let has_session = !state.session.is_empty() && state.session != "-"
+    if has_session {
+        items.push(CommandPaletteItem { id: "compact", title: "Compact Session", shortcut: "" })
+        items.push(CommandPaletteItem { id: "compact-preview", title: "Compact (Preview First)", shortcut: "" })
+        items.push(CommandPaletteItem { id: "toggle_sidebar", title: "Toggle Sidebar", shortcut: "ctrl+b" })
+    }
+    items.push(CommandPaletteItem { id: "open_external_editor", title: "Open External Editor", shortcut: "ctrl+o" })
+    items.push(CommandPaletteItem { id: "toggle_skills", title: "Toggle Skills", shortcut: "" })
+    items.push(CommandPaletteItem { id: "terminals", title: "Terminals", shortcut: "" })
+    items.push(CommandPaletteItem { id: "select_notifications", title: "Notification Style", shortcut: "" })
+    items.push(CommandPaletteItem { id: "switch_mode", title: "Switch Mode", shortcut: "alt+m" })
+    items.push(CommandPaletteItem { id: "toggle_yolo", title: "Toggle Yolo Mode", shortcut: "ctrl+y" })
+    items.push(CommandPaletteItem { id: "toggle_sysadmin", title: "Toggle Sysadmin Mode", shortcut: "" })
+    items.push(CommandPaletteItem { id: "toggle_help", title: "Toggle Help", shortcut: "ctrl+g" })
+    items.push(CommandPaletteItem { id: "init", title: "Initialize Project", shortcut: "" })
+    items.push(CommandPaletteItem { id: "toggle_transparent", title: "Disable Background Color", shortcut: "" })
+    items.push(CommandPaletteItem { id: "switch_theme", title: "Themes", shortcut: "" })
+    items
+}
+
+priv fn filtered_command_palette_items(state: TuiShellState) -> Vec<CommandPaletteItem> {
+    let filter = ascii_lower(state.commands_filter)
+    let compact_exact = filter == "compact"
+    let out: Vec<CommandPaletteItem> = []
+    for priority in 0u64..3u64 {
+        for item in command_palette_items(state) {
+            if !command_fuzzy_match(state.commands_filter, item.title) { continue }
+            let item_priority = if compact_exact && item.id == "compact-preview" { 0u64 } else if compact_exact && item.id == "compact" { 1u64 } else { 2u64 }
+            if item_priority == priority { out.push(item.clone()) }
+        }
+    }
+    out
+}
+
+priv fn render_command_palette_row<Msg>(mut v: tui.View<Msg>, title: str, shortcut: str, selected: bool, content_width: u64, scrollbar_mode: u64) {
+    let row_width = if scrollbar_mode > 0u64 { content_width + 1u64 } else { content_width }
+    let visible_title = if title.len() > row_width { title[..row_width].clone() } else { title.clone() }
+    let trailing = if scrollbar_mode > 0u64 { 3u64 } else { 2u64 }
+    let gap = if row_width > visible_title.len() + shortcut.len() + trailing { row_width - visible_title.len() - shortcut.len() - trailing } else { 1u64 }
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        let style = if selected { tui.Style { foreground: ansi256(255u8), background: ansi256(237u8) } } else { tui.Style { foreground: ansi256(251u8) } }
+        v.span(" ", tui.Style {})
+        v.span(visible_title, style)
+        v.span(repeat_piece(" ", gap), style)
+        v.span(shortcut, if selected { style } else { ansi_style(59u8) })
+        if scrollbar_mode > 0u64 {
+            v.span("  ", style)
+            v.span(if scrollbar_mode == 1u64 { "┃" } else { "│" }, ansi_style(63u8))
+        }
+    }
+}
+
+
+priv fn render_commands_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
+    let dialog_width = if width >= 74u16 { 70u16 } else if width > 20u16 { width - 4u16 } else { width }
+    if dialog_width < 20u16 || height < 10u16 { return }
+    let content_width = if dialog_width > 4u16 { (dialog_width - 4u16).to_u64() } else { 1u64 }
+    v.overlay("commands-dialog",
+        width: .fixed(dialog_width),
+        height: .fixed(22),
+        border: .Rounded,
+        border_color: ansi256(63u8),
+        padding: .x(0),
+        backdrop: false,
+        trap_focus: true,
+    ) { mut v =>
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span(" ", tui.Style {})
+            v.span("Commands ", tui.Style { foreground: ansi256(255u8), bold: true })
+            v.span(repeat_piece("╱", if content_width > 9u64 { content_width - 9u64 } else { 0u64 }), ansi_style(63u8))
+        }
+        v.text("")
+        let input_line = if state.commands_filter.is_empty() { " > Type to filter" } else { " > ${state.commands_filter}" }
+        v.text_untrusted(input_line, foreground: if state.commands_filter.is_empty() { ansi256(59u8) } else { ansi256(251u8) })
+        v.text("")
+        let matches = filtered_command_palette_items(state)
+        if matches.len() == 0u64 {
+            v.text_untrusted("No matches.", foreground: ansi256(251u8))
+        } else {
+            let shown = std.num.min(matches.len(), 14u64)
+            let first = if state.commands_selected >= shown && shown > 0u64 { state.commands_selected - shown + 1u64 } else { 0u64 }
+            for row in 0u64..shown {
+                let item_index = first + row
+                if item_index < matches.len() {
+                    render_command_palette_row(mut v, matches[item_index].title, matches[item_index].shortcut, item_index == state.commands_selected, content_width, if matches.len() > 14u64 { if row < 9u64 { 1u64 } else { 2u64 } } else { 0u64 })
+                }
+            }
+            for _pad in shown..14u64 {
+                v.text("")
+            }
+        }
+        v.text("")
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span(" ", tui.Style {})
+            v.span("enter", ansi_style(102u8))
+            v.span(" confirm • ", ansi_style(59u8))
+            v.span("esc", ansi_style(102u8))
+            v.span(" exit • ", ansi_style(59u8))
+            v.span("↑/↓", ansi_style(102u8))
+            v.span(" choose", ansi_style(59u8))
+        }
+    }
+}
+
 priv fn render_compact_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
     let dialog_width = if width >= 58u16 { 54u16 } else if width > 20u16 { width - 4u16 } else { width }
     if dialog_width < 20u16 { return }
@@ -1454,20 +1604,28 @@ priv fn render_compact_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, w
         border: .Rounded,
         border_color: ansi256(63u8),
         padding: .x(1),
-        offset_y: 1,
         backdrop: false,
         trap_focus: true,
     ) { mut v =>
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-            v.span("Compact (Preview First)", tui.Style { foreground: ansi256(255u8), bold: true })
+            let compact_title = if state.compact_dialog_preview { "Compact (Preview First)" } else { "Compact Session" }
+            v.span(compact_title, tui.Style { foreground: ansi256(255u8), bold: true })
+            v.span(" ", tui.Style {})
+            let compact_content_width = if dialog_width > 4u16 { (dialog_width - 4u16).to_u64() } else { 1u64 }
+            v.span(repeat_piece("╱", if compact_content_width > compact_title.len() + 1u64 { compact_content_width - compact_title.len() - 1u64 } else { 0u64 }), ansi_style(63u8))
         }
         v.text("")
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span("Optional", ansi_style(59u8))
             v.span(" tell the checkpoint what to emphasize.", ansi_style(102u8))
         }
-        v.text_untrusted("The result is written for reading, and only", foreground: ansi256(102u8))
-        v.text_untrusted("applied if you keep it.", foreground: ansi256(102u8))
+        if state.compact_dialog_preview {
+            v.text_untrusted("The result is written for reading, and only", foreground: ansi256(102u8))
+            v.text_untrusted("applied if you keep it.", foreground: ansi256(102u8))
+        } else {
+            v.text_untrusted("Empty is fine, and means a general summary of the", foreground: ansi256(102u8))
+            v.text_untrusted("whole session.", foreground: ansi256(102u8))
+        }
         v.text("")
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span("Instructions", ansi_style(102u8))
@@ -1722,6 +1880,9 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
             render_chat_main(mut v, state, theme, width, height)
         }
     }
+    if state.commands_dialog_open {
+        render_commands_dialog(mut v, state, width, height)
+    }
     if state.compact_dialog_open {
         render_compact_dialog(mut v, state, width, height)
     }
@@ -1730,7 +1891,7 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
     }
 }
 
-priv fn tui_start_agent_prompt(mut state: TuiShellState, prompt: str, instructions: str, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> bool needs { std.sys.Random } {
+priv fn tui_start_agent_prompt(mut state: TuiShellState, prompt: str, instructions: str, compaction_preview: bool, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> bool needs { std.sys.Random } {
     tui_push_line(mut state, "┃USER┃$prompt")
     tui_push_line(mut state, "")
     tui_push_line(mut state, "┃ANIM┃")
@@ -1743,7 +1904,7 @@ priv fn tui_start_agent_prompt(mut state: TuiShellState, prompt: str, instructio
     let requested_session = if fresh_session || state.session.is_empty() { "" } else { state.session.clone() }
     let continue_recent = state.session.is_empty()
     if fresh_session { state.session = "" }
-    if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone(), meta: prompt != "/compact", inprocess, prompt: prompt.clone(), data_dir: state.data_dir.clone(), requested_session, continue_recent, model: state.model.clone(), mode: state.mode.clone(), instructions: instructions.clone() }) is .Ok {
+    if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone(), meta: prompt != "/compact", inprocess, prompt: prompt.clone(), data_dir: state.data_dir.clone(), requested_session, continue_recent, model: state.model.clone(), mode: state.mode.clone(), instructions: instructions.clone(), compaction_preview }) is .Ok {
         randomize_tui_placeholders(mut state)
         tui_animation_control(anim_sink, true)
         state.agent_busy = true
@@ -1930,7 +2091,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 state.queue_expanded = false
             } else if state.queued_prompts.len() > 0u64 {
                 let next = state.queued_prompts.remove(0) ?? ""
-                if tui_start_agent_prompt(mut state, next, "", job_sink, anim_sink) && state.queued_prompts.len() == 0u64 {
+                if tui_start_agent_prompt(mut state, next, "", true, job_sink, anim_sink) && state.queued_prompts.len() == 0u64 {
                     state.queue_expanded = false
                 }
             }
@@ -2174,9 +2335,6 @@ priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys
                     }
                 }
             } else if msg.role == session.Role.System && msg.content.contains("checkpoint") {
-                if msg.metadata_json.contains("\"crush_compaction_checkpoint\":true") {
-                    lines = []
-                }
                 lines.push("")
                 lines.push("┃COMPACTSCI┃")
                 lines.push("")
@@ -2499,7 +2657,7 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
                         fire_session_start: true,
                         compact_only: job.prompt == "/compact",
                         compaction_instructions: job.instructions.clone(),
-                        compaction_preview: job.prompt == "/compact",
+                        compaction_preview: job.compaction_preview,
                     }, move bridge)
                 }
                 loop {
@@ -2698,6 +2856,41 @@ priv fn tui_send_permission_answer(state: TuiShellState, move answer: str, answe
     }
 }
 
+priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Fs } {
+    let matches = filtered_command_palette_items(state)
+    if matches.len() == 0u64 { return .Redraw }
+    let index = if state.commands_selected >= matches.len() { 0u64 } else { state.commands_selected }
+    let item = matches[index].clone()
+    state.commands_dialog_open = false
+    state.commands_filter = ""
+    state.commands_selected = 0u64
+    if item.id == "compact" || item.id == "compact-preview" {
+        state.compact_dialog_open = true
+        state.compact_dialog_preview = item.id == "compact-preview"
+        state.compact_instructions = ""
+        state.status = "compact instructions"
+        return .Redraw
+    }
+    if item.id == "new_session" {
+        state.queued_prompts = []
+        state.queue_expanded = false
+        state.session = "-"
+        state.lines = []
+        state.stream_open = false
+        tui_push_line(mut state, "new session")
+        return .Redraw
+    }
+    if item.id == "switch_session" {
+        for line in tui_session_listing(state.data_dir) {
+            tui_push_line(mut state, line.clone())
+        }
+        state.status = "session list shown; rich picker pending"
+        return .Redraw
+    }
+    state.status = "${item.title} command parity pending"
+    .Redraw
+}
+
 priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<agent_events.PermissionDecision>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.os.Libc } {
     if ev is .Background { rgb, .. } {
         if !state.terminal_bg_owned {
@@ -2711,6 +2904,45 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
         return .None
     }
     if ev is .Key { code, mods, kind, .. } {
+        if kind != terminal.KEY_RELEASE && !state.commands_dialog_open && ((code == '/' && state.input.is_empty() && (mods & terminal.MOD_CTRL) == 0) || (code == 'p' && (mods & terminal.MOD_CTRL) != 0)) {
+            state.commands_dialog_open = true
+            state.commands_filter = ""
+            state.commands_selected = 0u64
+            return .Redraw
+        }
+        if kind != terminal.KEY_RELEASE && state.commands_dialog_open {
+            if code == terminal.KEY_ESCAPE {
+                state.commands_dialog_open = false
+                state.commands_filter = ""
+                state.commands_selected = 0u64
+                return .Redraw
+            }
+            let matches = filtered_command_palette_items(state)
+            if code == terminal.KEY_UP && matches.len() > 0u64 {
+                state.commands_selected = if state.commands_selected == 0u64 { matches.len() - 1u64 } else { state.commands_selected - 1u64 }
+                return .Redraw
+            }
+            if code == terminal.KEY_DOWN && matches.len() > 0u64 {
+                state.commands_selected = (state.commands_selected + 1u64) % matches.len()
+                return .Redraw
+            }
+            if code == terminal.KEY_ENTER {
+                return tui_command_palette_confirm(mut state, job_sink, anim_sink)
+            }
+            if code == terminal.KEY_BACKSPACE {
+                if state.commands_filter.len() > 0u64 {
+                    state.commands_filter = state.commands_filter[..state.commands_filter.len() - 1u64].clone()
+                }
+                state.commands_selected = 0u64
+                return .Redraw
+            }
+            if code >= 32u32 && code < 127u32 && (mods & terminal.MOD_CTRL) == 0 {
+                state.commands_filter.push_char(std.text.Char(code))
+                state.commands_selected = 0u64
+                return .Redraw
+            }
+            return .Redraw
+        }
         if kind != terminal.KEY_RELEASE && state.compact_dialog_open {
             if code == terminal.KEY_ESCAPE {
                 state.compact_dialog_open = false
@@ -2722,7 +2954,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 state.compact_dialog_open = false
                 let instructions = state.compact_instructions.clone()
                 state.compact_instructions = ""
-                if tui_start_agent_prompt(mut state, "/compact", instructions, job_sink, anim_sink) {
+                if tui_start_agent_prompt(mut state, "/compact", instructions, state.compact_dialog_preview, job_sink, anim_sink) {
                     state.status = if instructions.is_empty() { "compacting session" } else { "compacting session with instructions" }
                 }
                 return .Redraw
@@ -2753,7 +2985,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                         state.compact_preview_pending = false
                         state.compact_preview_redo_open = false
                         state.compact_preview_notes = ""
-                        if tui_start_agent_prompt(mut state, "/compact", notes, job_sink, anim_sink) {
+                        if tui_start_agent_prompt(mut state, "/compact", notes, true, job_sink, anim_sink) {
                             state.status = "rewriting checkpoint"
                         }
                     }
@@ -2957,7 +3189,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 return .Redraw
             }
             if state.agent_enabled {
-                let _ = tui_start_agent_prompt(mut state, prompt, "", job_sink, anim_sink)
+                let _ = tui_start_agent_prompt(mut state, prompt, "", true, job_sink, anim_sink)
             }
         }
         if action is .Cancel { return .Quit }
@@ -3320,7 +3552,7 @@ test "assistant animation has deterministic birth dots scramble and elapsed suff
     assert animation_color(0u64, 0u64) == 207u8
 }
 
-test "compaction preview keeps original transcript until keep adoption" {
+test "compaction adoption keeps visible transcript rows like upstream" {
     provide { std.sys.Host, std.os.Libc } {
         let data_dir = "/tmp/crush-tui-preview-${std.os.current_pid()}"
         let store = tui_session_store(data_dir)
@@ -3337,8 +3569,28 @@ test "compaction preview keeps original transcript until keep adoption" {
         assert tui_compaction_preview_pending(data_dir, id)
         assert tui_settle_compaction_preview(data_dir, id, true)
         let after = tui_transcript_lines(data_dir, id)
-        assert !after.contains("┃USER┃before")
+        assert after.contains("┃USER┃before")
+        assert after.contains("reply")
         assert after.contains("┃COMPACTHEAD┃Session Summary")
         assert !tui_compaction_preview_pending(data_dir, id)
+    }
+}
+
+test "commands palette compact filter prefers preview first like upstream" {
+    let state = TuiShellState { input: tui.TextInputState.single_line(), session: "01a2c857-0000-7000-8000-000000000001", commands_filter: "compact" }
+    let matches = filtered_command_palette_items(state)
+    assert matches.len() == 2
+    assert matches[0].id == "compact-preview"
+    assert matches[1].id == "compact"
+}
+
+test "commands palette initial items omit compaction without a session" {
+    let state = TuiShellState { input: tui.TextInputState.single_line() }
+    let matches = filtered_command_palette_items(state)
+    assert matches.len() > 0u64
+    assert matches[0].id == "new_session"
+    for item in matches {
+        assert item.id != "compact"
+        assert item.id != "compact-preview"
     }
 }

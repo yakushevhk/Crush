@@ -54,7 +54,7 @@ def run(binary, mode):
         bp.send(session, "Enter")
         time.sleep(0.35)
         kept = bp.capture(session)
-        checks["keep_hides_replaced"] = "streamsetup" not in kept and "stream-token-setup" not in kept
+        checks["keep_retains_replaced_rows"] = "streamsetup" in kept and "stream-token-setup" in kept
         checks["keep_card_retained"] = "Session Summary" in kept and "compact-token" in kept
         checks["keep_prompt_cleared"] = "Keep this checkpoint?" not in kept
         transcript_root = data / "compaction"
