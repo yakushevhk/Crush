@@ -53,6 +53,8 @@ priv struct TuiShellState {
     provider: str = "",
     model_id: str = "",
     configured_models: Vec<ModelPickerItem> = [],
+    recent_large_models: Vec<ModelPickerItem> = [],
+    recent_small_models: Vec<ModelPickerItem> = [],
     model_title: str = "",
     notice: str = "",
     working_placeholder: str = "Working...",
@@ -99,6 +101,7 @@ priv struct TuiShellState {
     models_dialog_open: bool = false,
     models_filter: str = "",
     models_selected: u64 = 0,
+    models_scroll_offset: u64 = 0,
     models_type_small: bool = false,
     models_items: Vec<ModelPickerItem> = [],
     animation_active: bool = false,
@@ -1852,11 +1855,12 @@ priv fn render_models_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, wi
         if matches.len() == 0u64 {
             v.text_untrusted(" No matches.", foreground: ansi256(251u8))
         } else {
-            let first = if state.models_selected >= shown && shown > 0u64 { state.models_selected - shown + 1u64 } else { 0u64 }
+            let max_scroll = if matches.len() > shown { matches.len() - shown } else { 0u64 }
+            let first = if state.models_scroll_offset > max_scroll { max_scroll } else { state.models_scroll_offset }
             let catalog_row_count = matches.len()
             let thumb_size = std.num.max(1u64, (14u64 * 14u64) / std.num.max(1u64, catalog_row_count))
             let track_space = if 14u64 > thumb_size { 14u64 - thumb_size } else { 0u64 }
-            let thumb_pos = if first == 0u64 { 0u64 } else { std.num.min(track_space, first) }
+            let thumb_pos = if first == 0u64 || max_scroll == 0u64 { 0u64 } else { std.num.min(track_space, (first * track_space) / max_scroll) }
             for row in 0u64..shown {
                 let item_index = first + row
                 if item_index < matches.len() {
@@ -2637,11 +2641,22 @@ priv fn model_picker_item(provider: str, id: str, title: str) -> ModelPickerItem
 
 priv fn tui_load_models_picker(mut state: TuiShellState) -> bool {
     state.models_items = []
-    if state.configured_models.len() > 0u64 {
-        for item in state.configured_models {
+    let recents = if state.models_type_small { state.recent_small_models.clone() } else { state.recent_large_models.clone() }
+    if recents.len() > 0u64 {
+        state.models_items.push(ModelPickerItem { title: "Recently used", selectable: false, group_header: true, group_title: "Recently used" })
+        for item in recents {
             state.models_items.push(item.clone())
         }
-        state.models_items.push(ModelPickerItem { selectable: false, spacer: true })
+        state.models_items.push(ModelPickerItem { selectable: false, spacer: true, group_title: "Recently used" })
+    }
+    if state.configured_models.len() > 0u64 {
+        state.models_items.push(ModelPickerItem { title: state.provider.clone(), selectable: false, group_header: true, configured_group: true, group_title: state.provider.clone() })
+        for item in state.configured_models {
+            let configured_item = item.clone()
+            configured_item.group_title = state.provider.clone()
+            state.models_items.push(configured_item)
+        }
+        state.models_items.push(ModelPickerItem { selectable: false, spacer: true, group_title: state.provider.clone() })
     } else if !state.model_id.is_empty() {
         state.models_items.push(model_picker_item(state.provider, state.model_id, state.model_id))
         state.models_items.push(ModelPickerItem { selectable: false, spacer: true })
@@ -2657,12 +2672,14 @@ priv fn tui_load_models_picker(mut state: TuiShellState) -> bool {
     }
     state.models_filter = ""
     state.models_selected = 0u64
+                state.models_scroll_offset = 0u64
     for index in 0u64..state.models_items.len() {
         if state.models_items[index].selectable && state.models_items[index].provider == state.provider && state.models_items[index].id == state.model_id {
             state.models_selected = index
             break
         }
     }
+    state.models_scroll_offset = state.models_selected
     state.models_dialog_open = true
     true
 }
@@ -2670,9 +2687,19 @@ priv fn tui_load_models_picker(mut state: TuiShellState) -> bool {
 priv fn small_model_picker_items(state: TuiShellState) -> Vec<ModelPickerItem> {
     let out: Vec<ModelPickerItem> = []
     if !state.model_id.is_empty() {
-        let recent = model_picker_item(state.provider, state.model_id, if state.model_title.is_empty() { state.model_id.clone() } else { state.model_title.clone() })
-        recent.show_provider = true
-        out.push(recent)
+        let recents = if state.recent_small_models.len() > 0u64 {
+            state.recent_small_models.clone()
+        } else {
+            let recent = model_picker_item(state.provider, state.model_id, if state.model_title.is_empty() { state.model_id.clone() } else { state.model_title.clone() })
+            recent.show_provider = true
+            let single: Vec<ModelPickerItem> = []
+            single.push(recent)
+            single
+        }
+        if state.recent_small_models.len() > 0u64 {
+            out.push(ModelPickerItem { title: "Recently used", selectable: false, group_header: true, group_title: "Recently used" })
+        }
+        for recent in recents { out.push(recent.clone()) }
         out.push(ModelPickerItem { selectable: false, spacer: true })
         out.push(ModelPickerItem { title: state.provider.clone(), selectable: false, group_header: true, configured_group: true })
         if state.configured_models.len() > 0u64 {
@@ -2684,8 +2711,15 @@ priv fn small_model_picker_items(state: TuiShellState) -> Vec<ModelPickerItem> {
         }
         out.push(ModelPickerItem { selectable: false, spacer: true })
     }
+    let catalog_start = state.models_items.len()
     for index in 0u64..state.models_items.len() {
-        if index >= 2u64 { out.push(state.models_items[index].clone()) }
+        if state.models_items[index].group_header && state.models_items[index].title == "Charm Hyper" {
+            catalog_start = index
+            break
+        }
+    }
+    for index in catalog_start..state.models_items.len() {
+        out.push(state.models_items[index].clone())
     }
     out
 }
@@ -2750,6 +2784,11 @@ priv fn model_picker_select_next(mut state: TuiShellState, direction: i64) {
         }
         if matches[index].selectable {
             state.models_selected = index
+            if index < state.models_scroll_offset {
+                state.models_scroll_offset = index
+            } else if index >= state.models_scroll_offset + 14u64 {
+                state.models_scroll_offset = index - 13u64
+            }
             return
         }
     }
@@ -3763,11 +3802,14 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 state.models_dialog_open = false
                 state.models_filter = ""
                 state.models_selected = 0u64
+                state.models_scroll_offset = 0u64
                 return .Redraw
             }
             let matches = filtered_model_picker_items(state)
             if code == terminal.KEY_TAB {
                 state.models_type_small = !state.models_type_small
+                state.models_selected = 0u64
+                state.models_scroll_offset = 0u64
                 return .Redraw
             }
             if matches.len() > 0u64 && (code == terminal.KEY_UP || (code == 'p' && (mods & terminal.MOD_CTRL) != 0)) {
@@ -3784,6 +3826,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 state.models_dialog_open = false
                 state.models_filter = ""
                 state.models_selected = 0u64
+                state.models_scroll_offset = 0u64
                 if selected.selectable {
                     if selected.provider == state.provider && selected.id == state.model_id {
                         state.status = "model unchanged"
@@ -3804,6 +3847,17 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                             std.Malformed { .. } => false,
                             std.json.Bad { .. } => false,
                         }
+                        let recent_item = model_picker_item(selected.provider, selected.id, selected.title)
+                        recent_item.show_provider = true
+                        let updated_recents: Vec<ModelPickerItem> = []
+                        updated_recents.push(recent_item)
+                        let existing_recents = if state.models_type_small { state.recent_small_models.clone() } else { state.recent_large_models.clone() }
+                        for existing in existing_recents {
+                            if (existing.provider != selected.provider || existing.id != selected.id) && updated_recents.len() < 5u64 {
+                                updated_recents.push(existing.clone())
+                            }
+                        }
+                        if state.models_type_small { state.recent_small_models = updated_recents } else { state.recent_large_models = updated_recents }
                         state.status = "model switched"
                     }
                 }
@@ -3814,11 +3868,13 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                     state.models_filter = state.models_filter[..state.models_filter.len() - 1u64].clone()
                 }
                 state.models_selected = 0u64
+                state.models_scroll_offset = 0u64
                 return .Redraw
             }
             if code >= 32u32 && code < 127u32 && (mods & terminal.MOD_CTRL) == 0 {
                 state.models_filter.push_char(std.text.Char(code))
                 state.models_selected = 0u64
+                state.models_scroll_offset = 0u64
                 return .Redraw
             }
             return .Redraw
@@ -4248,6 +4304,27 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
     .None
 }
 
+priv fn picker_item_for_selection(cfg: config.CrushConfig, provider: str, model: str) -> ModelPickerItem {
+    let title = model.clone()
+    if cfg.providers.lookup(provider) is .Some(provider_cfg) {
+        for configured in provider_cfg.models {
+            if configured.id == model && !configured.name.is_empty() { title = configured.name.clone() }
+        }
+    }
+    if title == model {
+        for group in catwalk_catalog_groups() {
+            if group.provider_id == provider {
+                for catalog_model in group.models {
+                    if catalog_model.id == model { title = catalog_model.name.clone() }
+                }
+            }
+        }
+    }
+    let item = model_picker_item(provider, model, title)
+    item.show_provider = true
+    item
+}
+
 /// Run the bootstrapped full-screen shell. It currently proves native
 /// terminal rendering, resize handling, keyboard editing, scroll layout, and
 /// submission state without replacing the proven line-oriented agent path.
@@ -4294,6 +4371,22 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         std.Malformed { .. } => provider = "invalid-config",
         std.json.Bad { .. } => provider = "invalid-config",
     }
+    let recent_large_models: Vec<ModelPickerItem> = []
+    let recent_small_models: Vec<ModelPickerItem> = []
+    let _recent_cfg_loaded = try {
+        let cfg = config.load_project_config(options.root)?
+        if cfg.recent_models.lookup("large") is .Some(recents) {
+            for recent in recents { recent_large_models.push(picker_item_for_selection(cfg, recent.provider, recent.model)) }
+        }
+        if cfg.recent_models.lookup("small") is .Some(recents) {
+            for recent in recents { recent_small_models.push(picker_item_for_selection(cfg, recent.provider, recent.model)) }
+        }
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+        std.Malformed { .. } => false,
+        std.json.Bad { .. } => false,
+    }
     let model_title = model_id.clone()
     for configured in configured_models {
         if configured.provider == provider && configured.id == model_id { model_title = configured.title.clone() }
@@ -4304,7 +4397,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let logo_index = try { std.rand.below(5)? } catch { std.os.Errno { .. } => 0u64 }
     let logo_step5 = logo_index
     let logo_step4 = try { std.rand.below(4)? } catch { std.os.Errno { .. } => 0u64 }
-    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model, provider, model_id, configured_models, model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") }
+    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model, provider, model_id, configured_models, recent_large_models, recent_small_models, model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") }
     randomize_tui_placeholders(mut state)
     let jobs = std.sync.Channel.new<TuiAgentJob>(16)
     defer std.sync.Channel.release(jobs)

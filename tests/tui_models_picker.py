@@ -99,6 +99,13 @@ def run_multi(binary, label):
         out["after"] = bp.capture(session)
         checks["sidebar_model_switched"] = "◇ Synthetic Two via local" in out["after"]
         checks["notice_seen"] = "OKAY!  Large model changed to Synthetic Two" in out["after"]
+        bp.send(session, "C-l")
+        time.sleep(0.5)
+        out["reopen_models"] = bp.capture(session)
+        checks["reopen_models_open"] = "Switch Model" in out["reopen_models"]
+        checks["same_process_recent_row_seen"] = "Synthetic Two" in out["reopen_models"] and " local" in out["reopen_models"]
+        bp.send(session, "Escape")
+        time.sleep(0.15)
         out["passed"] = all(checks.values())
         out["checks"] = checks
         subprocess.run(["tmux", "kill-session", "-t", session], capture_output=True)
@@ -118,6 +125,9 @@ def run_multi(binary, label):
             # machine-owned preference on restart. This check is therefore a
             # precedence check, not a failure of persistence.
             checks["restart_project_precedence"] = "◇ Synthetic One via local" in out["restart"]
+            bp.send(session2, "C-l")
+            time.sleep(0.5)
+            out["restart_models"] = bp.capture(session2)
             checks["global_large_saved"] = out["global_config"].get("models", {}).get("large", {}).get("model") == "synthetic-two"
             checks["global_recent_saved"] = (out["global_config"].get("recent_models", {}).get("large") or [{}])[0].get("model") == "synthetic-two"
             checks["project_config_untouched"] = cfg == json.loads((project / "crush.json").read_text())
@@ -137,6 +147,8 @@ def compare(upstream, blood, upstream_multi, blood_multi):
         "small_central_equal": central_lines(upstream["small"]) == central_lines(blood["small"]),
         "filter_central_equal": central_lines(upstream["filter"]) == central_lines(blood["filter"]),
         "multi_initial_central_equal": central_lines(upstream_multi["initial"]) == central_lines(blood_multi["initial"]),
+        "restart_models_central_equal": central_lines(upstream_multi["restart_models"]) == central_lines(blood_multi["restart_models"]),
+        "reopen_models_central_equal": central_lines(upstream_multi["reopen_models"]) == central_lines(blood_multi["reopen_models"]),
         "upstream_multi_passed": upstream_multi["passed"],
         "blood_multi_passed": blood_multi["passed"],
         "global_large_equal": upstream_multi["global_config"].get("models", {}).get("large") == blood_multi["global_config"].get("models", {}).get("large"),
@@ -166,6 +178,12 @@ def main():
         "blood_checks": blood["checks"],
         "upstream_multi_checks": upstream_multi["checks"],
         "blood_multi_checks": blood_multi["checks"],
+        "upstream_small_central": central_lines(upstream["small"]),
+        "blood_small_central": central_lines(blood["small"]),
+        "upstream_restart_models_central": central_lines(upstream_multi["restart_models"]),
+        "blood_restart_models_central": central_lines(blood_multi["restart_models"]),
+        "upstream_reopen_models_central": central_lines(upstream_multi["reopen_models"]),
+        "blood_reopen_models_central": central_lines(blood_multi["reopen_models"]),
         "scope_note": "configured local fixture plus compact Catwalk v3.14.11 catalog; initial, small-mode, and measured prism filter rows are covered, while auth/actions/recents/mouse remain open",
     }
     print(json.dumps(report, indent=2, sort_keys=True))

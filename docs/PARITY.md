@@ -222,7 +222,7 @@ Real local X11 xterm screenshots at exact 80, 120, and 160 column geometry are s
 | diff rendering | partial | Unified-diff context and +/- lines receive semantic colors in fullscreen transcript; exact edit-preview cards, side-by-side/word diffs, and structured tool diff events pending |
 | spinner/progress/elapsed time | planned | Agent/tool progress |
 | mouse/keyboard bindings | planned | Terminal input decoder |
-| model picker/login flow | partial | Fullscreen picker lists configured provider models and compact Catwalk catalog, filters/navigates like upstream, and configured selection updates runtime model/sidebar/success notice in a paired physical two-model proof; provider authentication/edit actions, exact session pinning, recents display/order and mouse remain pending |
+| model picker/login flow | partial | Fullscreen picker lists configured provider models and compact Catwalk catalog, filters/navigates like upstream, and configured selection updates runtime model/sidebar/success notice in a paired physical two-model proof; provider authentication/edit actions, exact session pinning, restart-time recents semantics and mouse remain pending |
 | server HTTP API | planned | Shared project backend |
 | ACP stdio protocol | planned | Zed/JetBrains editor integration |
 | machine-readable logs/events | planned | Client and debugging support |
