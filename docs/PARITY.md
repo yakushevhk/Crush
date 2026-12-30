@@ -109,7 +109,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | `references` | planned | Context reference insertion |
 | `sourcegraph` | planned | Remote code search integration |
 | `terminal` | planned | Terminal/session interaction support |
-| `crush_info` | partial | Reports active model/provider, small model, permission mode, hooks, custom tools, skill count, optional logs/models sections; MCP/LSP health, config staleness, exact upstream formatting, and subagent catalog pending |
+| `crush_info` | partial | Reports active model/provider, small model, permission mode, hooks, custom tools, sorted configured LSP/MCP server sections, skill count, optional logs/models sections; runtime MCP/LSP health/state, config staleness, exact upstream formatting, and subagent catalog pending |
 | `crush_logs` | planned | Log retrieval tool |
 | `job_output`, `job_kill` | partial | Filesystem-backed session jobs can be listed/read with optional bounded wait and terminated; terminal-state reattachment, progress events, completion reports, redaction, and exact output formatting pending |
 | custom configured tools | partial | Shell-backed custom_tools decode, expose dynamic schemas to the model, support named actions with per-action commands/params/required/skip_permission, pass params as shell variables plus JSON stdin, export CRUSH_TOOL_* context, honor timeout/env, and deep-merge later overrides with plugin declarations; display templates, full schema+action merging, validation diagnostics, output spilling, and exact permission prompts pending |

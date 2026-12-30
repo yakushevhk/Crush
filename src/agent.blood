@@ -1113,6 +1113,37 @@ priv fn crush_info_result(input: RunInput, args: std.json.Value, skill_count: u6
         if !tool.config.disabled { out.push("${tool.name}\n") }
     }
     out.push("\n[hooks]\npre_tool_use = ${input.pre_tool_hooks.len()}\npost_tool_use = ${input.post_tool_hooks.len()}\npost_tool_use_failure = ${input.post_tool_failure_hooks.len()}\n")
+    out.push("\n[lsp]\n")
+    let lsp_servers = input.lsp_servers.clone()
+    lsp_servers.sort_by(|a: config.NamedLspServer, b: config.NamedLspServer| -> std.Ordering { a.name.cmp(b.name) })
+    if lsp_servers.len() == 0 {
+        out.push("none configured\n")
+    } else {
+        for server in lsp_servers {
+            let state = if server.config.disabled { "disabled" } else { "configured" }
+            out.push("${server.name} = $state")
+            if !server.config.command.is_empty() {
+                out.push(" command=${server.config.command}")
+                for arg in server.config.args { out.push(" $arg") }
+            }
+            if server.config.filetypes.len() > 0 { out.push(" filetypes=${std.text.join(server.config.filetypes, ",")}") }
+            out.push("\n")
+        }
+    }
+    out.push("\n[mcp]\n")
+    let mcp_servers = input.mcp_servers.clone()
+    mcp_servers.sort_by(|a: config.NamedMcpServer, b: config.NamedMcpServer| -> std.Ordering { a.name.cmp(b.name) })
+    if mcp_servers.len() == 0 {
+        out.push("none configured\n")
+    } else {
+        for server in mcp_servers {
+            let state = if server.config.disabled { "disabled" } else { "configured" }
+            out.push("${server.name} = $state type=${server.config.type}")
+            if !server.config.command.is_empty() { out.push(" command=${server.config.command}") }
+            if !server.config.url.is_empty() { out.push(" url=${server.config.url}") }
+            out.push("\n")
+        }
+    }
     out.push("\n[skills]\nactive = $skill_count\n")
     if tools.bool_field(args, "models") ?? false {
         out.push("\n[available models]\nsubagent model catalog is not implemented in the Blood port yet\n")
@@ -1755,6 +1786,30 @@ test "assistant metadata decodes legacy arrays and usage objects" {
     let current_history = transcript_history([current])
     assert current_history.len() == 1
     assert current_history[0].tool_calls.len() == 0
+}
+
+test "crush info includes sorted lsp and mcp configuration sections" {
+    provide { std.sys.Host } {
+        let input = RunInput {
+            selection: provider.Selection { provider: "mock", model: "large-model" },
+            mode: "normal",
+            lsp_servers: [
+                config.NamedLspServer { name: "zeta", config: config.LspConfig { command: "zls", filetypes: ["zig"] } },
+                config.NamedLspServer { name: "alpha", config: config.LspConfig { command: "gopls", filetypes: ["go"] } },
+            ],
+            mcp_servers: [
+                config.NamedMcpServer { name: "zed", config: config.McpServerConfig { command: "zcmd" } },
+                config.NamedMcpServer { name: "alpha", config: config.McpServerConfig { type: "http", url: "http://127.0.0.1/mcp" } },
+            ],
+        }
+        let result = crush_info_result(input, std.json.Value.Null, 0)
+        assert !result.is_error
+        assert result.content.contains("[lsp]
+alpha = configured command=gopls filetypes=go")
+        assert result.content.contains("[mcp]
+alpha = configured type=http url=http://127.0.0.1/mcp")
+        assert (result.content.find("alpha = configured command=gopls") ?? 999) < (result.content.find("zeta = configured command=zls") ?? 0)
+    }
 }
 
 test "automatic compaction reserve matches upstream ratios" {

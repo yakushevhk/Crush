@@ -2008,6 +2008,7 @@ test "session file tracker requires fresh reads before modification" {
         assert record_file_read(job_root, root, "tracked.txt")
         assert file_freshness_error(job_root, root, "tracked.txt", true).is_empty()
         std.sys.write_text(full, "two")?
+        std.sys.Fs.set_times(full, std.sys.FileTime.Omit, std.sys.FileTime.At { value: std.time.Timestamp { ns: std.time.wall_ns() + 5_000_000_000i64 } })?
         assert file_freshness_error(job_root, root, "tracked.txt", true).contains("modified since")
         assert file_freshness_error(job_root, root, "missing.txt", true).is_empty()
     }
