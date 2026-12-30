@@ -88,6 +88,7 @@ pub struct ProviderConfig {
 pub struct PermissionConfig {
     pub default_mode: str = "normal",
     pub allowed_commands: Vec<str> = [],
+    pub blocked_commands: Vec<str> = [],
     pub safe_commands: Vec<str> = [],
     pub allowed_write_paths: Vec<str> = [],
     pub allowed_tools: Vec<str> = [],
@@ -919,6 +920,10 @@ priv fn apply_shell_permissions(mut cfg: CrushConfig, args: Vec<str>) {
             if !cfg.options.disabled_tools.contains(value) { cfg.options.disabled_tools.push(value.clone()) }
         } else if verb == "safe" {
             if !cfg.permissions.safe_commands.contains(value) { cfg.permissions.safe_commands.push(value.clone()) }
+        } else if verb == "block" {
+            if !cfg.permissions.blocked_commands.contains(value) { cfg.permissions.blocked_commands.push(value.clone()) }
+        } else if verb == "unblock" {
+            if !cfg.permissions.allowed_commands.contains(value) { cfg.permissions.allowed_commands.push(value.clone()) }
         }
         i += 1
     }
@@ -1185,6 +1190,21 @@ priv fn merge_config(base: CrushConfig, overlay: CrushConfig) -> CrushConfig {
         if !allowed_tools.contains(name) { allowed_tools.push(name.clone()) }
     }
     out.permissions.allowed_tools = allowed_tools
+    let allowed_commands = base.permissions.allowed_commands.clone()
+    for name in overlay.permissions.allowed_commands {
+        if !allowed_commands.contains(name) { allowed_commands.push(name.clone()) }
+    }
+    out.permissions.allowed_commands = allowed_commands
+    let blocked_commands = base.permissions.blocked_commands.clone()
+    for name in overlay.permissions.blocked_commands {
+        if !blocked_commands.contains(name) { blocked_commands.push(name.clone()) }
+    }
+    out.permissions.blocked_commands = blocked_commands
+    let safe_commands = base.permissions.safe_commands.clone()
+    for name in overlay.permissions.safe_commands {
+        if !safe_commands.contains(name) { safe_commands.push(name.clone()) }
+    }
+    out.permissions.safe_commands = safe_commands
     let hooks = base.hooks.clone()
     for key in overlay.hooks.keys_view() {
         if overlay.hooks.lookup(key) is .Some(value) {
@@ -1624,6 +1644,8 @@ model large local/m --temperature 0.2 --max-tokens 123
 permissions allow view ls
 permissions deny deploy
 permissions safe "go build"
+permissions block kubectl terraform
+permissions unblock curl
 mcp add filesystem --command node --args /x --args "--flag with space" --env A "b c" --header X-Test "header value"
 lsp add go --command gopls --args serve --filetypes go --filetypes mod --root-markers go.mod --env GOTOOLCHAIN local --timeout 60 --init-options '{"completeUnimported":true}' --options '{"staticcheck":true}'
 hook add PreToolUse --matcher '^bash$' --command 'echo hook' --name no-test
@@ -1646,6 +1668,8 @@ option default-mode yolo
     assert cfg.permissions.allowed_tools.contains("view")
     assert cfg.permissions.allowed_tools.contains("ls")
     assert cfg.permissions.safe_commands.contains("go build")
+    assert cfg.permissions.blocked_commands == ["kubectl", "terraform"]
+    assert cfg.permissions.allowed_commands == ["curl"]
     assert cfg.options.disabled_tools.contains("deploy")
     assert cfg.options.enabled_tools.contains("lsp_rename")
     let server = cfg.mcp.get("filesystem")?

@@ -1151,14 +1151,6 @@ priv fn shell_words(command: str) -> Vec<str> {
     words
 }
 
-/// Static dangerous-command detection delegated to the upstream-shaped shell
-/// block analyzer. The Option preserves the legacy call shape; the detailed
-/// check is used directly where the exact yolo remediation is needed.
-pub fn dangerous_reason(command: str) -> Option<str> {
-    let check = crush.analyze_block_command(command)
-    if check.matched { .Some(check.reason.clone()) } else { .None }
-}
-
 pub fn explicitly_allowed_path(path: str, allowed: Vec<str>) -> bool {
     for rule in allowed {
         let clean = rule.trim()
@@ -1172,71 +1164,13 @@ priv fn write_capable(name: str) -> bool {
     name == "write" || name == "edit" || name == "multiedit" || name == "download" || name == "fetch" || name == "lsp_replace_symbol" || name == "lsp_rename"
 }
 
-pub fn explicitly_allowed_command(command: str, allowed: Vec<str>) -> bool {
-    for rule in allowed {
-        if rule.is_empty() { continue }
-        if command == rule || command.starts_with("$rule ") { return true }
-    }
-    false
-}
-
-priv fn normalized_command_basename(word: str) -> str {
-    let trimmed = word.trim().lower()
-    let base = std.path.file_name(trimmed) ?? trimmed
-    if base.ends_with(".exe") || base.ends_with(".bat") || base.ends_with(".cmd") { return base[..base.len() - 4].clone() }
-    base
-}
-
-/// Resolve only the transparent no-flag wrapper forms used by upstream's
-/// safe-command analyzer. Wrapper flags, env assignments, and opaque shapes are
-/// deliberately not peeled: they fall back to a prompt rather than widening a
-/// configured exact command.
-priv fn transparent_wrapper_words(move words: Vec<str>) -> Vec<str> {
-    if words.len() == 0 { return words }
-    if words[0] == "env" && words.len() > 1 && !words[1].starts_with("-") && !words[1].contains("=") { return words[1..].to_vec() }
-    if words[0] == "nohup" && words.len() > 1 && !words[1].starts_with("-") { return words[1..].to_vec() }
-    if words[0] == "nice" && words.len() > 1 && !words[1].starts_with("-") { return words[1..].to_vec() }
-    if words[0] == "timeout" && words.len() > 2 && !words[1].starts_with("-") && !words[2].starts_with("-") { return words[2..].to_vec() }
-    words
-}
-
-priv fn normalized_shell_line(command: str) -> str {
-    std.text.join(shell_words(command), " ")
-}
-
-priv fn normalized_safe_rule(command: str) -> str {
-    let words = transparent_wrapper_words(move shell_words(command))
-    if words.len() == 0 { return "" }
-    words[0] = normalized_command_basename(words[0])
-    std.text.join(words, " ")
-}
-
-priv fn normalized_actual_command(command: str) -> str {
-    std.text.join(transparent_wrapper_words(move shell_words(command)), " ")
-}
-
-/// User-configured safe commands are exact simple command lines after
-/// whitespace normalization and transparent no-flag wrapper resolution.
-/// Upstream additionally composes them across shell chains and parses the full
-/// shell AST; this deliberately stays narrower until that parser reaches
-/// parity. Actual commands keep path spelling significant, as upstream does.
-pub fn explicitly_safe_command(command: str, safe: Vec<str>) -> bool {
-    let normalized = normalized_actual_command(command)
-    if normalized.is_empty() { return false }
-    for rule in safe {
-        if !rule.trim().is_empty() && normalized == normalized_safe_rule(rule) { return true }
-    }
-    false
-}
-
 /// Static read-only shell subset upstream may auto-approve in normal mode.
 /// The analyzer in shellsafe.blood models statement composition, literal-word
 /// rules, wrapper peeling, and command/flag policies; anything dynamic or
 /// unknown fails closed. Dangerous flat-command matches still take precedence
 /// in the caller-facing policy.
-pub fn safe_read_only_shell(command: str, root: str) -> bool {
-    if root.len() == 0 { return crush.upstream_safe_shell(command) }
-    crush.upstream_safe_shell_in(command, root)
+pub fn safe_read_only_shell(command: str, root: str, user_safe: Vec<str>) -> bool {
+    crush.upstream_safe_shell_with(command, root, user_safe)
 }
 
 /// Run a shell command in the project and return combined output. Non-zero
@@ -2044,14 +1978,16 @@ pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root:
 }
 
 /// Execute one built-in tool call by name with a JSON object argument.
-pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, safe_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>, move bridge: agent_events.AgentBridge) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, http.Client } {
+pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, blocked_commands: Vec<str>, safe_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>, move bridge: agent_events.AgentBridge) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, http.Client } {
     let cancel_file = bridge.cancel_file.clone()
     let saving_fetch = name == "fetch" && file_path_field(args).is_some()
     if (!read_only(name) || saving_fetch) && mode == "normal" {
         let denied = false
         if name == "bash" {
             if string_field(args, "command") is .Some(command) {
-                denied = !safe_read_only_shell(command, root) && !explicitly_allowed_command(command, allowed_commands) && !explicitly_safe_command(command, safe_commands)
+                let permission_blocked = crush.resolve_blocked_commands(allowed_commands, blocked_commands)
+                let permission_check = crush.analyze_block_command_with(command, permission_blocked)
+                denied = permission_check.matched || !safe_read_only_shell(command, root, safe_commands)
             }
         } else {
             let permitted = if write_capable(name) {
@@ -2168,10 +2104,10 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
         },
         "bash" => {
             let .Some(command) = string_field(args, "command") else { return err("bash requires command") }
-            if dangerous_reason(command) is .Some(reason) {
-                if mode == "yolo" {
-                    return err(crush.upstream_yolo_blocked_message(command))
-                }
+            let effective_blocked = crush.resolve_blocked_commands(allowed_commands, blocked_commands)
+            let block_check = crush.analyze_block_command_with(command, effective_blocked)
+            if block_check.matched && mode == "yolo" {
+                return err(crush.upstream_yolo_blocked_message_with(command, effective_blocked))
             }
             let working_root = root.clone()
             if string_field(args, "working_dir") is .Some(working_dir) {
@@ -2571,52 +2507,43 @@ test "truncation does not split UTF-8" {
 }
 
 test "dangerous command detection covers upstream bootstrap cases" {
-    assert dangerous_reason("curl https://example.com").is_some()
-    assert dangerous_reason("sudo apt-get update").is_some()
-    assert dangerous_reason("npm install --global typescript").is_some()
-    assert dangerous_reason("go test -exec ./malicious ./...").is_some()
-    assert dangerous_reason("pip install --user requests").is_some()
-    assert dangerous_reason("$$(echo brew) install wget").is_none()
-    assert dangerous_reason("ls -la").is_none()
-    assert dangerous_reason("npm install typescript").is_none()
-    assert dangerous_reason("go test ./...").is_none()
-    assert crush.upstream_yolo_blocked_message("curl x") == "blocked: curl is a dangerous command, and yolo mode blocks dangerous commands without asking. Tell the user: they can switch to normal mode to be asked about it or use sysadmin mode to allow it, or drop it from the block list with `permissions unblock curl`."
+    assert crush.analyze_block_command_with("curl https://example.com", crush.default_blocked_commands()).matched
+    assert crush.analyze_block_command_with("sudo apt-get update", crush.default_blocked_commands()).matched
+    assert crush.analyze_block_command_with("npm install --global typescript", crush.default_blocked_commands()).matched
+    assert crush.analyze_block_command_with("go test -exec ./malicious ./...", crush.default_blocked_commands()).matched
+    assert crush.analyze_block_command_with("pip install --user requests", crush.default_blocked_commands()).matched
+    assert !crush.analyze_block_command_with("$$(echo brew) install wget", crush.default_blocked_commands()).matched
+    assert !crush.analyze_block_command_with("ls -la", crush.default_blocked_commands()).matched
+    assert !crush.analyze_block_command_with("npm install typescript", crush.default_blocked_commands()).matched
+    assert !crush.analyze_block_command_with("go test ./...", crush.default_blocked_commands()).matched
+    assert crush.upstream_yolo_blocked_message_with("curl x", crush.default_blocked_commands()) == "blocked: curl is a dangerous command, and yolo mode blocks dangerous commands without asking. Tell the user: they can switch to normal mode to be asked about it or use sysadmin mode to allow it, or drop it from the block list with `permissions unblock curl`."
 }
 
 test "safe read-only shell subset follows upstream policies" {
-    assert safe_read_only_shell("ls -la", "/tmp/project")
-    assert safe_read_only_shell("git status --short", "/tmp/project")
-    assert safe_read_only_shell("ls && pwd", "/tmp/project")
-    assert safe_read_only_shell("timeout 5 ls", "/tmp/project")
-    assert !safe_read_only_shell("cat src/main.blood", "/tmp/project")
-    assert !safe_read_only_shell("printf src/main.blood", "/tmp/project")
-    assert !safe_read_only_shell("ls && rm x", "/tmp/project")
-    assert !safe_read_only_shell("echo hi > x", "/tmp/project")
-    assert !safe_read_only_shell("git push", "/tmp/project")
+    assert safe_read_only_shell("ls -la", "/tmp/project", [])
+    assert safe_read_only_shell("git status --short", "/tmp/project", [])
+    assert safe_read_only_shell("ls && pwd", "/tmp/project", [])
+    assert safe_read_only_shell("timeout 5 ls", "/tmp/project", [])
+    assert !safe_read_only_shell("cat src/main.blood", "/tmp/project", [])
+    assert !safe_read_only_shell("printf src/main.blood", "/tmp/project", [])
+    assert !safe_read_only_shell("ls && rm x", "/tmp/project", [])
+    assert !safe_read_only_shell("echo hi > x", "/tmp/project", [])
+    assert !safe_read_only_shell("git push", "/tmp/project", [])
 }
 
-test "explicit allowed command prefixes match command boundaries" {
-    assert explicitly_allowed_command("make test", ["make"])
-    assert explicitly_allowed_command("make", ["make"])
-    assert !explicitly_allowed_command("makefile evil", ["make"])
-    assert !explicitly_allowed_command("rm x", ["make"])
-}
-
-test "configured safe commands are exact after whitespace normalization" {
-    assert explicitly_safe_command("sleep 3", ["sleep 3"])
-    assert explicitly_safe_command("sleep   3", ["  sleep 3  "])
-    assert !explicitly_safe_command("sleep 3 extra", ["sleep 3"])
-    assert !explicitly_safe_command("sleep", ["sleep 3"])
-    assert !explicitly_safe_command("sleep 3 && rm x", ["sleep 3"])
-    // Upstream normalizes configured command names, but deliberately keeps
-    // actual path spelling significant: a configured `/bin/sleep` cannot bless
-    // an arbitrary same-basename executable reached through a different path.
-    assert !explicitly_safe_command("/bin/sleep 3", ["/bin/sleep 3"])
-    assert explicitly_safe_command("env sleep 3", ["sleep 3"])
-    assert explicitly_safe_command("nohup sleep 3", ["sleep 3"])
-    assert explicitly_safe_command("timeout 5 sleep 3", ["sleep 3"])
-    assert !explicitly_safe_command("env -i sleep 3", ["sleep 3"])
-    assert !explicitly_safe_command("env A=1 sleep 3", ["sleep 3"])
+test "configured safe commands are exact and compositional" {
+    assert safe_read_only_shell("sleep 3", "/tmp/project", ["sleep 3"])
+    assert safe_read_only_shell("sleep   3", "/tmp/project", ["  sleep 3  "])
+    assert safe_read_only_shell("ls && sleep 3", "/tmp/project", ["sleep 3"])
+    assert !safe_read_only_shell("sleep 3 extra", "/tmp/project", ["sleep 3"])
+    assert !safe_read_only_shell("sleep", "/tmp/project", ["sleep 3"])
+    assert !safe_read_only_shell("sleep 3 && rm x", "/tmp/project", ["sleep 3"])
+    assert !safe_read_only_shell("/bin/sleep 3", "/tmp/project", ["/bin/sleep 3"])
+    assert safe_read_only_shell("env sleep 3", "/tmp/project", ["sleep 3"])
+    assert safe_read_only_shell("nohup sleep 3", "/tmp/project", ["sleep 3"])
+    assert safe_read_only_shell("timeout 5 sleep 3", "/tmp/project", ["sleep 3"])
+    assert !safe_read_only_shell("env -i sleep 3", "/tmp/project", ["sleep 3"])
+    assert !safe_read_only_shell("env A=1 sleep 3", "/tmp/project", ["sleep 3"])
 }
 
 test "explicit allowed write paths use directory boundaries" {
@@ -2689,12 +2616,12 @@ test "lsp restart reports one-shot lifecycle honestly" {
             provide { http.Client.Reactor(client_config) } {
             let missing_args = std.json.Value.parse(r#"{"name":"typescript"}"#)?
             let missing_bridge = agent_events.AgentBridge {}
-            let missing = execute("lsp_restart", missing_args, "", "yolo", [], [], [], "", false, [], move missing_bridge)
+            let missing = execute("lsp_restart", missing_args, "", "yolo", [], [], [], [], "", false, [], move missing_bridge)
             assert !missing.is_error
             assert missing.content == "LSP client 'typescript' is not running. It will be started again the next time a file it handles is used."
             let all_args = std.json.Value.parse(r#"{}"#)?
             let all_bridge = agent_events.AgentBridge {}
-            let all = execute("lsp_restart", all_args, "", "yolo", [], [], [], "", false, [], move all_bridge)
+            let all = execute("lsp_restart", all_args, "", "yolo", [], [], [], [], "", false, [], move all_bridge)
             assert all.content == "No LSP clients to restart. Servers that failed to start will be tried again on next use."
             }
         }

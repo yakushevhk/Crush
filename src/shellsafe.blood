@@ -520,7 +520,28 @@ priv fn match_git(argv: Vec<str>, globs: Vec<u64>, dir: str) -> bool {
     false
 }
 
-priv fn simple_command_safe(words: Vec<str>, globs: Vec<u64>, dir: str) -> bool {
+priv fn whitespace_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let current = ""
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if ascii_space(b) {
+            if current.len() > 0 {
+                out.push(current.clone())
+                current = ""
+            }
+        } else {
+            i = push_command_char(mut current, text, i)
+            continue
+        }
+        i += 1
+    }
+    if current.len() > 0 { out.push(current.clone()) }
+    out
+}
+
+priv fn simple_command_safe(words: Vec<str>, globs: Vec<u64>, dir: str, user_safe: Vec<str>) -> bool {
     if words.len() == 0 { return false }
     if is_assignment_word(words[0]) { return false }
     let resolved = resolve_wrappers(words)
@@ -534,7 +555,16 @@ priv fn simple_command_safe(words: Vec<str>, globs: Vec<u64>, dir: str) -> bool 
     }
     let inner_globs = glob_tail(globs, wrapped)
     if match_simple_core(resolved.argv, inner_globs, dir) { return true }
-    match_git(resolved.argv, inner_globs, dir)
+    if match_git(resolved.argv, inner_globs, dir) { return true }
+    for entry in user_safe {
+        let rule_words = whitespace_words(entry)
+        if rule_words.len() == 0 { continue }
+        let rule = resolve_wrappers(rule_words)
+        if rule.opaque || rule.assigns || rule.argv.len() == 0 { continue }
+        rule.argv[0] = normalize_block_command(rule.argv[0])
+        if resolved.argv == rule.argv { return true }
+    }
+    false
 }
 
 priv fn outer_subshell(tokens: Vec<ShellToken>) -> bool {
@@ -582,7 +612,7 @@ priv fn valid_separator_shape(tokens: Vec<ShellToken>) -> bool {
     saw_command && !last_binary
 }
 
-priv fn eval_tokens(tokens: Vec<ShellToken>, dir: str) -> bool {
+priv fn eval_tokens(tokens: Vec<ShellToken>, dir: str, user_safe: Vec<str>) -> bool {
     if tokens.len() == 0 { return false }
     for token in tokens {
         if token.kind == TOK_REDIRECT || token.kind == TOK_BACKGROUND || token.kind == TOK_UNSAFE { return false }
@@ -591,7 +621,7 @@ priv fn eval_tokens(tokens: Vec<ShellToken>, dir: str) -> bool {
     if outer_subshell(tokens) {
         let inner: Vec<ShellToken> = []
         for i in 1..tokens.len() - 1 { inner.push(tokens[i].clone()) }
-        return eval_tokens(inner, dir)
+        return eval_tokens(inner, dir, user_safe)
     }
     let statements: Vec<Vec<ShellToken>> = []
     let current: Vec<ShellToken> = []
@@ -611,7 +641,7 @@ priv fn eval_tokens(tokens: Vec<ShellToken>, dir: str) -> bool {
         if outer_subshell(statement) {
             let nested: Vec<ShellToken> = []
             for i in 1..statement.len() - 1 { nested.push(statement[i].clone()) }
-            if !eval_tokens(nested, dir) { return false }
+            if !eval_tokens(nested, dir, user_safe) { return false }
             continue
         }
         let words: Vec<str> = []
@@ -624,7 +654,7 @@ priv fn eval_tokens(tokens: Vec<ShellToken>, dir: str) -> bool {
             words.push(statement[i].text.clone())
             globs.push(statement[i].glob)
         }
-        if !simple_command_safe(words, globs, dir) { return false }
+        if !simple_command_safe(words, globs, dir, user_safe) { return false }
     }
     true
 }
@@ -632,13 +662,17 @@ priv fn eval_tokens(tokens: Vec<ShellToken>, dir: str) -> bool {
 /// Report whether the whole shell command is composed only of literal
 /// read-only commands upstream may auto-approve. Parse errors and dynamic
 /// syntax fail closed.
-pub fn upstream_safe_shell_in(command: str, dir: str) -> bool {
+pub fn upstream_safe_shell_with(command: str, dir: str, user_safe: Vec<str>) -> bool {
     let lexed = lex_shell(command)
     if !lexed.valid { return false }
-    eval_tokens(lexed.tokens, dir)
+    eval_tokens(lexed.tokens, dir, user_safe)
 }
 
-pub fn upstream_safe_shell(command: str) -> bool {
+priv fn upstream_safe_shell_in(command: str, dir: str) -> bool {
+    upstream_safe_shell_with(command, dir, [])
+}
+
+priv fn upstream_safe_shell(command: str) -> bool {
     upstream_safe_shell_in(command, "")
 }
 
@@ -1119,7 +1153,7 @@ priv fn wrapper_path_only(args: Vec<str>) -> bool {
     true
 }
 
-priv fn analyze_block_invocation(args: Vec<str>, first_dynamic: bool, depth: u64) -> ShellCommandCheck {
+priv fn analyze_block_invocation(args: Vec<str>, first_dynamic: bool, depth: u64, blocked: Vec<str>) -> ShellCommandCheck {
     let check = ShellCommandCheck {}
     if args.len() == 0 || depth > 16u64 { return check }
     let resolved = resolve_wrappers(args)
@@ -1131,7 +1165,7 @@ priv fn analyze_block_invocation(args: Vec<str>, first_dynamic: bool, depth: u64
     }
     let inner = if resolved.argv.len() > 0 { resolved.argv.clone() } else { args.clone() }
     let program = normalize_block_command(inner[0])
-    if default_blocked_commands().contains(program) {
+    if blocked.contains(program) {
         if !check.names.contains(program) { check.names.push(program.clone()) }
         check.matched = true
     }
@@ -1140,12 +1174,12 @@ priv fn analyze_block_invocation(args: Vec<str>, first_dynamic: bool, depth: u64
         check.matched = true
     }
     if shell_script_body(inner) is .Some(body) {
-        merge_check(mut check, analyze_block_command_depth(body, depth + 1))
+        merge_check(mut check, analyze_block_command_depth_with(body, depth + 1, blocked))
     }
     check
 }
 
-pub fn analyze_block_command_depth(command: str, depth: u64) -> ShellCommandCheck {
+pub fn analyze_block_command_depth_with(command: str, depth: u64, blocked: Vec<str>) -> ShellCommandCheck {
     let result = ShellCommandCheck {}
     if depth > 16u64 { return result }
     let lexed = lex_block_shell(command)
@@ -1159,7 +1193,7 @@ pub fn analyze_block_command_depth(command: str, depth: u64) -> ShellCommandChec
                 let words: Vec<str> = []
                 let dynamic_first = current.len() > 0 && current[0].dynamic
                 for part in current { words.push(part.text.clone()) }
-                merge_check(mut result, analyze_block_invocation(words, dynamic_first, depth))
+                merge_check(mut result, analyze_block_invocation(words, dynamic_first, depth, blocked))
                 current = []
             }
             skip_next = true
@@ -1170,7 +1204,7 @@ pub fn analyze_block_command_depth(command: str, depth: u64) -> ShellCommandChec
                 let words: Vec<str> = []
                 let dynamic_first = current.len() > 0 && current[0].dynamic
                 for part in current { words.push(part.text.clone()) }
-                merge_check(mut result, analyze_block_invocation(words, dynamic_first, depth))
+                merge_check(mut result, analyze_block_invocation(words, dynamic_first, depth, blocked))
                 current = []
             }
             at_command = true
@@ -1182,7 +1216,7 @@ pub fn analyze_block_command_depth(command: str, depth: u64) -> ShellCommandChec
                 let words: Vec<str> = []
                 let dynamic_first = current.len() > 0 && current[0].dynamic
                 for part in current { words.push(part.text.clone()) }
-                merge_check(mut result, analyze_block_invocation(words, dynamic_first, depth))
+                merge_check(mut result, analyze_block_invocation(words, dynamic_first, depth, blocked))
                 current = []
             }
             at_command = false
@@ -1202,10 +1236,10 @@ pub fn analyze_block_command_depth(command: str, depth: u64) -> ShellCommandChec
         let words: Vec<str> = []
         let dynamic_first = current.len() > 0 && current[0].dynamic
         for part in current { words.push(part.text.clone()) }
-        merge_check(mut result, analyze_block_invocation(words, dynamic_first, depth))
+        merge_check(mut result, analyze_block_invocation(words, dynamic_first, depth, blocked))
     }
     for inner in lexed.inners {
-        merge_check(mut result, analyze_block_command_depth(inner, depth + 1))
+        merge_check(mut result, analyze_block_command_depth_with(inner, depth + 1, blocked))
     }
     if result.names.len() > 0 {
         let reason = std.text.join(result.names, ", ")
@@ -1222,8 +1256,16 @@ pub fn analyze_block_command_depth(command: str, depth: u64) -> ShellCommandChec
     result
 }
 
-pub fn analyze_block_command(command: str) -> ShellCommandCheck {
-    analyze_block_command_depth(command, 0)
+pub fn analyze_block_command_depth(command: str, depth: u64) -> ShellCommandCheck {
+    analyze_block_command_depth_with(command, depth, default_blocked_commands())
+}
+
+pub fn analyze_block_command_with(command: str, blocked: Vec<str>) -> ShellCommandCheck {
+    analyze_block_command_depth_with(command, 0, blocked)
+}
+
+priv fn analyze_block_command(command: str) -> ShellCommandCheck {
+    analyze_block_command_with(command, default_blocked_commands())
 }
 
 pub fn shell_check_blocked_sentence(check: ShellCommandCheck) -> str {
@@ -1239,12 +1281,12 @@ pub fn shell_check_blocked_sentence(check: ShellCommandCheck) -> str {
     sentence
 }
 
-pub fn upstream_yolo_blocked_message(command: str) -> str {
-    let check = analyze_block_command(command)
+pub fn upstream_yolo_blocked_message_with(command: str, blocked: Vec<str>) -> str {
+    let check = analyze_block_command_with(command, blocked)
     let fix = ""
     let unblockable: Vec<str> = []
     for name in check.names {
-        if default_blocked_commands().contains(name) { unblockable.push(name.clone()) }
+        if blocked.contains(name) { unblockable.push(name.clone()) }
     }
     if unblockable.len() > 0 {
         fix.push(", or drop it from the block list with `permissions unblock ${std.text.join(unblockable, " ")}`")
@@ -1254,6 +1296,35 @@ pub fn upstream_yolo_blocked_message(command: str) -> str {
     if by_path { fix.push(", or call the wrapper by its bare name instead of a path") }
     if hides || (check.hidden && check.wrapper_name.is_empty()) { fix.push(", or run the command without the wrapper") }
     "blocked: ${shell_check_blocked_sentence(check)}, and yolo mode blocks dangerous commands without asking. Tell the user: they can switch to normal mode to be asked about it or use sysadmin mode to allow it$fix."
+}
+
+priv fn upstream_yolo_blocked_message(command: str) -> str {
+    upstream_yolo_blocked_message_with(command, default_blocked_commands())
+}
+
+pub fn dangerous_command_list_text(blocked: Vec<str>) -> str {
+    std.text.join(blocked, ", ")
+}
+
+/// Resolve the effective flat block list exactly as upstream config does:
+/// defaults plus normalized user additions, minus normalized unblocks, with
+/// first occurrence order preserved.
+pub fn resolve_blocked_commands(allowed: Vec<str>, extra: Vec<str>) -> Vec<str> {
+    let blocked = default_blocked_commands()
+    for command in extra {
+        let name = normalize_block_command(command)
+        if !name.is_empty() && !blocked.contains(name) { blocked.push(name.clone()) }
+    }
+    let out: Vec<str> = []
+    for command in blocked {
+        let normalized = normalize_block_command(command)
+        let remove = false
+        for allowed_command in allowed {
+            if normalize_block_command(allowed_command) == normalized { remove = true }
+        }
+        if !remove && !out.contains(normalized) { out.push(normalized.clone()) }
+    }
+    out
 }
 
 test "upstream dangerous command analysis covers names wrappers and substitutions" {
@@ -1291,4 +1362,23 @@ test "upstream yolo blocked messages compose exact remediation" {
     assert upstream_yolo_blocked_message("/usr/bin/env -i git status").contains("run the command without the wrapper")
     assert upstream_yolo_blocked_message("/usr/bin/nice curl x").contains("curl is a dangerous command; nice hides")
     assert !upstream_yolo_blocked_message("/usr/bin/nice curl x").contains("bare name")
+}
+
+test "effective blocked command config resolves additions unblocks and dedupe" {
+    let blocked = resolve_blocked_commands(["/usr/bin/CURL "], ["kubectl", "kubectl", " terraform "])
+    assert !blocked.contains("curl")
+    assert blocked.contains("kubectl")
+    assert blocked.contains("terraform")
+    assert !analyze_block_command_with("curl x", blocked).matched
+    assert analyze_block_command_with("kubectl apply -f x", blocked).matched
+    assert !upstream_yolo_blocked_message_with("curl x", blocked).contains("permissions unblock curl")
+}
+
+test "configured safe commands match exact commands inside composition" {
+    assert upstream_safe_shell_with("go build", "/tmp/project", ["go build"])
+    assert upstream_safe_shell_with("ls && go build", "/tmp/project", ["go build"])
+    assert upstream_safe_shell_with("env go build", "/tmp/project", ["go build"])
+    assert !upstream_safe_shell_with("go build -o /tmp/x", "/tmp/project", ["go build"])
+    assert !upstream_safe_shell_with("go build extra", "/tmp/project", ["go build"])
+    assert !upstream_safe_shell_with("go test", "/tmp/project", ["go build"])
 }

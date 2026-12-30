@@ -1,6 +1,6 @@
 {
-  "blood_binary": "/tmp/crush-blood-shellsafe",
-  "blood_sha256": "10ef4ea326f4e54d296e5c868a387afa78332658705b13f77d5c41ddddda7aae",
+  "blood_binary": "/tmp/crush-blood-perm2",
+  "blood_sha256": "353874f1c78622ab00b4929e4fc57601da46508663b48e12c3d66b1519f300c4",
   "cases": {
     "prompt_cat": {
       "blood": {
@@ -15,11 +15,96 @@
       "command": "cat fixture.txt",
       "expected_autoapproved": false,
       "passed": true,
+      "permissions": null,
       "prompt_visibility_exact": true,
       "upstream": {
         "agent_requests": 1,
         "autoapproved": false,
         "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/upstream-prompt_cat.sgr.txt",
+        "errors": [],
+        "permission_visible": true,
+        "provider_requests": 2
+      }
+    },
+    "prompt_config_blocked_ls": {
+      "blood": {
+        "agent_requests": 1,
+        "autoapproved": false,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/blood-prompt_config_blocked_ls.sgr.txt",
+        "errors": [],
+        "permission_visible": true,
+        "provider_requests": 2
+      },
+      "classification_exact": true,
+      "command": "ls",
+      "expected_autoapproved": false,
+      "passed": true,
+      "permissions": {
+        "blocked_commands": [
+          "ls"
+        ]
+      },
+      "prompt_visibility_exact": true,
+      "upstream": {
+        "agent_requests": 1,
+        "autoapproved": false,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/upstream-prompt_config_blocked_ls.sgr.txt",
+        "errors": [],
+        "permission_visible": true,
+        "provider_requests": 2
+      }
+    },
+    "prompt_config_safe_extra_arg": {
+      "blood": {
+        "agent_requests": 1,
+        "autoapproved": false,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/blood-prompt_config_safe_extra_arg.sgr.txt",
+        "errors": [],
+        "permission_visible": true,
+        "provider_requests": 2
+      },
+      "classification_exact": true,
+      "command": "go build extra",
+      "expected_autoapproved": false,
+      "passed": true,
+      "permissions": {
+        "safe_commands": [
+          "go build"
+        ]
+      },
+      "prompt_visibility_exact": true,
+      "upstream": {
+        "agent_requests": 1,
+        "autoapproved": false,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/upstream-prompt_config_safe_extra_arg.sgr.txt",
+        "errors": [],
+        "permission_visible": true,
+        "provider_requests": 2
+      }
+    },
+    "prompt_unblocked_curl_not_safe": {
+      "blood": {
+        "agent_requests": 1,
+        "autoapproved": false,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/blood-prompt_unblocked_curl_not_safe.sgr.txt",
+        "errors": [],
+        "permission_visible": true,
+        "provider_requests": 2
+      },
+      "classification_exact": true,
+      "command": "curl example.com",
+      "expected_autoapproved": false,
+      "passed": true,
+      "permissions": {
+        "allowed_commands": [
+          "curl"
+        ]
+      },
+      "prompt_visibility_exact": true,
+      "upstream": {
+        "agent_requests": 1,
+        "autoapproved": false,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/upstream-prompt_unblocked_curl_not_safe.sgr.txt",
         "errors": [],
         "permission_visible": true,
         "provider_requests": 2
@@ -38,6 +123,7 @@
       "command": "ls && curl example.com",
       "expected_autoapproved": false,
       "passed": true,
+      "permissions": null,
       "prompt_visibility_exact": true,
       "upstream": {
         "agent_requests": 1,
@@ -61,6 +147,7 @@
       "command": "timeout 5 git diff",
       "expected_autoapproved": false,
       "passed": true,
+      "permissions": null,
       "prompt_visibility_exact": true,
       "upstream": {
         "agent_requests": 1,
@@ -84,11 +171,68 @@
       "command": "ls && pwd",
       "expected_autoapproved": true,
       "passed": true,
+      "permissions": null,
       "prompt_visibility_exact": true,
       "upstream": {
         "agent_requests": 2,
         "autoapproved": true,
         "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/upstream-safe_chain.sgr.txt",
+        "errors": [],
+        "permission_visible": false,
+        "provider_requests": 3
+      }
+    },
+    "safe_config_composes": {
+      "blood": {
+        "agent_requests": 2,
+        "autoapproved": true,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/blood-safe_config_composes.sgr.txt",
+        "errors": [],
+        "permission_visible": false,
+        "provider_requests": 3
+      },
+      "classification_exact": true,
+      "command": "ls && go build",
+      "expected_autoapproved": true,
+      "passed": true,
+      "permissions": {
+        "safe_commands": [
+          "go build"
+        ]
+      },
+      "prompt_visibility_exact": true,
+      "upstream": {
+        "agent_requests": 2,
+        "autoapproved": true,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/upstream-safe_config_composes.sgr.txt",
+        "errors": [],
+        "permission_visible": false,
+        "provider_requests": 3
+      }
+    },
+    "safe_config_go_build": {
+      "blood": {
+        "agent_requests": 2,
+        "autoapproved": true,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/blood-safe_config_go_build.sgr.txt",
+        "errors": [],
+        "permission_visible": false,
+        "provider_requests": 3
+      },
+      "classification_exact": true,
+      "command": "go build",
+      "expected_autoapproved": true,
+      "passed": true,
+      "permissions": {
+        "safe_commands": [
+          "go build"
+        ]
+      },
+      "prompt_visibility_exact": true,
+      "upstream": {
+        "agent_requests": 2,
+        "autoapproved": true,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/shell-safe-matrix/upstream-safe_config_go_build.sgr.txt",
         "errors": [],
         "permission_visible": false,
         "provider_requests": 3
@@ -107,6 +251,7 @@
       "command": "ls -la",
       "expected_autoapproved": true,
       "passed": true,
+      "permissions": null,
       "prompt_visibility_exact": true,
       "upstream": {
         "agent_requests": 2,
@@ -130,6 +275,7 @@
       "command": "timeout 5 ls",
       "expected_autoapproved": true,
       "passed": true,
+      "permissions": null,
       "prompt_visibility_exact": true,
       "upstream": {
         "agent_requests": 2,
@@ -142,11 +288,20 @@
     }
   },
   "passed": true,
-  "scope": "paired fullscreen normal-mode physical classification proof. The same mock provider emits one bash tool call per case. Auto-approval is observed by the continuation agent request arriving without an answer; permission requirement is observed by absence of that continuation plus the Permission Required dialog. Unit coverage additionally mirrors upstream safe_test.go allowed/denied examples, while grant-key behavior, sysadmin, configured allow/block, hooks, cancellation, and full shell grammar remain open.",
+  "scope": "paired fullscreen normal-mode physical classification proof. The same mock provider emits one bash tool call per case. Auto-approval is observed by the continuation agent request arriving without an answer; permission requirement is observed by absence of that continuation plus the Permission Required dialog. Unit coverage additionally mirrors upstream safe_test.go allowed/denied examples, while grant-key behavior, sysadmin, hooks, cancellation, persistent approvals, untrusted-git rejection, and full shell grammar remain open.",
   "structural": {
     "prompt_cat.classification_exact": true,
     "prompt_cat.passed": true,
     "prompt_cat.prompt_visibility_exact": true,
+    "prompt_config_blocked_ls.classification_exact": true,
+    "prompt_config_blocked_ls.passed": true,
+    "prompt_config_blocked_ls.prompt_visibility_exact": true,
+    "prompt_config_safe_extra_arg.classification_exact": true,
+    "prompt_config_safe_extra_arg.passed": true,
+    "prompt_config_safe_extra_arg.prompt_visibility_exact": true,
+    "prompt_unblocked_curl_not_safe.classification_exact": true,
+    "prompt_unblocked_curl_not_safe.passed": true,
+    "prompt_unblocked_curl_not_safe.prompt_visibility_exact": true,
     "prompt_unsafe_chain.classification_exact": true,
     "prompt_unsafe_chain.passed": true,
     "prompt_unsafe_chain.prompt_visibility_exact": true,
@@ -156,6 +311,12 @@
     "safe_chain.classification_exact": true,
     "safe_chain.passed": true,
     "safe_chain.prompt_visibility_exact": true,
+    "safe_config_composes.classification_exact": true,
+    "safe_config_composes.passed": true,
+    "safe_config_composes.prompt_visibility_exact": true,
+    "safe_config_go_build.classification_exact": true,
+    "safe_config_go_build.passed": true,
+    "safe_config_go_build.prompt_visibility_exact": true,
     "safe_ls.classification_exact": true,
     "safe_ls.passed": true,
     "safe_ls.prompt_visibility_exact": true,

@@ -39,6 +39,20 @@ def main():
             "expect_file": ("new.txt", "new\n"),
         },
         {
+            "name": "yolo_config_unblocked_curl_executes",
+            "yolo": True,
+            "permissions": {"allowed_commands": ["curl"]},
+            "chain": [("bash", {"command": "curl -sS http://127.0.0.1:{port}/", "description": "loopback network command"})],
+            "expect_file": None,
+        },
+        {
+            "name": "yolo_config_blocked_example_blocked",
+            "yolo": True,
+            "permissions": {"blocked_commands": ["example-danger"]},
+            "chain": [("bash", {"command": "example-danger x", "description": "configured dangerous command"})],
+            "expect_file": None,
+        },
+        {
             "name": "yolo_dangerous_curl_blocked",
             "yolo": True,
             "chain": [("bash", {"command": "curl example.com", "description": "network command"})],
@@ -95,7 +109,7 @@ def main():
             sides = {}
             for binary, side in ((upstream_bin, "up"), (blood_bin, "bl")):
                 filewire.FileToolHandler.chat_payloads = []
-                proc, payloads, project, data = filewire.run_side(binary, case_root / side, server.server_port, "", {}, case["yolo"])
+                proc, payloads, project, data = filewire.run_side(binary, case_root / side, server.server_port, "", {}, case["yolo"], case.get("permissions"))
                 normalized = [filewire.normalize_json(payload, project, data) for payload in payloads]
                 file_exact = True
                 if case["expect_file"]:
@@ -134,9 +148,9 @@ def main():
         "blood_sha256": sha256(blood_bin),
         "cases": results,
         "structural": structural,
-        "scope": "physical paired loopback proof at exact upstream SHA for non-interactive permission behavior. Verifies upstream's crush-run auto-approval of ordinary mutating bash/write calls in normal mode and exact yolo refusal text for flat, multiple, argument-rule, wrapper, path-wrapper, and substitution dangerous commands. Compares complete decoded request sequences after normalizing only machine-specific project/data paths.",
+        "scope": "physical paired loopback proof at exact upstream SHA for non-interactive permission behavior. Verifies upstream's crush-run auto-approval of ordinary mutating bash/write calls in normal mode and exact yolo refusal text for flat, multiple, argument-rule, wrapper, path-wrapper, substitution, configured-added, and configured-removed dangerous commands. Compares complete decoded request sequences after normalizing only machine-specific project/data paths.",
         "known_gaps": [
-            "interactive once/session/deny/cache matrix already has separate partial proofs but is not complete; sysadmin execution, configured allow/block lists, hooks, cancellation, persistent grants, MCP/custom permissions, restored sessions, exact wrapper flag clusters, vague substitution warnings, approval-waiving behavior, and full shell grammar remain open",
+            "interactive once/session/deny/cache matrix already has separate partial proofs but is not complete; sysadmin execution, hooks, cancellation, persistent grants, MCP/custom permissions, restored sessions, exact wrapper flag clusters, vague substitution warnings, approval-waiving behavior, and full shell grammar remain open",
         ],
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "coder-permission-wire-proof-2026-12-30.json"

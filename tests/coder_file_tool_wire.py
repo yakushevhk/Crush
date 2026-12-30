@@ -36,7 +36,7 @@ class FileToolHandler(bp.BenchHandler):
             tool_name, tool_args = chain[tool_count]
             self.send_headers()
             self.write(base.sse_chunk({"role": "assistant"}))
-            encoded = json.dumps(tool_args, separators=(",", ":"))
+            encoded = json.dumps(tool_args, separators=(",", ":")).replace("{port}", str(self.server.server_port))
             self.write(base.sse_chunk({"tool_calls": [{"id": f"filecall_{tool_count}", "type": "function", "index": 0, "function": {"name": tool_name, "arguments": ""}}]}))
             self.write(base.sse_chunk({"tool_calls": [{"index": 0, "function": {"arguments": encoded}}]}))
             self.write(base.sse_chunk({}, "tool_calls"))
@@ -56,10 +56,15 @@ def normalize_json(value, project, data):
     return json.loads(text)
 
 
-def run_side(binary, side_root, port, tool, args, yolo):
+def run_side(binary, side_root, port, tool, args, yolo, permissions=None):
     base = side_root
     base.mkdir(parents=True)
     project = bp.make_project(base, port)
+    if permissions:
+        cfg_path = project / "crush.json"
+        cfg = json.loads(cfg_path.read_text())
+        cfg.setdefault("permissions", {}).update(permissions)
+        cfg_path.write_text(json.dumps(cfg))
     (project / "a.txt").write_text("alpha\nbeta\ngamma\n")
     data = base / "data"
     data.mkdir()

@@ -179,6 +179,7 @@ pub struct RunInput {
     pub reasoning_effort: str = "",
     pub verbose: bool = false,
     pub allowed_commands: Vec<str> = [],
+    pub blocked_commands: Vec<str> = [],
     pub safe_commands: Vec<str> = [],
     pub allowed_write_paths: Vec<str> = [],
     pub allowed_tools: Vec<str> = [],
@@ -674,7 +675,7 @@ priv fn opt_in_tool(name: str) -> bool {
     name == "lsp_call_hierarchy" || name == "lsp_definition" || name == "lsp_references" || name == "lsp_rename" || name == "lsp_replace_symbol" || name == "lsp_restart" || name == "lsp_symbols"
 }
 
-priv fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>, include_agent: bool, read_only: bool, plan_mode: bool, disabled_tools: Vec<str>, enabled_tools: Vec<str>, mcp_tools: Vec<mcp_client.RemoteTool>, interactive: bool, context_window: u64) -> Vec<provider.ChatTool> {
+priv fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>, include_agent: bool, read_only: bool, plan_mode: bool, disabled_tools: Vec<str>, enabled_tools: Vec<str>, mcp_tools: Vec<mcp_client.RemoteTool>, interactive: bool, context_window: u64, allowed_commands: Vec<str>, blocked_commands: Vec<str>) -> Vec<provider.ChatTool> {
     let specs: Vec<provider.ChatTool> = []
     let upstream_specs = if interactive { upstream_tool_specs.interactive() } else { upstream_tool_specs.noninteractive() }
     let upstream_names: Vec<str> = []
@@ -685,7 +686,15 @@ priv fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>, include_agen
         if read_only && !read_subagent_builtin(builtin.function.name) { continue }
         if context_window > 0u64 && context_window <= 65536u64 && compact_window_omitted_tool(builtin.function.name) { continue }
         if disabled_tools.contains(builtin.function.name) { continue }
-        specs.push(builtin.clone())
+        let tool = builtin.clone()
+        if tool.function.name == "bash" {
+            let default_list = crush.dangerous_command_list_text(crush.default_blocked_commands())
+            let effective_list = crush.dangerous_command_list_text(crush.resolve_blocked_commands(allowed_commands, blocked_commands))
+            if default_list != effective_list {
+                tool.function.description = tool.function.description.replace("- Dangerous commands ($default_list) need explicit user approval.", "- Dangerous commands ($effective_list) need explicit user approval.")
+            }
+        }
+        specs.push(tool)
     }
     for builtin in tools.tool_specs() {
         if upstream_names.contains(builtin.function.name) || builtin.function.name == "question" { continue }
@@ -1377,6 +1386,7 @@ priv fn subagent_input(input: RunInput, prompt: str, access: str) -> RunInput {
         reasoning_effort: input.reasoning_effort.clone(),
         verbose: input.verbose,
         allowed_commands: input.allowed_commands.clone(),
+        blocked_commands: input.blocked_commands.clone(),
         safe_commands: input.safe_commands.clone(),
         allowed_write_paths: input.allowed_write_paths.clone(),
         allowed_tools: input.allowed_tools.clone(),
@@ -1535,6 +1545,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
     let reasoning_effort = input.reasoning_effort
     let verbose = input.verbose
     let allowed_commands = input.allowed_commands
+    let blocked_commands = input.blocked_commands
     let safe_commands = input.safe_commands
     let allowed_write_paths = input.allowed_write_paths
     let allowed_tools = input.allowed_tools
@@ -1574,7 +1585,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, error)) }
             return failure(error, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
         }
-        let request = provider.chat_request(selection.model, messages.clone(), agent_tool_specs(input.custom_tools, input.depth == 0, input.agent_access == "read", mode == "plan", input.disabled_tools, input.enabled_tools, input.mcp_tools, input.interactive, selection.context_window))
+        let request = provider.chat_request(selection.model, messages.clone(), agent_tool_specs(input.custom_tools, input.depth == 0, input.agent_access == "read", mode == "plan", input.disabled_tools, input.enabled_tools, input.mcp_tools, input.interactive, selection.context_window, input.allowed_commands, input.blocked_commands))
         let effective_effort = if reasoning_effort.is_empty() { selection.reasoning_effort.clone() } else { reasoning_effort.clone() }
         if !effective_effort.is_empty() { request.reasoning_effort = .Some(effective_effort) }
         if selection.max_tokens > 0 { request.max_tokens = .Some(selection.max_tokens) }
@@ -1713,7 +1724,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                         }
                     } else {
                         let tool_bridge = agent_events.AgentBridge.share(bridge)
-                        provide { std.sys.ProcSys } { tools.execute(call.function.name, effective_arguments, root, if (hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal" { "sysadmin" } else { mode }, allowed_commands, safe_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, input.lsp_servers, move tool_bridge) }
+                        provide { std.sys.ProcSys } { tools.execute(call.function.name, effective_arguments, root, if (hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal" { "sysadmin" } else { mode }, allowed_commands, blocked_commands, safe_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, input.lsp_servers, move tool_bridge) }
                     }
                 } else {
                     tools.ToolResult { content: "PreToolUse hook denied the tool call: ${hook_outcome.deny_reason}", is_error: true }
@@ -1858,7 +1869,7 @@ test "system prompt uses upstream compact coder shape" {
 }
 
 test "plan mode uses read-only tools and plan-specific prompt" {
-    let specs = agent_tool_specs([], true, false, true, [], [], [], true, 0u64)
+    let specs = agent_tool_specs([], true, false, true, [], [], [], true, 0u64, [], [])
     let names: Vec<str> = []
     for spec in specs { names.push(spec.function.name.clone()) }
     assert names.contains("agent_dispatch")
@@ -1871,7 +1882,7 @@ test "plan mode uses read-only tools and plan-specific prompt" {
     assert !names.contains("edit")
     assert !names.contains("job_output")
     assert !names.contains("lsp_definition")
-    let enabled_specs = agent_tool_specs([], true, false, true, [], ["lsp_definition"], [], true, 0u64)
+    let enabled_specs = agent_tool_specs([], true, false, true, [], ["lsp_definition"], [], true, 0u64, [], [])
     let enabled_names: Vec<str> = []
     for spec in enabled_specs { enabled_names.push(spec.function.name.clone()) }
     assert enabled_names.contains("lsp_definition")
@@ -1884,7 +1895,7 @@ test "plan mode uses read-only tools and plan-specific prompt" {
 }
 
 test "mcp meta tools are hidden without mcp servers" {
-    let specs = agent_tool_specs([], true, false, false, [], [], [], false, 0u64)
+    let specs = agent_tool_specs([], true, false, false, [], [], [], false, 0u64, [], [])
     let names: Vec<str> = []
     for spec in specs { names.push(spec.function.name.clone()) }
     assert names.contains("bash")
@@ -2001,4 +2012,14 @@ test "provider error detail extracts OpenAI-style error messages" {
     assert provider_error_detail(400u16, r#"{"error":{"message":"synthetic checkpoint failure","type":"invalid_request_error"}}"#) == "bad request: synthetic checkpoint failure"
     assert provider_error_detail(400u16, "bad request: already phrased") == "bad request: already phrased"
     assert provider_error_detail(503u16, "backend unavailable") == "internal server error: backend unavailable"
+}
+
+test "bash tool description reflects effective configured dangerous command list" {
+    let specs = agent_tool_specs([], true, false, false, [], [], [], false, 0u64, ["curl"], ["example-danger"])
+    let bash_description = ""
+    for spec in specs {
+        if spec.function.name == "bash" { bash_description = spec.function.description.clone() }
+    }
+    assert !bash_description.contains("curl,")
+    assert bash_description.contains("ufw, example-danger)")
 }

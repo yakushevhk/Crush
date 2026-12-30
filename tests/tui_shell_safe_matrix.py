@@ -16,12 +16,17 @@ import tui_agent_subprocess as base
 from visual_parity import tmux, capture
 
 CASES = [
-    ("safe_ls", "ls -la", True),
-    ("safe_chain", "ls && pwd", True),
-    ("safe_timeout_ls", "timeout 5 ls", True),
-    ("prompt_cat", "cat fixture.txt", False),
-    ("prompt_unsafe_chain", "ls && curl example.com", False),
-    ("prompt_wrapped_git", "timeout 5 git diff", False),
+    ("safe_ls", "ls -la", True, None),
+    ("safe_chain", "ls && pwd", True, None),
+    ("safe_timeout_ls", "timeout 5 ls", True, None),
+    ("safe_config_go_build", "go build", True, {"safe_commands": ["go build"]}),
+    ("safe_config_composes", "ls && go build", True, {"safe_commands": ["go build"]}),
+    ("prompt_config_safe_extra_arg", "go build extra", False, {"safe_commands": ["go build"]}),
+    ("prompt_config_blocked_ls", "ls", False, {"blocked_commands": ["ls"]}),
+    ("prompt_unblocked_curl_not_safe", "curl example.com", False, {"allowed_commands": ["curl"]}),
+    ("prompt_cat", "cat fixture.txt", False, None),
+    ("prompt_unsafe_chain", "ls && curl example.com", False, None),
+    ("prompt_wrapped_git", "timeout 5 git diff", False, None),
 ]
 
 
@@ -40,7 +45,7 @@ def response_chunks(payload, count, command):
     return "".join(chunks).encode()
 
 
-def run_case(side, binary, case_name, command, fixture_root, out_dir):
+def run_case(side, binary, case_name, command, permissions, fixture_root, out_dir):
     state = {"agent": 0, "requests": 0, "errors": []}
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -79,10 +84,13 @@ def run_case(side, binary, case_name, command, fixture_root, out_dir):
     project.mkdir(parents=True)
     data.mkdir(parents=True)
     (project / "fixture.txt").write_text("fixture\n")
-    (project / "crush.json").write_text(json.dumps({
+    config = {
         "providers": {"local": {"type": "openai-compat", "base_url": f"http://127.0.0.1:{server.server_port}/v1", "api_key": "synthetic", "models": [{"id": "synthetic-model"}]}},
         "models": {"large": {"provider": "local", "model": "synthetic-model"}},
-    }))
+    }
+    if permissions:
+        config["permissions"] = permissions
+    (project / "crush.json").write_text(json.dumps(config))
     session = f"crush-shellsafe-{side}-{case_name}-{os.getpid()}"
     try:
         if side == "upstream":
@@ -124,11 +132,12 @@ def main():
     fixture_root.mkdir(parents=True)
     cases = {}
     try:
-        for case_name, command, expected_auto in CASES:
-            up = run_case("upstream", upstream, case_name, command, fixture_root, out_dir)
-            bl = run_case("blood", blood, case_name, command, fixture_root, out_dir)
+        for case_name, command, expected_auto, permissions in CASES:
+            up = run_case("upstream", upstream, case_name, command, permissions, fixture_root, out_dir)
+            bl = run_case("blood", blood, case_name, command, permissions, fixture_root, out_dir)
             cases[case_name] = {
                 "command": command,
+                "permissions": permissions,
                 "expected_autoapproved": expected_auto,
                 "upstream": up,
                 "blood": bl,
@@ -149,7 +158,7 @@ def main():
         "blood_sha256": hashlib.sha256(blood.read_bytes()).hexdigest(),
         "cases": cases,
         "structural": structural,
-        "scope": "paired fullscreen normal-mode physical classification proof. The same mock provider emits one bash tool call per case. Auto-approval is observed by the continuation agent request arriving without an answer; permission requirement is observed by absence of that continuation plus the Permission Required dialog. Unit coverage additionally mirrors upstream safe_test.go allowed/denied examples, while grant-key behavior, sysadmin, configured allow/block, hooks, cancellation, and full shell grammar remain open.",
+        "scope": "paired fullscreen normal-mode physical classification proof. The same mock provider emits one bash tool call per case. Auto-approval is observed by the continuation agent request arriving without an answer; permission requirement is observed by absence of that continuation plus the Permission Required dialog. Unit coverage additionally mirrors upstream safe_test.go allowed/denied examples, while grant-key behavior, sysadmin, hooks, cancellation, persistent approvals, untrusted-git rejection, and full shell grammar remain open.",
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "tui-shell-safe-matrix-proof-2026-12-30.json"
     out.write_text(json.dumps(report, indent=2, sort_keys=True))
