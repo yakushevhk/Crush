@@ -119,7 +119,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | environment variable expansion | partial | `$VAR` and `${VAR}` expansion implemented for credential templates; command substitution and full shell semantics pending |
 | provider definitions | planned | Full provider/model schema pending |
 | model selection aliases | planned | models.large provider precedence implemented; small/default runtime resolution pending |
-| permissions config | planned | Rules, allowed commands, default mode |
+| permissions config | partial | default_mode selects normal/yolo/sysadmin when no explicit mode flag is present, and allowed_commands exact/prefix rules allow otherwise-denied bash commands in normal mode; full rule language, write paths, prompts, persistence, and audit state pending |
 | MCP server config | planned | stdio/http/sse definitions and headers |
 | LSP server config | planned | Command, filetypes, initialization options |
 | hooks config | planned | Event/matcher/command schema |

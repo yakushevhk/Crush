@@ -83,6 +83,7 @@ pub struct RunInput {
     pub mode: str = "",
     pub reasoning_effort: str = "",
     pub verbose: bool = false,
+    pub allowed_commands: Vec<str> = [],
 }
 
 /// Execute the first bounded coder-agent loop. It is intentionally small: one
@@ -97,6 +98,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
     let mode = input.mode
     let reasoning_effort = input.reasoning_effort
     let verbose = input.verbose
+    let allowed_commands = input.allowed_commands
     let messages: Vec<provider.ChatMessage> = [provider.system_message(system_prompt(root, mode, selection.system_prompt_prefix))]
     for message in history {
         messages.push(message.clone())
@@ -151,7 +153,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
                 std.sys.Stdio.eprintln("[crush] tool ${call.id}: ${call.function.name} ${call.function.arguments}")
             }
             let result = if (try std.json.Value.parse(call.function.arguments)) is .Ok(arguments) {
-                tools.execute(call.function.name, arguments, root, mode)
+                tools.execute(call.function.name, arguments, root, mode, allowed_commands)
             } else {
                 invalid_arguments_result()
             }

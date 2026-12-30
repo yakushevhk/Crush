@@ -567,6 +567,14 @@ pub fn dangerous_reason(command: str) -> Option<str> {
     .None
 }
 
+pub fn explicitly_allowed_command(command: str, allowed: Vec<str>) -> bool {
+    for rule in allowed {
+        if rule.is_empty() { continue }
+        if command == rule || command.starts_with("$rule ") { return true }
+    }
+    false
+}
+
 /// Conservative read-only shell subset that may run in normal mode without an
 /// interactive prompt. Chaining, substitution, redirection, dangerous words,
 /// and protected credential paths are all excluded.
@@ -616,12 +624,12 @@ pub fn run_shell(root: str, command: str, timeout_ms: u64) -> ToolResult needs {
 }
 
 /// Execute one built-in tool call by name with a JSON object argument.
-pub fn execute(name: str, args: std.json.Value, root: str, mode: str) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, http.Client } {
+pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, http.Client } {
     if !read_only(name) && mode == "normal" {
         if name == "bash" {
             if string_field(args, "command") is .Some(command) {
-                if !safe_read_only_shell(command) {
-                    return err("permission denied in normal mode; rerun with --yolo or use the interactive permission flow when implemented")
+                if !safe_read_only_shell(command) && !explicitly_allowed_command(command, allowed_commands) {
+                    return err("permission denied in normal mode; rerun with --yolo, configure permissions.allowed_commands, or use the interactive permission flow when implemented")
                 }
             }
         } else {
@@ -745,4 +753,11 @@ test "safe read-only shell subset is conservative" {
     assert !safe_read_only_shell("cat ../secret")
     assert !safe_read_only_shell("echo hi > x")
     assert !safe_read_only_shell("git push")
+}
+
+test "explicit allowed command prefixes match command boundaries" {
+    assert explicitly_allowed_command("make test", ["make"])
+    assert explicitly_allowed_command("make", ["make"])
+    assert !explicitly_allowed_command("makefile evil", ["make"])
+    assert !explicitly_allowed_command("rm x", ["make"])
 }

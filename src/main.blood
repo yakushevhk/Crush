@@ -236,13 +236,15 @@ priv struct RunOptions {
     small_model: str = "",
     reasoning_effort: str = "",
     verbose: bool = false,
+    explicit_normal: bool = false,
 }
 
 priv fn run_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, http.Client } {
     let words = options.words
     let custom_data_dir = options.custom_data_dir
     let flag_cwd = options.flag_cwd
-    let mode = options.mode
+    let mode = options.mode.clone()
+    let explicit_normal = options.explicit_normal
     let requested_session = options.requested_session
     let continue_recent = options.continue_recent
     let model_override = options.model
@@ -262,6 +264,11 @@ priv fn run_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.
             print_err("crush: project crush.json is not valid configuration JSON")
             return 1
         },
+    }
+    if mode == "normal" && !explicit_normal {
+        if cfg.permissions.default_mode == "yolo" || cfg.permissions.default_mode == "sysadmin" || cfg.permissions.default_mode == "normal" {
+            mode = cfg.permissions.default_mode.clone()
+        }
     }
     let context = try { config.read_context_block(root)? } catch {
         std.sys.IoError { .. } => {
@@ -387,7 +394,7 @@ $arg_prompt" }
         } else {
             prompt.clone()
         }
-        let outcome = agent.run_coder(agent.RunInput { selection: selection.clone(), prompt: effective_prompt, root: root.clone(), mode: mode.clone(), reasoning_effort, verbose: options.verbose }, move agent.transcript_history(prior))
+        let outcome = agent.run_coder(agent.RunInput { selection: selection.clone(), prompt: effective_prompt, root: root.clone(), mode: mode.clone(), reasoning_effort, verbose: options.verbose, allowed_commands: cfg.permissions.allowed_commands.clone() }, move agent.transcript_history(prior))
         if outcome.failed {
             print_err("crush: ${outcome.error}")
             return 1
@@ -785,7 +792,7 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
         "dirs" => dirs_cmd(parsed.data_dir),
         "models" => models_cmd(effective_root(parsed.cwd)),
         "schema" => schema_cmd(),
-        "run" => run_cmd(RunOptions { words: parsed.args.clone(), custom_data_dir: parsed.data_dir.clone(), flag_cwd: parsed.cwd.clone(), mode: cli_parse.permission_mode(parsed), requested_session: parsed.session.clone(), continue_recent: parsed.continue_recent, model: parsed.model.clone(), small_model: parsed.small_model.clone(), reasoning_effort: parsed.reasoning_effort.clone(), verbose: parsed.verbose }),
+        "run" => run_cmd(RunOptions { words: parsed.args.clone(), custom_data_dir: parsed.data_dir.clone(), flag_cwd: parsed.cwd.clone(), mode: cli_parse.permission_mode(parsed), requested_session: parsed.session.clone(), continue_recent: parsed.continue_recent, model: parsed.model.clone(), small_model: parsed.small_model.clone(), reasoning_effort: parsed.reasoning_effort.clone(), verbose: parsed.verbose, explicit_normal: parsed.normal }),
         "session" | "sessions" | "s" => session_cmd(parsed.args, parsed.data_dir),
         "stats" => stats_cmd(parsed.data_dir),
         "projects" => projects_cmd(parsed.data_dir, parsed.json),
