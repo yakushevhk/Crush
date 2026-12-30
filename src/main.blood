@@ -225,6 +225,19 @@ priv fn effective_root(flag_cwd: str) -> str needs { std.sys.Env } {
 
 
 
+
+priv fn resolve_session_input(store: session.Store, input: str) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
+    let resolution = try { session.resolve_id(store, input)? } catch {
+        std.sys.IoError { .. } => {
+            print_err("crush: could not list sessions")
+            return .None
+        },
+    }
+    if resolution is .Ok(id) { return .Some(id.clone()) }
+    if resolution is .Err(message) { print_err("crush: $message") }
+    .None
+}
+
 priv fn most_recent_session_id(store: session.Store) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let ids = session.list_ids(store)?
     let best_id = ""
@@ -260,7 +273,7 @@ priv fn run_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.
     let flag_cwd = options.flag_cwd
     let mode = options.mode.clone()
     let explicit_normal = options.explicit_normal
-    let requested_session = options.requested_session
+    let requested_session = options.requested_session.clone()
     let continue_recent = options.continue_recent
     let model_override = options.model
     let reasoning_effort = options.reasoning_effort.clone()
@@ -314,6 +327,12 @@ $arg_prompt" }
     let prior: Vec<session.Message> = []
     let resumed = false
     if requested_session.len() > 0 {
+        let resolved_session_input = resolve_session_input(store, requested_session)
+        if resolved_session_input is .Some(found_session) {
+            requested_session = found_session.clone()
+        } else {
+            return 1
+        }
         let opened = try { session.open(store, requested_session)? } catch {
             std.sys.IoError { .. } => {
                 print_err("crush: could not read session $requested_session")
@@ -761,18 +780,30 @@ priv fn session_cmd(args: Vec<str>, custom_data_dir: str) -> u8 needs { std.sys.
     }
     if args[0] == "show" {
         if args.len() < 2 { return usage_error("session show requires a session id") }
-        return session_show_cmd(custom_data_dir, args[1])
+        let store = session.Store.at(sessions_root(custom_data_dir))
+        if resolve_session_input(store, args[1]) is .Some(id) {
+            return session_show_cmd(custom_data_dir, id)
+        }
+        return 1
     }
     if args[0] == "last" {
         return session_last_cmd(custom_data_dir)
     }
     if args[0] == "rename" {
         if args.len() < 3 { return usage_error("session rename requires a session id and title") }
-        return session_rename_cmd(custom_data_dir, args[1], args[2..args.len()].to_vec())
+        let store = session.Store.at(sessions_root(custom_data_dir))
+        if resolve_session_input(store, args[1]) is .Some(id) {
+            return session_rename_cmd(custom_data_dir, id, args[2..args.len()].to_vec())
+        }
+        return 1
     }
     if args[0] == "delete" || args[0] == "rm" {
         if args.len() < 2 { return usage_error("session delete requires a session id") }
-        return session_delete_cmd(custom_data_dir, args[1])
+        let store = session.Store.at(sessions_root(custom_data_dir))
+        if resolve_session_input(store, args[1]) is .Some(id) {
+            return session_delete_cmd(custom_data_dir, id)
+        }
+        return 1
     }
     usage_error("unknown session command: ${args[0]}")
 }
