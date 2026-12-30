@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Synthetic interactive manual-compaction evidence for the Blood binary."""
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+from mock_edit_test_resume import sse_response_body
+
+
+def main():
+    binary = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/crush-blood-dev").resolve()
+    root = pathlib.Path(tempfile.mkdtemp(prefix="crush-compaction-e2e-"))
+    ready = threading.Event(); done = threading.Event()
+    requests = []; errors = []
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("content-length", "0"))))
+                requests.append(body)
+                if body.get("tools"):
+                    agent_count = sum(1 for q in requests if q.get("tools"))
+                    if agent_count == 1:
+                        msg = {"role": "assistant", "content": "first-answer-complete"}
+                    elif agent_count == 2:
+                        rendered = json.dumps(body)
+                        assert "blood compaction summary" in rendered, rendered
+                        assert "after compaction" in rendered, rendered
+                        assert "original hidden task" not in rendered, rendered
+                        msg = {"role": "assistant", "content": "post-compaction-complete"}
+                    else:
+                        raise AssertionError("unexpected agent request")
+                else:
+                    utility_count = sum(1 for q in requests if not q.get("tools"))
+                    text = json.dumps(body)
+                    if utility_count == 1:
+                        content = "synthetic-title"
+                    elif utility_count == 2:
+                        assert "original hidden task" in text, text
+                        assert "first-answer-complete" in text, text
+                        content = "blood compaction summary"
+                    else:
+                        raise AssertionError("unexpected utility request")
+                    msg = {"role": "assistant", "content": content}
+                count = len(requests)
+                raw = sse_response_body(msg, body["model"], count)
+                self.send_response(200); self.send_header("content-type", "text/event-stream"); self.send_header("content-length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
+                if body.get("tools") and sum(1 for q in requests if q.get("tools")) == 2:
+                    done.set()
+            except Exception as exc:
+                errors.append(repr(exc)); done.set()
+                try:
+                    raw = json.dumps({"error": {"message": repr(exc)}}).encode()
+                    self.send_response(500); self.send_header("content-length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
+                except Exception: pass
+        def log_message(self, *args): pass
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    def serve():
+        ready.set()
+        while not done.is_set(): server.handle_request()
+        server.server_close()
+    thread = threading.Thread(target=serve, daemon=True); thread.start(); ready.wait(5)
+    try:
+        project = root / "project"; project.mkdir()
+        data = root / "data"; data.mkdir()
+        (project / "crush.json").write_text(json.dumps({
+            "providers": {"local": {"type": "openai-compat", "base_url": f"http://127.0.0.1:{server.server_port}/v1", "api_key": "synthetic", "models": [{"id": "synthetic-model"}]}},
+            "models": {"large": {"provider": "local", "model": "synthetic-model"}, "small": {"provider": "local", "model": "synthetic-model"}},
+        }))
+        env = os.environ.copy()
+        proc = subprocess.run(
+            [str(binary), "--cwd", str(project), "--data-dir", str(data), "interactive", "--yolo"],
+            input="original hidden task\n/compact\nafter compaction\n/exit\n",
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, timeout=40,
+        )
+        thread.join(8)
+        session_dirs = [p for p in (data / "sessions").iterdir() if p.is_dir()] if (data / "sessions").exists() else []
+        journal_entries = []
+        if session_dirs:
+            journal_entries = [json.loads(line) for line in (session_dirs[0] / "messages.jsonl").read_text().splitlines() if line.strip()]
+        checkpoints = [m for m in journal_entries if "crush_compaction_checkpoint" in m.get("metadata_json", "")]
+        checks = {
+            "exit_zero": proc.returncode == 0,
+            "compact_printed": "messages summarized" in proc.stdout,
+            "post_compact_answer": "post-compaction-complete" in proc.stdout,
+            "checkpoint_written": len(checkpoints) == 1 and "blood compaction summary" in checkpoints[0].get("content", ""),
+            "no_provider_errors": not errors,
+        }
+        report = {"suite": "compaction_interactive", "passed": all(checks.values()), "checks": checks, "run": {"returncode": proc.returncode, "stdout": proc.stdout, "stderr": proc.stderr}, "provider_errors": errors, "request_count": len(requests), "journal_messages": len(journal_entries)}
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return 0 if report["passed"] else 1
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -128,6 +128,14 @@ priv fn invalid_arguments_result() -> tools.ToolResult {
 pub fn transcript_history(messages: Vec<session.Message>) -> Vec<provider.ChatMessage> {
     let out: Vec<provider.ChatMessage> = []
     for message in messages {
+        if message.role == session.Role.System && message.metadata_json.contains("\"crush_compaction_checkpoint\":true") {
+            // A checkpoint hides everything before it for future provider
+            // requests. The journal itself remains append-only; compaction is
+            // a view boundary, not destructive history rewriting.
+            out.clear()
+            out.push(provider.system_message(message.content))
+            continue
+        }
         match message.role {
             session.Role.User => out.push(provider.user_message(message.content)),
             session.Role.Tool => out.push(provider.tool_message(message.tool_call_id, message.content)),
@@ -1016,6 +1024,59 @@ $prompt
     fallback
 }
 
+/// Generate a compaction summary with the configured small-model selection.
+/// This is intentionally a small bootstrap around the normal provider path;
+/// upstream's exact checkpoint splitting, prompt template, sidecar transcript,
+/// memory ledger, preview, token accounting, and undo flow remain separate
+/// parity work. Failure returns an empty string so callers can refuse to write
+/// a checkpoint rather than silently discarding context.
+pub fn summarize_conversation(selection: provider.Selection, messages: Vec<provider.ChatMessage>) -> str needs { http.Client, std.sys.Clock } {
+    if messages.len() < 2 { return "" }
+    let transcript = ""
+    for message in messages {
+        if message.role == "system" { continue }
+        transcript.push("<")
+        transcript.push(message.role)
+        transcript.push(">
+")
+        if message.content is .Some(content) { transcript.push(content) }
+        for call in message.tool_calls {
+            transcript.push("
+<tool_call name='")
+            transcript.push(call.function.name)
+            transcript.push("'>")
+            transcript.push(call.function.arguments)
+            transcript.push("</tool_call>")
+        }
+        transcript.push("
+</")
+        transcript.push(message.role)
+        transcript.push(">
+
+")
+        if transcript.len() > 96_000 {
+            transcript = transcript[transcript.len() - 96_000..].clone()
+        }
+    }
+    if transcript.trim().is_empty() { return "" }
+    let system = "You compact an AI coding-assistant conversation. Preserve concrete user requirements, decisions, file paths, commands, errors, TODOs, and unresolved work. Be concise, factual, and do not invent results."
+    let user = "Write a compaction summary for this transcript. Include enough detail for the coding assistant to continue without the hidden messages.
+
+$transcript"
+    let request = provider.chat_request(selection.model, [
+        provider.ChatMessage { role: "system", content: .Some(system) },
+        provider.ChatMessage { role: "user", content: .Some(user) },
+    ], [])
+    request.max_tokens = .Some(if selection.default_max_tokens == 0 { 1_200 } else { std.num.min(selection.default_max_tokens, 4_000) })
+    let response: Option<provider.ChatResponse> = try { provider.complete_chat_streaming(selection, move request)? }
+    if response is .Some(chat) && chat.choices.len() > 0 {
+        if chat.choices[0].message.content is .Some(raw) {
+            return raw.trim()
+        }
+    }
+    ""
+}
+
 /// Diagnostic output for the built-in crush_info tool. This is intentionally
 /// structured like upstream's sectioned text while the backing service
 /// surfaces are still being built.
@@ -1590,6 +1651,20 @@ test "outcome constructors preserve counters" {
     assert bad.failed
     assert bad.steps == 2
     assert bad.tool_calls == 3
+}
+
+test "compaction checkpoint hides earlier transcript entries without deleting them" {
+    let history = transcript_history([
+        session.Message { role: session.Role.User, content: "before" },
+        session.Message { role: session.Role.Assistant, content: "old answer" },
+        session.Message { role: session.Role.System, content: "checkpoint summary", metadata_json: r#"{"crush_compaction_checkpoint":true}"# },
+        session.Message { role: session.Role.User, content: "after" },
+    ])
+    assert history.len() == 2
+    assert history[0].role == "system"
+    assert history[0].content == .Some("checkpoint summary")
+    assert history[1].role == "user"
+    assert history[1].content == .Some("after")
 }
 
 test "persisted tool transcript converts back to provider messages" {

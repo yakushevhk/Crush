@@ -19,6 +19,7 @@ Usage:
   crush run [flags] PROMPT...   Run one prompt non-interactively
                                (-m/--model, --small-model, --reasoning-effort, -v/--verbose)
   crush models                  List configured and built-in models
+  crush compact                 Compact the latest or selected session
   crush plugin ...              Install, update, list, remove, and trust plugins
   crush dirs                    Print Crush data, cache, and config directories
   crush schema                  Print the configuration JSON schema
@@ -209,6 +210,115 @@ priv fn fire_interactive_session_end(options: RunOptions) needs { std.sys.Env, s
     }
 }
 
+priv fn compact_session_cmd(custom_data_dir: str, flag_cwd: str, requested_session_input: str, small_model_override: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, http.Client } {
+    let root = effective_root(flag_cwd)
+    let cfg = try { config.load_project_config(root)? } catch {
+        std.sys.IoError { .. } => {
+            print_err("crush: could not read project crush.json")
+            return 1
+        },
+        std.Malformed { .. } => {
+            print_err("crush: project crush.json is not valid UTF-8")
+            return 1
+        },
+        std.json.Bad { .. } => {
+            print_err("crush: project crush.json is not valid configuration JSON")
+            return 1
+        },
+    }
+    let store = session.Store.at(sessions_root(custom_data_dir))
+    let session_id = ""
+    if requested_session_input.is_empty() {
+        let latest: Option<str> = try {
+            .Some(most_recent_session_id(store)?)
+        } catch {
+            std.sys.IoError { .. } => .None,
+            std.Malformed { .. } => .None,
+            std.json.Bad { .. } => .None,
+        }
+        if latest is .Some(id) { session_id = id.clone() }
+    } else if resolve_session_input(store, requested_session_input) is .Some(id) {
+        session_id = id.clone()
+    } else {
+        return 1
+    }
+    if session_id.is_empty() {
+        print_err("crush: no session available to compact")
+        return 1
+    }
+    let maybe_opened: Option<session.Opened> = try {
+        .Some(session.open(store, session_id)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+        std.json.Bad { .. } => .None,
+    }
+    if maybe_opened.is_none() {
+        print_err("crush: could not read session $session_id")
+        return 1
+    }
+    let opened = maybe_opened ?? session.Opened { meta: session.Meta {}, messages: [] }
+    let hidden_count = opened.messages.len()
+    if hidden_count < 2 {
+        print_err("crush: this session has nothing to compact yet")
+        return 1
+    }
+    let maybe_selection: Option<provider.Selection> = if cfg.models.lookup("small").is_some() {
+        provider.resolve_role(cfg, "small")
+    } else {
+        provider.resolve(cfg)
+    }
+    if maybe_selection.is_none() {
+        print_err("crush: no configured provider can compact this session")
+        return 1
+    }
+    let selection = maybe_selection ?? provider.Selection {}
+    if !small_model_override.is_empty() {
+        let overridden = provider.apply_model_override(selection, small_model_override)
+        if overridden is .Err(message) {
+            print_err("crush: invalid --small-model override: $message")
+            return 1
+        }
+        selection = overridden.unwrap_or(selection)
+    }
+    let summary = agent.summarize_conversation(selection, agent.transcript_history(opened.messages))
+    if summary.is_empty() {
+        print_err("crush: compaction did not produce a summary")
+        return 1
+    }
+    let checkpoint = "<summary>\n"
+    checkpoint.push(summary)
+    checkpoint.push("\n</summary>\n\n<compaction_info>\nThe ")
+    checkpoint.push_u64(hidden_count)
+    checkpoint.push(" messages before this checkpoint were summarized and are hidden from future provider requests; they remain in the local journal.\n</compaction_info>")
+    let message = try { session.make_message(session_id, session.Role.System, checkpoint)? } catch {
+        std.os.Errno { .. } => {
+            print_err("crush: could not allocate a compaction checkpoint id")
+            return 1
+        },
+    }
+    message.metadata_json = r#"{"crush_compaction_checkpoint":true,"format":"blood-bootstrap-v1"}"#
+    let wrote = try {
+        session.append_message(store, message)?
+        session.sync_meta(store, session_id)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+        std.Malformed { .. } => false,
+        std.json.Bad { .. } => false,
+    }
+    if !wrote {
+        print_err("crush: could not write the compaction checkpoint")
+        return 1
+    }
+    try {
+        print_out("compacted session $session_id ($hidden_count messages summarized)\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}
+
 priv fn interactive_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, http.Client } {
     try {
         print_out("crush interactive (line-oriented bootstrap; full TUI pending)\ntype /exit or press EOF to quit\n")?
@@ -223,6 +333,10 @@ priv fn interactive_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.
             let prompt = line.trim()
             if prompt.is_empty() { continue }
             if prompt == "/exit" || prompt == "/quit" { break }
+            if prompt == "/compact" {
+                let _ = compact_session_cmd(options.custom_data_dir, options.flag_cwd, active_session, options.small_model)
+                continue
+            }
             if prompt == "/model" {
                 if active_model.is_empty() {
                     print_out("active model: configured default\n")?
@@ -1546,6 +1660,7 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
         "models" => models_cmd(effective_root(parsed.cwd)),
         "schema" => schema_cmd(),
         "run" => run_cmd(RunOptions { words: parsed.args.clone(), custom_data_dir: parsed.data_dir.clone(), flag_cwd: parsed.cwd.clone(), mode: cli_parse.permission_mode(parsed), requested_session: parsed.session.clone(), continue_recent: parsed.continue_recent, model: parsed.model.clone(), small_model: parsed.small_model.clone(), reasoning_effort: parsed.reasoning_effort.clone(), verbose: parsed.verbose, explicit_normal: parsed.normal }),
+        "compact" => compact_session_cmd(parsed.data_dir, parsed.cwd, parsed.session, parsed.small_model),
         "session" | "sessions" | "s" => session_cmd(parsed.args, parsed.data_dir, parsed.json),
         "stats" => stats_cmd(parsed.data_dir, parsed.all, parsed.crawl_dir),
         "projects" => projects_cmd(parsed.data_dir, parsed.json),
