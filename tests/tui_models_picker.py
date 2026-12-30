@@ -19,12 +19,16 @@ def central_lines(capture, first_row=4, last_row=25, first_col=24, last_col=97):
     return [row[first_col:last_col] for row in rows[first_row:last_row + 1]]
 
 
-def run(binary, label):
+def run(binary, label, multi=False):
     root = pathlib.Path(tempfile.mkdtemp(prefix=f"models-picker-{label}-"))
     server = ThreadingHTTPServer(("127.0.0.1", 0), bp.BenchHandler)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     project = bp.make_project(root, server.server_port)
+    if multi:
+        cfg = json.loads((project / "crush.json").read_text())
+        cfg["providers"]["local"]["models"] = [{"id": "synthetic-model", "name": "Synthetic One"}, {"id": "synthetic-two", "name": "Synthetic Two"}]
+        (project / "crush.json").write_text(json.dumps(cfg))
     data = root / "data"
     data.mkdir()
     session, _pid = bp.launch(binary, label, project, data, 120, 30, f"modelpick{label}")
@@ -67,11 +71,49 @@ def run(binary, label):
     return out
 
 
-def compare(upstream, blood):
+def run_multi(binary, label):
+    root = pathlib.Path(tempfile.mkdtemp(prefix=f"models-switch-{label}-"))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), bp.BenchHandler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    project = bp.make_project(root, server.server_port)
+    cfg = json.loads((project / "crush.json").read_text())
+    cfg["providers"]["local"]["models"] = [{"id": "synthetic-model", "name": "Synthetic One"}, {"id": "synthetic-two", "name": "Synthetic Two"}]
+    (project / "crush.json").write_text(json.dumps(cfg))
+    data = root / "data"
+    data.mkdir()
+    session, _pid = bp.launch(binary, label, project, data, 120, 30, f"modelsw{label}")
+    out = {"label": label, "passed": False}
+    try:
+        checks = {}
+        checks["ready"] = bp.wait_text(session, "NORMAL", timeout=5)[0]
+        bp.send(session, "C-l")
+        time.sleep(0.55)
+        out["initial"] = bp.capture(session)
+        checks["configured_rows_seen"] = "Synthetic One" in out["initial"] and "Synthetic Two" in out["initial"]
+        bp.send(session, "Down")
+        time.sleep(0.08)
+        bp.send(session, "Enter")
+        time.sleep(0.55)
+        out["after"] = bp.capture(session)
+        checks["sidebar_model_switched"] = "◇ Synthetic Two via local" in out["after"]
+        checks["notice_seen"] = "OKAY!  Large model changed to Synthetic Two" in out["after"]
+        out["passed"] = all(checks.values())
+        out["checks"] = checks
+    finally:
+        subprocess.run(["tmux", "kill-session", "-t", session], capture_output=True)
+        server.shutdown()
+    return out
+
+
+def compare(upstream, blood, upstream_multi, blood_multi):
     return {
         "initial_central_equal": central_lines(upstream["initial"]) == central_lines(blood["initial"]),
         "small_central_equal": central_lines(upstream["small"]) == central_lines(blood["small"]),
         "filter_central_equal": central_lines(upstream["filter"]) == central_lines(blood["filter"]),
+        "multi_initial_central_equal": central_lines(upstream_multi["initial"]) == central_lines(blood_multi["initial"]),
+        "upstream_multi_passed": upstream_multi["passed"],
+        "blood_multi_passed": blood_multi["passed"],
         "upstream_passed": upstream["passed"],
         "blood_passed": blood["passed"],
     }
@@ -82,7 +124,9 @@ def main():
     blood_bin = sys.argv[2] if len(sys.argv) > 2 else "/tmp/crush-blood-current"
     upstream = run(upstream_bin, "upstream")
     blood = run(blood_bin, "blood")
-    checks = compare(upstream, blood)
+    upstream_multi = run_multi(upstream_bin, "upstream")
+    blood_multi = run_multi(blood_bin, "blood")
+    checks = compare(upstream, blood, upstream_multi, blood_multi)
     report = {
         "suite": "tui_models_picker",
         "upstream_binary": upstream_bin,
@@ -93,6 +137,8 @@ def main():
         "checks": checks,
         "upstream_checks": upstream["checks"],
         "blood_checks": blood["checks"],
+        "upstream_multi_checks": upstream_multi["checks"],
+        "blood_multi_checks": blood_multi["checks"],
         "scope_note": "configured local fixture plus compact Catwalk v3.14.11 catalog; initial, small-mode, and measured prism filter rows are covered, while auth/actions/recents/mouse remain open",
     }
     print(json.dumps(report, indent=2, sort_keys=True))
