@@ -229,7 +229,7 @@ Real local X11 xterm screenshots at exact 80, 120, and 160 column geometry are s
 
 ## Provider transport hardening
 
-Provider chat, Responses, Anthropic, and model-discovery calls now share bounded response limits (16 MiB provider bodies, 4 MiB catalogs) and a bounded transient retry wrapper (four attempts, exponential backoff, 10 second deadline, including deliberate retry of interrupted POST streams). OpenAI-compatible SSE parsing preserves complete events before a syntactically truncated final event while malformed complete events fail closed, preventing a partial tail from erasing valid prior output or becoming an injected tool call. Scripted loopback evidence for that truncation case, oversized bodies, the full retry status matrix 408/425/429/500/502/503/504 with Retry-After coverage, key pairing and critical-header override containment, traversal, symlink escape, credential canaries, and process-group cleanup, and hard-timeout child cleanup is stored in `docs/integrations/security-adversarial-blood-2026-12-30.json`; the refreshed 2026-12-30 run passes 17/17 cases for the Blood binary. These are bootstrap safety controls, not proof of exact upstream policy parity.
+Provider chat, Responses, Anthropic, and model-discovery calls now share bounded response limits (16 MiB provider bodies, 4 MiB catalogs) and a bounded transient retry wrapper (four attempts, exponential backoff, 10 second deadline, including deliberate retry of interrupted POST streams). OpenAI-compatible SSE parsing preserves complete events before a syntactically truncated final event while malformed complete events fail closed, preventing a partial tail from erasing valid prior output or becoming an injected tool call. Scripted loopback evidence for that truncation case, oversized bodies, the upstream retry status matrix 408/429/500/502/503/504 with 425 deliberately non-retried plus Retry-After coverage, key pairing and critical-header override containment, traversal, symlink escape, credential canaries, and process-group cleanup, and hard-timeout child cleanup is stored in `docs/integrations/security-adversarial-blood-2026-12-30.json`; the refreshed 2026-12-30 run passes 17/17 cases for the Blood binary. These are bootstrap safety controls, not proof of exact upstream policy parity.
 
 ## Immediate milestone sequence
 
@@ -245,3 +245,15 @@ Provider chat, Responses, Anthropic, and model-discovery calls now share bounded
 10. Implement the first interactive terminal shell.
 
 This sequence is dependency-driven rather than claim-driven: a row is only marked **done** when its behavior is implemented in Blood and covered by tests or golden fixtures.
+
+
+### Upstream security differential, 2026-12-30
+
+The same synthetic loopback harness was also run against the exact upstream Go oracle at `b97e2cce1646ced0bcce9429ddc1ac8035cd56e9`; raw output is preserved in `docs/integrations/security-adversarial-upstream-b97e2cce-2026-12-30.json`. It is a differential baseline, not a vulnerability proof or a target to copy blindly. Important observations:
+
+- Upstream retries 408, 429, and 5xx statuses but does not retry 425; Blood now matches that matrix.
+- Upstream Anthropic uses `Authorization` for catalog discovery and `x-api-key` plus Anthropic SDK/session headers for `/v1/messages`; the harness assertion crashed after capturing that correct pairing, so the raw case needs manual interpretation.
+- Under `--yolo`, upstream tool output exposed synthetic parent-traversal, symlink-escape, and `.env` canaries to the mock provider. Blood intentionally keeps canonical workspace confinement and credential-file filtering as hardening rather than replicating that exposure.
+- Upstream accepted a multi-megabyte mock response without the Blood implementation's 16 MiB/4 MiB provider-body bounds in the tested path. Blood intentionally keeps bounded response memory as hardening.
+- Upstream accepted an extra header overriding a critical authentication header in the tested path. Blood intentionally contains such overrides.
+- Upstream has no bash `timeout_ms` parameter or `options.max_cost_usd`; those remain deliberate Blood security extensions rather than parity rows.

@@ -1795,7 +1795,7 @@ pub fn parse_sse_chat(text: str) -> ChatResponse fails { std.json.Bad } {
 
 
 priv fn retryable_provider_status(status: u16) -> bool {
-    status == 408 || status == 425 || status == 429 || status == 500 || status == 502 || status == 503 || status == 504
+    status == 408 || status == 429 || status == 500 || status == 502 || status == 503 || status == 504
 }
 
 priv fn discard_open_body(move handle: http.BodyHandle) needs { http.Client } {
@@ -2365,4 +2365,17 @@ test "configured catalog metadata feeds model selection" {
             }
         }
     }
+}
+
+
+test "provider retry matrix matches upstream retryable statuses" {
+    assert retryable_provider_status(408)
+    assert !retryable_provider_status(425)
+    assert retryable_provider_status(429)
+    assert retryable_provider_status(500)
+    assert retryable_provider_status(502)
+    assert retryable_provider_status(503)
+    assert retryable_provider_status(504)
+    assert !retryable_provider_status(400)
+    assert !retryable_provider_status(401)
 }

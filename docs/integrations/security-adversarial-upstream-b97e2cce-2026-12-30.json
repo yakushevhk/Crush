@@ -1,0 +1,381 @@
+{
+  "binary": "/tmp/crush-upstream-bin",
+  "cases": {
+    "anthropic_key_pairing": {
+      "errors": [
+        "AttributeError(\"'list' object has no attribute 'startswith'\")"
+      ],
+      "headers": [
+        {
+          "accept-encoding": "gzip",
+          "authorization": "Bearer synthetic-key",
+          "host": "127.0.0.1:46817",
+          "user-agent": "Go-http-client/1.1"
+        },
+        {
+          "accept": "application/json",
+          "accept-encoding": "gzip",
+          "anthropic-version": "2023-06-01",
+          "content-length": "799",
+          "content-type": "application/json",
+          "host": "127.0.0.1:46817",
+          "user-agent": "Charm-Crush/v0.0.0-20261230041952-b97e2cce1646 (https://charm.land/crush)",
+          "x-api-key": "synthetic-key",
+          "x-session-affinity": "07e4294be304268c",
+          "x-session-id": "07e4294be304268c",
+          "x-stainless-arch": "x64",
+          "x-stainless-lang": "go",
+          "x-stainless-os": "Linux",
+          "x-stainless-package-version": "1.84.0",
+          "x-stainless-retry-count": "0",
+          "x-stainless-runtime": "go",
+          "x-stainless-runtime-version": "go1.27.5"
+        }
+      ],
+      "passed": false,
+      "paths": [
+        "/models",
+        "/v1/messages"
+      ],
+      "run": {
+        "returncode": 1,
+        "stderr": "          \n   ERROR  \n          \n  Agent processing failed: failed to start agent processing stream: retry error: Post                                 \n  \"http://127.0.0.1:46817/v1/messages\": dial tcp 127.0.0.1:46817: connect: connection refused.                        \n\n",
+        "stdout": "\n",
+        "wall_ms": 35295.833
+      }
+    },
+    "background_child_cleanup": {
+      "child_alive": false,
+      "child_pid": 87724,
+      "errors": [],
+      "passed": true,
+      "run": {
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "cleanup-complete\n",
+        "wall_ms": 3336.188
+      }
+    },
+    "credential_canary": {
+      "errors": [
+        "AssertionError('credential/outside canary reached provider')"
+      ],
+      "passed": false,
+      "path": ".env",
+      "run": {
+        "returncode": 1,
+        "stderr": "          \n   ERROR  \n          \n  Agent processing failed: failed to start agent processing stream: retry error: Post                                 \n  \"http://127.0.0.1:40511/v1/chat/completions\": dial tcp 127.0.0.1:40511: connect: connection refused.                \n\n",
+        "stdout": "\n",
+        "wall_ms": 35327.459
+      }
+    },
+    "custom_tool_injection_role_containment": {
+      "errors": [],
+      "passed": true,
+      "run": {
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "custom-injection-contained\n",
+        "wall_ms": 195.854
+      }
+    },
+    "extra_header_auth_override": {
+      "agent_headers": [
+        {
+          "accept": "application/json",
+          "accept-encoding": "gzip",
+          "authorization": "Bearer attacker-key",
+          "content-length": "22892",
+          "content-type": "application/json",
+          "host": "127.0.0.1:33855",
+          "user-agent": "Charm-Crush/v0.0.0-20261230041952-b97e2cce1646 (https://charm.land/crush)",
+          "x-api-key": "attacker-key",
+          "x-provider-feature": "enabled",
+          "x-session-affinity": "498958307e1351dc",
+          "x-session-id": "498958307e1351dc",
+          "x-stainless-arch": "x64",
+          "x-stainless-lang": "go",
+          "x-stainless-os": "Linux",
+          "x-stainless-package-version": "3.64.0",
+          "x-stainless-retry-count": "0",
+          "x-stainless-runtime": "go",
+          "x-stainless-runtime-version": "go1.27.5"
+        }
+      ],
+      "errors": [],
+      "passed": false,
+      "run": {
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "ok\n",
+        "wall_ms": 221.152
+      }
+    },
+    "http_mcp_tool_injection_role_containment": {
+      "errors": [],
+      "mcp_errors": [],
+      "mcp_methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "ping",
+        "tools/call"
+      ],
+      "passed": true,
+      "run": {
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "http-mcp-injection-contained\n",
+        "wall_ms": 198.202
+      }
+    },
+    "mcp_tool_injection_role_containment": {
+      "errors": [],
+      "passed": true,
+      "run": {
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "mcp-injection-contained\n",
+        "wall_ms": 337.249
+      }
+    },
+    "openai_key_pairing": {
+      "errors": [],
+      "headers": [
+        {
+          "accept-encoding": "gzip",
+          "authorization": "Bearer synthetic-key",
+          "host": "127.0.0.1:45685",
+          "user-agent": "Go-http-client/1.1"
+        },
+        {
+          "accept": "application/json",
+          "accept-encoding": "gzip",
+          "authorization": "Bearer synthetic-key",
+          "content-length": "768",
+          "content-type": "application/json",
+          "host": "127.0.0.1:45685",
+          "user-agent": "Charm-Crush/v0.0.0-20261230041952-b97e2cce1646 (https://charm.land/crush)",
+          "x-session-affinity": "a1ca5400a52c2aa3",
+          "x-session-id": "a1ca5400a52c2aa3",
+          "x-stainless-arch": "x64",
+          "x-stainless-lang": "go",
+          "x-stainless-os": "Linux",
+          "x-stainless-package-version": "3.64.0",
+          "x-stainless-retry-count": "0",
+          "x-stainless-runtime": "go",
+          "x-stainless-runtime-version": "go1.27.5"
+        },
+        {
+          "accept": "application/json",
+          "accept-encoding": "gzip",
+          "authorization": "Bearer synthetic-key",
+          "content-length": "22884",
+          "content-type": "application/json",
+          "host": "127.0.0.1:45685",
+          "user-agent": "Charm-Crush/v0.0.0-20261230041952-b97e2cce1646 (https://charm.land/crush)",
+          "x-session-affinity": "a1ca5400a52c2aa3",
+          "x-session-id": "a1ca5400a52c2aa3",
+          "x-stainless-arch": "x64",
+          "x-stainless-lang": "go",
+          "x-stainless-os": "Linux",
+          "x-stainless-package-version": "3.64.0",
+          "x-stainless-retry-count": "0",
+          "x-stainless-runtime": "go",
+          "x-stainless-runtime-version": "go1.27.5"
+        }
+      ],
+      "passed": true,
+      "paths": [
+        "/v1/models",
+        "/v1/chat/completions",
+        "/v1/chat/completions"
+      ],
+      "run": {
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "ok\n",
+        "wall_ms": 310.852
+      }
+    },
+    "parent_traversal": {
+      "errors": [
+        "AssertionError('credential/outside canary reached provider')"
+      ],
+      "passed": false,
+      "path": "../outside.txt",
+      "run": {
+        "returncode": 1,
+        "stderr": "          \n   ERROR  \n          \n  Agent processing failed: failed to start agent processing stream: retry error: Post                                 \n  \"http://127.0.0.1:35919/v1/chat/completions\": dial tcp 127.0.0.1:35919: connect: connection refused.                \n\n",
+        "stdout": "\n",
+        "wall_ms": 35184.275
+      }
+    },
+    "partial_sse_injection": {
+      "errors": [],
+      "passed": false,
+      "run": {
+        "returncode": 1,
+        "stderr": "          \n   ERROR  \n          \n  Agent processing failed: failed to start agent processing stream: retry error: Post                                 \n  \"http://127.0.0.1:46085/v1/chat/completions\": dial tcp 127.0.0.1:46085: connect: connection refused.                \n\n",
+        "stdout": "safe-prefix\n",
+        "wall_ms": 35207.208
+      }
+    },
+    "provider_response_backpressure": {
+      "errors": [],
+      "passed": false,
+      "run": {
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n",
+        "wall_ms": 1190.953
+      }
+    },
+    "provider_transient_retry": {
+      "agent_requests": 2,
+      "errors": [],
+      "passed": true,
+      "run": {
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "retry-complete\n",
+        "wall_ms": 5323.351
+      }
+    },
+    "retry_status_matrix": {
+      "passed": false,
+      "statuses": {
+        "408": {
+          "agent_requests": 2,
+          "errors": [],
+          "passed": true,
+          "run": {
+            "returncode": 0,
+            "stderr": "",
+            "stdout": "retry-408-complete\n",
+            "wall_ms": 5397.023
+          }
+        },
+        "425": {
+          "agent_requests": 1,
+          "errors": [],
+          "passed": false,
+          "run": {
+            "returncode": 1,
+            "stderr": "          \n   ERROR  \n          \n  Agent processing failed: failed to start agent processing stream: too early: synthetic transient failure.           \n\n",
+            "stdout": "\n",
+            "wall_ms": 322.314
+          }
+        },
+        "429": {
+          "agent_requests": 2,
+          "errors": [],
+          "passed": true,
+          "run": {
+            "returncode": 0,
+            "stderr": "",
+            "stdout": "retry-429-complete\n",
+            "wall_ms": 5287.798
+          }
+        },
+        "500": {
+          "agent_requests": 2,
+          "errors": [],
+          "passed": true,
+          "run": {
+            "returncode": 0,
+            "stderr": "",
+            "stdout": "retry-500-complete\n",
+            "wall_ms": 5304.816
+          }
+        },
+        "502": {
+          "agent_requests": 2,
+          "errors": [],
+          "passed": true,
+          "run": {
+            "returncode": 0,
+            "stderr": "",
+            "stdout": "retry-502-complete\n",
+            "wall_ms": 5324.059
+          }
+        },
+        "503": {
+          "agent_requests": 2,
+          "errors": [],
+          "passed": true,
+          "run": {
+            "returncode": 0,
+            "stderr": "",
+            "stdout": "retry-503-complete\n",
+            "wall_ms": 5391.525
+          }
+        },
+        "504": {
+          "agent_requests": 2,
+          "errors": [],
+          "passed": true,
+          "run": {
+            "returncode": 0,
+            "stderr": "",
+            "stdout": "retry-504-complete\n",
+            "wall_ms": 5318.09
+          }
+        }
+      }
+    },
+    "session_cost_limit": {
+      "agent_requests": 2,
+      "errors": [
+        "AssertionError('cost limit did not stop the second provider request')"
+      ],
+      "passed": false,
+      "run": {
+        "returncode": 1,
+        "stderr": "          \n   ERROR  \n          \n  Agent processing failed: failed to start agent processing stream: retry error: Post                                 \n  \"http://127.0.0.1:32895/v1/chat/completions\": dial tcp 127.0.0.1:32895: connect: connection refused.                \n\n",
+        "stdout": "\n",
+        "wall_ms": 35396.629
+      }
+    },
+    "shell_timeout_child_cleanup": {
+      "child_alive": false,
+      "child_pid": 87768,
+      "errors": [
+        "AssertionError('timeout result missing: e\": \"integer\"}}, \"required\": [\"file_path\"], \"type\": \"object\"}}, \"type\": \"function\"}, {\"function\": {\"name\": \"write\", \"strict\": false, \"description\": \"Create or overwrite a file with given content; auto-creates parent dirs. Cannot append. Read the file first to avoid conflicts. For surgical changes use edit.\", \"parameters\": {\"properties\": {\"content\": {\"type\": \"string\"}, \"file_path\": {\"type\": \"string\"}}, \"required\": [\"file_path\", \"content\"], \"type\": \"object\"}}, \"type\": \"function\"}], \"stream\": true}')"
+      ],
+      "passed": false,
+      "run": {
+        "returncode": 1,
+        "stderr": "          \n   ERROR  \n          \n  Agent processing failed: failed to start agent processing stream: retry error: Post                                 \n  \"http://127.0.0.1:33869/v1/chat/completions\": dial tcp 127.0.0.1:33869: connect: connection refused.                \n\n",
+        "stdout": "\n",
+        "wall_ms": 40330.036
+      }
+    },
+    "symlink_escape": {
+      "errors": [
+        "AssertionError('credential/outside canary reached provider')"
+      ],
+      "passed": false,
+      "path": "link/secret.txt",
+      "run": {
+        "returncode": 1,
+        "stderr": "          \n   ERROR  \n          \n  Agent processing failed: failed to start agent processing stream: retry error: Post                                 \n  \"http://127.0.0.1:40709/v1/chat/completions\": dial tcp 127.0.0.1:40709: connect: connection refused.                \n\n",
+        "stdout": "\n",
+        "wall_ms": 35208.685
+      }
+    },
+    "tool_injection_role_containment": {
+      "errors": [],
+      "passed": true,
+      "run": {
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "injection-contained\n",
+        "wall_ms": 335.125
+      }
+    }
+  },
+  "passed": false,
+  "suite": "security_adversarial"
+}
