@@ -73,7 +73,7 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 | plugins | partial | GitHub pin/hash/update/trusted shell load | exact precedence/trust diagnostics |
 | skills | partial | discovery/injection | validation/catalog/tracking/symlink trust |
 | MCP config | partial | stdio/http, env/headers/tool filters; prompt list/get projection added | OAuth/SSE/persistent channels/health/upstream prompt UX |
-| LSP config | missing | no LSP config application | command/filetypes/root markers/options/env |
+| LSP config | missing | no LSP config application | command/filetypes/options/env |
 | keybindings/theme/editor config | missing | — | TUI-only surfaces |
 | compaction options | partial | prune_tool_results/tail_tokens decode and feed request-view pruning | exact defaults/disable semantics, memory/manual checkpoints |
 | attribution/git config | missing | dangerous command checks only | commit trailers/attribution |

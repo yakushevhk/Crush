@@ -33,7 +33,7 @@ while True:
         write_message({"jsonrpc":"2.0","id":msg["id"],"result":{"capabilities":{}}})
     elif method == "textDocument/didOpen":
         uri = msg["params"]["textDocument"]["uri"]
-        write_message({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"diagnostics":[{"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":5}},"severity":1,"source":"fake-lsp","message":"synthetic semantic error " + os.environ.get("FAKE_LSP_ENV", "missing")}]}})
+        write_message({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"diagnostics":[{"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":5}},"severity":1,"source":"fake-lsp","message":"synthetic semantic error " + os.environ.get("FAKE_LSP_ENV", "missing") + " cwd " + os.getcwd()}]}})
     elif method == "shutdown":
         write_message({"jsonrpc":"2.0","id":msg["id"],"result":None})
     elif method == "exit":
@@ -63,8 +63,8 @@ class MockProvider:
                             msg=tool_message('call_lsp','lsp_diagnostics',{})
                         elif count == 2:
                             assert '<project_diagnostics>' in json.dumps(body), json.dumps(body)
-                            assert 'sample.py' in json.dumps(body), json.dumps(body)
-                            msg=tool_message('call_lsp_file','lsp_diagnostics',{'file_path':'sample.py'})
+                            assert 'pkg/sample.py' in json.dumps(body), json.dumps(body)
+                            msg=tool_message('call_lsp_file','lsp_diagnostics',{'file_path':'pkg/sample.py'})
                         elif count == 3:
                             assert 'synthetic semantic error' in json.dumps(body), json.dumps(body)
                             assert 'fake-lsp' in json.dumps(body), json.dumps(body)
@@ -92,13 +92,14 @@ def main():
     try:
         project,data,config=tmp/'project',tmp/'data',tmp/'config'
         project.mkdir(); data.mkdir(); config.mkdir()
-        (project/'sample.py').write_text('def broken(:\n    pass\n')
+        (project/'pkg').mkdir(); (project/'pkg'/'sample.py').write_text('def broken(:\n    pass\n')
         fake=project/'fake_lsp.py'; fake.write_text(FAKE_LSP); fake.chmod(0o755)
         provider=MockProvider(); thread=threading.Thread(target=provider.serve,daemon=True); thread.start(); provider.ready.wait(5)
+        (project/'lsp-root.marker').write_text('root')
         (project/'crush.json').write_text(json.dumps({
             'providers': {'local': {'type':'openai-compat','base_url':f'http://127.0.0.1:{provider.port}/v1','api_key':'synthetic','models':[{'id':'synthetic-model'}]}},
             'models': {'large': {'provider':'local','model':'synthetic-model'}},
-            'lsp': {'fake': {'command':'python3','args':[str(fake)],'filetypes':['py'],'timeout':5,'env':{'FAKE_LSP_ENV':'injected'}}},
+            'lsp': {'fake': {'command':'python3','args':[str(fake)],'filetypes':['py'],'root_markers':['lsp-root.marker'],'timeout':5,'env':{'FAKE_LSP_ENV':'injected'}}},
         }))
         env=os.environ.copy(); env['CRUSH_DATA_DIR']=str(data); env['CRUSH_CONFIG_DIR']=str(config)
         started=time.perf_counter()
@@ -106,6 +107,7 @@ def main():
         wall_ms=round((time.perf_counter()-started)*1000,3)
         thread.join(8)
         checks={
+            'root_marker_workspace':str(project) in json.dumps(provider.requests),
             'exit_zero':proc.returncode==0,
             'final_answer':'lsp-complete' in proc.stdout,
             'three_agent_requests':provider.agent_requests==3,
