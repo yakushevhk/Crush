@@ -143,6 +143,29 @@ pub struct NamedCustomTool {
 }
 
 
+/// One language-server declaration. `init_options` is sent in initialize and
+/// `options` is the server-specific settings object; runtime LSP transport is
+/// implemented separately from this configuration schema.
+@derive(std.Json, std.Eq, std.Show)
+pub struct LspConfig {
+    pub disabled: bool = false,
+    pub command: str = "",
+    pub args: Vec<str> = [],
+    pub env: Map<str, str> = Map.new(),
+    pub filetypes: Vec<str> = [],
+    pub root_markers: Vec<str> = [],
+    pub init_options: std.json.Value = std.json.Value.Null,
+    pub options: std.json.Value = std.json.Value.Null,
+    pub timeout: u64 = 0,
+}
+
+/// An LSP server plus the key under which configuration declared it.
+@derive(std.Eq, std.Show)
+pub struct NamedLspServer {
+    pub name: str = "",
+    pub config: LspConfig = LspConfig {},
+}
+
 /// One MCP server declaration. Only stdio command servers are executable in
 /// this milestone; HTTP/SSE fields are retained in the decoded shape.
 @derive(std.Json, std.Eq, std.Show)
@@ -205,6 +228,7 @@ pub struct CrushConfig {
     pub hooks: Map<str, Vec<HookConfig>> = Map.new(),
     pub custom_tools: Map<str, CustomToolConfig> = Map.new(),
     pub mcp: Map<str, McpServerConfig> = Map.new(),
+    pub lsp: Map<str, LspConfig> = Map.new(),
     pub env: Map<str, str> = Map.new(),
 }
 
@@ -820,6 +844,28 @@ priv fn apply_shell_mcp(mut cfg: CrushConfig, args: Vec<str>) {
     cfg.mcp.insert(name.clone(), server)
 }
 
+priv fn apply_shell_lsp(mut cfg: CrushConfig, args: Vec<str>) {
+    if args.len() < 2 { return }
+    let verb = args[0]
+    let name = args[1]
+    if verb == "remove" || verb == "rm" {
+        let _ = cfg.lsp.remove(name)
+        return
+    }
+    if verb != "add" { return }
+    let server = if cfg.lsp.lookup(name) is .Some(existing) { existing.clone() } else { LspConfig {} }
+    if shell_flag_value(args, "--command") is .Some(value) { server.command = value.clone() }
+    if shell_flag_value(args, "--timeout") is .Some(value) { server.timeout = shell_u64(value, 0) }
+    if shell_flag_value(args, "--disabled") is .Some(value) { server.disabled = shell_bool(value) }
+    if shell_flag_value(args, "--init-options") is .Some(value) { server.init_options = shell_json_value(value) }
+    if shell_flag_value(args, "--options") is .Some(value) { server.options = shell_json_value(value) }
+    for value in shell_flag_values(args, "--args") { server.args.push(value.clone()) }
+    for value in shell_flag_values(args, "--filetypes") { server.filetypes.push(value.clone()) }
+    for value in shell_flag_values(args, "--root-markers") { server.root_markers.push(value.clone()) }
+    shell_insert_pairs(mut server.env, args, "--env")
+    cfg.lsp.insert(name.clone(), server)
+}
+
 priv fn apply_shell_hook(mut cfg: CrushConfig, args: Vec<str>) {
     if args.len() < 2 { return }
     let verb = args[0]
@@ -954,6 +1000,7 @@ priv fn apply_shell_record(mut cfg: CrushConfig, fields: Vec<str>) {
     if kind == "provider" { apply_shell_provider(mut cfg, args) }
     if kind == "model" { apply_shell_model(mut cfg, args) }
     if kind == "mcp" { apply_shell_mcp(mut cfg, args) }
+    if kind == "lsp" { apply_shell_lsp(mut cfg, args) }
     if kind == "hook" { apply_shell_hook(mut cfg, args) }
     if kind == "permissions" { apply_shell_permissions(mut cfg, args) }
     if kind == "option" { apply_shell_option(mut cfg, args) }
@@ -1129,6 +1176,13 @@ priv fn merge_config(base: CrushConfig, overlay: CrushConfig) -> CrushConfig {
         }
     }
     out.mcp = mcp
+    let lsp = base.lsp.clone()
+    for key in overlay.lsp.keys_view() {
+        if overlay.lsp.lookup(key) is .Some(value) {
+            lsp.insert(key.clone(), value.clone())
+        }
+    }
+    out.lsp = lsp
     let env = base.env.clone()
     for key in overlay.env.keys_view() {
         if overlay.env.lookup(key) is .Some(value) {
@@ -1382,6 +1436,7 @@ permissions allow view ls
 permissions deny deploy
 permissions safe "go build"
 mcp add filesystem --command node --args /x --args "--flag with space" --env A "b c" --header X-Test "header value"
+lsp add go --command gopls --args serve --filetypes go --filetypes mod --root-markers go.mod --env GOTOOLCHAIN local --timeout 60 --init-options '{"completeUnimported":true}' --options '{"staticcheck":true}'
 hook add PreToolUse --matcher '^bash$' --command 'echo hook' --name no-test
 tool add jira_search --description 'Search Jira' --param jql 'JQL query' --required jql --command 'echo "$jql"'
 tool action jira_search exact --description 'Exact search' --param key 'Issue key' --required key --skip-permission true --command 'echo "$key"'
@@ -1407,6 +1462,15 @@ option default-mode yolo
     assert server.args.contains("--flag with space")
     assert server.env.get("A")? == "b c"
     assert server.headers.get("X-Test")? == "header value"
+    let lsp_server = cfg.lsp.get("go")?
+    assert lsp_server.command == "gopls"
+    assert lsp_server.args.contains("serve")
+    assert lsp_server.filetypes.contains("go") && lsp_server.filetypes.contains("mod")
+    assert lsp_server.root_markers.contains("go.mod")
+    assert lsp_server.env.get("GOTOOLCHAIN")? == "local"
+    assert lsp_server.timeout == 60
+    assert std.json.encode(lsp_server.init_options).contains("completeUnimported")
+    assert std.json.encode(lsp_server.options).contains("staticcheck")
     let hooks = cfg.hooks.get("PreToolUse")?
     assert hooks.len() == 1 && hooks[0].command == "echo hook"
     let tool = cfg.custom_tools.get("jira_search")?
@@ -1509,6 +1573,19 @@ test "catwalk v2 file migration persists atomically and removes legacy keys" {
         assert !rewritten.contains("effort_levels")
         let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
     }
+}
+
+test "json config decodes lsp server metadata" {
+    let cfg = decode_json(r#"{"lsp":{"go":{"command":"gopls","args":["serve"],"env":{"GOTOOLCHAIN":"local"},"filetypes":["go","mod"],"root_markers":["go.mod"],"init_options":{"completeUnimported":true},"options":{"staticcheck":true},"timeout":60}}}"#)?
+    let server = cfg.lsp.get("go")?
+    assert server.command == "gopls"
+    assert server.args.contains("serve")
+    assert server.env.get("GOTOOLCHAIN")? == "local"
+    assert server.filetypes.contains("mod")
+    assert server.root_markers.contains("go.mod")
+    assert server.timeout == 60
+    assert std.json.encode(server.init_options).contains("completeUnimported")
+    assert std.json.encode(server.options).contains("staticcheck")
 }
 
 test "legacy string provider models normalize to catalog objects" {
