@@ -83,12 +83,44 @@ def canonical_cell(cell):
     return char, merged
 
 
-def compare_sgr_lines(upstream_lines, blood_lines, canonical=False):
+def blank_dynamic_placeholders(cells):
+    plain = "".join(ch for ch, _ in cells)
+    values = (
+        "Working!", "Working...", "Brrrrr...", "Prrrrrrrr...", "Processing...", "Thinking...",
+        "Ready!", "Ready...", "Ready?", "Ready for instructions",
+    )
+    out = list(cells)
+    for value in values:
+        needle = "> " + value
+        at = plain.find(needle)
+        if at >= 0:
+            for col in range(at + 2, min(len(out), at + 2 + len(value))):
+                out[col] = (" ", dict(out[col][1]))
+    start = 0
+    while True:
+        at = plain.find(" in ", start)
+        if at < 0:
+            break
+        digit_at = at + 4
+        end = digit_at
+        while end < len(plain) and plain[end].isdigit():
+            end += 1
+        if end > digit_at and plain[end:end + 2] == "s ":
+            for col in range(digit_at, min(len(out), end)):
+                out[col] = (" ", dict(out[col][1]))
+        start = end
+    return out
+
+
+def compare_sgr_lines(upstream_lines, blood_lines, canonical=False, normalize_placeholders=False):
     rows = []
     total = 0
     for row, (upstream, blood) in enumerate(zip(upstream_lines, blood_lines)):
         left = parse_cells(upstream)
         right = parse_cells(blood)
+        if normalize_placeholders:
+            left = blank_dynamic_placeholders(left)
+            right = blank_dynamic_placeholders(right)
         count = max(len(left), len(right))
         mismatches = []
         for col in range(count):

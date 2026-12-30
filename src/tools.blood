@@ -1858,12 +1858,14 @@ priv fn confirm_permission(name: str, args: std.json.Value) -> str needs { std.s
     } else {
         file_path_field(args) ?? string_field(args, "url") ?? ""
     }
+    let description = string_field(args, "description") ?? ""
+    let description_suffix = if description.is_empty() { "" } else { " [$description]" }
     if detail.is_empty() {
-        if !permission_write("\nPermission required: allow $name? [y]es once/[s]ession/[N]o ") { return "no" }
+        if !permission_write("\nPermission required: allow $name$description_suffix? [y]es once/[s]ession/[N]o ") { return "no" }
     } else if name == "bash" && !program_permission_key(detail).is_empty() {
-        if !permission_write("\nPermission required: allow $name `$detail`? [y]es once/[s]ession exact/[p]rogram/[N]o ") { return "no" }
+        if !permission_write("\nPermission required: allow $name `$detail`$description_suffix? [y]es once/[s]ession exact/[p]rogram/[N]o ") { return "no" }
     } else {
-        if !permission_write("\nPermission required: allow $name `$detail`? [y]es once/[s]ession/[N]o ") { return "no" }
+        if !permission_write("\nPermission required: allow $name `$detail`$description_suffix? [y]es once/[s]ession/[N]o ") { return "no" }
     }
     let answer = try {
         terminal_io.read_line()?

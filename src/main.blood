@@ -865,6 +865,7 @@ $arg_prompt" }
         }
         let answer = outcome.text.clone()
         let last_prompt_tokens: u64 = 0
+        let last_completion_tokens: u64 = 0
         try {
             if outcome.failed {
             append_log(data_dir(custom_data_dir), "ERROR", "run failed session=$session_id error=${outcome.error}")
@@ -877,6 +878,7 @@ $arg_prompt" }
                     let usage_metadata = std.json.decode<agent.AssistantMetadata>(event.metadata_json) ?? agent.AssistantMetadata {}
                     run_cost += usage_metadata.cost
                     if usage_metadata.prompt_tokens > 0 { last_prompt_tokens = usage_metadata.prompt_tokens }
+                    if usage_metadata.completion_tokens > 0 { last_completion_tokens = usage_metadata.completion_tokens }
                 }
                 let message = session.make_message(session_id, event.role, event.content)?
                 message.provider = selection.provider.clone()
@@ -887,7 +889,7 @@ $arg_prompt" }
                 session.append_message(store, message)?
             }
             session.sync_meta(store, session_id)?
-            session.add_usage(store, session_id, outcome.prompt_tokens, outcome.completion_tokens, outcome.total_tokens, run_cost)?
+            session.add_usage(store, session_id, last_prompt_tokens, last_completion_tokens, outcome.total_tokens, run_cost)?
         } catch {
             std.sys.IoError { .. } => {
                 print_err("crush: response received, but writing the assistant transcript failed")

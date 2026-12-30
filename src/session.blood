@@ -204,11 +204,13 @@ pub fn delete(store: Store, id: str) -> bool needs { std.sys.Fs, std.sys.Process
     }
 }
 
-/// Add token usage from one completed agent run to session metadata.
+/// Record token usage from one completed agent run. Prompt and completion
+/// counters mirror upstream: they describe the latest provider step rather
+/// than a cumulative sum, while total tokens and cost remain cumulative.
 pub fn add_usage(store: Store, id: str, prompt: u64, completion: u64, total: u64, cost: f64) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let meta = load_meta(store, id)?
-    meta.prompt_tokens += prompt
-    meta.completion_tokens += completion
+    if prompt > 0 { meta.prompt_tokens = prompt }
+    if completion > 0 { meta.completion_tokens = completion }
     meta.total_tokens += total
     meta.cost += cost
     meta.updated_unix_ms = now_unix_ms()
