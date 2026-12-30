@@ -294,7 +294,7 @@ priv struct CompactionWriteResult {
 
 /// Generate and append one checkpoint for an already resolved session id. The
 /// journal remains append-only; the checkpoint is a provider-view boundary.
-priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Store, session_id: str, options: CompactionWriteOptions) -> CompactionWriteResult needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, http.Client } {
+priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Store, session_id: str, options: CompactionWriteOptions, bridge: view agent_events.AgentBridge) -> CompactionWriteResult needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, http.Client } {
     let maybe_opened: Option<session.Opened> = try {
         .Some(session.open(store, session_id)?)
     } catch {
@@ -330,7 +330,7 @@ priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Stor
         std.os.Errno { .. } => return CompactionWriteResult { error: "could not allocate a compaction checkpoint id" },
     }
     let transcript_path = write_compaction_transcript(options.data_root, session_id, message.id, opened.messages) ?? ""
-    let summary = agent.summarize_conversation(selection, agent.transcript_history(opened.messages), options.instructions, transcript_path)
+    let summary = agent.summarize_conversation(selection, agent.transcript_history(opened.messages), options.instructions, transcript_path, bridge)
     if summary.is_empty() {
         return CompactionWriteResult { error: "compaction did not produce a summary" }
     }
@@ -369,6 +369,8 @@ When you need an exact quote, error message, or file body from before this check
     checkpoint.push("
 </compaction_info>")
     message.content = checkpoint.clone()
+    message.model = selection.model.clone()
+    message.provider = selection.provider.clone()
     message.metadata_json = if options.preview { r#"{"crush_compaction_preview":true,"format":"blood-bootstrap-v1"}"# } else { r#"{"crush_compaction_checkpoint":true,"format":"blood-bootstrap-v1"}"# }
     let wrote = try {
         session.append_message(store, message)?
@@ -432,7 +434,9 @@ priv fn compact_session_cmd(input: CompactCommandInput) -> u8 needs { std.sys.En
         print_err("crush: no session available to compact")
         return 1
     }
-    let compacted = write_compaction_checkpoint(cfg, store, session_id, CompactionWriteOptions { small_model_override: small_model_override.clone(), data_root: data_dir(custom_data_dir) })
+    let no_bridge = agent_events.AgentBridge {}
+    let compacted = write_compaction_checkpoint(cfg, store, session_id, CompactionWriteOptions { small_model_override: small_model_override.clone(), data_root: data_dir(custom_data_dir) }, no_bridge)
+    agent_events.AgentBridge.release(move no_bridge)
     if !compacted.error.is_empty() {
         print_err("crush: ${compacted.error}")
         return 1
@@ -943,7 +947,7 @@ $arg_prompt" }
             print_err(text)
             return 1
         }
-        let compacted = write_compaction_checkpoint(cfg, store, session_id, CompactionWriteOptions { small_model_override, instructions: options.compaction_instructions.clone(), data_root: data_dir(options.custom_data_dir), preview: options.compaction_preview })
+        let compacted = write_compaction_checkpoint(cfg, store, session_id, CompactionWriteOptions { small_model_override, instructions: options.compaction_instructions.clone(), data_root: data_dir(options.custom_data_dir), preview: options.compaction_preview }, bridge)
         if bridge_cancel_requested(bridge) { return 1 }
         if !compacted.error.is_empty() {
             let text = "crush: ${compacted.error}"
@@ -1161,7 +1165,9 @@ $arg_prompt" }
             },
         }
         if agent.should_auto_compact(last_prompt_tokens, selection.context_window, selection.max_tokens) {
-            let auto_compacted = write_compaction_checkpoint(cfg, store, session_id, CompactionWriteOptions { small_model_override: small_model_override.clone(), data_root: data_dir(custom_data_dir) })
+            let auto_bridge = agent_events.AgentBridge {}
+            let auto_compacted = write_compaction_checkpoint(cfg, store, session_id, CompactionWriteOptions { small_model_override: small_model_override.clone(), data_root: data_dir(custom_data_dir) }, auto_bridge)
+            agent_events.AgentBridge.release(move auto_bridge)
             if auto_compacted.error.is_empty() {
                 run_warn(bridge, "crush: auto-compacted session $session_id (${auto_compacted.hidden_count} messages summarized)")
             } else {

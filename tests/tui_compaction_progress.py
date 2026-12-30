@@ -26,6 +26,7 @@ def normalize_capture(text):
     lines = []
     for line in text.splitlines():
         line = re.sub(r"^   \S{15} Summarizing \d+s", "   <SCRAMBLE> Summarizing Ns", line)
+        line = re.sub(r"^   \S{15} \d+s", "   <SCRAMBLE> Ns", line)
         line = re.sub(r"in \d+s", "in Ns", line)
         line = re.sub(r"\d\d:\d\d", "TIME", line)
         for char in SPINNER_CHARS:
@@ -51,8 +52,8 @@ def normalize_final_card(capture):
     start = next((index for index, line in enumerate(lines) if ">8" in line), None)
     if start is None:
         return []
-    card = lines[start:start + 9]
-    while len(card) < 9:
+    card = lines[start:start + 11]
+    while len(card) < 11:
         card.append("")
     out = []
     for line in card:
@@ -86,14 +87,17 @@ def run_one(binary, side, project, root):
         bp.send(session, "slowcompact")
         bp.send(session, "Enter")
         time.sleep(0.7)
+        initial = bp.capture(session)
+        initial_raw = capture_raw(session)
+        time.sleep(0.8)
         mid = bp.capture(session)
         mid_raw = capture_raw(session)
-        deadline = time.time() + 5
-        while time.time() < deadline and "compact-token" not in bp.capture(session):
+        deadline = time.time() + 8
+        while time.time() < deadline and "Replaced " not in bp.capture(session):
             time.sleep(0.05)
         final = bp.capture(session)
         stats = bp.proc_stats(pid) if pid else None
-        return {"dialog": dialog, "mid": mid, "mid_raw": mid_raw, "final": final, "stats": stats}
+        return {"dialog": dialog, "initial": initial, "initial_raw": initial_raw, "mid": mid, "mid_raw": mid_raw, "final": final, "stats": stats}
     finally:
         subprocess.run(["tmux", "kill-session", "-t", session], capture_output=True)
 
@@ -112,9 +116,15 @@ def main():
     finally:
         server.shutdown()
         server.server_close()
+    upstream_initial_rows = normalize_capture(upstream["initial"])
+    blood_initial_rows = normalize_capture(blood["initial"])
+    initial_diffs = [{"row": index + 1, "upstream": upstream_initial_rows[index], "blood": blood_initial_rows[index]} for index in range(30) if upstream_initial_rows[index] != blood_initial_rows[index]]
     upstream_rows = normalize_capture(upstream["mid"])
     blood_rows = normalize_capture(blood["mid"])
     diffs = [{"row": index + 1, "upstream": upstream_rows[index], "blood": blood_rows[index]} for index in range(30) if upstream_rows[index] != blood_rows[index]]
+    upstream_initial_pill_raw = normalize_raw_spinner(upstream["initial_raw"]).splitlines()[20:23]
+    blood_initial_pill_raw = normalize_raw_spinner(blood["initial_raw"]).splitlines()[20:23]
+    initial_pill_sgr = compare_sgr_lines(upstream_initial_pill_raw, blood_initial_pill_raw, canonical=True)
     upstream_pill_raw = normalize_raw_spinner(upstream["mid_raw"]).splitlines()[20:23]
     blood_pill_raw = normalize_raw_spinner(blood["mid_raw"]).splitlines()[20:23]
     pill_sgr = compare_sgr_lines(upstream_pill_raw, blood_pill_raw, canonical=True)
@@ -134,12 +144,17 @@ def main():
         "blood_result": "compact-token" in blood["final"],
         "upstream_no_child_processes": upstream["stats"] is not None and upstream["stats"].get("children") == 0,
         "blood_no_child_processes": blood["stats"] is not None and blood["stats"].get("children") == 0,
+        "initial_pill_canonical_sgr": initial_pill_sgr["rows"] == 0 and initial_pill_sgr["cells"] == 0,
         "pill_canonical_sgr": pill_sgr["rows"] == 0 and pill_sgr["cells"] == 0,
-        "final_card_rows": len(final_card_diffs) == 0 and len(upstream_final_card) == 9 and len(blood_final_card) == 9,
+        "initial_rows": len(initial_diffs) == 0,
+        "final_card_rows": len(final_card_diffs) == 0 and len(upstream_final_card) == 11 and len(blood_final_card) == 11,
         "final_estimated_usage": "~0% (0)" in upstream["final"] and "~0% (0)" in blood["final"],
         "final_token_estimate": "Replaced 2 earlier messages • ~8 tokens" in upstream["final"] and "Replaced 2 earlier messages • ~8 tokens" in blood["final"],
+        "streaming_checkpoint_progress": "Checkpoint 2/8.2K Tokens" in upstream["mid"] and "Checkpoint 2/8.2K Tokens" in blood["mid"],
+        "streaming_card": "Summarizing…" in upstream["mid"] and "Summarizing…" in blood["mid"] and "compact-" in upstream["mid"] and "compact-" in blood["mid"],
+        "final_compaction_metadata": "◇ synthetic-model via local in " in upstream["final"] and "◇ synthetic-model via local in " in blood["final"],
     }
-    passed = not diffs and all(structural.values())
+    passed = not initial_diffs and not diffs and all(structural.values())
     artifact = {
         "passed": passed,
         "width": 120,
@@ -148,26 +163,31 @@ def main():
         "upstream_sha256": sha256(sys.argv[1]),
         "blood_binary": sys.argv[2],
         "blood_sha256": sha256(sys.argv[2]),
+        "initial_visual_rows_match": not initial_diffs,
         "visual_rows_match": not diffs,
         "structural": structural,
+        "initial_diffs": initial_diffs,
         "diffs": diffs,
+        "initial_pill_canonical_sgr": initial_pill_sgr,
         "pill_canonical_sgr": pill_sgr,
         "final_card_diffs": final_card_diffs,
         "upstream_final_card_normalized": upstream_final_card,
         "blood_final_card_normalized": blood_final_card,
+        "upstream_initial": upstream["initial"],
+        "blood_initial": blood["initial"],
         "upstream_mid": upstream["mid"],
         "blood_mid": blood["mid"],
         "upstream_final": upstream["final"],
         "blood_final": blood["final"],
         "process_stats": {"upstream": upstream["stats"], "blood": blood["stats"]},
-        "scope": "physical paired loopback proof at 120x30: deterministic streamsetup turn, direct Compact Session command, slowcompact instruction delaying the checkpoint response, mid-flight capture, and final completion. Validates upstream-shaped compaction pill text/position/color-bearing row shape, hidden command echo, Hang on editor placeholder, completion, final card alignment/separator-aware transcript wrapping, ceil-per-message token estimate, zeroed estimated usage after checkpoint adoption, and child-process audit. Braille spinner phase, scrambled pending glyphs, wall-clock elapsed seconds, and clock digits are normalized because independent processes cannot be cycle-aligned.",
+        "scope": "physical paired loopback proof at 120x30: deterministic streamsetup turn, direct Compact Session command, slowcompact instruction delaying and chunking the checkpoint response, streaming mid-flight capture, and final completion. Validates upstream-shaped compaction pill text/position/color-bearing row shape, hidden command echo, Hang on editor placeholder, completion, streaming open compaction card, first-delta checkpoint token progress, 750ms progress throttle, final card alignment/separator-aware transcript wrapping, compaction metadata row, ceil-per-message token estimate, zeroed estimated usage after checkpoint adoption, and child-process audit. Braille spinner phase, scrambled pending glyphs, wall-clock elapsed seconds, and clock digits are normalized because independent processes cannot be cycle-aligned.",
         "known_gaps": [
-            "streaming checkpoint token progress after the first delta, exact output-token budgets, reasoning phase, compaction progress throttle, truncation/narrow sizes, failure/cancel outcome pill/toast, cross-session visibility, queued/todo priority interactions, and byte/SGR/pixel parity remain open",
+            "exact output-token budgets beyond the measured unknown-context 8.2K case, reasoning phase, token progress beyond the throttled deterministic chunks, truncation/narrow sizes, failure/cancel outcome pill/toast, cross-session visibility, queued/todo priority interactions, and byte/SGR/pixel parity remain open",
         ],
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "tui-compaction-progress-proof-2026-12-30.json"
     out.write_text(json.dumps(artifact, indent=2) + "\n")
-    print(json.dumps({"passed": passed, "visual_rows_match": not diffs, "structural_failed": sorted(k for k, v in structural.items() if not v), "diff_count": len(diffs), "pill_sgr_cells": pill_sgr["cells"], "final_card_diffs": len(final_card_diffs)}))
+    print(json.dumps({"passed": passed, "initial_visual_rows_match": not initial_diffs, "visual_rows_match": not diffs, "structural_failed": sorted(k for k, v in structural.items() if not v), "initial_diff_count": len(initial_diffs), "diff_count": len(diffs), "initial_pill_sgr_cells": initial_pill_sgr["cells"], "pill_sgr_cells": pill_sgr["cells"], "final_card_diffs": len(final_card_diffs)}))
     if not passed:
         raise SystemExit(1)
 

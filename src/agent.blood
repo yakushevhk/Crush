@@ -1089,7 +1089,7 @@ $prompt
 /// shape; memory ledger, previous-checkpoint merging, token accounting, and
 /// undo flow remain separate parity work. Failure returns an empty string so callers can refuse to write
 /// a checkpoint rather than silently discarding context.
-pub fn summarize_conversation(selection: provider.Selection, messages: Vec<provider.ChatMessage>, instructions: str, transcript_path: str) -> str needs { http.Client, std.sys.Clock } {
+pub fn summarize_conversation(selection: provider.Selection, messages: Vec<provider.ChatMessage>, instructions: str, transcript_path: str, bridge: view agent_events.AgentBridge) -> str needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     if messages.len() < 2 { return "" }
     let transcript = ""
     for message in messages {
@@ -1149,13 +1149,21 @@ Preserve concrete user requirements, decisions, file paths, commands, errors, TO
 
 $transcript")
     let request = provider.chat_request(selection.model, [
-        provider.ChatMessage { role: "system", content: .Some(system) },
-        provider.ChatMessage { role: "user", content: .Some(user) },
+        provider.ChatMessage { role: "system", content: .Some(system.clone()) },
+        provider.ChatMessage { role: "user", content: .Some(user.clone()) },
     ], [])
-    request.max_tokens = .Some(if selection.default_max_tokens == 0 { 1_200 } else { std.num.min(selection.default_max_tokens, 4_000) })
-    let response: Option<provider.ChatResponse> = try { provider.complete_chat_streaming(selection, move request)? }
-    if response is .Some(chat) && chat.choices.len() > 0 {
-        if chat.choices[0].message.content is .Some(raw) {
+    let budget = 8_192u64
+    if selection.default_max_tokens > 0 && selection.default_max_tokens < budget { budget = selection.default_max_tokens }
+    if selection.context_window > 0 {
+        let prompt_estimate = (user.len() + 3u64) / 4u64 + (system.len() + 3u64) / 4u64
+        let room = if selection.context_window > prompt_estimate { selection.context_window - prompt_estimate } else { 0u64 }
+        if room < budget { budget = room }
+    }
+    if budget < 1_024u64 { budget = 1_024u64 }
+    request.max_tokens = .Some(budget)
+    let response: Option<(provider.ChatResponse, bool)> = try { provider.complete_chat_streaming_live(selection, move request, false, bridge.events, bridge.cancel_file)? }
+    if response is .Some(pair) && pair.0.choices.len() > 0 {
+        if pair.0.choices[0].message.content is .Some(raw) {
             return raw.trim()
         }
     }

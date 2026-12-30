@@ -103,6 +103,7 @@ priv struct TuiShellState {
     stream_raw: str = "",
     stream_start_index: u64 = 0,
     stream_plan_card: bool = false,
+    stream_compaction_card: bool = false,
     cancel_file: str = "",
     cancel_armed: bool = false,
     cancel_requested: bool = false,
@@ -155,6 +156,11 @@ priv struct TuiShellState {
     animation_frame: u64 = 0,
     animation_label: str = "",
     compaction_messages: u64 = 0,
+    compaction_active: bool = false,
+    compaction_written_chars: u64 = 0,
+    compaction_checkpoint_tokens: u64 = 0,
+    compaction_goal_tokens: u64 = 8_192u64,
+    compaction_progress_last_ns: i64 = 0,
     compact_preview_pending: bool = false,
     compact_preview_inline_open: bool = false,
     compact_preview_focused: bool = false,
@@ -1094,7 +1100,7 @@ priv fn queue_truncate_cells(text: str, max_cells: u64) -> str {
 }
 
 priv fn compaction_in_progress(state: TuiShellState) -> bool {
-    state.agent_busy && state.animation_label == "Summarizing"
+    state.agent_busy && state.compaction_active
 }
 
 priv fn compaction_spinner(frame: u64) -> str {
@@ -1102,12 +1108,29 @@ priv fn compaction_spinner(frame: u64) -> str {
     frames[(frame / 2u64) % 10u64].clone()
 }
 
+priv fn human_token_count(tokens: u64) -> str {
+    if tokens < 1_000u64 { return "$tokens" }
+    let tenths = (tokens + 50u64) / 100u64
+    let whole = tenths / 10u64
+    let digit = tenths % 10u64
+    if digit == 0u64 { "${whole}K" } else { "${whole}.${digit}K" }
+}
+
 priv fn render_compaction_pill<Msg>(mut v: tui.View<Msg>, state: TuiShellState) {
     if !compaction_in_progress(state) { return }
     let count = state.compaction_messages
     let label = "Compacting"
     let progress = "$count Messages"
-    let content_width = 2u64 + 1u64 + label.len() + 3u64 + progress.len() + 1u64
+    let checkpoint_progress = ""
+    if state.compaction_checkpoint_tokens > 0u64 {
+        checkpoint_progress = "Checkpoint "
+        checkpoint_progress.push(human_token_count(state.compaction_checkpoint_tokens))
+        checkpoint_progress.push("/")
+        checkpoint_progress.push(human_token_count(state.compaction_goal_tokens))
+        checkpoint_progress.push(" Tokens")
+    }
+    let progress_width = ui.tokens.str_width_with(progress, .Wcwidth) + if checkpoint_progress.is_empty() { 0u64 } else { 3u64 + ui.tokens.str_width_with(checkpoint_progress, .Wcwidth) }
+    let content_width = 2u64 + 1u64 + label.len() + 3u64 + progress_width + 1u64
     let horizontal = repeat_piece("─", content_width)
     let border = ansi_style(239u8)
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -1123,6 +1146,10 @@ priv fn render_compaction_pill<Msg>(mut v: tui.View<Msg>, state: TuiShellState) 
         v.span(label, ansi_style(255u8))
         v.span(" • ", ansi_style(59u8))
         v.span(progress, ansi_style(102u8))
+        if !checkpoint_progress.is_empty() {
+            v.span(" • ", ansi_style(59u8))
+            v.span(checkpoint_progress, ansi_style(59u8))
+        }
         v.span(" ", tui.Style {})
         v.span("│", border)
     }
@@ -3370,6 +3397,10 @@ priv fn tui_start_agent_prompt_ex(mut state: TuiShellState, prompt: str, instruc
     state.animation_frame = 0u64
     state.animation_label = if prompt == "/compact" { "Summarizing" } else { "" }
     state.compaction_messages = if prompt == "/compact" { tui_session_message_count(state.data_dir, state.session) } else { 0u64 }
+    state.compaction_active = prompt == "/compact"
+    state.compaction_written_chars = 0u64
+    state.compaction_checkpoint_tokens = 0u64
+    state.compaction_progress_last_ns = 0
     let inprocess = state.inprocess
     let command = if prompt == "/compact" { tui_child_compact_command(state) } else { tui_child_command(state, prompt, hide_user) }
     let fresh_session = state.session == "-"
@@ -3462,7 +3493,7 @@ priv fn finish_active_tool_line(mut state: TuiShellState, marker: str, replaceme
     state.active_tool_call_id = ""
 }
 
-priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Fs, std.sys.Random } {
+priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
     match msg {
         .AnimTick => {
             if state.animation_active || state.api_key_state == 1u64 {
@@ -3480,7 +3511,11 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             if state.animation_active { .Redraw } else { .None }
         },
         .AgentDelta { text } => {
-            append_stream_text(mut state, strip_usage_sentinels(text))
+            if compaction_in_progress(state) {
+                append_compaction_stream_text(mut state, strip_usage_sentinels(text))
+            } else {
+                append_stream_text(mut state, strip_usage_sentinels(text))
+            }
             .Redraw
         },
         .AgentUsage { prompt_tokens, completion_tokens } => {
@@ -3608,6 +3643,11 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             state.stream_open = false
             state.stream_raw = ""
             state.stream_plan_card = false
+            state.stream_compaction_card = false
+            state.compaction_written_chars = 0u64
+            state.compaction_checkpoint_tokens = 0u64
+            state.compaction_progress_last_ns = 0
+            state.compaction_active = false
             state.cancel_armed = false
             let was_cancelled = cancelled || (failed && state.cancel_requested)
             state.status = if was_cancelled { "cancelled" } else if failed { "child agent failed" } else { "ready" }
@@ -4427,6 +4467,8 @@ priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys
                     for note_line in note.lines() { lines.push("┃COMPACTNOTE┃$note_line") }
                 }
                 lines.push("")
+                lines.push("┃META┃${if msg.model.is_empty() { "unknown" } else { msg.model.clone() }}┃${if msg.provider.is_empty() { "unknown" } else { msg.provider.clone() }}┃0┃${transcript_message_hhmm(msg.created_unix_ms)}")
+                lines.push("")
             }
         }
     } catch {
@@ -4590,6 +4632,46 @@ priv fn rebuild_plan_stream_lines(mut state: TuiShellState) {
     }
 }
 
+priv fn rebuild_compaction_stream_lines(mut state: TuiShellState) {
+    while state.lines.len() > state.stream_start_index {
+        let _ = state.lines.remove(state.lines.len() - 1) ?? ""
+    }
+    state.lines.push("┃COMPACTSCI┃")
+    state.lines.push("")
+    state.lines.push("┃COMPACTHEAD┃Summarizing…")
+    state.lines.push("")
+    for line in state.stream_raw.split("\n") {
+        state.lines.push(line.clone())
+    }
+}
+
+priv fn append_compaction_stream_text(mut state: TuiShellState, text: str) needs { std.sys.Clock } {
+    if text.is_empty() { return }
+    let had_animation = state.animation_active
+    clear_animation_line(mut state)
+    if !state.stream_open || !state.stream_compaction_card {
+        state.stream_start_index = state.lines.len()
+        state.stream_raw = ""
+        state.stream_plan_card = false
+        state.stream_compaction_card = true
+        state.stream_open = true
+    }
+    state.stream_raw.push(text)
+    state.compaction_written_chars += text.len()
+    let now_ns = std.time.wall_ns()
+    if state.compaction_progress_last_ns == 0 || now_ns - state.compaction_progress_last_ns >= 750_000_000i64 {
+        state.compaction_checkpoint_tokens = (state.compaction_written_chars + 3u64) / 4u64
+        state.compaction_progress_last_ns = now_ns
+    }
+    rebuild_compaction_stream_lines(mut state)
+    if had_animation {
+        state.lines.push("")
+        state.lines.push("┃ANIM┃")
+        state.animation_active = true
+        state.animation_label = ""
+    }
+}
+
 priv fn append_stream_text(mut state: TuiShellState, text: str) {
     if text.is_empty() { return }
     let had_animation = state.animation_active
@@ -4599,6 +4681,7 @@ priv fn append_stream_text(mut state: TuiShellState, text: str) {
         state.stream_start_index = state.lines.len()
         state.stream_raw = ""
         state.stream_plan_card = false
+        state.stream_compaction_card = false
         state.lines.push("")
         state.lines.push("")
         state.stream_open = true
@@ -6651,6 +6734,30 @@ test "compaction note wrapping prefers path separators" {
     assert uuid_wrap[1].starts_with("80e9-")
 }
 
+test "streaming compaction rebuilds one open card and first token progress" {
+    provide { std.sys.Host } {
+        let state = TuiShellState { input: tui.TextInputState.single_line(), agent_busy: true, compaction_active: true, animation_active: true, animation_label: "Summarizing" }
+        state.lines.push("before")
+        state.lines.push("┃ANIM┃")
+        append_compaction_stream_text(mut state, "compact-")
+        assert state.lines.contains("┃COMPACTSCI┃")
+        assert state.lines.contains("┃COMPACTHEAD┃Summarizing…")
+        assert state.lines.contains("compact-")
+        assert state.compaction_checkpoint_tokens == 2u64
+        append_compaction_stream_text(mut state, "tok")
+        assert state.lines.contains("compact-tok")
+        assert !state.lines.contains("compact-")
+        assert state.animation_label == ""
+    }
+}
+
+test "compaction token progress uses upstream human token units" {
+    assert human_token_count(2u64) == "2"
+    assert human_token_count(999u64) == "999"
+    assert human_token_count(1000u64) == "1K"
+    assert human_token_count(8192u64) == "8.2K"
+}
+
 test "compaction pill uses upstream braille order and active state" {
     assert compaction_spinner(0u64) == "⠋"
     assert compaction_spinner(2u64) == "⠙"
@@ -6658,7 +6765,7 @@ test "compaction pill uses upstream braille order and active state" {
     assert compaction_spinner(20u64) == "⠋"
     let idle = TuiShellState { input: tui.TextInputState.single_line() }
     assert !compaction_in_progress(idle)
-    let compacting = TuiShellState { input: tui.TextInputState.single_line(), agent_busy: true, animation_label: "Summarizing" }
+    let compacting = TuiShellState { input: tui.TextInputState.single_line(), agent_busy: true, compaction_active: true }
     assert compaction_in_progress(compacting)
 }
 

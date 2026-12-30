@@ -140,13 +140,25 @@ class BenchHandler(BaseHTTPRequestHandler):
         has_tool_result = bool(messages and messages[-1].get("role") == "tool")
         try:
             if "slowcompact" in text:
-                time.sleep(1.5)
-                body = self.finish_payload("compact-token").encode()
+                chunks = [base.sse_chunk({"role": "assistant"})]
+                for piece in ("compact-", "tok", "en"):
+                    chunks.append(base.sse_chunk({"content": piece}))
+                chunks.append(base.sse_chunk({}, "stop"))
+                chunks.append(base.sse_chunk({}, usage={"prompt_tokens": 4, "completion_tokens": 5, "total_tokens": 9}))
+                chunks.append("data: [DONE]\n\n")
+                body = "".join(chunks).encode()
                 self.send_response(200)
                 self.send_header("content-type", "text/event-stream")
                 self.send_header("content-length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(body)
+                time.sleep(0.6)
+                sent = 0
+                for chunk in chunks:
+                    encoded = chunk.encode()
+                    self.wfile.write(encoded)
+                    self.wfile.flush()
+                    sent += len(encoded)
+                    time.sleep(0.65)
                 return
             if text.startswith("Write a compaction summary") or text.startswith("Write the checkpoint"):
                 body = self.finish_payload("compact-token").encode()
