@@ -1548,8 +1548,8 @@ priv fn render_plan_handoff<Msg>(mut v: tui.View<Msg>, state: TuiShellState) {
             let labels = ["Start coding", "Code with YOLO", "Revise plan"]
             for index in 0u64..3u64 {
                 if index > 0u64 { v.span("     ", tui.Style {}) }
-                let selected = state.plan_handoff_selected == index
-                let style = if selected { tui.Style { foreground: ansi256(235u8), background: ansi256(255u8), bold: true } } else { ansi_style(102u8) }
+                let selected = !state.chat_focused && state.plan_handoff_selected == index
+                let style = if selected { tui.Style { foreground: ansi256(235u8), background: ansi256(255u8), bold: true } } else if state.chat_focused { ansi_style(250u8) } else { ansi_style(102u8) }
                 v.span(" ", style)
                 v.span(labels[index], style)
                 v.span(" ", style)
@@ -1773,7 +1773,7 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
     } else if line.starts_with("┃ANIM┃") {
         render_animation_line(mut v, animation_frame, animation_label)
     } else if line.starts_with("┃PLAN") {
-        render_plan_card_line(mut v, line, wrap_width)
+        render_plan_card_line(mut v, line, wrap_width, focus_line)
     } else if line.starts_with("┃COMPACTSCI┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             let width = wrap_width
@@ -2926,7 +2926,7 @@ priv fn render_transcript_lines<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
                 }
             }
         }
-        let focus_line = state.chat_focused && in_assistant && !line.starts_with("┃META┃") && (!line.is_empty() || blank_has_more_assistant_text)
+        let focus_line = state.chat_focused && (in_assistant || line.starts_with("┃PLAN")) && !line.starts_with("┃META┃") && (!line.is_empty() || blank_has_more_assistant_text)
         if line.starts_with("```") {
             if in_code {
                 in_code = false
@@ -2944,6 +2944,8 @@ priv fn render_transcript_lines<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
         }
         if line.starts_with("┃USER┃") || line.starts_with("┃META┃") {
             in_assistant = false
+        } else if line.starts_with("┃PLAN") {
+            in_assistant = true
         } else if !line.is_empty() && !special {
             in_assistant = true
         }
@@ -4115,14 +4117,18 @@ priv fn plan_fit_text(text: str, width: u64) -> str {
     out
 }
 
-priv fn render_plan_card_line<Msg>(mut v: tui.View<Msg>, line: str, wrap_width: u64) {
+priv fn render_plan_card_line<Msg>(mut v: tui.View<Msg>, line: str, wrap_width: u64, focus_line: bool) {
     let border_width = if wrap_width > 82u64 { 82u64 } else { wrap_width }
     if border_width < 12u64 { return }
     let inner_width = border_width - 6u64
     let border_style = ansi_style(99u8)
     if line == "┃PLANTOP┃" || line == "┃PLANBOTTOM┃" {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-            v.span("  ", tui.Style {})
+            if focus_line {
+                v.span("▌ ", ansi_style(49u8))
+            } else {
+                v.span("  ", tui.Style {})
+            }
             v.span(if line == "┃PLANTOP┃" { "╭" } else { "╰" }, border_style)
             v.span(repeat_piece("─", border_width - 2u64), border_style)
             v.span(if line == "┃PLANTOP┃" { "╮" } else { "╯" }, border_style)
@@ -4158,7 +4164,11 @@ priv fn render_plan_card_line<Msg>(mut v: tui.View<Msg>, line: str, wrap_width: 
         (content.clone(), ansi_style(251u8))
     }
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-        v.span("  ", tui.Style {})
+        if focus_line {
+            v.span("▌ ", ansi_style(49u8))
+        } else {
+            v.span("  ", tui.Style {})
+        }
         v.span("│", border_style)
         v.span("  ", tui.Style {})
         if kind == "h1" {
@@ -5451,7 +5461,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             }
             return .Redraw
         }
-        if kind != terminal.KEY_RELEASE && state.plan_handoff_open {
+        if kind != terminal.KEY_RELEASE && state.plan_handoff_open && !state.chat_focused {
             if state.plan_handoff_editing {
                 if code == terminal.KEY_ESCAPE {
                     state.plan_handoff_editing = false
@@ -5516,8 +5526,8 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 return .Redraw
             }
             if code == terminal.KEY_ESCAPE {
-                state.plan_handoff_open = false
                 state.plan_handoff_pending = true
+                state.chat_focused = true
                 return .Redraw
             }
             return .Redraw

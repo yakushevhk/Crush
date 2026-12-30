@@ -5,12 +5,15 @@
   "upstream_binary": "/tmp/crush-upstream-bin",
   "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
   "blood_binary": "/tmp/crush-blood-planhand",
-  "blood_sha256": "b60b2442dbbe0d5a0ddd1fef64b5c54d3c9d4fbfccef3e237142d027e1c80762",
+  "blood_sha256": "a0e4e82d8a72afad348c222a61ab7155873eca3ebcf95f61eb96b52790ee07ca",
   "matches": {
     "initial_visual_rows": true,
     "edit_visual_rows": true,
+    "collapse_visual_rows": true,
+    "collapse_refocus_visual_rows": true,
     "coding_visual_rows": true,
-    "yolo_visual_rows": true
+    "yolo_visual_rows": true,
+    "feedback_visual_rows": true
   },
   "functional": {
     "coding_upstream_response_visible": true,
@@ -36,13 +39,26 @@
     "yolo_blood_badge": true,
     "yolo_blood_second_agent_request": true,
     "yolo_blood_plan_mutations_absent": true,
-    "yolo_blood_coder_mutations_restored": true
+    "yolo_blood_coder_mutations_restored": true,
+    "collapse_upstream_handoff_remains_visible": true,
+    "collapse_upstream_no_extra_agent_request": true,
+    "collapse_blood_handoff_remains_visible": true,
+    "collapse_blood_no_extra_agent_request": true,
+    "feedback_upstream_feedback_response_visible": true,
+    "feedback_upstream_feedback_prompt_visible": true,
+    "feedback_upstream_revision_agent_request": true,
+    "feedback_blood_feedback_response_visible": true,
+    "feedback_blood_feedback_prompt_visible": true,
+    "feedback_blood_revision_agent_request": true
   },
   "diffs": {
     "initial": [],
     "edit": [],
+    "collapse": [],
+    "collapse_refocus": [],
     "coding": [],
-    "yolo": []
+    "yolo": [],
+    "feedback": []
   },
   "upstream_final_rows": {
     "initial": [
@@ -52,7 +68,7 @@
       "   \u256d\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e   synthetic-title",
       "   \u2502                                                                                \u2502",
       "   \u2502   Plan                                                                         \u2502   /tmp/plan-handoff-proof-",
-      "   \u2502                                                                                \u2502   layzgh83/project",
+      "   \u2502                                                                                \u2502   n8puork_/project",
       "   \u2502  Critical Files                                                                \u2502",
       "   \u2502                                                                                \u2502   \u25c7  via local",
       "   \u2502  \u2022 src/example.py                                                              \u2502     0% (N) $0.00",
@@ -84,7 +100,7 @@
       "   \u256d\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e   synthetic-title",
       "   \u2502                                                                                \u2502",
       "   \u2502   Plan                                                                         \u2502   /tmp/plan-handoff-proof-",
-      "   \u2502                                                                                \u2502   layzgh83/project",
+      "   \u2502                                                                                \u2502   n8puork_/project",
       "   \u2502  Critical Files                                                                \u2502",
       "   \u2502                                                                                \u2502   \u25c7  via local",
       "   \u2502  \u2022 src/example.py                                                              \u2502     0% (N) $0.00",
@@ -116,7 +132,7 @@
       "   \u256d\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e   synthetic-title",
       "   \u2502                                                                                \u2502",
       "   \u2502   Plan                                                                         \u2502   /tmp/plan-handoff-proof-",
-      "   \u2502                                                                                \u2502   layzgh83/project",
+      "   \u2502                                                                                \u2502   n8puork_/project",
       "   \u2502  Critical Files                                                                \u2502",
       "   \u2502                                                                                \u2502   \u25c7  via local",
       "   \u2502  \u2022 src/example.py                                                              \u2502     0% (N) $0.00",
@@ -134,7 +150,7 @@
       "                                                                                        None",
       "",
       "                                                                                        Skills \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
-      "   > READY for instructions",
+      "   > READY",
       " :::                                                                                    \u25cf crush-config",
       " :::                                                                                    \u25cf crush-hooks",
       "                                                                                        \u25cf jq",
@@ -148,7 +164,7 @@
       "   \u256d\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e   synthetic-title",
       "   \u2502                                                                                \u2502",
       "   \u2502   Plan                                                                         \u2502   /tmp/plan-handoff-proof-",
-      "   \u2502                                                                                \u2502   layzgh83/project",
+      "   \u2502                                                                                \u2502   n8puork_/project",
       "   \u2502  Critical Files                                                                \u2502",
       "   \u2502                                                                                \u2502   \u25c7  via local",
       "   \u2502  \u2022 src/example.py                                                              \u2502     0% (N) $0.00",
@@ -171,6 +187,70 @@
       " :::                                                                                    \u25cf crush-hooks",
       "                                                                                        \u25cf jq",
       "  \u25bc YOLO  System level commands stay blocked. The rest run unprompted.",
+      ""
+    ],
+    "collapse": [
+      "",
+      " \u2502 planready                                                                            Charm\u2122 Crush \u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571",
+      "",
+      "   \u256d\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e   synthetic-title",
+      "   \u2502                                                                                \u2502",
+      "   \u2502   Plan                                                                         \u2502   /tmp/plan-handoff-proof-",
+      "   \u2502                                                                                \u2502   n8puork_/project",
+      "   \u2502  Critical Files                                                                \u2502",
+      "   \u2502                                                                                \u2502   \u25c7  via local",
+      "   \u2502  \u2022 src/example.py                                                              \u2502     0% (N) $0.00",
+      "   \u2502                                                                                \u2502",
+      "   \u2502  Implementation steps are deterministic.                                       \u2502   Modified Files \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+      "   \u2502                                                                                \u2502",
+      "   \u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f   None",
+      "",
+      "   \u25c7 synthetic-model via local in 0s \u2022 TIME \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500   LSPs \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+      "",
+      "                                                                                        None",
+      "",
+      "                                                                                        MCPs \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+      "",
+      "                                                                                        None",
+      "",
+      "    ?  Ready to start coding?                                                           Skills \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+      "",
+      "      Start coding       Code with YOLO       Revise plan                               \u25cf crush-config",
+      "                                                                                        \u25cf crush-hooks",
+      "                                                                                        \u25cf jq",
+      "  \u25bc PLAN  Plan with Crush before generating any code.",
+      ""
+    ],
+    "feedback": [
+      "",
+      " \u2502 planready                                                                            Charm\u2122 Crush \u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571",
+      "",
+      "   \u256d\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e   synthetic-title",
+      "   \u2502                                                                                \u2502",
+      "   \u2502   Plan                                                                         \u2502   /tmp/plan-handoff-proof-",
+      "   \u2502                                                                                \u2502   n8puork_/project",
+      "   \u2502  Critical Files                                                                \u2502",
+      "   \u2502                                                                                \u2502   \u25c7  via local",
+      "   \u2502  \u2022 src/example.py                                                              \u2502     0% (N) $0.00",
+      "   \u2502                                                                                \u2502",
+      "   \u2502  Implementation steps are deterministic.                                       \u2502   Modified Files \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+      "   \u2502                                                                                \u2502",
+      "   \u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f   None",
+      "",
+      "   \u25c7 synthetic-model via local in 0s \u2022 TIME \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500   LSPs \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+      "",
+      " \u2502 revise-this                                                                          None",
+      "",
+      "   bench-response-revise-this                                                           MCPs \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+      "",
+      "   \u25c7 synthetic-model via local in 0s \u2022 TIME \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500   None",
+      "",
+      "                                                                                        Skills \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+      "  \u23f8  Let's plan",
+      " :::                                                                                    \u25cf crush-config",
+      " :::                                                                                    \u25cf crush-hooks",
+      "                                                                                        \u25cf jq",
+      "  \u25bc PLAN  Plan with Crush before generating any code.",
       ""
     ]
   },
@@ -182,7 +262,7 @@
       "   \u256d\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e   synthetic-title",
       "   \u2502                                                                                \u2502",
       "   \u2502   Plan                                                                         \u2502   /tmp/plan-handoff-proof-",
-      "   \u2502                                                                                \u2502   layzgh83/project",
+      "   \u2502                                                                                \u2502   n8puork_/project",
       "   \u2502  Critical Files                                                                \u2502",
       "   \u2502                                                                                \u2502   \u25c7  via local",
       "   \u2502  \u2022 src/example.py                                                              \u2502     0% (N) $0.00",
@@ -214,7 +294,7 @@
       "   \u256d\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e   synthetic-title",
       "   \u2502                                                                                \u2502",
       "   \u2502   Plan                                                                         \u2502   /tmp/plan-handoff-proof-",
-      "   \u2502                                                                                \u2502   layzgh83/project",
+      "   \u2502                                                                                \u2502   n8puork_/project",
       "   \u2502  Critical Files                                                                \u2502",
       "   \u2502                                                                                \u2502   \u25c7  via local",
       "   \u2502  \u2022 src/example.py                                                              \u2502     0% (N) $0.00",
@@ -246,7 +326,7 @@
       "   \u256d\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e   synthetic-title",
       "   \u2502                                                                                \u2502",
       "   \u2502   Plan                                                                         \u2502   /tmp/plan-handoff-proof-",
-      "   \u2502                                                                                \u2502   layzgh83/project",
+      "   \u2502                                                                                \u2502   n8puork_/project",
       "   \u2502  Critical Files                                                                \u2502",
       "   \u2502                                                                                \u2502   \u25c7  via local",
       "   \u2502  \u2022 src/example.py                                                              \u2502     0% (N) $0.00",
@@ -264,7 +344,7 @@
       "                                                                                        None",
       "",
       "                                                                                        Skills \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
-      "   > READY for instructions",
+      "   > READY",
       " :::                                                                                    \u25cf crush-config",
       " :::                                                                                    \u25cf crush-hooks",
       "                                                                                        \u25cf jq",
@@ -278,7 +358,7 @@
       "   \u256d\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e   synthetic-title",
       "   \u2502                                                                                \u2502",
       "   \u2502   Plan                                                                         \u2502   /tmp/plan-handoff-proof-",
-      "   \u2502                                                                                \u2502   layzgh83/project",
+      "   \u2502                                                                                \u2502   n8puork_/project",
       "   \u2502  Critical Files                                                                \u2502",
       "   \u2502                                                                                \u2502   \u25c7  via local",
       "   \u2502  \u2022 src/example.py                                                              \u2502     0% (N) $0.00",
@@ -301,6 +381,70 @@
       " :::                                                                                    \u25cf crush-hooks",
       "                                                                                        \u25cf jq",
       "  \u25bc YOLO  System level commands stay blocked. The rest run unprompted.",
+      ""
+    ],
+    "collapse": [
+      "",
+      " \u2502 planready                                                                            Charm\u2122 Crush \u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571",
+      "",
+      "   \u256d\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e   synthetic-title",
+      "   \u2502                                                                                \u2502",
+      "   \u2502   Plan                                                                         \u2502   /tmp/plan-handoff-proof-",
+      "   \u2502                                                                                \u2502   n8puork_/project",
+      "   \u2502  Critical Files                                                                \u2502",
+      "   \u2502                                                                                \u2502   \u25c7  via local",
+      "   \u2502  \u2022 src/example.py                                                              \u2502     0% (N) $0.00",
+      "   \u2502                                                                                \u2502",
+      "   \u2502  Implementation steps are deterministic.                                       \u2502   Modified Files \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+      "   \u2502                                                                                \u2502",
+      "   \u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f   None",
+      "",
+      "   \u25c7 synthetic-model via local in 0s \u2022 TIME \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500   LSPs \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+      "",
+      "                                                                                        None",
+      "",
+      "                                                                                        MCPs \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+      "",
+      "                                                                                        None",
+      "",
+      "    ?  Ready to start coding?                                                           Skills \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+      "",
+      "      Start coding       Code with YOLO       Revise plan                               \u25cf crush-config",
+      "                                                                                        \u25cf crush-hooks",
+      "                                                                                        \u25cf jq",
+      "  \u25bc PLAN  Plan with Crush before generating any code.",
+      ""
+    ],
+    "feedback": [
+      "",
+      " \u2502 planready                                                                            Charm\u2122 Crush \u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571",
+      "",
+      "   \u256d\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e   synthetic-title",
+      "   \u2502                                                                                \u2502",
+      "   \u2502   Plan                                                                         \u2502   /tmp/plan-handoff-proof-",
+      "   \u2502                                                                                \u2502   n8puork_/project",
+      "   \u2502  Critical Files                                                                \u2502",
+      "   \u2502                                                                                \u2502   \u25c7  via local",
+      "   \u2502  \u2022 src/example.py                                                              \u2502     0% (N) $0.00",
+      "   \u2502                                                                                \u2502",
+      "   \u2502  Implementation steps are deterministic.                                       \u2502   Modified Files \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+      "   \u2502                                                                                \u2502",
+      "   \u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f   None",
+      "",
+      "   \u25c7 synthetic-model via local in 0s \u2022 TIME \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500   LSPs \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+      "",
+      " \u2502 revise-this                                                                          None",
+      "",
+      "   bench-response-revise-this                                                           MCPs \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+      "",
+      "   \u25c7 synthetic-model via local in 0s \u2022 TIME \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500   None",
+      "",
+      "                                                                                        Skills \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+      "  \u23f8  Let's plan",
+      " :::                                                                                    \u25cf crush-config",
+      " :::                                                                                    \u25cf crush-hooks",
+      "                                                                                        \u25cf jq",
+      "  \u25bc PLAN  Plan with Crush before generating any code.",
       ""
     ]
   },
@@ -460,6 +604,73 @@
         ],
         "system_has_plan_markers": false
       }
+    ],
+    "collapse": [
+      {
+        "model": "synthetic-model",
+        "has_tools": false,
+        "tool_names": [],
+        "system_has_plan_markers": false
+      },
+      {
+        "model": "synthetic-model",
+        "has_tools": true,
+        "tool_names": [
+          "agent_dispatch",
+          "agent_send",
+          "agent_status",
+          "agent_stop",
+          "glob",
+          "grep",
+          "ls",
+          "question",
+          "sourcegraph",
+          "view"
+        ],
+        "system_has_plan_markers": true
+      }
+    ],
+    "feedback": [
+      {
+        "model": "synthetic-model",
+        "has_tools": true,
+        "tool_names": [
+          "agent_dispatch",
+          "agent_send",
+          "agent_status",
+          "agent_stop",
+          "glob",
+          "grep",
+          "ls",
+          "question",
+          "sourcegraph",
+          "view"
+        ],
+        "system_has_plan_markers": true
+      },
+      {
+        "model": "synthetic-model",
+        "has_tools": false,
+        "tool_names": [],
+        "system_has_plan_markers": false
+      },
+      {
+        "model": "synthetic-model",
+        "has_tools": true,
+        "tool_names": [
+          "agent_dispatch",
+          "agent_send",
+          "agent_status",
+          "agent_stop",
+          "glob",
+          "grep",
+          "ls",
+          "question",
+          "sourcegraph",
+          "view"
+        ],
+        "system_has_plan_markers": true
+      }
     ]
   },
   "blood_wire_entries": {
@@ -590,11 +801,66 @@
         ],
         "system_has_plan_markers": false
       }
+    ],
+    "collapse": [
+      {
+        "model": "synthetic-model",
+        "has_tools": false,
+        "tool_names": [],
+        "system_has_plan_markers": false
+      },
+      {
+        "model": "synthetic-model",
+        "has_tools": true,
+        "tool_names": [
+          "view",
+          "ls",
+          "grep",
+          "glob",
+          "question",
+          "agent"
+        ],
+        "system_has_plan_markers": true
+      }
+    ],
+    "feedback": [
+      {
+        "model": "synthetic-model",
+        "has_tools": false,
+        "tool_names": [],
+        "system_has_plan_markers": false
+      },
+      {
+        "model": "synthetic-model",
+        "has_tools": true,
+        "tool_names": [
+          "view",
+          "ls",
+          "grep",
+          "glob",
+          "question",
+          "agent"
+        ],
+        "system_has_plan_markers": true
+      },
+      {
+        "model": "synthetic-model",
+        "has_tools": true,
+        "tool_names": [
+          "view",
+          "ls",
+          "grep",
+          "glob",
+          "question",
+          "agent"
+        ],
+        "system_has_plan_markers": true
+      }
     ]
   },
-  "scope": "physical tmux comparison at 120x30 using the same deterministic loopback provider and project: shift+tab into plan mode, a completed CRUSH_PLAN response renders as a bordered markdown card with markers hidden, the inline handoff opens, Revise plan editing layout matches, Start coding and Code with YOLO switch modes and send the hidden 'Implement the plan.' continuation, and coder mutation tools return after the plan-only request. Dynamic clock minutes, usage totals affected by asynchronous title generation, and random ready-placeholder wording are masked.",
+  "scope": "physical tmux comparison at 120x30 using the same deterministic loopback provider and project: shift+tab into plan mode, a completed CRUSH_PLAN response renders as a bordered markdown card with markers hidden, the inline handoff opens, Revise plan editing layout matches, feedback submission starts a visible revision turn, Escape moves focus to chat without hiding the handoff and Tab restores handoff focus without another agent request, Start coding and Code with YOLO switch modes and send the hidden 'Implement the plan.' continuation, and coder mutation tools return after the plan-only request. Dynamic clock minutes, usage totals affected by asynchronous title generation, and random ready-placeholder wording are masked.",
   "known_gaps": [
     "exact provider tool inventory still differs because upstream exposes asynchronous agent_dispatch/agent_send/agent_status/agent_stop and sourcegraph while Blood uses synchronous agent",
-    "streaming open-card rendering, markdown features beyond this fixture, mouse/text selection, focus blur/restore behavior, asynchronous backend mode-switch failures, multi-client follow behavior, feedback submission visual proof, escape-collapse/reopen proof, narrow sizes, SGR/pixel equality, and full Plan agent lifecycle remain open"
+    "streaming open-card rendering, markdown features beyond this fixture, mouse/text selection, asynchronous backend mode-switch failures, multi-client follow behavior, narrow sizes, SGR/pixel equality, and full Plan agent lifecycle remain open"
   ]
 }

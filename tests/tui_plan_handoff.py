@@ -22,7 +22,7 @@ def normalize_capture(text):
         line = re.sub(r"\d\d:\d\d", "TIME", line)
         line = re.sub(r"0% \(\d+\)", "0% (N)", line)
         if "   > Ready" in line:
-            line = re.sub(r"   > Ready[^ ]*", "   > READY", line, count=1)
+            line = re.sub(r"^   > Ready.*$", "   > READY", line, count=1)
         lines.append(line)
     while len(lines) < 30:
         lines.append("")
@@ -49,6 +49,7 @@ def run_one(binary, side, project, root, action):
         time.sleep(0.25)
         initial = bp.capture(session)
         final = initial
+        collapsed = ""
         if action == "edit":
             bp.send(session, "n")
             time.sleep(0.5)
@@ -58,8 +59,22 @@ def run_one(binary, side, project, root, action):
             bp.wait_text(session, "bench-response-Implement the plan.", timeout=8)
             time.sleep(0.7)
             final = bp.capture(session)
+        elif action == "collapse":
+            bp.send(session, "Escape")
+            time.sleep(0.35)
+            collapsed = bp.capture(session)
+            bp.send(session, "Tab")
+            time.sleep(0.35)
+            final = bp.capture(session)
+        elif action == "feedback":
+            bp.send(session, "n")
+            time.sleep(0.25)
+            bp.type_prompt(session, "revise-this")
+            bp.wait_text(session, "bench-response-revise-this", timeout=8)
+            time.sleep(0.7)
+            final = bp.capture(session)
         entries = list(bp.BenchHandler.request_models[start_count:])
-        return {"initial": initial, "final": final, "entries": entries}
+        return {"initial": initial, "collapsed": collapsed if action == "collapse" else "", "final": final, "entries": entries}
     finally:
         subprocess.run(["tmux", "kill-session", "-t", session], capture_output=True)
 
@@ -80,7 +95,7 @@ def main():
     try:
         project = bp.make_project(root, server.server_port)
         results = {}
-        for action in ["initial", "edit", "coding", "yolo"]:
+        for action in ["initial", "edit", "coding", "yolo", "collapse", "feedback"]:
             results[action] = {
                 "upstream": run_one(sys.argv[1], "upstream", project, root, action),
                 "blood": run_one(sys.argv[2], "blood", project, root, action),
@@ -95,6 +110,12 @@ def main():
         same, rows = compare(results[action]["upstream"]["final"], results[action]["blood"]["final"])
         matches[f"{action}_visual_rows"] = same
         diffs[action] = rows
+    same, rows = compare(results["collapse"]["upstream"]["collapsed"], results["collapse"]["blood"]["collapsed"])
+    matches["collapse_visual_rows"] = same
+    diffs["collapse"] = rows
+    same, rows = compare(results["collapse"]["upstream"]["final"], results["collapse"]["blood"]["final"])
+    matches["collapse_refocus_visual_rows"] = same
+    diffs["collapse_refocus"] = rows
 
     functional = {}
     for action, badge in [("coding", "▼ NORMAL"), ("yolo", "▼ YOLO")]:
@@ -115,10 +136,22 @@ def main():
             else:
                 functional[f"{action}_{side}_plan_mutations_absent"] = False
                 functional[f"{action}_{side}_coder_mutations_restored"] = False
-    for action in ["coding", "yolo"]:
+    for action in ["coding", "yolo", "feedback"]:
         same, rows = compare(results[action]["upstream"]["final"], results[action]["blood"]["final"])
         matches[f"{action}_visual_rows"] = same
         diffs[action] = rows
+    for action in ["collapse", "feedback"]:
+        for side in ["upstream", "blood"]:
+            final = results[action][side]["final"]
+            entries = results[action][side]["entries"]
+            if action == "collapse":
+                functional[f"{action}_{side}_handoff_remains_visible"] = "Ready to start coding?" in final
+                functional[f"{action}_{side}_no_extra_agent_request"] = len([entry for entry in entries if entry.get("has_tools")]) == 1
+            else:
+                agent_entries = [entry for entry in entries if entry.get("has_tools")]
+                functional[f"{action}_{side}_feedback_response_visible"] = "bench-response-revise-this" in final
+                functional[f"{action}_{side}_feedback_prompt_visible"] = "│ revise-this" in final
+                functional[f"{action}_{side}_revision_agent_request"] = len(agent_entries) >= 2
 
     passed = all(matches.values()) and all(functional.values())
     artifact = {
@@ -136,10 +169,10 @@ def main():
         "blood_final_rows": {action: normalize_capture(results[action]["blood"]["final"]) for action in results},
         "upstream_wire_entries": {action: results[action]["upstream"]["entries"] for action in results},
         "blood_wire_entries": {action: results[action]["blood"]["entries"] for action in results},
-        "scope": "physical tmux comparison at 120x30 using the same deterministic loopback provider and project: shift+tab into plan mode, a completed CRUSH_PLAN response renders as a bordered markdown card with markers hidden, the inline handoff opens, Revise plan editing layout matches, Start coding and Code with YOLO switch modes and send the hidden 'Implement the plan.' continuation, and coder mutation tools return after the plan-only request. Dynamic clock minutes, usage totals affected by asynchronous title generation, and random ready-placeholder wording are masked.",
+        "scope": "physical tmux comparison at 120x30 using the same deterministic loopback provider and project: shift+tab into plan mode, a completed CRUSH_PLAN response renders as a bordered markdown card with markers hidden, the inline handoff opens, Revise plan editing layout matches, feedback submission starts a visible revision turn, Escape moves focus to chat without hiding the handoff and Tab restores handoff focus without another agent request, Start coding and Code with YOLO switch modes and send the hidden 'Implement the plan.' continuation, and coder mutation tools return after the plan-only request. Dynamic clock minutes, usage totals affected by asynchronous title generation, and random ready-placeholder wording are masked.",
         "known_gaps": [
             "exact provider tool inventory still differs because upstream exposes asynchronous agent_dispatch/agent_send/agent_status/agent_stop and sourcegraph while Blood uses synchronous agent",
-            "streaming open-card rendering, markdown features beyond this fixture, mouse/text selection, focus blur/restore behavior, asynchronous backend mode-switch failures, multi-client follow behavior, feedback submission visual proof, escape-collapse/reopen proof, narrow sizes, SGR/pixel equality, and full Plan agent lifecycle remain open",
+            "streaming open-card rendering, markdown features beyond this fixture, mouse/text selection, asynchronous backend mode-switch failures, multi-client follow behavior, narrow sizes, SGR/pixel equality, and full Plan agent lifecycle remain open",
         ],
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "tui-plan-handoff-proof-2026-12-30.json"
