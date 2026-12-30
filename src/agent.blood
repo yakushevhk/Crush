@@ -57,30 +57,31 @@ pub struct SystemPromptInput {
     pub project_context: str = "",
     pub global_context: str = "",
     pub skills_xml: str = "",
+    pub date: str = "",
+    pub is_git_repo: bool = false,
+    pub git_status: str = "",
+    pub has_question: bool = true,
+    pub has_agent_dispatch: bool = true,
 }
 
 pub fn system_prompt(input: SystemPromptInput) -> str {
-    let base = if input.mode == "plan" {
-        "You are Crush in plan mode — an expert architect, senior UX designer, and planning specialist working in the project at ${input.root}. Analyze the codebase and user intent, then produce a concrete, actionable implementation plan without modifying files or running state-changing commands. File-modification tools and bash are physically absent in this mode. Available exploration tools include glob, grep, ls, view, read-only LSP lookups, question, and agent delegation. Ask clarifying questions only when strictly necessary. When the plan is ready and complete, begin the final response with <!-- CRUSH_PLAN_START --> on its own first line, include a Critical Files section, and end with <!-- CRUSH_PLAN_READY --> on its own line. Keep intermediate responses marker-free."
-    } else {
-        "You are Crush, an AI coding assistant working in the project at ${input.root}. Use the provided tools to inspect and modify the project when needed. Prefer small exact edits. Do not invent file contents; inspect files before changing them. Permission mode is ${input.mode}. When the task is complete, answer concisely without calling more tools."
+    if input.mode == "plan" {
+        let base = "You are Crush in plan mode — an expert architect, senior UX designer, and planning specialist working in the project at ${input.root}. Analyze the codebase and user intent, then produce a concrete, actionable implementation plan without modifying files or running state-changing commands. File-modification tools and bash are physically absent in this mode. Available exploration tools include glob, grep, ls, view, read-only LSP lookups, question, and agent delegation. Ask clarifying questions only when strictly necessary. When the plan is ready and complete, begin the final response with <!-- CRUSH_PLAN_START --> on its own first line, include a Critical Files section, and end with <!-- CRUSH_PLAN_READY --> on its own line. Keep intermediate responses marker-free."
+        if input.prefix.is_empty() { return base }
+        return "${input.prefix}\n\n$base"
     }
-    if !input.project_context.is_empty() {
-        base.push("\n\n# Project-Specific Context\nMake sure to follow the instructions in the context below.\n<project_context>\n")
-        base.push(input.project_context)
-        base.push("</project_context>\n")
-    }
-    if !input.global_context.is_empty() {
-        base.push("\n# User context\nThe following is personal content added by the user that they'd like you to follow no matter what project you're working in.\n<user_preferences>\n")
-        base.push(input.global_context)
-        base.push("</user_preferences>\n")
-    }
-    if !input.skills_xml.is_empty() {
-        base.push("\n<skills_usage>\nThe description of each skill is a trigger. When a skill matches the current task, read its SKILL.md location before acting and follow its instructions.\n</skills_usage>\n")
-        base.push(input.skills_xml)
-        base.push("\n")
-    }
-    if input.prefix.is_empty() { base } else { "${input.prefix}\n\n$base" }
+    coder_prompt.render_compact(coder_prompt.CompactPromptInput {
+        root: input.root.clone(),
+        prefix: input.prefix.clone(),
+        project_context: input.project_context.clone(),
+        global_context: input.global_context.clone(),
+        skills_xml: input.skills_xml.clone(),
+        date: input.date.clone(),
+        is_git_repo: input.is_git_repo,
+        git_status: input.git_status.clone(),
+        has_question: input.has_question,
+        has_agent_dispatch: input.has_agent_dispatch,
+    })
 }
 
 /// Read configured project context files in upstream discovery order. Files
@@ -94,9 +95,9 @@ pub fn project_context(root: str, extra_paths: Vec<str>) -> str needs { std.sys.
     for path in paths {
         let maybe_text: Option<str> = try { std.sys.Fs.read_text(path)? }
         if maybe_text is .Some(text) {
-            out.push("<file path=\"$path\">\n")
+            out.push("\n<file path=\"$path\">\n")
             out.push(text)
-            if !text.ends_with("\n") { out.push("\n") }
+            out.push("\n")
             out.push("</file>\n")
         }
     }
@@ -114,9 +115,9 @@ pub fn global_context(extra_paths: Vec<str>) -> str needs { std.sys.Env, std.sys
     for path in paths {
         let maybe_text: Option<str> = try { std.sys.Fs.read_text(path)? }
         if maybe_text is .Some(text) {
-            out.push("<file path=\"$path\">\n")
+            out.push("\n<file path=\"$path\">\n")
             out.push(text)
-            if !text.ends_with("\n") { out.push("\n") }
+            out.push("\n")
             out.push("</file>\n")
         }
     }
@@ -1489,6 +1490,26 @@ priv fn bridge_cancel_requested(bridge: view agent_events.AgentBridge) -> bool n
     try { std.sys.Fs.exists(bridge.cancel_file)? } catch { std.sys.IoError { .. } => false }
 }
 
+
+priv fn strip_leading_zero(text: str) -> str {
+    if text.len() == 2 && text.byte(0) == '0' { return text[1..text.len()].clone() }
+    text.clone()
+}
+
+/// Format the date in upstream Go layout 1/2/2006 from the host RFC3339 clock.
+priv fn prompt_date() -> str needs { std.sys.Clock } {
+    let rfc = std.time.format_rfc3339(std.sys.Clock.wall())
+    if rfc.len() < 10 { return rfc }
+    let year = rfc[0..4].clone()
+    let month = strip_leading_zero(rfc[5..7].clone())
+    let day = strip_leading_zero(rfc[8..10].clone())
+    "$month/$day/$year"
+}
+
+priv fn root_is_git_repo(root: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(std.path.join(root, ".git"))? } catch { std.sys.IoError { .. } => false }
+}
+
 /// Execute the first bounded coder-agent loop. It is intentionally small: one
 /// agent, one model, non-streaming requests, and a fixed step ceiling. It is
 /// nevertheless a real tool-use loop rather than a provider-only completion.
@@ -1511,7 +1532,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
     } else {
         history
     }
-    let messages: Vec<provider.ChatMessage> = [provider.system_message(system_prompt(SystemPromptInput { root: root.clone(), mode: mode.clone(), prefix: selection.system_prompt_prefix.clone(), project_context: project_context(root, input.context_paths), global_context: global_context(input.global_context_paths), skills_xml: skills_prompt_xml(root, input.skills_paths, input.global_skills_paths, input.disabled_skills) }))]
+    let messages: Vec<provider.ChatMessage> = [provider.system_message(system_prompt(SystemPromptInput { root: root.clone(), mode: mode.clone(), prefix: selection.system_prompt_prefix.clone(), project_context: project_context(root, input.context_paths), global_context: global_context(input.global_context_paths), skills_xml: skills_prompt_xml(root, input.skills_paths, input.global_skills_paths, input.disabled_skills), date: prompt_date(), is_git_repo: root_is_git_repo(root), has_question: input.interactive, has_agent_dispatch: input.interactive }))]
     if input.depth == 0 {
         messages.push(provider.user_message("<system_reminder>This is a reminder that your todo list is currently empty. DO NOT mention this to the user explicitly because they are already aware.\nIf you are working on tasks that would benefit from a todo list please use the \"todos\" tool to create one.\nIf not, please feel free to ignore. Again do not mention this message to the user.</system_reminder>"))
     }
@@ -1815,10 +1836,12 @@ test "file mentions expand as upstream text attachments inside the project" {
     }
 }
 
-test "system prompt names project and permission mode" {
-    let prompt = system_prompt(SystemPromptInput { root: "/repo", mode: "normal" })
-    assert prompt.contains("/repo")
-    assert prompt.contains("normal")
+test "system prompt uses upstream compact coder shape" {
+    let prompt = system_prompt(SystemPromptInput { root: "/repo", mode: "normal", date: "12/30/2026" })
+    assert prompt.contains("You are Crush, a powerful AI Assistant that runs in the CLI.")
+    assert prompt.contains("Working directory: /repo")
+    assert prompt.contains("Today's date: 12/30/2026")
+    assert prompt.contains("<name>crush-config</name>")
 }
 
 test "plan mode uses read-only tools and plan-specific prompt" {
