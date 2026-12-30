@@ -501,11 +501,12 @@ $arg_prompt" }
             std.sys.IoError { .. } => print_err("crush: warning: could not persist model metadata"),
             std.Malformed { .. } => print_err("crush: warning: generated a malformed session path"),
         }
-        let effective_prompt = if context.len() > 0 {
+        let base_prompt = if context.len() > 0 {
             "Use this project context when answering.\n$context\n\nUser request:\n$prompt"
         } else {
             prompt.clone()
         }
+        let effective_prompt = agent.expand_file_mentions(base_prompt, root)
         let pre_tool_hooks = config.hook_event(cfg.hooks, "PreToolUse")
         let post_tool_hooks = config.hook_event(cfg.hooks, "PostToolUse")
         let post_tool_failure_hooks = config.hook_event(cfg.hooks, "PostToolUseFailure")

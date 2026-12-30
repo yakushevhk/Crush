@@ -193,6 +193,60 @@ pub struct RunInput {
 
 
 
+priv fn remove_tree_for_test(path: str) -> bool needs { std.sys.Fs } {
+    if try { !std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false } { return true }
+    try {
+        std.sys.Fs.remove_tree(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+/// Expand simple `@path` file mentions into upstream's text-attachment wire
+/// format for the provider-bound prompt. Mentioned paths are confined to the
+/// project and must be readable UTF-8 files; missing, binary, oversized, or
+/// unsafe mentions are left as ordinary prompt text. This does not persist a
+/// second copy in the journal: attachments remain part of the provider request
+/// representation until typed message parts exist.
+pub fn expand_file_mentions(prompt: str, root: str) -> str needs { std.sys.Fs } {
+    if !prompt.contains("@") { return prompt.clone() }
+    let out = prompt.clone()
+    let seen: Vec<str> = []
+    let attachments = ""
+    for line in prompt.lines() {
+        for raw_word in line.split(" ") {
+            let word = raw_word.trim()
+            if !word.starts_with("@") || word.len() < 2 { continue }
+            let path = word[1..].trim()
+            if path.is_empty() || seen.contains(path) { continue }
+            let safe_path = try { tools.project_path(root, path)? } catch {
+                std.Malformed { .. } => continue,
+            }
+            let content = try { std.sys.Fs.read_text(safe_path)? } catch {
+                std.sys.IoError { .. } => continue,
+                std.Malformed { .. } => continue,
+            }
+            if content.len() > 512_000 { continue }
+            seen.push(path.clone())
+            if attachments.is_empty() {
+                attachments.push("
+<system_info>The files below have been attached by the user, consider them in your response</system_info>
+")
+            }
+            attachments.push("<file path='$path'>
+
+")
+            attachments.push(content)
+            attachments.push("
+</file>
+")
+        }
+    }
+    out.push(attachments)
+    out
+}
+
 /// Discover active project and global skills and render their prompt XML.
 /// Global skills are lower precedence; project skills with the same name
 /// replace them before disabled names are filtered.
@@ -1504,6 +1558,24 @@ test "custom action execution sets parameters and context environment" {
         let result = execute_custom_tool(tool, args, "{\"action\":\"pr_view\",\"number\":\"42\"}", "/tmp", "session-1", resolved)
         assert !result.is_error
         assert result.content == "pr_view|42|pr_view"
+    }
+}
+
+test "file mentions expand as upstream text attachments inside the project" {
+    provide { std.sys.Host } {
+        let root = "/tmp/crush-file-mentions-test"
+        assert remove_tree_for_test(root)
+        std.sys.Fs.make_dir_all(root)?
+        std.sys.write_text(std.path.join(root, "app.py"), "print('hi')\n")?
+        std.sys.write_text(std.path.join(root, "secret.txt"), "outside")?
+        let expanded = expand_file_mentions("please inspect @app.py and @missing.py", root)
+        assert expanded.contains("<system_info>The files below have been attached")
+        assert expanded.contains("<file path='app.py'>")
+        assert expanded.contains("print('hi')")
+        assert !expanded.contains("outside")
+        let traversed = expand_file_mentions("bad @../secret.txt", root)
+        assert !traversed.contains("outside")
+        assert remove_tree_for_test(root)
     }
 }
 
