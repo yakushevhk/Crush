@@ -210,6 +210,79 @@ priv fn fire_interactive_session_end(options: RunOptions) needs { std.sys.Env, s
     }
 }
 
+priv struct CompactionWriteResult {
+    hidden_count: u64 = 0,
+    error: str = "",
+}
+
+/// Generate and append one checkpoint for an already resolved session id. The
+/// journal remains append-only; the checkpoint is a provider-view boundary.
+priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Store, session_id: str, small_model_override: str) -> CompactionWriteResult needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, http.Client } {
+    let maybe_opened: Option<session.Opened> = try {
+        .Some(session.open(store, session_id)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+        std.json.Bad { .. } => .None,
+    }
+    if maybe_opened.is_none() {
+        return CompactionWriteResult { error: "could not read session $session_id" }
+    }
+    let opened = maybe_opened ?? session.Opened { meta: session.Meta {}, messages: [] }
+    let hidden_count = opened.messages.len()
+    if hidden_count < 2 {
+        return CompactionWriteResult { error: "this session has nothing to compact yet" }
+    }
+    let maybe_selection: Option<provider.Selection> = if cfg.models.lookup("small").is_some() {
+        provider.resolve_role(cfg, "small")
+    } else {
+        provider.resolve(cfg)
+    }
+    if maybe_selection.is_none() {
+        return CompactionWriteResult { error: "no configured provider can compact this session" }
+    }
+    let selection = maybe_selection ?? provider.Selection {}
+    if !small_model_override.is_empty() {
+        let overridden = provider.apply_model_override(selection, small_model_override)
+        if overridden is .Err(message) {
+            return CompactionWriteResult { error: "invalid --small-model override: $message" }
+        }
+        selection = overridden.unwrap_or(selection)
+    }
+    let summary = agent.summarize_conversation(selection, agent.transcript_history(opened.messages))
+    if summary.is_empty() {
+        return CompactionWriteResult { error: "compaction did not produce a summary" }
+    }
+    let checkpoint = "<summary>
+"
+    checkpoint.push(summary)
+    checkpoint.push("
+</summary>
+
+<compaction_info>
+The ")
+    checkpoint.push_u64(hidden_count)
+    checkpoint.push(" messages before this checkpoint were summarized and are hidden from future provider requests; they remain in the local journal.
+</compaction_info>")
+    let message = try { session.make_message(session_id, session.Role.System, checkpoint)? } catch {
+        std.os.Errno { .. } => return CompactionWriteResult { error: "could not allocate a compaction checkpoint id" },
+    }
+    message.metadata_json = r#"{"crush_compaction_checkpoint":true,"format":"blood-bootstrap-v1"}"#
+    let wrote = try {
+        session.append_message(store, message)?
+        session.sync_meta(store, session_id)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+        std.Malformed { .. } => false,
+        std.json.Bad { .. } => false,
+    }
+    if !wrote {
+        return CompactionWriteResult { error: "could not write the compaction checkpoint" }
+    }
+    CompactionWriteResult { hidden_count }
+}
+
 priv struct CompactCommandInput {
     custom_data_dir: str = "",
     flag_cwd: str = "",
@@ -256,71 +329,12 @@ priv fn compact_session_cmd(input: CompactCommandInput) -> u8 needs { std.sys.En
         print_err("crush: no session available to compact")
         return 1
     }
-    let maybe_opened: Option<session.Opened> = try {
-        .Some(session.open(store, session_id)?)
-    } catch {
-        std.sys.IoError { .. } => .None,
-        std.Malformed { .. } => .None,
-        std.json.Bad { .. } => .None,
-    }
-    if maybe_opened.is_none() {
-        print_err("crush: could not read session $session_id")
+    let compacted = write_compaction_checkpoint(cfg, store, session_id, small_model_override)
+    if !compacted.error.is_empty() {
+        print_err("crush: ${compacted.error}")
         return 1
     }
-    let opened = maybe_opened ?? session.Opened { meta: session.Meta {}, messages: [] }
-    let hidden_count = opened.messages.len()
-    if hidden_count < 2 {
-        print_err("crush: this session has nothing to compact yet")
-        return 1
-    }
-    let maybe_selection: Option<provider.Selection> = if cfg.models.lookup("small").is_some() {
-        provider.resolve_role(cfg, "small")
-    } else {
-        provider.resolve(cfg)
-    }
-    if maybe_selection.is_none() {
-        print_err("crush: no configured provider can compact this session")
-        return 1
-    }
-    let selection = maybe_selection ?? provider.Selection {}
-    if !small_model_override.is_empty() {
-        let overridden = provider.apply_model_override(selection, small_model_override)
-        if overridden is .Err(message) {
-            print_err("crush: invalid --small-model override: $message")
-            return 1
-        }
-        selection = overridden.unwrap_or(selection)
-    }
-    let summary = agent.summarize_conversation(selection, agent.transcript_history(opened.messages))
-    if summary.is_empty() {
-        print_err("crush: compaction did not produce a summary")
-        return 1
-    }
-    let checkpoint = "<summary>\n"
-    checkpoint.push(summary)
-    checkpoint.push("\n</summary>\n\n<compaction_info>\nThe ")
-    checkpoint.push_u64(hidden_count)
-    checkpoint.push(" messages before this checkpoint were summarized and are hidden from future provider requests; they remain in the local journal.\n</compaction_info>")
-    let message = try { session.make_message(session_id, session.Role.System, checkpoint)? } catch {
-        std.os.Errno { .. } => {
-            print_err("crush: could not allocate a compaction checkpoint id")
-            return 1
-        },
-    }
-    message.metadata_json = r#"{"crush_compaction_checkpoint":true,"format":"blood-bootstrap-v1"}"#
-    let wrote = try {
-        session.append_message(store, message)?
-        session.sync_meta(store, session_id)?
-        true
-    } catch {
-        std.sys.IoError { .. } => false,
-        std.Malformed { .. } => false,
-        std.json.Bad { .. } => false,
-    }
-    if !wrote {
-        print_err("crush: could not write the compaction checkpoint")
-        return 1
-    }
+    let hidden_count = compacted.hidden_count
     try {
         print_out("compacted session $session_id ($hidden_count messages summarized)\n")?
         0
@@ -729,6 +743,7 @@ $arg_prompt" }
             return 1
         }
         let answer = outcome.text.clone()
+        let last_prompt_tokens: u64 = 0
         try {
             if outcome.failed {
             append_log(data_dir(custom_data_dir), "ERROR", "run failed session=$session_id error=${outcome.error}")
@@ -740,6 +755,7 @@ $arg_prompt" }
                 if event.role == session.Role.Assistant && !event.metadata_json.is_empty() {
                     let usage_metadata = std.json.decode<agent.AssistantMetadata>(event.metadata_json) ?? agent.AssistantMetadata {}
                     run_cost += usage_metadata.cost
+                    if usage_metadata.prompt_tokens > 0 { last_prompt_tokens = usage_metadata.prompt_tokens }
                 }
                 let message = session.make_message(session_id, event.role, event.content)?
                 message.provider = selection.provider.clone()
@@ -768,6 +784,14 @@ $arg_prompt" }
                 print_err("crush: could not allocate transcript message ids")
                 return 1
             },
+        }
+        if agent.should_auto_compact(last_prompt_tokens, selection.context_window, selection.max_tokens) {
+            let auto_compacted = write_compaction_checkpoint(cfg, store, session_id, small_model_override)
+            if auto_compacted.error.is_empty() {
+                print_err("crush: auto-compacted session $session_id (${auto_compacted.hidden_count} messages summarized)")
+            } else {
+                print_err("crush: warning: automatic compaction skipped: ${auto_compacted.error}")
+            }
         }
         try {
             if outcome.streamed_output {

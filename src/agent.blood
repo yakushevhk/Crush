@@ -1351,6 +1351,28 @@ pub fn prune_tool_result_view(messages: Vec<provider.ChatMessage>, context_windo
     out
 }
 
+/// Upstream compaction reserve: 20% of normal windows, a fixed 20k buffer for
+/// windows above 200k, enlarged by the pending max-output reserve capped at
+/// 25% of the window.
+pub fn compaction_reserve(context_window: u64, max_output_tokens: u64) -> u64 {
+    if context_window == 0 { return 0 }
+    let reserve = if context_window > 200_000 { 20_000 } else { context_window / 5 }
+    if max_output_tokens > 0 {
+        let ceiling = context_window / 4
+        let want = std.num.min(max_output_tokens, ceiling)
+        if want > reserve { reserve = want }
+    }
+    reserve
+}
+
+/// Upstream ShouldCompact rule for one measured round trip. Automatic
+/// compaction is disabled for unknown-zero windows.
+pub fn should_auto_compact(used_tokens: u64, context_window: u64, max_output_tokens: u64) -> bool {
+    if context_window == 0 { return false }
+    if used_tokens >= context_window { return true }
+    context_window - used_tokens <= compaction_reserve(context_window, max_output_tokens)
+}
+
 /// Execute the first bounded coder-agent loop. It is intentionally small: one
 /// agent, one model, non-streaming requests, and a fixed step ceiling. It is
 /// nevertheless a real tool-use loop rather than a provider-only completion.
@@ -1709,4 +1731,13 @@ test "assistant metadata decodes legacy arrays and usage objects" {
     let current_history = transcript_history([current])
     assert current_history.len() == 1
     assert current_history[0].tool_calls.len() == 0
+}
+
+test "automatic compaction reserve matches upstream ratios" {
+    assert compaction_reserve(100_000, 0) == 20_000
+    assert compaction_reserve(400_000, 0) == 20_000
+    assert compaction_reserve(100_000, 30_000) == 25_000
+    assert should_auto_compact(80_000, 100_000, 0)
+    assert !should_auto_compact(79_999, 100_000, 0)
+    assert !should_auto_compact(1_000, 0, 0)
 }

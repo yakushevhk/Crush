@@ -40,6 +40,8 @@ jobs:
         run: python3 tests/interactive_commands.py /tmp/crush-blood-dev
       - name: Synthetic interactive compaction scenario
         run: python3 tests/compaction_interactive.py /tmp/crush-blood-dev
+      - name: Synthetic automatic compaction scenario
+        run: python3 tests/compaction_auto.py /tmp/crush-blood-dev
       - name: Synthetic incremental streaming scenario
         run: python3 tests/streaming_incremental.py /tmp/crush-blood-dev
       - name: Synthetic interactive permissions scenario
