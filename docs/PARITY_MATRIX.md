@@ -14,7 +14,7 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 | P0-CLI-03 | session list | Rich session list, JSON output, server/local modes | partial | `session list` unit/integration and JSON output | Exact upstream output shape, server mode, SQLite |
 | P0-CLI-04 | session switch/resume by id/prefix/latest | Exact ID/prefix resolution and continuation semantics | partial | Scripted synthetic edit/test/resume passes against both Blood and exact upstream binary; `--session`/`--continue` mock-provider paths | Prefix ambiguity/errors exactness, server notifications, SQLite |
 | P0-CLI-05 | session show/last/rename/delete | Detailed typed messages, JSON, exact resolution | partial | list/show/last/rename/delete implemented on JSONL | JSON shapes, pager behavior, vacuum, SQLite |
-| P0-CLI-06 | compaction/resume compacted session | Automatic/manual compaction with summaries and state | missing | none | Compaction model, prompts, token thresholds, resume state |
+| P0-CLI-06 | compaction/resume compacted session | Automatic/manual compaction with summaries and state | partial | Tool-result pruning is implemented in the request view at the 60% context threshold with 15%/25% tail budgeting and a native regression test; catalog context windows/default max tokens decode from upstream-shaped objects | Model-generated checkpoints, exact tokenizer, pruning cadence/manual compaction, memory, resume checkpoint state |
 | P0-CLI-07 | permissions ask/deny/once | Rich permission dialog, exact command analysis, persistent rules | partial | Interactive once/session exact grants plus conservative simple-command program grants tested | Rich UI, upstream command analyzer breadth, persistent audit, cancellation |
 | P0-CLI-08 | model switching in session | Interactive model picker plus role aliases and catalog | partial | `--model`, `--small-model`, config roles, subagent small-model test | Interactive picker, catalog, provider metadata, live switching |
 | P0-CLI-09 | streaming text/diff/tool/code blocks | Incremental rendered markdown/code/diff/tool state in TUI | missing | Provider SSE parsers buffer complete body | Incremental callbacks, renderer, diffs, code blocks, width tests |
@@ -65,7 +65,7 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 | `crush.json` loading | partial | layered config tests | deprecation/migration diagnostics |
 | `crushrc` Bash builtins | partial | real shell harness tests for provider/model/mcp/hook/permissions/option/tool/export | stateful query builtins, exact env propagation, full option surface |
 | config precedence | partial | `.crushrc`/crushrc/JSON order implemented | deep removal/merge edge cases |
-| provider definitions | partial | legacy type normalization, extra headers/body, affinity, discovery | OAuth/catalog/gateway/usage meters/full schema |
+| provider definitions | partial | legacy type normalization, upstream-shaped model objects with pricing/context/capability/reasoning metadata, extra headers/body, affinity, discovery | OAuth/catalog refresh/gateway/usage meters/full v2-to-v3 persistence migration |
 | model roles | partial | large/small selection and sampling fields | all role aliases/catalog metadata |
 | permissions config | partial | default mode, allowlists, disabled tools | full rule language and persistent grants |
 | hooks | partial | Pre/Post tool, failure, Turn, Session events | parallel execution/halt/nonstring rewriting/compaction/permission events |
@@ -75,7 +75,7 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 | MCP config | partial | stdio/http, env/headers/tool filters; prompt list/get projection added | OAuth/SSE/persistent channels/health/upstream prompt UX |
 | LSP config | missing | no LSP config application | command/filetypes/root markers/options/env |
 | keybindings/theme/editor config | missing | — | TUI-only surfaces |
-| compaction options | missing | — | thresholds/disable behavior |
+| compaction options | partial | prune_tool_results/tail_tokens decode and feed request-view pruning | exact defaults/disable semantics, memory/manual checkpoints |
 | attribution/git config | missing | dangerous command checks only | commit trailers/attribution |
 
 ## Provider/protocol matrix
@@ -88,7 +88,7 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 | `/models` discovery | partial | live mock discovery test | provider-specific enrichment/catalog programs/caching |
 | provider key/session pairing | partial | bearer/x-api-key plus session affinity headers | adversarial matrix for cross-provider leakage/proxy behavior |
 | retry/rate-limit/backoff | partial | scripted mock-provider 500-then-success case passes in `tests/security_adversarial.py`; bounded shared retry wrapper uses 4 attempts/10s deadline | exact upstream provider-specific policy, Retry-After matrix, cancellation tests |
-| cost limits | missing | token accounting only | pricing catalog, budget enforcement |
+| cost limits | missing | token accounting plus configured per-model pricing metadata decode only | budget enforcement, cost calculation, cache pricing use |
 | other providers | missing | — | Gemini/Bedrock/Copilot/Hyper/MiniMax/Vercel/etc. |
 
 ## Security adversarial matrix

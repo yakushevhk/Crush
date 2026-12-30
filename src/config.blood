@@ -15,6 +15,52 @@ pub struct SelectedModel {
     pub presence_penalty: Option<f64> = .None,
 }
 
+/// Catwalk v3 pricing metadata in USD per million tokens.
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub struct ModelPricing {
+    pub input: f64 = 0.0,
+    pub output: f64 = 0.0,
+    pub cache_create: f64 = 0.0,
+    pub cache_hit: f64 = 0.0,
+}
+
+/// One selectable reasoning effort level in the catwalk v3 schema.
+@derive(std.Json, std.Eq, std.Show)
+pub struct ModelEffortLevel {
+    pub value: str = "",
+    pub display: str = "",
+}
+
+/// Catwalk v3 reasoning metadata.
+@derive(std.Json, std.Eq, std.Show)
+pub struct ModelReasoning {
+    pub thinking: str = "",
+    pub effort_levels: Vec<ModelEffortLevel> = [],
+    pub default_effort_level: str = "",
+}
+
+/// Catwalk v3 modality capability metadata.
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub struct ModelCapabilities {
+    pub vision: bool = false,
+    pub audio: bool = false,
+}
+
+/// One upstream-shaped provider model catalog entry. Legacy string entries are
+/// normalized into objects with only `id` populated.
+@derive(std.Json, std.Eq, std.Show)
+pub struct ProviderModel {
+    pub id: str = "",
+    pub type: str = "",
+    pub name: str = "",
+    pub pricing: ModelPricing = ModelPricing {},
+    pub context_window: u64 = 0,
+    pub default_max_tokens: u64 = 0,
+    pub reasoning: ModelReasoning = ModelReasoning {},
+    pub capabilities: ModelCapabilities = ModelCapabilities {},
+    pub max_attachments: u64 = 0,
+}
+
 /// Static provider configuration as represented by upstream `crush.json`.
 /// OAuth, catalog rewrite programs, gateway programs, and provider-specific
 /// extension objects are deliberately separate later milestones.
@@ -30,7 +76,7 @@ pub struct ProviderConfig {
     pub session_affinity_header: str = "",
     pub flat_rate: bool = false,
     pub discover_models: bool = true,
-    pub models: Vec<str> = [],
+    pub models: Vec<ProviderModel> = [],
     pub extra_headers: Map<str, str> = Map.new(),
     pub extra_body: std.json.Value = std.json.Value.Null,
 }
@@ -121,6 +167,16 @@ pub struct NamedMcpServer {
     pub config: McpServerConfig = McpServerConfig {},
 }
 
+/// Context compaction options. The full upstream implementation also performs
+/// model-generated checkpoints and memory observation; this bootstrap schema is
+/// already needed for pruning policy and tail budgeting.
+@derive(Copy, std.Json, std.Eq, std.Show)
+pub struct CompactionConfig {
+    pub prune_tool_results: bool = true,
+    pub tail_tokens: u64 = 0,
+    pub observe_memory: bool = false,
+}
+
 /// Miscellaneous upstream options that are independent of the TUI.
 @derive(std.Json, std.Eq, std.Show)
 pub struct OptionsConfig {
@@ -135,6 +191,7 @@ pub struct OptionsConfig {
     pub auto_lsp: bool = true,
     pub debug: bool = false,
     pub max_background_jobs: u64 = 0,
+    pub compaction: CompactionConfig = CompactionConfig {},
 }
 
 /// Top-level `crush.json` shape implemented so far.
@@ -190,13 +247,12 @@ priv fn normalize_model_objects(move value: std.json.Value) -> std.json.Value {
                 if keys[i] == "models" && values[i] is .List { items: raw_items } {
                     let items = raw_items.clone()
                     for item_index in 0..items.len() {
-                        if items[item_index] is .Object { .. } {
-                            if (try items[item_index].get("id")) is .Ok(id_value) {
-                                if id_value.as_str() is .Some(id) {
-                                    items[item_index] = .Str { value: id.clone() }
-                                }
-                            }
-                        } else {
+                        if items[item_index] is .Str { value: id } {
+                            let encoded = "{\"id\":"
+                            encoded.push(std.json.encode(id))
+                            encoded.push("}")
+                            items[item_index] = std.json.Value.parse(encoded) ?? items[item_index].clone()
+                        } else if !(items[item_index] is .Object { .. }) {
                             let nested_item = items[item_index].clone()
                             items[item_index] = normalize_model_objects(move nested_item)
                         }
@@ -514,7 +570,11 @@ priv fn apply_shell_model(mut cfg: CrushConfig, args: Vec<str>) {
         if verb == "add" {
             if cfg.providers.lookup(provider_id) is .Some(existing) {
                 let provider = existing.clone()
-                if !provider.models.contains(model_id) { provider.models.push(model_id.clone()) }
+                let present = false
+                for existing_model in provider.models {
+                    if existing_model.id == model_id { present = true }
+                }
+                if !present { provider.models.push(ProviderModel { id: model_id.clone(), name: model_id.clone() }) }
                 cfg.providers.insert(provider_id.clone(), provider)
             }
         } else if verb == "large" || verb == "small" {
@@ -524,8 +584,8 @@ priv fn apply_shell_model(mut cfg: CrushConfig, args: Vec<str>) {
                 let provider = existing.clone()
                 let index: u64 = 0
                 while index < provider.models.len() {
-                    if provider.models[index] == model_id {
-                        let _ = provider.models.remove(index) ?? ""
+                    if provider.models[index].id == model_id {
+                        let _ = provider.models.remove(index) ?? ProviderModel {}
                         break
                     }
                     index += 1
@@ -1135,7 +1195,7 @@ option default-mode yolo
     assert provider.api_key == "abc"
     assert provider.extra_headers.get("X-Test")? == "a b"
     assert !provider.discover_models
-    assert provider.models.contains("m")
+    assert provider.models.len() == 1 && provider.models[0].id == "m"
     let large = cfg.models.get("large")?
     assert large.provider == "local" && large.model == "m" && large.max_tokens == 123
     assert cfg.permissions.allowed_tools.contains("view")
@@ -1197,11 +1257,22 @@ test "json config decodes defaults and provider map" {
 }
 
 test "json config accepts upstream provider model objects" {
-    let text = r#"{"providers":{"local":{"type":"openai-compat","models":[{"id":"alpha","name":"Alpha"},{"id":"beta","name":"Beta","cost":{"input":1}}]}},"models":{"large":{"provider":"local","model":"alpha"}}}"#
+    let text = r#"{"providers":{"local":{"type":"openai-compat","models":[{"id":"alpha","name":"Alpha","context_window":128000,"default_max_tokens":8192,"pricing":{"input":1.5,"output":6.0},"reasoning":{"thinking":"toggleable","default_effort_level":"low"},"capabilities":{"vision":true,"audio":false}},{"id":"beta","name":"Beta"}]}},"models":{"large":{"provider":"local","model":"alpha"}}}"#
     let cfg = decode_json(text)?
     let local = cfg.providers.get("local")?
-    assert local.models == ["alpha", "beta"]
+    assert local.models.len() == 2 && local.models[0].id == "alpha" && local.models[1].id == "beta"
+    assert local.models[0].context_window == 128000
+    assert local.models[0].default_max_tokens == 8192
+    assert local.models[0].pricing.input == 1.5
+    assert local.models[0].reasoning.default_effort_level == "low"
+    assert local.models[0].capabilities.vision
     assert cfg.models.get("large")?.model == "alpha"
+}
+
+test "legacy string provider models normalize to catalog objects" {
+    let cfg = decode_json(r#"{"providers":{"local":{"type":"openai-compat","models":["alpha"]}}}"#)?
+    let local = cfg.providers.get("local")?
+    assert local.models.len() == 1 && local.models[0].id == "alpha"
 }
 
 test "environment templates expand bare and braced names" {

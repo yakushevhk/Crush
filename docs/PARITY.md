@@ -165,13 +165,13 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | task subagent | partial | Synchronous `agent` tool delegates a self-contained prompt to a bounded child run using the resolved small-model provider selection when configured, with read/write tool filtering and no nested delegation; separate child sessions, detached dispatch/send/status/stop lifecycle, parallel events, usage aggregation, plan-mode rules, and exact task prompt pending |
 | system prompt templates | partial | Base prompt, provider prefix, permission mode, and project context injection implemented; full Go-template environment/git/tools/skills rendering pending |
 | project context files | partial | AGENTS/CRUSH/CLAUDE/GEMINI root variants plus configured options.context_paths load into the coder prompt; global defaults/configured paths also load into user_preferences; recursive forms pending |
-| message compaction | planned | Token-aware summaries and continuation |
+| message compaction | partial | Request-view pruning replaces stale large tool outputs once estimated context reaches 60%, preserving the persisted transcript and newest tool observation; exact tokenizer, generated checkpoints, manual compaction, memory ledger, and continuation state pending |
 | cancellation/interruption | planned | Ctrl-C/ACP/server cancellation semantics |
 | parallel tool execution | planned | Upstream semantics need mirror tests |
 | permission prompts | partial | Interactive line prompts can approve once, persist exact session grants, and persist conservative simple-command program grants; rich dialogs, upstream analyzer breadth, diffs, audit state, cancellation, and ACP forms pending |
 | hook pre-tool decisions | partial | Allow/deny plus shallow updated_input rewriting implemented; rich ask flow, halt propagation, exact Claude compatibility, and non-string output rewriting pending |
 | file tracking | planned | Files touched per session |
-| usage tracking | planned | Token/cost aggregation |
+| usage tracking | partial | Token usage is tracked; upstream-shaped pricing metadata now decodes into provider selections, but cost calculation and budget enforcement are pending |
 | queued user messages | planned | Interactive steering while running |
 | structured output/streaming events | planned | UI/server/ACP event bus |
 

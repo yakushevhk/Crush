@@ -645,6 +645,15 @@ pub struct Selection {
     pub top_k: Option<u64> = .None,
     pub frequency_penalty: Option<f64> = .None,
     pub presence_penalty: Option<f64> = .None,
+    pub context_window: u64 = 0,
+    pub default_max_tokens: u64 = 0,
+    pub input_cost_per_million: f64 = 0.0,
+    pub output_cost_per_million: f64 = 0.0,
+    pub cache_create_cost_per_million: f64 = 0.0,
+    pub cache_hit_cost_per_million: f64 = 0.0,
+    pub supports_vision: bool = false,
+    pub supports_audio: bool = false,
+    pub can_reason: bool = false,
     pub system_prompt_prefix: str = "",
     pub session_affinity_header: str = "",
     pub session_id: str = "",
@@ -711,7 +720,7 @@ priv fn configured_model(cfg: config.CrushConfig, key: str, provider: config.Pro
         }
     }
     if provider.models.len() > 0 {
-        provider.models[0].clone()
+        provider.models[0].id.clone()
     } else {
         ""
     }
@@ -729,6 +738,12 @@ priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.
         if discovered.len() > 0 { model = discovered[0].clone() }
     }
     if model.is_empty() { return .None }
+    let catalog_model: Option<config.ProviderModel> = .None
+    for candidate in p.models {
+        if candidate.id == model {
+            catalog_model = .Some(candidate.clone())
+        }
+    }
     let selection = Selection {
         provider: key.clone(),
         provider_type: normalized_type,
@@ -740,10 +755,23 @@ priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.
         extra_body: p.extra_body.clone(),
         extra_headers: p.extra_headers.clone(),
     }
+    if catalog_model is .Some(catalog) {
+        if !catalog.type.is_empty() { selection.provider_type = config.normalize_provider_type(catalog.type) }
+        selection.context_window = catalog.context_window
+        selection.default_max_tokens = catalog.default_max_tokens
+        selection.input_cost_per_million = catalog.pricing.input
+        selection.output_cost_per_million = catalog.pricing.output
+        selection.cache_create_cost_per_million = catalog.pricing.cache_create
+        selection.cache_hit_cost_per_million = catalog.pricing.cache_hit
+        selection.supports_vision = catalog.capabilities.vision
+        selection.supports_audio = catalog.capabilities.audio
+        selection.can_reason = !catalog.reasoning.thinking.is_empty() && catalog.reasoning.thinking != "never"
+        if selection.reasoning_effort.is_empty() { selection.reasoning_effort = catalog.reasoning.default_effort_level.clone() }
+    }
     if cfg.models.lookup(role) is .Some(selected) {
         if (selected.provider.is_empty() || selected.provider == key) && !selected.model.is_empty() {
-            selection.reasoning_effort = selected.reasoning_effort.clone()
-            selection.max_tokens = selected.max_tokens
+            if !selected.reasoning_effort.is_empty() { selection.reasoning_effort = selected.reasoning_effort.clone() }
+            if selected.max_tokens > 0 { selection.max_tokens = selected.max_tokens }
             selection.temperature = selected.temperature
             selection.top_p = selected.top_p
             selection.top_k = selected.top_k
@@ -751,6 +779,7 @@ priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.
             selection.presence_penalty = selected.presence_penalty
         }
     }
+    if selection.max_tokens == 0 { selection.max_tokens = selection.default_max_tokens }
     .Some(selection)
 }
 
@@ -1745,4 +1774,40 @@ test "model override accepts bare and provider-qualified forms" {
         assert false
     }
     assert apply_model_override(base, "other/new").is_err()
+}
+
+test "configured catalog metadata feeds model selection" {
+    provide { std.sys.Host } {
+        provide { http.DnsLookup, std.tasks.PoolTasks, tls.Unaudited } {
+            let client_config = http.ClientReactorConfig.default()
+                .with_allow_http(true)
+                .with_allow_private_ips(true)
+            provide { http.Client.Reactor(client_config) } {
+                let cfg = config.CrushConfig.empty()
+                let model = config.ProviderModel {
+                    id: "alpha",
+                    name: "Alpha",
+                    context_window: 128000,
+                    default_max_tokens: 8192,
+                    pricing: config.ModelPricing { input: 1.5, output: 6.0 },
+                    reasoning: config.ModelReasoning { thinking: "toggleable", default_effort_level: "low" },
+                    capabilities: config.ModelCapabilities { vision: true },
+                }
+                let p = config.ProviderConfig { type: "openai-compat", base_url: "http://127.0.0.1:1/v1", models: [model] }
+                cfg.providers.insert("local", p)
+                cfg.models.insert("large", config.SelectedModel { provider: "local", model: "alpha" })
+                let selected = resolve_configured(cfg)
+                assert selected is .Some(_)
+                if selected is .Some(selection) {
+                    assert selection.context_window == 128000
+                    assert selection.max_tokens == 8192
+                    assert selection.input_cost_per_million == 1.5
+                    assert selection.output_cost_per_million == 6.0
+                    assert selection.reasoning_effort == "low"
+                    assert selection.supports_vision
+                    assert selection.can_reason
+                }
+            }
+        }
+    }
 }
