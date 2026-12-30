@@ -1445,7 +1445,9 @@ pub fn parse_sse_chat(text: str) -> ChatResponse fails { std.json.Bad } {
     let id = ""
     let model = ""
     let saw_done = false
-    for event in text.split("\n\n") {
+    let events = text.split("\n\n")
+    for event_index in 0..events.len() {
+        let event = events[event_index]
         let data = ""
         for line in event.lines() {
             if line.starts_with("data:") {
@@ -1458,7 +1460,20 @@ pub fn parse_sse_chat(text: str) -> ChatResponse fails { std.json.Bad } {
             saw_done = true
             continue
         }
-        let chunk = std.json.decode<StreamChunk>(data)?
+        let chunk: StreamChunk = if event_index + 1 == events.len() {
+            // A proxy disconnect can leave a syntactically truncated final SSE
+            // event. Keep complete events already received instead of letting
+            // the partial tail erase or corrupt them; malformed complete events
+            // before the tail still fail closed below.
+            let parsed_tail: Option<StreamChunk> = try {
+                .Some(std.json.decode<StreamChunk>(data)?)
+            } catch {
+                std.json.Bad { .. } => .None,
+            }
+            if parsed_tail is .Some(parsed) { parsed } else { break }
+        } else {
+            std.json.decode<StreamChunk>(data)?
+        }
         if !chunk.id.is_empty() { id = chunk.id.clone() }
         if !chunk.model.is_empty() { model = chunk.model.clone() }
         let new_usage = process_stream_chunk(chunk, mut content, mut builders, mut finish)
@@ -1517,6 +1532,22 @@ pub fn complete_openai_streaming(selection: Selection, move request: ChatRequest
 }
 
 
+
+test "openai sse parser keeps complete events before a truncated tail" {
+    let body = "data: {\"id\":\"chat_1\",\"model\":\"gpt-test\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hel\"}}]}\n\ndata: {\"id\":\"chat_1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"}}"
+    let response = parse_sse_chat(body)?
+    assert response.choices[0].message.content == .Some("hel")
+}
+
+test "openai sse parser rejects malformed complete events" {
+    let result = try {
+        let _ = parse_sse_chat("data: not-json\n\ndata: {\"choices\":[]}\n\n")?
+        true
+    } catch {
+        std.json.Bad { .. } => false,
+    }
+    assert !result
+}
 
 test "responses sse parser accumulates output text tool arguments and usage" {
     let body = r##"event: response.created

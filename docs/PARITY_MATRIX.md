@@ -82,7 +82,7 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 
 | Surface | Status | Evidence | Missing exactness |
 |---|---|---|---|
-| OpenAI-compatible completions | partial | live mock tool loops, fragmented SSE, bounded bodies, transient-retry integration | incremental callbacks/cost caps/exact upstream retry policy |
+| OpenAI-compatible completions | partial | live mock tool loops, fragmented SSE, truncated-tail containment, bounded bodies, transient-retry integration | incremental callbacks/cost caps/exact upstream retry policy |
 | OpenAI Responses | partial | typed input/output, tools, streaming SSE accumulation tests | store/conversation/files/images/built-in tools/service tier |
 | Anthropic messages | partial | block conversion, grouped tool results, SSE accumulation live mock | thinking/images/cache/betas/OAuth/incremental callbacks |
 | `/models` discovery | partial | live mock discovery test | provider-specific enrichment/catalog programs/caching |
@@ -100,7 +100,7 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 | protected credential paths | `.env`, SSH keys, credentials blocked | partial | scripted `.env` canary case passes and exact protected-path wording is asserted | symlink/encoding bypass review pending |
 | shell timeout | command terminates within timeout and child processes cleaned | partial | auto-background behavior intentionally changes semantics; process-group cleanup not fully adversarially proven |
 | child cleanup | MCP/plugin/custom/shell children reaped/killed on error | partial | MCP close/abort linear ownership; scripted detached-shell process-group kill case passes | broad fault-injection matrix missing |
-| partial SSE | fragmented text/tool arguments across all provider protocols | partial | unit fragmented OpenAI/Anthropic/Responses fixtures; malformed/truncated stream tests pending |
+| partial SSE | fragmented text/tool arguments across all provider protocols | partial | unit fragmented OpenAI/Anthropic/Responses fixtures plus end-to-end truncated-tail injection containment pass; malformed complete events fail closed | cross-protocol truncation matrix and exact upstream differential evidence pending |
 | HTTP backpressure/size caps | huge SSE/fetch bodies bounded without memory blowup | partial | provider responses capped at 16 MiB and `/models` at 4 MiB; scripted oversized-body case passes | true incremental backpressure and broader fetch/input caps pending |
 | provider retries/rate limiting | bounded retry, no credential leakage, no infinite loop | partial | scripted 500-then-success retry passes with exactly two agent requests; credential-bearing requests are zeroized by Blood HTTP retry middleware | exact retry statuses, Retry-After, provider-specific attempts, cancellation matrix pending |
 | cost/token limits | configured spend/token caps stop run | missing | usage tracked only |

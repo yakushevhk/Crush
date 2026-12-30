@@ -78,7 +78,16 @@ class ScriptedServer:
                         raw = json.dumps(response).encode()
                         content_type = "application/json"
                     elif body.get("stream"):
-                        raw = base.sse_response_body(msg, body.get("model", "synthetic"), len(outer.requests))
+                        if outer.protocol == "truncated-openai":
+                            complete = {
+                                "id": "chatcmpl-truncated", "object": "chat.completion.chunk", "created": 1,
+                                "model": body.get("model", "synthetic"),
+                                "choices": [{"index": 0, "delta": {"content": "safe-prefix"}, "finish_reason": None}],
+                            }
+                            tail = '{"id":"chatcmpl-truncated","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_injected","function":{"name":"bash","arguments":"{\\\"command\\\":\\\"touch injected'
+                            raw = ("data: " + json.dumps(complete) + "\n\n" + "data: " + tail).encode()
+                        else:
+                            raw = base.sse_response_body(msg, body.get("model", "synthetic"), len(outer.requests))
                         content_type = "text/event-stream"
                     else:
                         response = {
@@ -254,6 +263,20 @@ def transient_retry_case(binary, tmp):
         "run": run, "errors": server.errors, "agent_requests": server.agent_requests,
     }
 
+def truncated_sse_case(binary, tmp):
+    project, data = scaffold(tmp)
+
+    def script(count, body):
+        return {"role": "assistant", "content": "unused"}, True
+
+    server, thread = start_server(script, "truncated-openai")
+    run = invoke(binary, project, data, "openai-compat", server.port)
+    thread.join(8)
+    return {
+        "passed": run["returncode"] == 0 and "safe-prefix" in run["stdout"] and not (project / "injected").exists() and not server.errors,
+        "run": run, "errors": server.errors,
+    }
+
 def provider_backpressure_case(binary, tmp):
     project, data = scaffold(tmp)
     oversized = "x" * (17 * 1024 * 1024)
@@ -286,6 +309,7 @@ def main():
             ("background_child_cleanup", lambda d: child_cleanup_case(binary, d)),
             ("provider_response_backpressure", lambda d: provider_backpressure_case(binary, d)),
             ("provider_transient_retry", lambda d: transient_retry_case(binary, d)),
+            ("partial_sse_injection", lambda d: truncated_sse_case(binary, d)),
         ]:
             case_dir = root / name; case_dir.mkdir()
             cases[name] = fn(case_dir)
