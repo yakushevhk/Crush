@@ -152,6 +152,7 @@ pub struct RunInput {
 
 
 priv struct HookDecision {
+    allow: bool = false,
     deny: bool = false,
     reason: str = "",
     updated_input: str = "",
@@ -191,6 +192,7 @@ priv fn run_hook(exec: HookExecution) -> HookDecision needs { std.sys.Env, std.s
             return hook_failure(exec)
         }
         let output = child.close()?
+        let allow = false
         let deny = false
         let updated_input = ""
         let reason = output.stderr.trim().clone()
@@ -204,6 +206,7 @@ priv fn run_hook(exec: HookExecution) -> HookDecision needs { std.sys.Env, std.s
             }
             if tools.string_field(value, "decision") is .Some(decision) {
                 let lower = decision.lower()
+                if lower == "allow" || lower == "approve" { allow = true }
                 if lower == "deny" || lower == "block" { deny = true }
             }
             if (try value.get("updated_input")) is .Ok(patch) {
@@ -216,9 +219,9 @@ priv fn run_hook(exec: HookExecution) -> HookDecision needs { std.sys.Env, std.s
                 reason = if exit_code == 2 { "blocked by hook" } else { "turn halted by hook" }
             }
         }
-        if deny { return HookDecision { deny: true, reason, updated_input } }
+        if deny { return HookDecision { allow, deny: true, reason, updated_input } }
         if exit_code != 0 { return hook_failure(exec) }
-        HookDecision { updated_input }
+        HookDecision { allow, updated_input }
     } catch {
         std.sys.IoError { .. } => hook_failure(exec),
     }
@@ -272,6 +275,7 @@ priv fn hook_env_prefix(input: PreToolHookInput, current_input: str) -> str {
 }
 
 priv struct PreToolHookOutcome {
+    allow: bool = false,
     deny_reason: str = "",
     updated_input: str = "",
 }
@@ -331,6 +335,7 @@ priv fn run_pre_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs 
         if !decision.updated_input.is_empty() {
             current_input = merge_tool_input(current_input, decision.updated_input)
         }
+        if decision.allow { outcome.allow = true }
         if decision.deny {
             outcome.deny_reason = if decision.reason.is_empty() { "blocked by hook" } else { decision.reason }
             outcome.updated_input = current_input
@@ -412,7 +417,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
                 let hook_outcome = run_pre_tool_hooks(PreToolHookInput { hooks: input.pre_tool_hooks.clone(), session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: std.json.encode(arguments) })
                 let effective_arguments = if (try std.json.Value.parse(hook_outcome.updated_input)) is .Ok(rewritten) { rewritten } else { arguments }
                 if hook_outcome.deny_reason.is_empty() {
-                    tools.execute(call.function.name, effective_arguments, root, mode, allowed_commands, allowed_write_paths)
+                    tools.execute(call.function.name, effective_arguments, root, if hook_outcome.allow && mode == "normal" { "sysadmin" } else { mode }, allowed_commands, allowed_write_paths)
                 } else {
                     tools.ToolResult { content: "PreToolUse hook denied the tool call: ${hook_outcome.deny_reason}", is_error: true }
                 }
