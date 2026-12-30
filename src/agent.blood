@@ -215,6 +215,35 @@ priv fn remove_tree_for_test(path: str) -> bool needs { std.sys.Fs } {
     }
 }
 
+priv fn mention_paths(prompt: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < prompt.len() {
+        if prompt.byte(i) != '@' || (i > 0 && prompt.byte(i - 1) != ' ' && prompt.byte(i - 1) != '\n' && prompt.byte(i - 1) != '\t') {
+            i += 1
+            continue
+        }
+        i += 1
+        let path = ""
+        let run_start = i
+        while i < prompt.len() {
+            let b = prompt.byte(i)
+            if b == '\\' && i + 1 < prompt.len() && (prompt.byte(i + 1) == ' ' || prompt.byte(i + 1) == '\t') {
+                path.push(prompt[run_start..i])
+                if prompt.byte(i + 1) == ' ' { path.push_byte(' ') } else { path.push_byte('\t') }
+                i += 2
+                run_start = i
+                continue
+            }
+            if b == ' ' || b == '\n' || b == '\t' || b == '\r' { break }
+            i += 1
+        }
+        path.push(prompt[run_start..i])
+        if !path.is_empty() && !out.contains(path) { out.push(path.clone()) }
+    }
+    out
+}
+
 /// Expand simple `@path` file mentions into upstream's text-attachment wire
 /// format for the provider-bound prompt. Mentioned paths are confined to the
 /// project and must be readable UTF-8 files; missing, binary, oversized, or
@@ -226,34 +255,23 @@ pub fn expand_file_mentions(prompt: str, root: str) -> str needs { std.sys.Fs } 
     let out = prompt.clone()
     let seen: Vec<str> = []
     let attachments = ""
-    for line in prompt.lines() {
-        for raw_word in line.split(" ") {
-            let word = raw_word.trim()
-            if !word.starts_with("@") || word.len() < 2 { continue }
-            let path = word[1..].trim()
-            if path.is_empty() || seen.contains(path) { continue }
-            let safe_path = try { tools.project_path(root, path)? } catch {
-                std.Malformed { .. } => continue,
-            }
-            let content = try { std.sys.Fs.read_text(safe_path)? } catch {
-                std.sys.IoError { .. } => continue,
-                std.Malformed { .. } => continue,
-            }
-            if content.len() > 512_000 { continue }
-            seen.push(path.clone())
-            if attachments.is_empty() {
-                attachments.push("
-<system_info>The files below have been attached by the user, consider them in your response</system_info>
-")
-            }
-            attachments.push("<file path='$path'>
-
-")
-            attachments.push(content)
-            attachments.push("
-</file>
-")
+    for path in mention_paths(prompt) {
+        if seen.contains(path) { continue }
+        let safe_path = try { tools.project_path(root, path)? } catch {
+            std.Malformed { .. } => continue,
         }
+        let content = try { std.sys.Fs.read_text(safe_path)? } catch {
+            std.sys.IoError { .. } => continue,
+            std.Malformed { .. } => continue,
+        }
+        if content.len() > 512_000 { continue }
+        seen.push(path.clone())
+        if attachments.is_empty() {
+            attachments.push("\n<system_info>The files below have been attached by the user, consider them in your response</system_info>\n")
+        }
+        attachments.push("<file path='$path'>\n\n")
+        attachments.push(content)
+        attachments.push("\n</file>\n")
     }
     out.push(attachments)
     out
@@ -1674,11 +1692,15 @@ test "file mentions expand as upstream text attachments inside the project" {
         std.sys.Fs.make_dir_all(root)?
         std.sys.write_text(std.path.join(root, "app.py"), "print('hi')\n")?
         std.sys.write_text(std.path.join(root, "secret.txt"), "outside")?
+        std.sys.write_text(std.path.join(root, "space name.txt"), "space-content")?
         let expanded = expand_file_mentions("please inspect @app.py and @missing.py", root)
         assert expanded.contains("<system_info>The files below have been attached")
         assert expanded.contains("<file path='app.py'>")
         assert expanded.contains("print('hi')")
         assert !expanded.contains("outside")
+        let spaced = expand_file_mentions("please inspect @space\\ name.txt", root)
+        assert spaced.contains("<file path='space name.txt'>")
+        assert spaced.contains("space-content")
         let traversed = expand_file_mentions("bad @../secret.txt", root)
         assert !traversed.contains("outside")
         assert remove_tree_for_test(root)
@@ -1740,4 +1762,11 @@ test "automatic compaction reserve matches upstream ratios" {
     assert should_auto_compact(80_000, 100_000, 0)
     assert !should_auto_compact(79_999, 100_000, 0)
     assert !should_auto_compact(1_000, 0, 0)
+}
+
+test "file mention parser supports backslash-escaped spaces" {
+    let paths = mention_paths("inspect @src/deep\\ file.txt and @plain.txt")
+    assert paths.len() == 2
+    assert paths[0] == "src/deep file.txt"
+    assert paths[1] == "plain.txt"
 }
