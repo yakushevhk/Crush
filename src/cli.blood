@@ -15,6 +15,7 @@ pub struct ParsedCli {
     pub sysadmin: bool = false,
     pub normal: bool = false,
     pub clean: bool = false,
+    pub json: bool = false,
     pub session: str = "",
     pub continue_recent: bool = false,
     pub prompt: str = "",
@@ -112,6 +113,11 @@ pub fn parse(args: Vec<str>) -> ParsedCli fails { CliError } {
         }
         if word == "--clean" {
             parsed.clean = true
+            i += 1
+            continue
+        }
+        if word == "--json" {
+            parsed.json = true
             i += 1
             continue
         }

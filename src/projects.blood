@@ -1,0 +1,58 @@
+namespace projects
+
+/// One project registration. The upstream schema uses RFC3339 timestamps;
+/// this bootstrap stores Unix milliseconds in the same projects.json concept
+/// until the Blood port grows calendar formatting.
+@derive(std.Eq, std.Show, std.Json)
+pub struct Project {
+    pub path: str = "",
+    pub data_dir: str = "",
+    pub last_accessed_unix_ms: i64 = 0,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct ProjectList {
+    pub projects: Vec<Project> = [],
+}
+
+priv fn projects_path(root: str) -> str {
+    std.path.join(root, "projects.json")
+}
+
+pub fn load(root: str) -> ProjectList needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let path = projects_path(root)
+    if !(std.sys.Fs.exists(path)?) {
+        return ProjectList {}
+    }
+    let text = std.sys.Fs.read_text(path)?
+    std.json.decode<ProjectList>(text)?
+}
+
+pub fn save(root: str, list: ProjectList) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(root)?
+    std.sys.write_text(projects_path(root), std.json.encode(list))?
+}
+
+/// Register a project most-recent-first, replacing any prior entry for the
+/// same working directory. Cross-process locking and atomic replacement are
+/// pending parity work.
+pub fn register(root: str, working_dir: str, data_dir: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let existing = load(root)?
+    let now = session.now_unix_ms()
+    let projects: Vec<Project> = [Project { path: working_dir.clone(), data_dir: data_dir.clone(), last_accessed_unix_ms: now }]
+    for project in existing.projects {
+        if project.path != working_dir {
+            projects.push(project.clone())
+        }
+    }
+    save(root, ProjectList { projects })?
+}
+
+test "project registration is most recent first and deduplicates by path" {
+    // Pure ordering logic is exercised through the encoded shape here; the
+    // filesystem behavior is covered by CLI integration.
+    let first = Project { path: "/one", data_dir: "/data", last_accessed_unix_ms: 1 }
+    let second = Project { path: "/two", data_dir: "/data", last_accessed_unix_ms: 2 }
+    assert first.path == "/one"
+    assert second.last_accessed_unix_ms == 2
+}

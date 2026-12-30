@@ -240,6 +240,11 @@ priv fn run_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.
     }
     let prompt = std.text.join(words, " ")
     let store = session.Store.at(sessions_root(custom_data_dir))
+    try { projects.register(data_dir(custom_data_dir), root, data_dir(custom_data_dir))? } catch {
+        std.sys.IoError { .. } => print_err("crush: warning: could not write projects registry"),
+        std.Malformed { .. } => print_err("crush: warning: projects registry is malformed"),
+        std.json.Bad { .. } => print_err("crush: warning: projects registry contains invalid JSON"),
+    }
     let session_id = ""
     let meta = session.Meta {}
     let prior: Vec<session.Message> = []
@@ -434,6 +439,47 @@ priv fn session_show_cmd(custom_data_dir: str, id: str) -> u8 needs { std.sys.En
 }
 
 
+
+priv fn projects_cmd(custom_data_dir: str, json_output: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let root = data_dir(custom_data_dir)
+    try {
+        let list = projects.load(root)?
+        if json_output {
+            print_out(std.json.encode(list))?
+            print_out("\n")?
+            return 0
+        }
+        if list.projects.len() == 0 {
+            print_out("No projects tracked yet.\n")?
+            return 0
+        }
+        let out = ""
+        for project in list.projects {
+            out.push(project.path)
+            out.push("\t")
+            out.push(project.data_dir)
+            out.push("\t")
+            out.push("${project.last_accessed_unix_ms}")
+            out.push("\n")
+        }
+        print_out(out)?
+        0
+    } catch {
+        std.sys.IoError { .. } => {
+            print_err("crush: could not read projects registry")
+            1
+        },
+        std.Malformed { .. } => {
+            print_err("crush: projects registry is malformed")
+            1
+        },
+        std.json.Bad { .. } => {
+            print_err("crush: projects registry contains invalid JSON")
+            1
+        },
+    }
+}
+
 priv fn stats_cmd(custom_data_dir: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let store = session.Store.at(sessions_root(custom_data_dir))
     try {
@@ -530,7 +576,8 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
         "run" => run_cmd(RunOptions { words: parsed.args.clone(), custom_data_dir: parsed.data_dir.clone(), flag_cwd: parsed.cwd.clone(), mode: cli_parse.permission_mode(parsed), requested_session: parsed.session.clone(), continue_recent: parsed.continue_recent, model: parsed.model.clone(), small_model: parsed.small_model.clone(), reasoning_effort: parsed.reasoning_effort.clone() }),
         "session" => session_cmd(parsed.args, parsed.data_dir),
         "stats" => stats_cmd(parsed.data_dir),
-        "acp" | "login" | "logout" | "logs" | "projects" | "server" | "usage" | "update-providers" | "plugin" => unimplemented_cmd(parsed.command),
+        "projects" => projects_cmd(parsed.data_dir, parsed.json),
+        "acp" | "login" | "logout" | "logs" | "server" | "usage" | "update-providers" | "plugin" => unimplemented_cmd(parsed.command),
         _ => usage_error("unknown command: ${parsed.command}"),
     }
 }
