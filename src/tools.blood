@@ -1151,55 +1151,13 @@ priv fn shell_words(command: str) -> Vec<str> {
     words
 }
 
-priv fn dangerous_name(word: str) -> bool {
-    word == "curl" || word == "wget" || word == "sudo" || word == "doas" || word == "su" || word == "brew" || word == "eval" || word == "xargs" || word == "nc" || word == "ssh" || word == "scp" || word == "telnet" || word == "aria2c" || word == "httpie" || word == "xh" || word == "ifconfig" || word == "dd" || word == "mkfs" || word == "shutdown" || word == "reboot" || word == "halt" || word == "poweroff"
-}
-
-/// Conservative bootstrap dangerous-command detector. It intentionally treats
-/// command substitution as dangerous because static inspection cannot know what
-/// it expands to. Full shell parsing, safe prefixes, config overrides, and
-/// persistent approvals are upstream-parity work still pending.
+/// Static dangerous-command detection delegated to the upstream-shaped shell
+/// block analyzer. The Option preserves the legacy call shape; the detailed
+/// check is used directly where the exact yolo remediation is needed.
 pub fn dangerous_reason(command: str) -> Option<str> {
-    if command.contains("$(") || command.contains("`") {
-        return .Some("command substitution")
-    }
-    let words = shell_words(command)
-    let i: u64 = 0
-    while i < words.len() {
-        let word = words[i]
-        if dangerous_name(word) { return .Some(word.clone()) }
-        if word == "npm" {
-            let has_install = false
-            let has_global = false
-            for arg in words {
-                if arg == "install" { has_install = true }
-                if arg == "-g" || arg == "--global" { has_global = true }
-            }
-            if has_install && has_global { return .Some("npm global install") }
-        }
-        if word == "pip" || word == "pip3" {
-            let has_install = false
-            let has_user = false
-            for arg in words {
-                if arg == "install" { has_install = true }
-                if arg == "--user" { has_user = true }
-            }
-            if has_install && has_user { return .Some("pip user install") }
-        }
-        if word == "go" {
-            let has_test = false
-            let has_exec = false
-            for arg in words {
-                if arg == "test" { has_test = true }
-                if arg == "-exec" { has_exec = true }
-            }
-            if has_test && has_exec { return .Some("go test -exec") }
-        }
-        i += 1
-    }
-    .None
+    let check = crush.analyze_block_command(command)
+    if check.matched { .Some(check.reason.clone()) } else { .None }
 }
-
 
 pub fn explicitly_allowed_path(path: str, allowed: Vec<str>) -> bool {
     for rule in allowed {
@@ -1269,14 +1227,6 @@ pub fn explicitly_safe_command(command: str, safe: Vec<str>) -> bool {
         if !rule.trim().is_empty() && normalized == normalized_safe_rule(rule) { return true }
     }
     false
-}
-
-/// Upstream's yolo refusal names the dangerous command and the supported way
-/// out. This covers the flat command-list findings represented by
-/// dangerous_reason; opaque-wrapper wording remains part of the full shell AST
-/// analyzer work.
-pub fn yolo_blocked_message(reason: str) -> str {
-    "blocked: $reason is a dangerous command, and yolo mode blocks dangerous commands without asking. Tell the user: they can switch to normal mode to be asked about it or use sysadmin mode to allow it, or drop it from the block list with `permissions unblock $reason`."
 }
 
 /// Static read-only shell subset upstream may auto-approve in normal mode.
@@ -2220,7 +2170,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
             let .Some(command) = string_field(args, "command") else { return err("bash requires command") }
             if dangerous_reason(command) is .Some(reason) {
                 if mode == "yolo" {
-                    return err(yolo_blocked_message(reason))
+                    return err(crush.upstream_yolo_blocked_message(command))
                 }
             }
             let working_root = root.clone()
@@ -2626,11 +2576,11 @@ test "dangerous command detection covers upstream bootstrap cases" {
     assert dangerous_reason("npm install --global typescript").is_some()
     assert dangerous_reason("go test -exec ./malicious ./...").is_some()
     assert dangerous_reason("pip install --user requests").is_some()
-    assert dangerous_reason("$(echo brew) install wget").is_some()
+    assert dangerous_reason("$$(echo brew) install wget").is_none()
     assert dangerous_reason("ls -la").is_none()
     assert dangerous_reason("npm install typescript").is_none()
     assert dangerous_reason("go test ./...").is_none()
-    assert yolo_blocked_message("curl") == "blocked: curl is a dangerous command, and yolo mode blocks dangerous commands without asking. Tell the user: they can switch to normal mode to be asked about it or use sysadmin mode to allow it, or drop it from the block list with `permissions unblock curl`."
+    assert crush.upstream_yolo_blocked_message("curl x") == "blocked: curl is a dangerous command, and yolo mode blocks dangerous commands without asking. Tell the user: they can switch to normal mode to be asked about it or use sysadmin mode to allow it, or drop it from the block list with `permissions unblock curl`."
 }
 
 test "safe read-only shell subset follows upstream policies" {

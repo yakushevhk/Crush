@@ -44,6 +44,48 @@ def main():
             "chain": [("bash", {"command": "curl example.com", "description": "network command"})],
             "expect_file": None,
         },
+        {
+            "name": "yolo_multiple_dangerous_blocked",
+            "yolo": True,
+            "chain": [("bash", {"command": "curl x; wget y", "description": "multiple network commands"})],
+            "expect_file": None,
+        },
+        {
+            "name": "yolo_npm_global_install_blocked",
+            "yolo": True,
+            "chain": [("bash", {"command": "npm install -g x", "description": "global package install"})],
+            "expect_file": None,
+        },
+        {
+            "name": "yolo_opaque_nice_blocked",
+            "yolo": True,
+            "chain": [("bash", {"command": "nice -5 ls", "description": "opaque wrapper"})],
+            "expect_file": None,
+        },
+        {
+            "name": "yolo_path_env_blocked",
+            "yolo": True,
+            "chain": [("bash", {"command": "/usr/bin/env git status", "description": "path wrapper"})],
+            "expect_file": None,
+        },
+        {
+            "name": "yolo_path_wrapper_named_curl_blocked",
+            "yolo": True,
+            "chain": [("bash", {"command": "/usr/bin/nice curl x", "description": "path wrapper around network command"})],
+            "expect_file": None,
+        },
+        {
+            "name": "yolo_substitution_curl_blocked",
+            "yolo": True,
+            "chain": [("bash", {"command": "echo \"$(curl --version)\"", "description": "network command in substitution"})],
+            "expect_file": None,
+        },
+        {
+            "name": "yolo_env_cleared_blocked",
+            "yolo": True,
+            "chain": [("bash", {"command": "env -i git status", "description": "environment-clearing wrapper"})],
+            "expect_file": None,
+        },
     ]
     results = {}
     try:
@@ -92,9 +134,9 @@ def main():
         "blood_sha256": sha256(blood_bin),
         "cases": results,
         "structural": structural,
-        "scope": "physical paired loopback proof at exact upstream SHA for non-interactive permission behavior. Verifies upstream's crush-run auto-approval of ordinary mutating bash/write calls in normal mode and exact yolo refusal text for a flat dangerous command. Compares complete decoded request sequences after normalizing only machine-specific project/data paths.",
+        "scope": "physical paired loopback proof at exact upstream SHA for non-interactive permission behavior. Verifies upstream's crush-run auto-approval of ordinary mutating bash/write calls in normal mode and exact yolo refusal text for flat, multiple, argument-rule, wrapper, path-wrapper, and substitution dangerous commands. Compares complete decoded request sequences after normalizing only machine-specific project/data paths.",
         "known_gaps": [
-            "interactive once/session/deny/cache matrix already has separate partial proofs but is not complete; sysadmin execution, wrapper/multi-command danger wording, configured allow/block lists, hooks, cancellation, persistent grants, MCP/custom permissions, restored sessions, and full shell AST analysis remain open",
+            "interactive once/session/deny/cache matrix already has separate partial proofs but is not complete; sysadmin execution, configured allow/block lists, hooks, cancellation, persistent grants, MCP/custom permissions, restored sessions, exact wrapper flag clusters, vague substitution warnings, approval-waiving behavior, and full shell grammar remain open",
         ],
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "coder-permission-wire-proof-2026-12-30.json"
