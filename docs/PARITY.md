@@ -251,10 +251,10 @@ Current measured permission-dialog result:
 
 | Grid | Pending canonical cell+SGR | Final canonical cell+SGR | Raw pending mismatch | Raw final mismatch |
 | --- | --- | --- | --- | --- |
-| 60x20 | 0 rows / 0 cells | 0 rows / 0 cells | 10 rows / 41 cells | 11 rows / 57 cells |
-| 80x24 | 0 rows / 0 cells | 0 rows / 0 cells | 17 rows / 66 cells | 15 rows / 54 cells |
-| 120x30 | 0 rows / 0 cells | 0 rows / 0 cells | 19 rows / 94 cells | 20 rows / 67 cells |
-| 160x40 | 0 rows / 0 cells | 0 rows / 0 cells | 23 rows / 90 cells | 21 rows / 76 cells |
+| 60x20 | 0 rows / 0 cells | 0 rows / 0 cells | 10 rows / 41 cells | 10 rows / 46 cells |
+| 80x24 | 0 rows / 0 cells | 0 rows / 0 cells | 17 rows / 69 cells | 15 rows / 46 cells |
+| 120x30 | 0 rows / 0 cells | 0 rows / 0 cells | 19 rows / 90 cells | 20 rows / 77 cells |
+| 160x40 | 0 rows / 0 cells | 0 rows / 0 cells | 23 rows / 96 cells | 21 rows / 87 cells |
 
 The canonical comparison preserves every nonblank cell's character and SGR state plus blank-cell background/underline/strike/reverse. It normalizes random working/ready placeholder text, elapsed-second digits, and clock digits because the two processes independently randomize placeholders and are measured sequentially. Raw captures still differ primarily because Blood's terminal encoder treats foreground/bold/italic on plain blanks as visually irrelevant pen state and emits different SGR reset/run bytes; raw encoder parity remains open.
 
@@ -262,7 +262,7 @@ This milestone now covers upstream source-shaped responsive permission behavior 
 
 ## Structured agent-event core, 2026-12-30
 
-`src/events.blood` defines typed in-process agent events (`TextDelta`, `Usage`, `ToolStart`, `ToolEnd`, `PermissionRequest`, `Done`, `Error`, and `Warning`) plus linear agent/UI bridge endpoints. OpenAI-compatible, OpenAI Responses, and Anthropic SSE streaming can emit text deltas into that typed channel instead of stdout; the agent emits per-provider-step usage and tool lifecycle events; built-in, custom, and MCP permission gates can send a structured permission request and wait for a typed `PermissionDecision` instead of scraping a stdin/stdout prompt. `run_cmd` executes with such a bridge and suppresses terminal stdout when structured events are present. Fatal `run_cmd` startup/session/provider failures are now emitted as structured failed `Done` events rather than being written directly to the fullscreen terminal, and warning/auto-compaction notices are routed through typed `Warning` events. The stdout usage sentinel and bracket-encoded permission description remain only in the compatibility child bridge and are still not accepted as final parity.
+`src/events.blood` defines typed in-process agent events (`TextDelta`, `Usage`, `ToolStart`, `ToolEnd`, `PermissionRequest`, `Done`, `CompactDone`, `Error`, and `Warning`) plus linear agent/UI bridge endpoints. OpenAI-compatible, OpenAI Responses, and Anthropic SSE streaming can emit text deltas into that typed channel instead of stdout; the agent emits per-provider-step usage and tool lifecycle events; built-in, custom, and MCP permission gates can send a structured permission request and wait for a typed `PermissionDecision` instead of scraping a stdin/stdout prompt. `run_cmd` executes with such a bridge and suppresses terminal stdout when structured events are present. Fatal `run_cmd` startup/session/provider failures are now emitted as structured failed `Done` events rather than being written directly to the fullscreen terminal, and warning/auto-compaction notices are routed through typed `Warning` events. The stdout usage sentinel and bracket-encoded permission description remain only in the compatibility child bridge and are still not accepted as final parity.
 
 ## Default in-process fullscreen agent execution, 2026-12-30
 
@@ -290,6 +290,12 @@ Default-mode functional harness evidence:
 - double-Escape cancellation during an active bash tool: passed after the cooperative cancellation fix; the managed shell/sleep process group disappeared in 73 ms in the repeated post-fix run (129 ms in the first), only one agent provider step occurred, and no completed reply was persisted. The pre-fix baseline failed the same harness with the shell/sleep process group still present after cancellation
 
 Raw byte/SGR mismatch remains nonzero because terminal blank-cell/state encoding differs. Canonical zero means visually significant cell+SGR equality: every nonblank character plus its SGR state and blank-cell background/underline/strike/reverse match; visually irrelevant foreground/bold/italic pen state on blank cells and independently randomized/dynamic placeholder digits are normalized as documented in `tests/cell_sgr_compare.py`. Raw encoder parity and the rest of the upstream UI/event surface remain open.
+
+## Terminal default background and real-pixel side-by-side evidence, 2026-12-30
+
+Upstream `UI.View` sets `tea.View.BackgroundColor` to `styles.Background` when transparency is disabled; for the default Charmtone theme that is Pepper `#201f26`. Bubble Tea emits OSC 11 with that color while the fullscreen view is active and OSC 111 on renderer shutdown. The Blood fullscreen shell now emits the same terminal-level default background sequence before entering the runtime and resets it after normal runtime exit. This matters because tmux cell+SGR captures do not represent terminal-level default background as per-cell state: a cell comparator can report zero encoded-cell mismatches while real xterm pixels still show a light/default background behind one application.
+
+`tests/visual_side_by_side_xterm.py` now captures real simultaneous xterm windows for the exact upstream oracle and the current in-process Blood binary at 80x24, 120x30, 160x40, and 60x20. It uses the same project fixture, font, terminal type, deterministic stateless loopback provider, and permission workflow; Pillow only concatenates and labels the two real captures rather than rendering terminal content. For each size the shared provider observed 6 total requests and 4 agent requests (3/2 per side). Captures and hashes live in `docs/visual-side-by-side/`; after the OSC 11 fix the pending and final permission frames show the same dark terminal ground in real pixels. Random working/ready placeholder variants remain intentionally process-random, and this evidence still covers only the synthetic bash-permission workflow. Theme selection, transparency, light/dark adaptive themes, crash/signal restoration of OSC 111, mouse, scrolling, dialogs beyond this permission form, and full raw encoder parity remain open.
 
 ## Provider transport hardening
 

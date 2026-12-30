@@ -70,6 +70,16 @@ priv struct TuiShellState {
     inprocess: bool = false,
 }
 
+
+priv fn write_terminal_control(text: str) -> bool needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
 priv fn tui_push_line(mut state: TuiShellState, move line: str) {
     state.lines.push(line)
     if state.lines.len() > 200 {
@@ -2094,6 +2104,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
 /// submission state without replacing the proven line-oriented agent path.
 pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.sys.Stdio, http.Client, std.tasks.Tasks } {
     let run_config = tui.RunConfig { title: "Crush" }
+    let _ = write_terminal_control("\u{1b}]11;#201f26\u{7}")
     let rt = tui.Runtime.new<TuiShellMsg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), run_config)
     let upstream_theme = rt.theme()
     upstream_theme.base = ui.tokens.PackedColor.default()
@@ -2177,6 +2188,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         run_status
     }
     event_transfer.close_drain(|move leftover: std.sync.Sink<agent_events.AgentEvent>| { std.sync.Sink.release<agent_events.AgentEvent>(move leftover) })
+    let _ = write_terminal_control("\u{1b}]111\u{7}")
     if status == 0 { 0 } else { 1 }
 }
 
