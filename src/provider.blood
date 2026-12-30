@@ -200,6 +200,8 @@ pub struct Selection {
     pub base_url: str = "",
     pub api_key: str = "",
     pub model: str = "",
+    pub reasoning_effort: str = "",
+    pub max_tokens: u64 = 0,
     pub extra_headers: Map<str, str> = Map.new(),
 }
 
@@ -228,13 +230,20 @@ pub fn resolve_configured(cfg: config.CrushConfig) -> Option<Selection> needs { 
             if !p.api_key.is_empty() && api_key.is_empty() { continue }
             let model = configured_model(cfg, key, p)
             if model.is_empty() { continue }
-            return .Some(Selection {
+            let selection = Selection {
                 provider: key.clone(),
                 base_url: p.base_url.clone(),
                 api_key,
                 model,
                 extra_headers: p.extra_headers.clone(),
-            })
+            }
+            if cfg.models.lookup("large") is .Some(selected) {
+                if (selected.provider.is_empty() || selected.provider == key) && !selected.model.is_empty() {
+                    selection.reasoning_effort = selected.reasoning_effort.clone()
+                    selection.max_tokens = selected.max_tokens
+                }
+            }
+            return .Some(selection)
         }
     }
     .None

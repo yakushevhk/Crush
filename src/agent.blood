@@ -106,7 +106,9 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
     while steps < MAX_STEPS {
         steps += 1
         let request = provider.chat_request(selection.model, messages.clone(), tools.tool_specs())
-        if !reasoning_effort.is_empty() { request.reasoning_effort = .Some(reasoning_effort.clone()) }
+        let effective_effort = if reasoning_effort.is_empty() { selection.reasoning_effort.clone() } else { reasoning_effort.clone() }
+        if !effective_effort.is_empty() { request.reasoning_effort = .Some(effective_effort) }
+        if selection.max_tokens > 0 { request.max_tokens = .Some(selection.max_tokens) }
         let response = try { provider.complete_openai_streaming(selection, request)? } catch {
             provider.ProviderError { message, status } => return failure("provider returned HTTP $status: $message", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens),
             http.ClientError.Request { .. } => return failure("provider request failed", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens),
