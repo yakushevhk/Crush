@@ -127,7 +127,7 @@ def main():
             "armed_screenshot": str(armed_png),
             "armed_screenshot_sha256": hashlib.sha256(armed_png.read_bytes()).hexdigest(),
             "armed_screenshot_bytes": armed_png.stat().st_size,
-            "scope": "double-Escape child-process cancellation in experimental pkg/tui shell; not yet semantic in-process provider cancellation or queued-prompt clearing",
+            "scope": "double-Escape direct child-process cancellation in experimental pkg/tui shell using bounded stdout polls plus IoChild process-group abort; not yet semantic in-process provider cancellation or queued-prompt clearing",
         }
         report["passed"] = bool(observed_pids) and gone and not report["transcript_contains_completed_reply"] and report["screenshot_bytes"] > 1000
         report_path = out_dir / "tui-agent-cancel-proof-2026-12-30.json"
