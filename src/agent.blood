@@ -1518,6 +1518,11 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
             completion_tokens += usage.completion_tokens
             total_tokens += usage.total_tokens
         }
+        if input.depth == 0 && response_total_tokens > 0u64 && std.sys.Env.var("CRUSH_TUI_BRIDGE") is .Some { .. } {
+            let _ = try { std.sys.Stdio.write_out("┃USAGE┃${response_prompt_tokens}┃${response_completion_tokens}\n")?; true } catch {
+                std.sys.IoError { .. } => false,
+            }
+        }
         if response.choices.len() == 0 {
             if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, "provider returned no choices")) }
             return failure("provider returned no choices", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)

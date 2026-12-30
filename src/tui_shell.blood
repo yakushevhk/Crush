@@ -21,6 +21,7 @@ pub struct TuiAgentJob {
 
 pub enum TuiShellMsg {
     AgentDelta { text: str },
+    AgentUsage { prompt_tokens: u64, completion_tokens: u64 },
     PermissionPrompt { tool: str, detail: str, description: str },
     AgentOutput { text: str, failed: bool, cancelled: bool, meta: bool = false, elapsed_seconds: u64 = 0, finished_hhmm: str = "", },
 }
@@ -478,11 +479,11 @@ priv fn render_markup_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Them
 
 priv fn transcript_follow_offset(state: TuiShellState, root_height: u16, terminal_width: u16) -> u32 {
     let root_rows = root_height.to_u64()
-    let viewport_rows = if root_rows > 14u64 { root_rows - 14u64 } else { 1u64 }
-    if state.lines.len() <= viewport_rows { return 0u32 }
-    let offset = state.lines.len() - viewport_rows
-    if terminal_width < 80u16 && offset > 0u64 { offset -= 1u64 }
-    offset.to_u32()
+    let chrome_rows = if terminal_width >= 120u16 && root_rows >= 30u64 { 7u64 } else { 9u64 }
+    let viewport_rows = if root_rows > chrome_rows { root_rows - chrome_rows } else { 1u64 }
+    let follow_height = state.lines.len() + 2u64
+    if follow_height <= viewport_rows { return 0u32 }
+    (follow_height - viewport_rows).to_u32()
 }
 
 priv fn render_upstream_header<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16) {
@@ -515,8 +516,19 @@ priv fn render_upstream_header<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
         v.span(path, ansi_style(102u8))
         if !compact_header {
             v.span(" • ", ansi_style(59u8))
-            v.span("ctrl+d", ansi_style(102u8))
-            v.span(" open ", ansi_style(59u8))
+            let suffix = "ctrl+d open "
+            let ctrl_start = path.len() + slash_count + 20u64
+            let available = if content_width.to_u64() > ctrl_start { content_width.to_u64() - ctrl_start } else { 0u64 }
+            if available >= suffix.len() {
+                v.span("ctrl+d", ansi_style(102u8))
+                v.span(" open ", ansi_style(59u8))
+            } else if available > 1u64 {
+                let shown = suffix[..available - 1u64].clone()
+                let key_len = if shown.len() > 6u64 { 6u64 } else { shown.len() }
+                v.span(shown[..key_len], ansi_style(102u8))
+                if shown.len() > key_len { v.span(shown[key_len..shown.len()], ansi_style(59u8)) }
+                v.span("…", ansi_style(59u8))
+            }
         }
     }
 }
@@ -784,13 +796,13 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
             v.span(" ▼ YOLO ", tui.Style { foreground: ansi256(235u8), background: ansi256(190u8), bold: true })
         }
         v.span("  ", tui.Style {})
-        if normal_mode && running {
-            v.span("esc", ansi_style(102u8))
-            v.span(" cancel", ansi_style(59u8))
-            v.span(" • ", ansi_style(237u8))
-        }
-        v.span("tab", ansi_style(102u8))
         if state.lines.len() == 0 {
+            if normal_mode && running {
+                v.span("esc", ansi_style(102u8))
+                v.span(" cancel", ansi_style(59u8))
+                v.span(" • ", ansi_style(237u8))
+            }
+            v.span("tab", ansi_style(102u8))
             v.span(" change focus", ansi_style(59u8))
             v.span(" • ", ansi_style(237u8))
             v.span("/ or ctrl+p", ansi_style(102u8))
@@ -799,31 +811,56 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
             v.span("shift+tab", ansi_style(102u8))
             v.span(" mode", ansi_style(59u8))
         } else {
-            v.span(" focus chat", ansi_style(59u8))
-            v.span(" • ", ansi_style(237u8))
-            v.span("shift+tab", ansi_style(102u8))
-            v.span(" mode", ansi_style(59u8))
-            if terminal_width >= 70u16 {
+            let main_width = if terminal_width >= 120u16 { terminal_width.to_u64() - 32u64 } else { terminal_width.to_u64() }
+            let help_width = if main_width > 14u64 { main_width - 14u64 } else { 0u64 }
+            let hints: Vec<(str, str)> = []
+            if normal_mode && running { hints.push(("esc", "cancel")) }
+            hints.push(("tab", "focus chat"))
+            hints.push(("shift+tab", "mode"))
+            hints.push(("/ or ctrl+p", "commands"))
+            hints.push(("ctrl+l", "models"))
+            hints.push(("ctrl+b", "toggle sidebar"))
+            hints.push(("ctrl+j", "newline"))
+            hints.push(("ctrl+c", "quit"))
+            hints.push(("?", "help"))
+            let widths: Vec<u64> = []
+            for hint in hints { widths.push(hint.0.len() + 1u64 + hint.1.len()) }
+            let kept: Vec<u64> = []
+            let total: u64 = 0
+            let dropped = for index in 0u64..hints.len() {
+                let segment_width = widths[index] + if kept.len() > 0u64 { 3u64 } else { 0u64 }
+                if total + segment_width > help_width { break true }
+                total += segment_width
+                kept.push(index)
+            } else { false }
+            if dropped {
+                while kept.len() > 0u64 && total + 2u64 > help_width {
+                    let last = kept[kept.len() - 1u64]
+                    if hints[last].0 == "esc" { break }
+                    total -= widths[last] + if kept.len() > 1u64 { 3u64 } else { 0u64 }
+                    let _removed = try { kept.pop()? } catch { std.NotFound { .. } => 0u64 }
+                }
+            }
+            for position in 0u64..kept.len() {
+                let index = kept[position]
+                if position > 0u64 { v.span(" • ", ansi_style(237u8)) }
+                v.span(hints[index].0, ansi_style(102u8))
+                v.span(" ", ansi_style(59u8))
+                v.span(hints[index].1, ansi_style(59u8))
+            }
+            if dropped && total + 2u64 <= help_width { v.span(" …", ansi_style(237u8)) }
+        }
+        if state.lines.len() == 0 {
+            if terminal_width >= 140u16 {
                 v.span(" • ", ansi_style(237u8))
-                v.span("/ or ctrl+p", ansi_style(102u8))
-                v.span(" commands", ansi_style(59u8))
+                v.span("ctrl+b", ansi_style(102u8))
+                v.span(" toggle sidebar", ansi_style(59u8))
+                v.span(" • ", ansi_style(237u8))
+                v.span("ctrl+j", ansi_style(102u8))
+                v.span(" newline", ansi_style(59u8))
             }
         }
-        let footer_width = v.width()
-        if footer_width >= 84u16 && (!normal_mode || !running) {
-            v.span(" • ", ansi_style(237u8))
-            v.span("ctrl+l", ansi_style(102u8))
-            v.span(" models", ansi_style(59u8))
-        }
-        if footer_width >= 140u16 {
-            v.span(" • ", ansi_style(237u8))
-            v.span("ctrl+b", ansi_style(102u8))
-            v.span(" toggle sidebar", ansi_style(59u8))
-            v.span(" • ", ansi_style(237u8))
-            v.span("ctrl+j", ansi_style(102u8))
-            v.span(" newline", ansi_style(59u8))
-        }
-        v.span(" …", ansi_style(237u8))
+        if state.lines.len() == 0 { v.span(" …", ansi_style(237u8)) }
     }
 }
 
@@ -842,7 +879,10 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
     } else if line.starts_with("┃TOOLOUT┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             let output = line[13u64..line.len()]
-            let bg_width = if terminal_width > 42u16 { (terminal_width - 42u16).to_u64() } else { terminal_width.to_u64() }
+            let wide_layout = terminal_width >= 120u16
+            let margin = if wide_layout { 42u16 } else { 10u16 }
+            let fitted_width = if terminal_width > margin { (terminal_width - margin).to_u64() } else { terminal_width.to_u64() }
+            let bg_width = if fitted_width > 116u64 { 116u64 } else { fitted_width }
             let max_text = if bg_width > 2u64 { bg_width - 2u64 } else { 0u64 }
             let shown = if output.len() > max_text { output[..max_text].clone() } else { output.clone() }
             let output_style = tui.Style { foreground: ansi256(102u8), background: ansi256(236u8) }
@@ -962,35 +1002,24 @@ priv fn push_wrapped_ascii_lines<Msg>(mut v: tui.View<Msg>, text: str, width: u6
     }
 }
 
-priv fn permission_title_color(col: u64, width: u64) -> u8 {
-    if width == 68u64 {
-        if col < 22u64 { 63u8 } else if col < 33u64 { 99u8 } else if col < 46u64 { 135u8 } else if col < 60u64 { 171u8 } else { 207u8 }
-    } else {
-        let scaled = col * 68u64 / if width == 0u64 { 1u64 } else { width }
-        if scaled < 22u64 { 63u8 } else if scaled < 33u64 { 99u8 } else if scaled < 46u64 { 135u8 } else if scaled < 60u64 { 171u8 } else { 207u8 }
-    }
-}
-
-priv fn push_permission_gradient_text<Msg>(mut v: tui.View<Msg>, text: str, width: u64, start_col: u64) {
-    let pos: u64 = 0
-    let col: u64 = start_col
-    while pos < text.len() && col < width {
-        let step = utf8_step_at(text, pos)
-        let end = if pos + step > text.len() { text.len() } else { pos + step }
-        v.span(text[pos..end], ansi_style(permission_title_color(col, width)))
-        pos = end
-        col += 1
-    }
+priv fn permission_slash_gradient_color(index: u64, count: u64) -> u8 {
+    if count <= 1u64 { return 63u8 }
+    let t = index.to_f64() / (count - 1u64).to_f64()
+    if t < 0.0388801433308084 { 63u8 } else if t < 0.2669632676732959 { 99u8 } else if t < 0.5335 { 135u8 } else if t < 0.8412723756292284 { 171u8 } else { 207u8 }
 }
 
 priv fn push_permission_title<Msg>(mut v: tui.View<Msg>, width: u64) {
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-        let title = "Permission Required "
-        push_permission_gradient_text(mut v, title, width, 0u64)
-        let used = title.len()
-        if width > used {
-            let slashes = repeat_piece("╱", width - used)
-            push_permission_gradient_text(mut v, slashes, width, title.len())
+        let title = "Permission Required"
+        v.span(title, ansi_style(63u8))
+        let slash_count = if width > title.len() + 1u64 { width - title.len() - 1u64 } else { 0u64 }
+        if slash_count > 0u64 {
+            v.span(" ", ansi_style(63u8))
+            let index: u64 = 0
+            while index < slash_count {
+                v.span("╱", ansi_style(permission_slash_gradient_color(index, slash_count)))
+                index += 1
+            }
         }
     }
 }
@@ -1032,13 +1061,31 @@ priv fn push_permission_button<Msg>(mut v: tui.View<Msg>, label: str, underline_
     v.span("  ", style)
 }
 
-priv fn push_permission_buttons<Msg>(mut v: tui.View<Msg>, state: TuiShellState, content_width: u64) {
+priv fn push_permission_button_centered<Msg>(mut v: tui.View<Msg>, label: str, underline_at: u64, selected: bool, content_width: u64) {
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        let button_width = label.len() + 4u64
+        if content_width > button_width {
+            v.span(repeat_piece(" ", (content_width - button_width) / 2u64), tui.Style {})
+        }
+        push_permission_button(mut v, label, underline_at, selected)
+    }
+}
+
+priv fn push_permission_buttons<Msg>(mut v: tui.View<Msg>, state: TuiShellState, content_width: u64, fullscreen: bool) {
     let program = permission_program(state.permission_detail)
     let session_label = if program.is_empty() { "Allow for Session" } else { "Allow $program for Session" }
     let session_underline = if program.is_empty() { 10u64 } else { program.len() + 11u64 }
     let total = 9u64 + 2u64 + session_label.len() + 4u64 + 2u64 + 8u64
+    if total > content_width {
+        push_permission_button_centered(mut v, "Allow", 0u64, state.permission_selected == 0u64, content_width)
+        push_permission_button_centered(mut v, session_label, session_underline, state.permission_selected == 1u64, content_width)
+        push_permission_button_centered(mut v, "Deny", 0u64, state.permission_selected == 2u64, content_width)
+        return
+    }
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-        if content_width > total { v.span(repeat_piece(" ", content_width - total), tui.Style {}) }
+        let spare = if content_width > total { content_width - total } else { 0u64 }
+        let leading = if fullscreen { spare / 2u64 } else { spare }
+        if leading > 0u64 { v.span(repeat_piece(" ", leading), tui.Style {}) }
         push_permission_button(mut v, "Allow", 0u64, state.permission_selected == 0u64)
         v.span("  ", tui.Style {})
         push_permission_button(mut v, session_label, session_underline, state.permission_selected == 1u64)
@@ -1088,7 +1135,7 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
         push_permission_panel_line(mut v, state.permission_detail, content_width, true)
         push_permission_panel_line(mut v, "", content_width, false)
         v.text("")
-        push_permission_buttons(mut v, state, content_width)
+        push_permission_buttons(mut v, state, content_width, force)
         v.text("")
         push_permission_help(mut v)
     }
@@ -1225,7 +1272,7 @@ priv fn render_transcript_lines<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
 }
 
 priv fn render_chat_main<Msg>(mut v: tui.View<Msg>, state: TuiShellState, theme: tui.Theme, terminal_width: u16) {
-    v.scroll("transcript", width: .Fill, height: .Fill, focusable: false, offset_y: transcript_follow_offset(state, v.height(), terminal_width)) { mut v =>
+    v.scroll("transcript", width: .Fill, height: .Fill, focusable: false, scrollbar: false, offset_y: transcript_follow_offset(state, v.height(), terminal_width)) { mut v =>
         render_transcript_lines(mut v, state, theme, terminal_width)
     }
     render_upstream_editor(mut v, state, terminal_width)
@@ -1289,7 +1336,13 @@ priv fn replace_permission_prompt_with_tool_card(mut state: TuiShellState, detai
 priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg) -> tui.Action needs { std.sys.Fs } {
     match msg {
         .AgentDelta { text } => {
-            append_stream_text(mut state, text)
+            append_stream_text(mut state, strip_usage_sentinels(text))
+            .Redraw
+        },
+        .AgentUsage { prompt_tokens, completion_tokens } => {
+            state.prompt_tokens = prompt_tokens
+            state.completion_tokens = completion_tokens
+            state.total_tokens = prompt_tokens + completion_tokens
             .Redraw
         },
         .PermissionPrompt { tool, detail, description } => {
@@ -1301,10 +1354,6 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg) -> tu
             replace_permission_prompt_with_tool_card(mut state, detail, description)
             if tui_latest_session_meta(state.data_dir) is .Some(latest) {
                 state.session_title = latest.title.clone()
-                state.prompt_tokens = latest.prompt_tokens
-                state.completion_tokens = latest.completion_tokens
-                state.total_tokens = latest.total_tokens
-                state.cost = latest.cost
                 if state.session.is_empty() { state.session = latest.id.clone() }
             }
             state.status = "permission required: a allow, s session, d deny"
@@ -1487,7 +1536,7 @@ priv fn shell_quote(text: str) -> str {
 priv fn tui_child_base_command(state: TuiShellState) -> str {
     let command = "env -C "
     command.push(shell_quote(state.root))
-    command.push(" -u CRUSH_TUI CRUSH_RUN_NO_STDIN=1 CRUSH_RUN_INTERACTIVE_PERMISSIONS=1 ")
+    command.push(" -u CRUSH_TUI CRUSH_RUN_NO_STDIN=1 CRUSH_RUN_INTERACTIVE_PERMISSIONS=1 CRUSH_TUI_BRIDGE=1 ")
     command.push(shell_quote(state.binary))
     command.push(" --cwd ")
     command.push(shell_quote(state.root))
@@ -1542,6 +1591,48 @@ priv fn append_output_lines(mut state: TuiShellState, output: str) {
     }
 }
 
+priv fn parse_decimal_prefix(text: str) -> u64 {
+    let value: u64 = 0
+    let pos: u64 = 0
+    while pos < text.len() {
+        let b = text.byte(pos)
+        if b < '0' || b > '9' { break }
+        value = value * 10u64 + (b - '0').to_u64()
+        pos += 1
+    }
+    value
+}
+
+priv fn usage_prompt_parts(scan: str) -> (u64, u64, bool) {
+    let marker = "┃USAGE┃"
+    let start = find_substr_from(scan, marker, 0u64) ?? return (0u64, 0u64, false)
+    let rest = scan[start + marker.len()..scan.len()]
+    let endline = find_substr_from(rest, "\n", 0u64) ?? return (0u64, 0u64, false)
+    let body = rest[..endline]
+    let sep = find_substr_from(body, "┃", 0u64) ?? return (0u64, 0u64, false)
+    (parse_decimal_prefix(body[..sep]), parse_decimal_prefix(body[sep + 3u64..body.len()]), true)
+}
+
+priv fn strip_usage_sentinels(text: str) -> str {
+    let out = ""
+    let cursor: u64 = 0
+    while cursor < text.len() {
+        if find_substr_from(text, "┃USAGE┃", cursor) is .Some(start) {
+            out.push(text[cursor..start])
+            let rest = text[start..text.len()]
+            if find_substr_from(rest, "\n", 0u64) is .Some(endline) {
+                cursor = start + endline + 1u64
+            } else {
+                cursor = text.len()
+            }
+        } else {
+            out.push(text[cursor..text.len()])
+            cursor = text.len()
+        }
+    }
+    out
+}
+
 priv fn append_stream_text(mut state: TuiShellState, text: str) {
     if text.is_empty() { return }
     if state.lines.len() == 0 || !state.stream_open {
@@ -1593,6 +1684,7 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
             let cancel_seen = false
             let permission_scan = ""
             let permission_waiting = false
+            let usage_sent = false
             let pending = std.bytes.Bytes.new()
             loop {
                 let chunk = std.bytes.Bytes.new()
@@ -1630,6 +1722,15 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
                     }
                     permission_scan.push(delta)
                     if permission_scan.len() > 512 { permission_scan = permission_scan[permission_scan.len() - 256..permission_scan.len()].clone() }
+                    if !usage_sent {
+                        let (usage_prompt, usage_completion, usage_seen) = usage_prompt_parts(permission_scan)
+                        if usage_seen {
+                            usage_sent = true
+                            if std.sync.Sink.send<TuiShellMsg>(out_sink, .AgentUsage { prompt_tokens: usage_prompt, completion_tokens: usage_completion }) is .Ok {
+                                let _ = waker.wake()
+                            }
+                        }
+                    }
                     if !permission_waiting && permission_scan.contains("Permission required: allow ") {
                         permission_waiting = true
                         let (permission_tool, permission_detail, permission_description) = permission_prompt_parts(permission_scan)

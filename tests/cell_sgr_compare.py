@@ -109,6 +109,15 @@ def blank_dynamic_placeholders(cells):
             for col in range(digit_at, min(len(out), end)):
                 out[col] = (" ", dict(out[col][1]))
         start = end
+    for match in re.finditer(r"• [0-9][0-9]:[0-9][0-9]", plain):
+        for col in range(match.start() + 2, min(len(out), match.end())):
+            if plain[col].isdigit() or plain[col] == ":":
+                out[col] = (" ", dict(out[col][1]))
+    spinner = re.match(r"^   > ([A-Za-z!?.,]+)", plain)
+    if spinner:
+        end = spinner.end(1)
+        for col in range(spinner.start(1), min(len(out), end)):
+            out[col] = (" ", dict(out[col][1]))
     return out
 
 

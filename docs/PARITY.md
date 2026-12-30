@@ -245,7 +245,20 @@ The 80x24/120x30/160x40/60x20 plain-cell matches are narrow milestones, not UI p
 
 ## Paired permission-dialog terminal evidence, 2026-12-30
 
-`tests/visual_permission_parity.py` runs the same exact upstream oracle and Blood binary sequentially against identical synthetic loopback provider traffic, terminal dimensions, environment shape, and project fixture. It captures the pending permission frame and post-completion frame in `docs/visual-permission-parity/`. The 120x30 run currently has **zero canonical visually significant cell+SGR mismatches** in both frames. Raw captures still differ (19 rows/91 cells pending, 20 rows/74 cells final in the current run), primarily terminal-encoder blank-cell pen state; dynamic random ready/working placeholder variants and elapsed-second digits are normalized in the canonical comparison because the two implementations independently randomize placeholders and are measured sequentially. This is strong narrow evidence for the bash permission dialog/tool-card workflow only, not full permission or UI parity. The implementation still uses a child-process bridge for agent execution; replacing it with in-process structured agent events remains required.
+`tests/visual_permission_parity.py` runs the same exact upstream oracle and Blood binary sequentially against identical synthetic loopback provider traffic, terminal dimensions, environment shape, and project fixture. The harness is paired but not literally simultaneous: each side gets its own loopback server instance with the same deterministic response bytes and tmux geometry. It captures the pending permission frame and post-completion frame in `docs/visual-permission-parity/`.
+
+Current measured permission-dialog result:
+
+| Grid | Pending canonical cell+SGR | Final canonical cell+SGR | Raw pending mismatch | Raw final mismatch |
+| --- | --- | --- | --- | --- |
+| 60x20 | 0 rows / 0 cells | 0 rows / 0 cells | 10 rows / 41 cells | 11 rows / 57 cells |
+| 80x24 | 0 rows / 0 cells | 0 rows / 0 cells | 17 rows / 66 cells | 15 rows / 54 cells |
+| 120x30 | 0 rows / 0 cells | 0 rows / 0 cells | 19 rows / 94 cells | 20 rows / 67 cells |
+| 160x40 | 0 rows / 0 cells | 0 rows / 0 cells | 23 rows / 90 cells | 21 rows / 76 cells |
+
+The canonical comparison preserves every nonblank cell's character and SGR state plus blank-cell background/underline/strike/reverse. It normalizes random working/ready placeholder text, elapsed-second digits, and clock digits because the two processes independently randomize placeholders and are measured sequentially. Raw captures still differ primarily because Blood's terminal encoder treats foreground/bold/italic on plain blanks as visually irrelevant pen state and emits different SGR reset/run bytes; raw encoder parity remains open.
+
+This milestone now covers upstream source-shaped responsive permission behavior measured in the harness: force-fullscreen at 60x20, simple dialog sizing at larger widths, exact `Allow` / `Allow printf for Session` / `Deny` direct keys, centered stacked buttons in forced fullscreen, right-aligned horizontal buttons otherwise, title slash gradient, bash command/description/path rows, token/cost status, bottom-follow transcript scrolling without a fixture-visible scrollbar, width-aware header truncation, and upstream `keyhint` short-help packing through the status width. It remains narrow evidence for one synthetic bash permission workflow only. Other tool types, diff permission views, scrolling inside large permission content, fullscreen toggle, mouse/wheel behavior, danger styling, all responsive transitions, and complete upstream `fitChrome` degradation remain open. The implementation still uses a child-process bridge for agent execution; replacing it with in-process structured agent events remains required and is the next architectural milestone.
 
 ## Provider transport hardening
 
