@@ -225,6 +225,7 @@ pub struct OptionsConfig {
     pub max_background_jobs: u64 = 0,
     pub max_cost_usd: f64 = 0.0,
     pub compaction: CompactionConfig = CompactionConfig {},
+    pub default_mode: str = "",
     pub tui: TuiConfig = TuiConfig {},
 }
 
@@ -1158,6 +1159,7 @@ priv fn merge_config(base: CrushConfig, overlay: CrushConfig) -> CrushConfig {
         if !global_skills_paths.contains(path) { global_skills_paths.push(path.clone()) }
     }
     out.options.global_skills_paths = global_skills_paths
+    if out.options.default_mode.is_empty() { out.options.default_mode = base.options.default_mode.clone() }
     let disabled_skills = base.options.disabled_skills.clone()
     for name in overlay.options.disabled_skills {
         if !disabled_skills.contains(name) { disabled_skills.push(name.clone()) }
@@ -1342,6 +1344,23 @@ priv fn save_tui_bool_option(key: str, enabled: bool) needs { std.sys.Env, std.s
     let tui_base = json_object_get(options_base, "tui") ?? json_object([])
     let tui_obj = json_object_set(move tui_base, key, std.json.Value.Bool { value: enabled })
     let options_obj = json_object_set(move options_base, "tui", tui_obj)
+    root = json_object_set(move root, "options", options_obj)
+    let parent = std.path.parent(path) ?? ""
+    if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }
+    std.sys.write_text(path, std.json.encode(root))?
+}
+
+/// Persist the machine-owned default mode exactly at `options.default_mode`,
+/// preserving unrelated global config keys.
+pub fn save_default_mode(mode: str) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let path = global_data_config_path()
+    let root = if std.sys.Fs.exists(path)? {
+        std.json.Value.parse(std.sys.Fs.read_text(path)?)?
+    } else {
+        json_object([])
+    }
+    let options_base = json_object_get(root, "options") ?? json_object([])
+    let options_obj = json_object_set(move options_base, "default_mode", std.json.Value.Str { value: mode.clone() })
     root = json_object_set(move root, "options", options_obj)
     let parent = std.path.parent(path) ?? ""
     if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }

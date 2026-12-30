@@ -2081,7 +2081,7 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
         return version_cmd()
     }
     if parsed.command == "interactive" && std.sys.Env.var("CRUSH_TUI") is .Some(flag) && flag == "1" {
-        return run_tui_shell(TuiShellOptions { root: effective_root(parsed.cwd), data_dir: data_dir(parsed.data_dir), mode: cli_parse.permission_mode(parsed), session: parsed.session.clone(), model: parsed.model.clone(), small_model: parsed.small_model.clone() })
+        return run_tui_shell(TuiShellOptions { root: effective_root(parsed.cwd), data_dir: data_dir(parsed.data_dir), mode: cli_parse.permission_mode(parsed), session: parsed.session.clone(), model: parsed.model.clone(), small_model: parsed.small_model.clone(), explicit_normal: parsed.normal })
     }
     match parsed.command {
         "interactive" => interactive_cmd(RunOptions { words: parsed.args.clone(), custom_data_dir: parsed.data_dir.clone(), flag_cwd: parsed.cwd.clone(), mode: cli_parse.permission_mode(parsed), requested_session: parsed.session.clone(), continue_recent: parsed.continue_recent, model: parsed.model.clone(), small_model: parsed.small_model.clone(), reasoning_effort: parsed.reasoning_effort.clone(), verbose: parsed.verbose, explicit_normal: parsed.normal }),

@@ -1,0 +1,25 @@
+{
+  "passed": true,
+  "width": 120,
+  "height": 30,
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "blood_binary": "/tmp/crush-blood-modedefault",
+  "blood_sha256": "5e63600dadde760d1d9ffa69a5c3820e0230eeb3ed3ff0e8c8960f6a20eaf24d",
+  "matches": {
+    "open": true,
+    "setting": true,
+    "pick_plan": true,
+    "global_json": true,
+    "restart_plan_mode": true
+  },
+  "global_json": {
+    "upstream": "{\"options\":{\"default_mode\":\"plan\"}}",
+    "blood": "{\"options\":{\"default_mode\":\"plan\"}}"
+  },
+  "scope": "physical tmux comparison at 120x30 of mode-menu set-default flow: d title/footer switch, numeric Plan pick, visible (default) tag, exact machine-owned global JSON, menu staying open under the notice, and restart without an explicit mode flag entering plan mode.",
+  "known_gaps": [
+    "project-level default-mode override precedence/warning, sysadmin double confirmation, shift/right-click selection, mouse behavior, invalid config values, broad sizes, async failure semantics, and SGR/pixel parity remain open",
+    "restart comparison proves the PLAN badge/mode row but does not compare random logo/editor placeholder rows or full landing pixel output"
+  ]
+}
