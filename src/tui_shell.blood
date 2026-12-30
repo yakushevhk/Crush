@@ -46,6 +46,66 @@ priv fn tui_push_line(mut state: TuiShellState, move line: str) {
     }
 }
 
+
+priv fn syntax_style(theme: tui.Theme, tone: syntax.Tone) -> tui.Style {
+    let pen = match tone {
+        .Keyword | .Type | .Function => theme.ink(.Code { tok: .Keyword }),
+        .StringLit => theme.ink(.Code { tok: .Str }),
+        .Number | .Constant => theme.ink(.Code { tok: .Literal }),
+        .Comment => theme.ink(.Code { tok: .Comment }),
+        .Addition => theme.ok,
+        .Deletion => theme.danger,
+        .Info => theme.link,
+        .Operator | .Punctuation | .Property | .Parameter | .Variable => theme.ink(.Code { tok: .Type }),
+        .Plain | .Space => theme.text,
+    }
+    tui.Style { foreground: pen.foreground, attributes: pen.attributes }
+}
+
+priv fn push_text_span<Msg>(mut v: tui.View<Msg>, line: str, start: u64, end: u64, style: tui.Style) {
+    if end > start && end <= line.len() {
+        v.span(line[start..end], style)
+    }
+}
+
+priv fn render_code_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme, mut lexer: syntax.Lexer, mut spans: Vec<syntax.Span>) {
+    spans.clear()
+    syntax.lex_line(mut lexer, line, mut spans)
+    v.rich(tui.TextOptions { background: theme.sunken, width: .Fill }) { mut v =>
+        let pos: u64 = 0
+        for span in spans {
+            push_text_span(mut v, line, pos, span.start, syntax_style(theme, .Plain))
+            push_text_span(mut v, line, span.start, span.end, syntax_style(theme, span.tone))
+            pos = span.end
+        }
+        push_text_span(mut v, line, pos, line.len(), syntax_style(theme, .Plain))
+    }
+}
+
+priv fn render_markup_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme) {
+    if line.starts_with("#") {
+        v.text_untrusted(line, foreground: theme.title.foreground, bold: true)
+    } else if line.starts_with("@@") {
+        v.text_untrusted(line, foreground: theme.link.foreground)
+    } else if line.starts_with("+") && !line.starts_with("+++") {
+        v.text_untrusted(line, foreground: theme.ok.foreground)
+    } else if line.starts_with("-") && !line.starts_with("---") {
+        v.text_untrusted(line, foreground: theme.danger.foreground)
+    } else if line.starts_with("diff ") || line.starts_with("index ") || line.starts_with("---") || line.starts_with("+++") {
+        v.text_untrusted(line, foreground: theme.faint.foreground)
+    } else {
+        v.text_untrusted(line)
+    }
+}
+
+
+priv fn transcript_follow_offset(state: TuiShellState, root_height: u16) -> u32 {
+    let root_rows = root_height.to_u64()
+    let viewport_rows = if root_rows > 14u64 { root_rows - 14u64 } else { 1u64 }
+    if state.lines.len() <= viewport_rows { return 0u32 }
+    (state.lines.len() - viewport_rows).to_u32()
+}
+
 priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
     let theme = v.theme()
     v.col_keyed("root", width: .Fill, height: .Fill, gap: 1, padding: .all(1)) { mut v =>
@@ -55,12 +115,26 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
             v.text(state.status, foreground: theme.quiet.foreground)
         }
         v.divider()
-        v.scroll("transcript", width: .Fill, height: .Fill, focusable: false) { mut v =>
+        v.scroll("transcript", width: .Fill, height: .Fill, focusable: false, offset_y: transcript_follow_offset(state, v.height())) { mut v =>
             if state.lines.len() == 0 {
                 v.text("No messages yet. Type a prompt below.", foreground: theme.quiet.foreground)
             } else {
+                let in_code = false
+                let lexer = syntax.start("")
+                let spans: Vec<syntax.Span> = []
                 for line in state.lines {
-                    v.text_untrusted(line)
+                    if line.starts_with("```") {
+                        if in_code {
+                            in_code = false
+                        } else {
+                            in_code = true
+                            lexer = syntax.start(line[3..line.len()].trim())
+                        }
+                    } else if in_code {
+                        render_code_line(mut v, line, theme, mut lexer, mut spans)
+                    } else {
+                        render_markup_line(mut v, line, theme)
+                    }
                 }
             }
         }
