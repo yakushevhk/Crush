@@ -793,6 +793,14 @@ priv fn projects_cmd(custom_data_dir: str, json_output: bool) -> u8 needs { std.
     }
 }
 
+@derive(std.Eq, std.Show, std.Json)
+priv struct AssistantUsageMetadata {
+    pub tool_calls: Vec<std.json.Value> = [],
+    pub prompt_tokens: u64 = 0,
+    pub completion_tokens: u64 = 0,
+    pub total_tokens: u64 = 0,
+}
+
 priv struct CrushStats {
     sessions: u64 = 0,
     messages: u64 = 0,
@@ -843,16 +851,29 @@ priv fn collect_store_stats(store: session.Store, mut stats: CrushStats) needs {
         bump_count(mut stats.day_sessions, created_day, 1)
         if created_hour < 24 { stats.hours[created_hour] += 1 }
         if created_weekday < 7 { stats.weekdays[created_weekday] += 1 }
-        let (updated_day, _, _) = stats_time_parts(meta.updated_unix_ms)
-        bump_count(mut stats.day_tokens, updated_day, meta.total_tokens)
+        let detailed_tokens: u64 = 0
         for message in session.load_messages(store, id)? {
-            if message.role is session.Role.Assistant && !message.model.is_empty() {
-                let provider_name = if message.provider.is_empty() { "unknown" } else { message.provider.clone() }
-                bump_count(mut stats.models, "$provider_name/${message.model}", 1)
+            if message.role is session.Role.Assistant {
+                if !message.metadata_json.trim().starts_with("[") && !message.metadata_json.is_empty() {
+                    let usage = std.json.decode<AssistantUsageMetadata>(message.metadata_json) ?? AssistantUsageMetadata {}
+                    if usage.total_tokens > 0 {
+                        let (message_day, _, _) = stats_time_parts(message.created_unix_ms)
+                        bump_count(mut stats.day_tokens, message_day, usage.total_tokens)
+                        detailed_tokens += usage.total_tokens
+                    }
+                }
+                if !message.model.is_empty() {
+                    let provider_name = if message.provider.is_empty() { "unknown" } else { message.provider.clone() }
+                    bump_count(mut stats.models, "$provider_name/${message.model}", 1)
+                }
             }
             if message.role is session.Role.Tool && !message.tool_name.is_empty() {
                 bump_count(mut stats.tools, message.tool_name, 1)
             }
+        }
+        if detailed_tokens == 0 && meta.total_tokens > 0 {
+            let (updated_day, _, _) = stats_time_parts(meta.updated_unix_ms)
+            bump_count(mut stats.day_tokens, updated_day, meta.total_tokens)
         }
     }
 }
@@ -989,7 +1010,7 @@ priv fn stats_html(stats: CrushStats, scope: str, generated_unix_ms: i64) -> str
     push_count_table(mut out, "Assistant messages by model", "Model", stats.models)
     push_hour_chart(mut out, stats)
     push_count_table(mut out, "Tool usage", "Tool", stats.tools)
-    out.push("<p class=note>Costs, exact local-time grouping, response-time analytics, SQLite precision, and interactive upstream visualizations are pending parity work. JSONL bootstrap statistics group session creation in UTC and attribute whole-session tokens to the session's last update day.</p>")
+    out.push("<p class=note>Costs, exact local-time grouping, response-time analytics, SQLite precision, and interactive upstream visualizations are pending parity work. JSONL bootstrap statistics group session creation in UTC; assistant messages with per-response usage are grouped by message day, while legacy sessions fall back to whole-session attribution on the last update day.</p>")
     out.push("</body></html>\n")
     out
 }

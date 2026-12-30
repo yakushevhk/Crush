@@ -2,6 +2,17 @@ namespace agent
 
 pub const MAX_STEPS: u64 = 12
 
+/// Assistant metadata persisted beside one transcript message. The legacy
+/// bootstrap stored only the raw tool-call array; decoding accepts both forms
+/// so existing sessions remain resumable.
+@derive(std.Eq, std.Show, std.Json)
+pub struct AssistantMetadata {
+    pub tool_calls: Vec<provider.ChatToolCall> = [],
+    pub prompt_tokens: u64 = 0,
+    pub completion_tokens: u64 = 0,
+    pub total_tokens: u64 = 0,
+}
+
 /// One model-visible transcript event suitable for session persistence.
 @derive(std.Eq, std.Show)
 pub struct TranscriptEvent {
@@ -124,8 +135,11 @@ pub fn transcript_history(messages: Vec<session.Message>) -> Vec<provider.ChatMe
             session.Role.Assistant => {
                 let tool_calls: Vec<provider.ChatToolCall> = if message.metadata_json.is_empty() {
                     []
-                } else {
+                } else if message.metadata_json.trim().starts_with("[") {
                     std.json.decode<Vec<provider.ChatToolCall>>(message.metadata_json) ?? []
+                } else {
+                    let metadata = std.json.decode<AssistantMetadata>(message.metadata_json) ?? AssistantMetadata {}
+                    metadata.tool_calls
                 }
                 out.push(provider.ChatMessage {
                     role: "assistant",
@@ -1138,7 +1152,13 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
                 return failure("provider returned invalid chat completion JSON", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
             },
         }
+        let response_prompt_tokens: u64 = 0
+        let response_completion_tokens: u64 = 0
+        let response_total_tokens: u64 = 0
         if response.usage is .Some(usage) {
+            response_prompt_tokens = usage.prompt_tokens
+            response_completion_tokens = usage.completion_tokens
+            response_total_tokens = usage.total_tokens
             prompt_tokens += usage.prompt_tokens
             completion_tokens += usage.completion_tokens
             total_tokens += usage.total_tokens
@@ -1154,7 +1174,12 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
         events.push(TranscriptEvent {
             role: session.Role.Assistant,
             content: assistant_text.clone(),
-            metadata_json: if message.tool_calls.len() == 0 { "" } else { std.json.encode(message.tool_calls) },
+            metadata_json: std.json.encode(AssistantMetadata {
+                tool_calls: message.tool_calls.clone(),
+                prompt_tokens: response_prompt_tokens,
+                completion_tokens: response_completion_tokens,
+                total_tokens: response_total_tokens,
+            }),
         })
         if message.tool_calls.len() == 0 {
             if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "TurnEnd", input.turn_end_hooks, assistant_text)) }
@@ -1338,4 +1363,15 @@ test "persisted tool transcript converts back to provider messages" {
     assert history.len() == 2
     assert history[0].role == "user"
     assert history[1].tool_call_id == "call_1"
+}
+
+test "assistant metadata decodes legacy arrays and usage objects" {
+    let legacy = session.Message { role: session.Role.Assistant, metadata_json: r#"[{"id":"call1","type":"function","function":{"name":"ls","arguments":"{}"}}]"# }
+    let legacy_history = transcript_history([legacy])
+    assert legacy_history.len() == 1
+    assert legacy_history[0].tool_calls.len() == 1
+    let current = session.Message { role: session.Role.Assistant, metadata_json: r#"{"tool_calls":[],"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}"# }
+    let current_history = transcript_history([current])
+    assert current_history.len() == 1
+    assert current_history[0].tool_calls.len() == 0
 }
