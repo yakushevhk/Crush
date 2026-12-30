@@ -170,6 +170,25 @@ priv fn view_line_text(line: str) -> str {
     text
 }
 
+
+priv fn lines_preserving_final_newline(text: str) -> Vec<str> {
+    if text.len() == 0 { return [] }
+    let out: Vec<str> = []
+    let start: u64 = 0
+    while start < text.len() {
+        let rest = text[start..text.len()].clone()
+        if (try rest.find("\n")) is .Ok(pos) {
+            out.push(text[start..start + pos].clone())
+            start += pos + 1
+        } else {
+            out.push(rest)
+            start = text.len()
+        }
+    }
+    if text[text.len() - 1..text.len()] == "\n" { out.push("") }
+    out
+}
+
 /// Read a UTF-8 file in upstream's `<file>` shape: six-column line numbers,
 /// a default 200-line window, 2000-byte line truncation, a 200 KiB section
 /// cap, and an explicit more-lines hint.
@@ -181,7 +200,7 @@ pub fn view_file(root: str, path: str, offset: u64, limit: u64) -> ToolResult ne
     let effective_limit = if limit == 0 { 200 } else { limit }
     try {
         let text = std.sys.Fs.read_text(full)?
-        let lines = text.lines()
+        let lines = lines_preserving_final_newline(text)
         let body = ""
         let number: u64 = 1
         let written: u64 = 0
@@ -662,7 +681,7 @@ priv fn ls_ignored(name: str, is_dir: bool, ignore_patterns: Vec<str>) -> bool {
     false
 }
 
-priv fn append_ls_entries(root: str, rel: str, mut out: str, level: u64, max_depth: u64, ignore_patterns: Vec<str>, mut count: u64, mut truncated: bool) needs { std.sys.Fs } {
+priv fn append_ls_entries(root: str, rel: str, mut out: str, level: u64, max_depth: u64, max_items: u64, ignore_patterns: Vec<str>, mut count: u64, mut truncated: bool) needs { std.sys.Fs } {
     if truncated { return }
     let dir = if rel == "." { root.clone() } else { std.path.join(root, rel) }
     let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => return }
@@ -681,10 +700,10 @@ priv fn append_ls_entries(root: str, rel: str, mut out: str, level: u64, max_dep
         out.push(name)
         out.push("/\n")
         count += 1
-        if count >= 1_000 { truncated = true; return }
+        if count >= max_items { truncated = true; return }
         if max_depth == 0 || level < max_depth {
             let child = if rel == "." { name.clone() } else { "$rel/$name" }
-            append_ls_entries(root, child, mut out, level + 1, max_depth, ignore_patterns, mut count, mut truncated)
+            append_ls_entries(root, child, mut out, level + 1, max_depth, max_items, ignore_patterns, mut count, mut truncated)
         }
     }
     for name in files {
@@ -695,7 +714,7 @@ priv fn append_ls_entries(root: str, rel: str, mut out: str, level: u64, max_dep
         out.push(name)
         out.push("\n")
         count += 1
-        if count >= 1_000 { truncated = true; return }
+        if count >= max_items { truncated = true; return }
     }
 }
 
@@ -713,16 +732,23 @@ pub fn list_dir(root: str, path: str, ignore_patterns: Vec<str>, depth: u64) -> 
     tree.push(full)
     if !full.ends_with("/") { tree.push("/") }
     tree.push("\n")
+    let git_worktree = (try { std.sys.Fs.exists(std.path.join(root, ".git"))? } catch { std.sys.IoError { .. } => false })
+    let effective_depth = if depth > 0 { depth } else if git_worktree { 0 } else { 2 }
+    let max_items = if git_worktree { 1_000 } else { 100 }
     let count: u64 = 0
     let truncated = false
-    append_ls_entries(full, ".", mut tree, 1, depth, ignore_patterns, mut count, mut truncated)
+    append_ls_entries(full, ".", mut tree, 1, effective_depth, max_items, ignore_patterns, mut count, mut truncated)
     let output = ""
     if truncated {
-        output.push("There are more than 1000 files in the directory. Use a more specific path or use the Glob tool to find specific files. The first 1000 files and directories are included below.\n")
+        output.push("There are more than ")
+        output.push_u64(max_items)
+        output.push(" files in the directory. Use a more specific path or use the Glob tool to find specific files. The first ")
+        output.push_u64(max_items)
+        output.push(" files and directories are included below.\n")
     }
-    if depth > 0 {
+    if effective_depth > 0 {
         output.push("The directory tree is shown up to a depth of ")
-        output.push_u64(depth)
+        output.push_u64(effective_depth)
         output.push(". Use a higher depth and a specific path to see more levels.\n")
     }
     output.push("\n")
@@ -2408,7 +2434,7 @@ test "view emits upstream numbered file format and limits" {
         assert !result.is_error
         assert result.content == "<file>\n     1|one\n     2|two\n\n(File has more lines. Use 'offset' parameter to read beyond line 2)\n</file>\n"
         let rest = view_file(root, "sample.txt", 3, 0)
-        assert rest.content == "<file>\n     3|three\n</file>\n"
+        assert rest.content == "<file>\n     3|three\n     4|\n</file>\n"
         std.sys.write_text(std.path.join(root, "long.txt"), repeat_text("x", 2_005))?
         let long = view_file(root, "long.txt", 1, 1)
         assert long.content.contains("...")
@@ -2464,6 +2490,7 @@ test "ls emits upstream recursive tree shape with depth and ignores" {
         std.sys.write_text(std.path.join(root, "adir/a.txt"), "a")?
         std.sys.write_text(std.path.join(root, ".hidden"), "h")?
         std.sys.write_text(std.path.join(root, "root.txt"), "r")?
+        std.sys.Fs.make_dir_all(std.path.join(root, ".git"))?
         let unlimited = list_dir(root, ".", [], 0)
         let expected_prefix = "\n- $root/\n  - adir/\n    - a.txt\n  - zdir/\n    - inner/\n      - deep.txt\n    - file.txt\n  - root.txt\n"
         assert unlimited.content == expected_prefix
@@ -2476,6 +2503,9 @@ test "ls emits upstream recursive tree shape with depth and ignores" {
         let ignored = list_dir(root, ".", ["zdir"], 0)
         assert !ignored.content.contains("zdir/")
         assert list_dir(root, "missing", [], 0).is_error
+        std.sys.Fs.remove_tree(std.path.join(root, ".git"))?
+        let outside_git = list_dir(root, ".", [], 0)
+        assert outside_git.content.starts_with("The directory tree is shown up to a depth of 2.")
     }
 }
 
