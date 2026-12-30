@@ -94,9 +94,12 @@ def main():
             "models": {"large": {"provider": "local", "model": "synthetic-model"}},
         }))
         before = base.xterm_ids()
+        env_cmd = ["env", "CRUSH_TUI=1"]
+        if os.environ.get("BLOOD_CHILD") == "1":
+            env_cmd.append("CRUSH_TUI_CHILD=1")
         proc = subprocess.Popen([
             "xterm", "-geometry", "100x24+10+10", "-fn", "6x13", "-e",
-            "env", "CRUSH_TUI=1", str(binary), "--cwd", str(project), "--data-dir", str(data), "interactive", "--normal",
+            *env_cmd, str(binary), "--cwd", str(project), "--data-dir", str(data), "interactive", "--normal",
         ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.time() + 5
         while time.time() < deadline:

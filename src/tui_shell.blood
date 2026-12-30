@@ -31,6 +31,7 @@ pub enum TuiShellMsg {
     AgentUsage { prompt_tokens: u64, completion_tokens: u64 },
     PermissionPrompt { tool: str, detail: str, description: str },
     ToolStart { id: str, name: str, arguments_json: str },
+    Warning { text: str },
     AgentOutput { text: str, failed: bool, cancelled: bool, meta: bool = false, elapsed_seconds: u64 = 0, finished_hhmm: str = "", },
 }
 
@@ -1376,6 +1377,10 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg) -> tu
             state.status = "permission required: a allow, s session, d deny"
             .Redraw
         },
+        .Warning { text } => {
+            append_output_lines(mut state, text)
+            .Redraw
+        },
         .AgentOutput { text, failed, cancelled, meta, elapsed_seconds, finished_hhmm } => {
             let rebuilt_transcript = false
             if meta && !failed && !cancelled && tui_latest_session_meta(state.data_dir) is .Some(latest) {
@@ -1699,6 +1704,7 @@ priv fn agent_event_forwarder(events_channel: std.sync.Channel<agent_events.Agen
             .PermissionRequest { tool, detail, description } => .Some(TuiShellMsg.PermissionPrompt { tool: tool.clone(), detail: detail.clone(), description: description.clone() }),
             .Done { text, failed, cancelled, elapsed_seconds, finished_hhmm } => .Some(TuiShellMsg.AgentOutput { text: text.clone(), failed, cancelled, meta: true, elapsed_seconds, finished_hhmm: finished_hhmm.clone() }),
             .Error { text } => .Some(TuiShellMsg.AgentOutput { text: text.clone(), failed: true, cancelled: false, meta: true, elapsed_seconds: 0u64, finished_hhmm: "00:00" }),
+            .Warning { text } => .Some(TuiShellMsg.Warning { text: text.clone() }),
             .ToolStart { id, name, arguments_json } => .Some(TuiShellMsg.ToolStart { id: id.clone(), name: name.clone(), arguments_json: arguments_json.clone() }),
             .ToolEnd { .. } => .None,
         }
@@ -1713,7 +1719,7 @@ priv fn agent_event_forwarder(events_channel: std.sync.Channel<agent_events.Agen
     0
 }
 
-priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.Channel<str>, decisions: std.sync.Channel<agent_events.PermissionDecision>, event_transfer: std.sync.Channel<std.sync.Sink<agent_events.AgentEvent>>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, http.Client, terminal.TermWakeSys } {
+priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.Channel<str>, decisions: std.sync.Channel<agent_events.PermissionDecision>, event_transfer: std.sync.Channel<std.sync.Sink<agent_events.AgentEvent>>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, http.Client, terminal.TermWakeSys, std.tasks.Tasks } {
     let out_sink = inbox.sink()
     defer std.sync.Sink.release<TuiShellMsg>(move out_sink)
     let event_sink = try { event_transfer.recv()? } catch { std.sync.ChannelClosed { .. } => return 0 }
@@ -1723,22 +1729,58 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
     loop {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
         if job.inprocess {
-            let bridge = agent_events.AgentBridge {
-                events: .Some(event_sink.share()),
-                permission_decisions: .Some(decision_receiver.share()),
+            let _ = try { std.sys.Fs.remove(job.cancel_file)?; true } catch { std.sys.IoError { .. } => false }
+            let started_ns = std.time.wall_ns()
+            let inprocess_cancelled = false
+            scope {
+                let job_task = fork {
+                    let bridge = agent_events.AgentBridge {
+                        events: .Some(event_sink.share()),
+                        permission_decisions: .Some(decision_receiver.share()),
+                    }
+                    run_cmd(RunOptions {
+                        words: [job.prompt.clone()],
+                        custom_data_dir: job.data_dir.clone(),
+                        flag_cwd: job.root.clone(),
+                        mode: job.mode.clone(),
+                        requested_session: job.requested_session.clone(),
+                        continue_recent: job.continue_recent,
+                        model: job.model.clone(),
+                        read_stdin: false,
+                        interactive: true,
+                        fire_session_start: true,
+                    }, move bridge)
+                }
+                loop {
+                    if job_task.is_finished() { break }
+                    let cancel_file_exists = try {
+                        std.sys.Fs.exists(job.cancel_file)?
+                    } catch {
+                        std.sys.IoError { .. } => false,
+                    }
+                    if cancel_file_exists {
+                        inprocess_cancelled = true
+                        break
+                    }
+                    std.sys.Clock.sleep(std.time.millis(20))
+                }
+                if inprocess_cancelled {
+                    std.tasks.Task.cancel<u8, std.tasks.NoError>(move job_task)
+                } else {
+                    let _ = std.tasks.Task.join_ok<u8>(move job_task)
+                }
             }
-            let _ = run_cmd(RunOptions {
-                words: [job.prompt.clone()],
-                custom_data_dir: job.data_dir.clone(),
-                flag_cwd: job.root.clone(),
-                mode: job.mode.clone(),
-                requested_session: job.requested_session.clone(),
-                continue_recent: job.continue_recent,
-                model: job.model.clone(),
-                read_stdin: false,
-                interactive: true,
-                fire_session_start: true,
-            }, move bridge)
+            if inprocess_cancelled {
+                let finished_ns = std.time.wall_ns()
+                let elapsed_seconds = if finished_ns > started_ns { ((finished_ns - started_ns) / 1_000_000_000i64).to_u64() } else { 0u64 }
+                let finished_rfc = std.time.format_rfc3339(std.time.Timestamp { ns: finished_ns })
+                let finished_hhmm = if finished_rfc.len() >= 16u64 { finished_rfc[11u64..16u64].clone() } else { "00:00" }
+                if std.sync.Sink.send<TuiShellMsg>(out_sink, .AgentOutput { text: "", failed: false, cancelled: true, meta: job.meta, elapsed_seconds, finished_hhmm }) is .Ok {
+                    let _ = waker.wake()
+                } else {
+                    break
+                }
+            }
             continue
         }
         let started_ns = std.time.wall_ns()
@@ -1893,7 +1935,7 @@ priv fn tui_send_permission_answer(state: TuiShellState, move answer: str, answe
         let decision = if answer == "y" || answer == "a" {
             agent_events.PermissionDecision.Once
         } else if answer == "s" {
-            agent_events.PermissionDecision.SessionExact
+            if state.permission_tool == "bash" && !tools.program_permission_key(state.permission_detail).is_empty() { agent_events.PermissionDecision.SessionProgram } else { agent_events.PermissionDecision.SessionExact }
         } else if answer == "p" {
             agent_events.PermissionDecision.SessionProgram
         } else {
@@ -2086,7 +2128,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let logo_index = try { std.rand.below(5)? } catch { std.os.Errno { .. } => 0u64 }
     let logo_step5 = logo_index
     let logo_step4 = try { std.rand.below(4)? } catch { std.os.Errno { .. } => 0u64 }
-    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model, provider, model_id, cancel_file, logo_index, logo_step5, logo_step4, inprocess: std.sys.Env.var("CRUSH_TUI_INPROCESS") is .Some(flag) && flag == "1" }
+    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model, provider, model_id, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1") }
     randomize_tui_placeholders(mut state)
     let jobs = std.sync.Channel.new<TuiAgentJob>(16)
     defer std.sync.Channel.release(jobs)

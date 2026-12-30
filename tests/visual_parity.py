@@ -102,7 +102,7 @@ def main():
             (root / side / "data").mkdir(parents=True)
         commands = {
             "upstream": f"cd '{project}' && exec env TERM=xterm-256color CRUSH_DISABLE_METRICS=1 CRUSH_DISABLE_PROVIDER_AUTO_UPDATE=1 HTTPS_PROXY=http://127.0.0.1:1 NO_PROXY=127.0.0.1,localhost '{upstream}' --cwd '{project}' --data-dir '{root}/upstream/data' --yolo",
-            "blood": f"cd '{project}' && exec env TERM=xterm-256color CRUSH_TUI=1 '{blood}' --cwd '{project}' --data-dir '{root}/blood/data' interactive --yolo",
+            "blood": f"cd '{project}' && exec env TERM=xterm-256color CRUSH_TUI=1{' CRUSH_TUI_CHILD=1' if os.environ.get('BLOOD_CHILD') == '1' else ''} '{blood}' --cwd '{project}' --data-dir '{root}/blood/data' interactive --yolo",
         }
         for side in ("upstream", "blood"):
             session = f"crush-{side}-{os.getpid()}"
@@ -136,7 +136,7 @@ def main():
         upstream_sgr_lines = artifacts["upstream_final"].splitlines()
         blood_sgr_lines = artifacts["blood_final"].splitlines()
         raw_sgr = compare_sgr_lines(upstream_sgr_lines, blood_sgr_lines, canonical=False)
-        canonical_sgr = compare_sgr_lines(upstream_sgr_lines, blood_sgr_lines, canonical=True)
+        canonical_sgr = compare_sgr_lines(upstream_sgr_lines, blood_sgr_lines, canonical=True, normalize_placeholders=True)
         report = {
             "suite": "visual_parity_cell_sgr",
             "width": width,
@@ -154,8 +154,12 @@ def main():
             "canonical_sgr_mismatch_rows": canonical_sgr["rows"],
             "canonical_sgr_mismatch_cells": canonical_sgr["cells"],
             "canonical_sgr_details": canonical_sgr["details"],
-            "passed": False,
-            "scope": "paired deterministic terminal cell+SGR capture inventory; PASS is intentionally false until upstream/Blood final grids match",
+            "passed": (
+                canonical_sgr["rows"] == 0 and canonical_sgr["cells"] == 0
+                and VisualHandler.request_count == 4
+                and VisualHandler.request_prompts == ["other", "hello", "other", "hello"]
+            ),
+            "scope": "paired deterministic terminal cell+SGR capture; PASS means the final visually significant cell+SGR grid and provider interactions match; visually irrelevant foreground/bold/italic pen state on blank cells is excluded by the canonical comparator",
         }
         report_path = out_dir / f"visual-parity-{width}x{height}.json"
         report_path.write_text(json.dumps(report, indent=2, sort_keys=True))

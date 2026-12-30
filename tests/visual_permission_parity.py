@@ -108,8 +108,8 @@ def run_side(side, binary, project, root, out_dir, width, height):
         if side == "upstream":
             command = f"cd '{project}' && exec env TERM=xterm-256color CRUSH_DISABLE_METRICS=1 CRUSH_DISABLE_PROVIDER_AUTO_UPDATE=1 HTTPS_PROXY=http://127.0.0.1:1 NO_PROXY=127.0.0.1,localhost '{binary}' --cwd '{project}' --data-dir '{data}'"
         else:
-            inprocess = " CRUSH_TUI_INPROCESS=1" if os.environ.get("BLOOD_INPROCESS") == "1" else ""
-            command = f"cd '{project}' && exec env TERM=xterm-256color CRUSH_TUI=1{inprocess} '{binary}' --cwd '{project}' --data-dir '{data}' --normal interactive"
+            child = " CRUSH_TUI_CHILD=1" if os.environ.get("BLOOD_CHILD") == "1" else ""
+            command = f"cd '{project}' && exec env TERM=xterm-256color CRUSH_TUI=1{child} '{binary}' --cwd '{project}' --data-dir '{data}' --normal interactive"
         tmux("new-session", "-d", "-s", session, "-x", width, "-y", height, command + "; printf '\\n[exit]\\n'; sleep 3600")
         time.sleep(2.0)
         tmux("send-keys", "-t", session, "hello")
@@ -187,8 +187,13 @@ def main():
             "final_canonical_mismatch_rows": canonical_final["rows"],
             "final_canonical_mismatch_cells": canonical_final["cells"],
             "final_canonical_details": canonical_final["details"],
-            "passed": False,
-            "scope": "paired deterministic permission workflow capture; random ready/working placeholder variants and elapsed-second digits normalized because upstream and Blood run sequentially and independently choose them; PASS intentionally false until prompt and final grids match upstream",
+            "passed": (
+                canonical_prompt["rows"] == 0 and canonical_prompt["cells"] == 0
+                and canonical_final["rows"] == 0 and canonical_final["cells"] == 0
+                and upstream_run["state"]["agent"] == blood_run["state"]["agent"] == 2
+                and upstream_run["state"]["requests"] == blood_run["state"]["requests"] == 3
+            ),
+            "scope": "paired deterministic permission workflow capture; PASS means visually significant cell+SGR grids and provider interaction counts match; random ready/working placeholder variants and elapsed-second digits are normalized because upstream and Blood run sequentially and independently choose them; visually irrelevant foreground/bold/italic pen state on blank cells is excluded by the canonical comparator",
         }
         (out_dir / f"visual-permission-parity-{width}x{height}.json").write_text(json.dumps(report, indent=2, sort_keys=True))
         print(json.dumps(report, indent=2, sort_keys=True))

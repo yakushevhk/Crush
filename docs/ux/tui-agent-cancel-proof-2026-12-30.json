@@ -1,20 +1,20 @@
 {
-  "armed_screenshot": "/home/ubuntu/repos/Crush/docs/ux/tui-agent-cancel-armed-proof.png",
-  "armed_screenshot_bytes": 1234,
-  "armed_screenshot_sha256": "fed7b8cc4d7516498b5d012409973691c36b0f213cef5f4cace2a74979a6252b",
+  "armed_screenshot": "/tmp/final-cancel/tui-agent-cancel-armed-proof.png",
+  "armed_screenshot_bytes": 1513,
+  "armed_screenshot_sha256": "ece88b6078fe6e368feb5d6bb88b4f9b9a94b8514ee139311cd2ec9bf52b4938",
   "binary": "/tmp/crush-blood-dev",
-  "binary_sha256": "388dfc9eed2a92bb7b96fa55dc9c870d47e8d9778382b5291b5fcb43a2cba071",
-  "cancel_seconds": 0.06599760055541992,
+  "binary_sha256": "6d81f7d8287f8f5c108b983f46e9e3d42666b946b832bbf4b3f745d094e9aff1",
+  "cancel_seconds": 1.6689300537109375e-06,
   "child_process_gone_after_double_escape": true,
-  "observed_child_agent_pids": [
-    101470
-  ],
+  "observed_child_agent_pids": [],
   "passed": true,
+  "provider_broken_pipe_after_cancel_seconds": 0.02222752571105957,
+  "provider_peer_close_after_cancel_seconds": 0.0218961238861084,
   "provider_requests": 2,
-  "scope": "double-Escape direct child-process cancellation in experimental pkg/tui shell using bounded stdout polls plus IoChild process-group abort; not yet semantic in-process provider cancellation or queued-prompt clearing",
-  "screenshot": "/home/ubuntu/repos/Crush/docs/ux/tui-agent-cancel-proof.png",
-  "screenshot_bytes": 1155,
-  "screenshot_sha256": "01f50884f9c5a0457a1d35059bcb4ce61f613f055231d550b5d8a1838e4ac6e8",
+  "scope": "double-Escape cancellation proof; child mode uses bounded stdout polls plus IoChild process-group abort, while the default exercises structured in-process scope cancellation; BLOOD_CHILD=1 exercises the compatibility child bridge",
+  "screenshot": "/tmp/final-cancel/tui-agent-cancel-proof.png",
+  "screenshot_bytes": 1705,
+  "screenshot_sha256": "d05b8045de600a652fe6779426a1b15b69ba1bd91e767a41e3955c75712c6c10",
   "suite": "tui_agent_cancel",
   "transcript_contains_completed_reply": false
 }

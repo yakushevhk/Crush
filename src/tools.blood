@@ -1784,7 +1784,7 @@ priv fn simple_shell_program(command: str) -> str {
     first.clone()
 }
 
-priv fn program_permission_key(command: str) -> str {
+pub fn program_permission_key(command: str) -> str {
     let program = simple_shell_program(command)
     if program.is_empty() { "" } else { "bash-program:$program" }
 }

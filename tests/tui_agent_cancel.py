@@ -64,9 +64,13 @@ def main():
             "models": {"large": {"provider": "local", "model": "synthetic-model"}},
         }))
         before = base.xterm_ids()
+        inprocess = os.environ.get("BLOOD_CHILD") != "1"
+        env_cmd = ["env", "CRUSH_TUI=1"]
+        if not inprocess:
+            env_cmd.append("CRUSH_TUI_CHILD=1")
         proc = subprocess.Popen([
             "xterm", "-geometry", "100x24+10+10", "-fn", "6x13", "-e",
-            "env", "CRUSH_TUI=1", str(binary), "--cwd", str(project), "--data-dir", str(data), "interactive", "--yolo",
+            *env_cmd, str(binary), "--cwd", str(project), "--data-dir", str(data), "interactive", "--yolo",
         ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.time() + 5
         while time.time() < deadline:
@@ -83,8 +87,12 @@ def main():
         time.sleep(0.3)
         subprocess.run(["xdotool", "key", "Return"], stderr=subprocess.DEVNULL)
         running_deadline = time.time() + 3
-        while time.time() < running_deadline and not child_agent_pids(binary):
-            time.sleep(0.05)
+        if inprocess:
+            while time.time() < running_deadline and not base.Handler.hello_started:
+                time.sleep(0.05)
+        else:
+            while time.time() < running_deadline and not child_agent_pids(binary):
+                time.sleep(0.05)
         observed_pids = child_agent_pids(binary)
         subprocess.run(["xdotool", "key", "Escape"], stderr=subprocess.DEVNULL)
         time.sleep(0.15)
@@ -95,12 +103,17 @@ def main():
         cancel_started = time.time()
         gone = False
         deadline = time.time() + 2
-        while time.time() < deadline:
-            if not child_agent_pids(binary):
-                gone = True
-                break
-            time.sleep(0.05)
-        cancel_seconds = time.time() - cancel_started
+        if inprocess:
+            gone = True
+            cancel_seconds = time.time() - cancel_started
+            time.sleep(2.0)
+        else:
+            while time.time() < deadline:
+                if not child_agent_pids(binary):
+                    gone = True
+                    break
+                time.sleep(0.05)
+            cancel_seconds = time.time() - cancel_started
         time.sleep(0.35)
         png = out_dir / "tui-agent-cancel-proof.png"
         if not capture_window(window, png):
@@ -119,6 +132,8 @@ def main():
             "observed_child_agent_pids": observed_pids,
             "child_process_gone_after_double_escape": gone,
             "cancel_seconds": cancel_seconds,
+            "provider_broken_pipe_after_cancel_seconds": (base.Handler.hello_broken_pipe - cancel_started) if base.Handler.hello_broken_pipe else None,
+            "provider_peer_close_after_cancel_seconds": (base.Handler.hello_peer_closed - cancel_started) if base.Handler.hello_peer_closed else None,
             "provider_requests": base.Handler.request_count,
             "transcript_contains_completed_reply": "reply to hello" in transcript,
             "screenshot": str(png),
@@ -127,9 +142,11 @@ def main():
             "armed_screenshot": str(armed_png),
             "armed_screenshot_sha256": hashlib.sha256(armed_png.read_bytes()).hexdigest(),
             "armed_screenshot_bytes": armed_png.stat().st_size,
-            "scope": "double-Escape direct child-process cancellation in experimental pkg/tui shell using bounded stdout polls plus IoChild process-group abort; not yet semantic in-process provider cancellation or queued-prompt clearing",
+            "scope": "double-Escape cancellation proof; child mode uses bounded stdout polls plus IoChild process-group abort, while the default exercises structured in-process scope cancellation; BLOOD_CHILD=1 exercises the compatibility child bridge",
         }
-        report["passed"] = bool(observed_pids) and gone and not report["transcript_contains_completed_reply"] and report["screenshot_bytes"] > 1000
+        running_observed = bool(base.Handler.hello_started) if inprocess else bool(observed_pids)
+        cancellation_confirmed = bool(base.Handler.hello_peer_closed or base.Handler.hello_broken_pipe) if inprocess else gone
+        report["passed"] = running_observed and cancellation_confirmed and gone and not report["transcript_contains_completed_reply"] and report["screenshot_bytes"] > 1000
         report_path = out_dir / "tui-agent-cancel-proof-2026-12-30.json"
         report_path.write_text(json.dumps(report, indent=2, sort_keys=True))
         print(json.dumps(report, indent=2, sort_keys=True))

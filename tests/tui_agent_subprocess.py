@@ -15,6 +15,8 @@ import sys
 import tempfile
 import threading
 import time
+import select
+import socket
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
@@ -25,10 +27,33 @@ def sse_chunk(delta, finish=None, usage=None):
     return "data: " + json.dumps(value, separators=(",", ":")) + "\n\n"
 
 
+def watch_peer_close(conn, seconds, owner):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            break
+        try:
+            readable, _, _ = select.select([conn], [], [], min(0.05, remaining))
+        except (OSError, ValueError):
+            return True
+        if readable:
+            try:
+                data = conn.recv(1, socket.MSG_PEEK)
+            except OSError:
+                data = b""
+            if data == b"":
+                owner.hello_peer_closed = time.time()
+                return True
+    return False
+
+
 class Handler(BaseHTTPRequestHandler):
     request_count = 0
     request_prompts = []
     hello_started = 0.0
+    hello_broken_pipe = 0.0
+    hello_peer_closed = 0.0
 
     def log_message(self, *args):
         pass
@@ -51,7 +76,7 @@ class Handler(BaseHTTPRequestHandler):
         type(self).request_prompts.append(prompt or "other")
         if prompt == "hello":
             type(self).hello_started = time.time()
-            time.sleep(1.4)
+            watch_peer_close(self.connection, 1.4, type(self))
         reply = "reply to " + (prompt or "request")
         if prompt == "hello":
             first = (sse_chunk({"role": "assistant"}) + sse_chunk({"content": "reply to "})).encode()
@@ -77,10 +102,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("content-length", str(len(body)))
         self.end_headers()
         if prompt == "hello":
-            self.wfile.write(first)
-            self.wfile.flush()
-            time.sleep(0.35)
-            self.wfile.write(rest)
+            try:
+                self.wfile.write(first)
+                self.wfile.flush()
+                time.sleep(0.35)
+                self.wfile.write(rest)
+            except BrokenPipeError:
+                type(self).hello_broken_pipe = time.time()
+                raise
         else:
             self.wfile.write(body)
 
@@ -99,6 +128,8 @@ def main():
     Handler.request_count = 0
     Handler.request_prompts = []
     Handler.hello_started = 0.0
+    Handler.hello_broken_pipe = 0.0
+    Handler.hello_peer_closed = 0.0
     server = HTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -112,9 +143,12 @@ def main():
             "models": {"large": {"provider": "local", "model": "synthetic-model"}},
         }))
         before = xterm_ids()
+        env_cmd = ["env", "CRUSH_TUI=1"]
+        if os.environ.get("BLOOD_CHILD") == "1":
+            env_cmd.append("CRUSH_TUI_CHILD=1")
         proc = subprocess.Popen([
             "xterm", "-geometry", "100x24+10+10", "-fn", "6x13", "-e",
-            "env", "CRUSH_TUI=1", str(binary), "--cwd", str(project), "--data-dir", str(data), "interactive", "--yolo",
+            *env_cmd, str(binary), "--cwd", str(project), "--data-dir", str(data), "interactive", "--yolo",
         ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.time() + 5
         while time.time() < deadline:

@@ -20,6 +20,7 @@ pub enum AgentEvent {
     PermissionRequest { tool: str, detail: str, description: str },
     Done { text: str, failed: bool, cancelled: bool, elapsed_seconds: u64, finished_hhmm: str },
     Error { text: str },
+    Warning { text: str },
 }
 
 /// Linear runtime bridges owned by one in-process agent turn. The fullscreen

@@ -635,6 +635,23 @@ priv fn run_elapsed_parts(started_ns: i64) -> (u64, str) needs { std.sys.Clock }
     (elapsed_seconds, if finished_rfc.len() >= 16u64 { finished_rfc[11u64..16u64].clone() } else { "00:00" })
 }
 
+priv fn emit_run_failure(bridge: view agent_events.AgentBridge, text: str, started_ns: i64) -> bool needs { std.sys.Clock } {
+    if bridge.events is .Some(sink) {
+        let (elapsed_seconds, finished_hhmm) = run_elapsed_parts(started_ns)
+        let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .Done { text: text.clone(), failed: true, cancelled: false, elapsed_seconds, finished_hhmm })
+        return true
+    }
+    false
+}
+
+priv fn run_warn(bridge: view agent_events.AgentBridge, text: str) needs { std.sys.Stdio } {
+    if bridge.events is .Some(sink) {
+        let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .Warning { text: text.clone() })
+    } else {
+        print_err(text)
+    }
+}
+
 priv fn run_cmd_with_empty_bridge(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, http.Client } {
     let bridge = agent_events.AgentBridge {}
     run_cmd(options, move bridge)
@@ -656,14 +673,17 @@ pub fn run_cmd(options: RunOptions, move bridge: agent_events.AgentBridge) -> u8
     let root = effective_root(flag_cwd)
     let cfg = try { config.load_project_config(root)? } catch {
         std.sys.IoError { .. } => {
+            if emit_run_failure(bridge, "crush: could not read project crush.json", started_ns) { return 1 }
             print_err("crush: could not read project crush.json")
             return 1
         },
         std.Malformed { .. } => {
+            if emit_run_failure(bridge, "crush: project crush.json is not valid UTF-8", started_ns) { return 1 }
             print_err("crush: project crush.json is not valid UTF-8")
             return 1
         },
         std.json.Bad { .. } => {
+            if emit_run_failure(bridge, "crush: project crush.json is not valid configuration JSON", started_ns) { return 1 }
             print_err("crush: project crush.json is not valid configuration JSON")
             return 1
         },
@@ -675,10 +695,12 @@ pub fn run_cmd(options: RunOptions, move bridge: agent_events.AgentBridge) -> u8
     }
     let context = try { config.read_context_block(root)? } catch {
         std.sys.IoError { .. } => {
+            if emit_run_failure(bridge, "crush: could not read project context files", started_ns) { return 1 }
             print_err("crush: could not read project context files")
             return 1
         },
         std.Malformed { .. } => {
+            if emit_run_failure(bridge, "crush: a project context file is not valid UTF-8", started_ns) { return 1 }
             print_err("crush: a project context file is not valid UTF-8")
             return 1
         },
@@ -690,13 +712,14 @@ pub fn run_cmd(options: RunOptions, move bridge: agent_events.AgentBridge) -> u8
 
 $arg_prompt" }
     if prompt.trim().is_empty() {
+        if emit_run_failure(bridge, "run requires a prompt", started_ns) { return 1 }
         return usage_error("run requires a prompt")
     }
     let store = session.Store.at(sessions_root(custom_data_dir))
     try { projects.register(data_dir(custom_data_dir), root, data_dir(custom_data_dir))? } catch {
-        std.sys.IoError { .. } => print_err("crush: warning: could not write projects registry"),
-        std.Malformed { .. } => print_err("crush: warning: projects registry is malformed"),
-        std.json.Bad { .. } => print_err("crush: warning: projects registry contains invalid JSON"),
+        std.sys.IoError { .. } => run_warn(bridge, "crush: warning: could not write projects registry"),
+        std.Malformed { .. } => run_warn(bridge, "crush: warning: projects registry is malformed"),
+        std.json.Bad { .. } => run_warn(bridge, "crush: warning: projects registry contains invalid JSON"),
     }
     let session_id = ""
     let meta = session.Meta {}
@@ -707,18 +730,22 @@ $arg_prompt" }
         if resolved_session_input is .Some(found_session) {
             requested_session = found_session.clone()
         } else {
+            if emit_run_failure(bridge, "crush: could not resolve session $requested_session", started_ns) { return 1 }
             return 1
         }
         let opened = try { session.open(store, requested_session)? } catch {
             std.sys.IoError { .. } => {
+                if emit_run_failure(bridge, "crush: could not read session $requested_session", started_ns) { return 1 }
                 print_err("crush: could not read session $requested_session")
                 return 1
             },
             std.Malformed { .. } => {
+                if emit_run_failure(bridge, "crush: session id is malformed", started_ns) { return 1 }
                 print_err("crush: session id is malformed")
                 return 1
             },
             std.json.Bad { .. } => {
+                if emit_run_failure(bridge, "crush: session $requested_session contains invalid JSON", started_ns) { return 1 }
                 print_err("crush: session $requested_session contains invalid JSON")
                 return 1
             },
@@ -730,6 +757,7 @@ $arg_prompt" }
     } else if continue_recent {
         let ids = try { session.list_ids(store)? } catch {
             std.sys.IoError { .. } => {
+                if emit_run_failure(bridge, "crush: could not list sessions", started_ns) { return 1 }
                 print_err("crush: could not list sessions")
                 return 1
             },
@@ -737,14 +765,17 @@ $arg_prompt" }
         if ids.len() > 0 {
             let id = try { most_recent_session_id(store)? } catch {
                 std.sys.IoError { .. } => {
+                    if emit_run_failure(bridge, "crush: could not inspect sessions", started_ns) { return 1 }
                     print_err("crush: could not inspect sessions")
                     return 1
                 },
                 std.Malformed { .. } => {
+                    if emit_run_failure(bridge, "crush: a session is malformed", started_ns) { return 1 }
                     print_err("crush: a session is malformed")
                     return 1
                 },
                 std.json.Bad { .. } => {
+                    if emit_run_failure(bridge, "crush: a session contains invalid JSON", started_ns) { return 1 }
                     print_err("crush: a session contains invalid JSON")
                     return 1
                 },
@@ -763,6 +794,7 @@ $arg_prompt" }
     if !resumed {
         session_id = try { session.new_session_id()? } catch {
             e => {
+                if emit_run_failure(bridge, "crush: could not allocate a session id: $e", started_ns) { return 1 }
                 print_err("crush: could not allocate a session id: $e")
                 return 1
             },
@@ -778,18 +810,22 @@ $arg_prompt" }
         session.sync_meta(store, session_id)?
     } catch {
         std.sys.IoError { .. } => {
+            if emit_run_failure(bridge, "crush: could not write the session journal", started_ns) { return 1 }
             print_err("crush: could not write the session journal")
             return 1
         },
         std.Malformed { .. } => {
+            if emit_run_failure(bridge, "crush: generated a malformed session path", started_ns) { return 1 }
             print_err("crush: generated a malformed session path")
             return 1
         },
         std.json.Bad { .. } => {
+            if emit_run_failure(bridge, "crush: session metadata contains invalid JSON", started_ns) { return 1 }
             print_err("crush: session metadata contains invalid JSON")
             return 1
         },
         std.os.Errno { .. } => {
+            if emit_run_failure(bridge, "crush: could not allocate random message ids", started_ns) { return 1 }
             print_err("crush: could not allocate random message ids")
             return 1
         },
@@ -798,6 +834,7 @@ $arg_prompt" }
     if provider.resolve(cfg) is .Some(resolved) {
         let model_result = provider.resolve_model_override(cfg, resolved, model_override)
         if model_result.is_err() {
+            if emit_run_failure(bridge, "crush: invalid --model override", started_ns) { return 1 }
             print_err("crush: invalid --model override")
             return 1
         }
@@ -811,8 +848,8 @@ $arg_prompt" }
             }
         }
         try { let _ = session.save_meta(store, meta)? } catch {
-            std.sys.IoError { .. } => print_err("crush: warning: could not persist model metadata"),
-            std.Malformed { .. } => print_err("crush: warning: generated a malformed session path"),
+            std.sys.IoError { .. } => run_warn(bridge, "crush: warning: could not persist model metadata"),
+            std.Malformed { .. } => run_warn(bridge, "crush: warning: generated a malformed session path"),
         }
         let base_prompt = if context.len() > 0 {
             "Use this project context when answering.\n$context\n\nUser request:\n$prompt"
@@ -837,6 +874,7 @@ $arg_prompt" }
         if !small_model_override.is_empty() {
             let small_model_result = provider.resolve_model_override(cfg, small_selection, small_model_override)
             if small_model_result.is_err() {
+                if emit_run_failure(bridge, "crush: invalid --small-model override", started_ns) { return 1 }
                 print_err("crush: invalid --small-model override")
                 return 1
             }
@@ -848,8 +886,8 @@ $arg_prompt" }
             if !generated_title.is_empty() {
                 meta.title = generated_title
                 try { let _ = session.save_meta(store, meta)? } catch {
-                    std.sys.IoError { .. } => print_err("crush: warning: could not persist generated session title"),
-                    std.Malformed { .. } => print_err("crush: warning: generated a malformed session path"),
+                    std.sys.IoError { .. } => run_warn(bridge, "crush: warning: could not persist generated session title"),
+                    std.Malformed { .. } => run_warn(bridge, "crush: warning: generated a malformed session path"),
                 }
             }
         }
@@ -912,18 +950,22 @@ $arg_prompt" }
             session.add_usage(store, session_id, last_prompt_tokens, last_completion_tokens, outcome.total_tokens, run_cost)?
         } catch {
             std.sys.IoError { .. } => {
+                if emit_run_failure(bridge, "crush: response received, but writing the assistant transcript failed", started_ns) { return 1 }
                 print_err("crush: response received, but writing the assistant transcript failed")
                 return 1
             },
             std.Malformed { .. } => {
+                if emit_run_failure(bridge, "crush: generated a malformed session path", started_ns) { return 1 }
                 print_err("crush: generated a malformed session path")
                 return 1
             },
             std.json.Bad { .. } => {
+                if emit_run_failure(bridge, "crush: session metadata contains invalid JSON", started_ns) { return 1 }
                 print_err("crush: session metadata contains invalid JSON")
                 return 1
             },
             std.os.Errno { .. } => {
+                if emit_run_failure(bridge, "crush: could not allocate transcript message ids", started_ns) { return 1 }
                 print_err("crush: could not allocate transcript message ids")
                 return 1
             },
@@ -931,9 +973,9 @@ $arg_prompt" }
         if agent.should_auto_compact(last_prompt_tokens, selection.context_window, selection.max_tokens) {
             let auto_compacted = write_compaction_checkpoint(cfg, store, session_id, small_model_override)
             if auto_compacted.error.is_empty() {
-                print_err("crush: auto-compacted session $session_id (${auto_compacted.hidden_count} messages summarized)")
+                run_warn(bridge, "crush: auto-compacted session $session_id (${auto_compacted.hidden_count} messages summarized)")
             } else {
-                print_err("crush: warning: automatic compaction skipped: ${auto_compacted.error}")
+                run_warn(bridge, "crush: warning: automatic compaction skipped: ${auto_compacted.error}")
             }
         }
         if bridge.events is .Some(sink) {
@@ -952,6 +994,7 @@ $arg_prompt" }
             }
         }
     } else {
+        if emit_run_failure(bridge, "crush: no configured provider", started_ns) { return 1 }
         try {
             print_out("Blood Crush agent runtime needs a configured OpenAI-compatible provider.\nSet OPENAI_API_KEY (optionally OPENAI_BASE_URL and OPENAI_MODEL), add one to crush.json, or use CRUSH_TEST_BASE_URL for a local test server.\nSession journal created: $session_id\nConfigured providers: ${cfg.providers.len()}\nPermission mode: $mode\nContext bytes: ${context.len()}\nReceived prompt: $prompt\n")?
             1
