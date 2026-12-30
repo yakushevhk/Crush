@@ -198,6 +198,7 @@ pub fn view_file(root: str, path: str, offset: u64, limit: u64) -> ToolResult ne
     }
     let start = if offset == 0 { 1 } else { offset }
     let effective_limit = if limit == 0 { 200 } else { limit }
+    if !(try { std.sys.Fs.exists(full)? } catch { std.sys.IoError { .. } => false }) { return err("File not found: $full") }
     try {
         let text = std.sys.Fs.read_text(full)?
         let lines = lines_preserving_final_newline(text)
@@ -1462,6 +1463,7 @@ priv fn start_background_job_with_id(input: BackgroundJobStart, id: str) -> Tool
         return err("failed to create background job directory")
     }
     let log_path = std.path.join(dir, "output.log")
+    let error_path = std.path.join(dir, "error.log")
     let exit_path = std.path.join(dir, "exit_code")
     let wrapped = "(\n"
     wrapped.push(input.command)
@@ -1478,7 +1480,7 @@ priv fn start_background_job_with_id(input: BackgroundJobStart, id: str) -> Tool
         let options = std.sys.SpawnOptions {
             stdin: std.sys.StdinMode.Null,
             stdout: std.sys.Stream.File { path: log_path.clone(), append: false },
-            stderr: std.sys.Stream.MergeStdout,
+            stderr: std.sys.Stream.File { path: error_path.clone(), append: false },
             own_group: true,
             reset_sigpipe: true,
             detached: true,
@@ -1522,6 +1524,49 @@ priv fn job_log_text(job_root: str, shell_id: str) -> str needs { std.sys.Fs } {
     try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } => "[error reading job output]\n", std.Malformed { .. } => "[error reading job output]\n" }
 }
 
+priv fn job_error_text(job_root: str, shell_id: str) -> str needs { std.sys.Fs } {
+    let path = std.path.join(job_dir(job_root, shell_id), "error.log")
+    if try { !std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => true } { return "" }
+    try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } => "[error reading job error output]\n", std.Malformed { .. } => "[error reading job error output]\n" }
+}
+
+/// Combine captured stdout, stderr, and exit status the way upstream bash does:
+/// streams are truncated independently, stdout and stderr are separated by one
+/// blank line, and a nonzero exit status is appended to the stderr section.
+priv fn formatted_bash_output(job_root: str, shell_id: str, exit_code: str) -> str needs { std.sys.Fs } {
+    let stdout = truncate_shell_output(job_log_text(job_root, shell_id), job_root, shell_id)
+    let stderr = truncate_shell_output(job_error_text(job_root, shell_id), job_root, shell_id)
+    let error_message = stderr.clone()
+    if !exit_code.is_empty() && exit_code != "0" {
+        if !error_message.is_empty() { error_message.push("\n") }
+        error_message.push("Exit code $exit_code")
+    }
+    if !stdout.is_empty() && !stderr.is_empty() { stdout.push("\n") }
+    if !error_message.is_empty() {
+        stdout.push("\n")
+        stdout.push(error_message)
+    }
+    stdout
+}
+
+/// Join job stdout, stderr, and exit status the way upstream job_output does:
+/// non-empty parts are separated by single newlines without bash's blank-line
+/// stream separator or leading newline for a status-only result.
+priv fn formatted_job_result(job_root: str, shell_id: str, exit_code: str) -> str needs { std.sys.Fs } {
+    let parts: Vec<str> = []
+    let stdout = truncate_shell_output(job_log_text(job_root, shell_id), job_root, shell_id)
+    let stderr = truncate_shell_output(job_error_text(job_root, shell_id), job_root, shell_id)
+    if !stdout.is_empty() { parts.push(stdout) }
+    if !stderr.is_empty() { parts.push(stderr) }
+    if !exit_code.is_empty() && exit_code != "0" { parts.push("Exit code $exit_code") }
+    let out = ""
+    for part in parts {
+        if !out.is_empty() { out.push("\n") }
+        out.push(part)
+    }
+    out
+}
+
 priv fn list_background_jobs(job_root: str) -> ToolResult needs { std.sys.Fs } {
     if try { !std.sys.Fs.exists(job_root)? } catch { std.sys.IoError { .. } => true } {
         return ok("No background jobs in this session.")
@@ -1561,13 +1606,9 @@ pub fn background_job_output(job_root: str, shell_id: str, wait_for_finish: bool
     if done_code.is_some() && load_job_meta(job_root, shell_id) is .Some(meta) {
         let _ = reap_detached_job_pid(meta.pid)
     }
-    let output = truncate_shell_output(job_log_text(job_root, shell_id), job_root, shell_id)
+    let output = if done_code is .Some(code) { formatted_job_result(job_root, shell_id, code) } else { truncate_shell_output(job_log_text(job_root, shell_id), job_root, shell_id) }
     let status = if done_code.is_some() { "completed" } else { "running" }
     let text = output
-    if done_code is .Some(code) && code != "0" {
-        if !text.is_empty() { text.push("\n") }
-        text.push("Exit code $code")
-    }
     if text.is_empty() { text = "no output" }
     ok("Status: $status\n\n$text")
 }
@@ -1864,12 +1905,7 @@ priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, au
         if load_job_meta(input.job_root, id) is .Some(meta) {
             let _ = reap_detached_job_pid(meta.pid)
         }
-        let output = job_log_text(input.job_root, id)
-        let text = truncate_shell_output(output, input.job_root, id)
-        if code != "0" {
-            text.push("\n")
-            text.push("Exit code $code")
-        }
+        let text = formatted_bash_output(input.job_root, id, code)
         if text.is_empty() { return ok("no output") }
         text.push("\n\n<cwd>")
         text.push(input.working_root)
