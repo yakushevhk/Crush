@@ -554,7 +554,7 @@ $arg_prompt" }
         if options.fire_session_start {
             agent.run_lifecycle_hooks(agent.LifecycleHookInput { hooks: session_start_hooks, event: "SessionStart", session_id: session_id.clone(), root: root.clone(), source: if resumed { "resume" } else { "startup" } })
         }
-        let mcp_tools = mcp_client.discover_all(mcp_servers)
+        let mcp_tools = mcp_client.discover_all(mcp_servers, root)
         let outcome = agent.run_coder(agent.RunInput { selection: selection.clone(), prompt: effective_prompt, root: root.clone(), mode: mode.clone(), reasoning_effort, verbose: options.verbose, allowed_commands: cfg.permissions.allowed_commands.clone(), allowed_write_paths: cfg.permissions.allowed_write_paths.clone(), allowed_tools: cfg.permissions.allowed_tools.clone(), disabled_tools: cfg.options.disabled_tools.clone(), mcp_servers, mcp_tools, context_paths: cfg.options.context_paths.clone(), global_context_paths: cfg.options.global_context_paths.clone(), pre_tool_hooks, post_tool_hooks, post_tool_failure_hooks, turn_start_hooks, turn_end_hooks, stop_failure_hooks, custom_tools, skills_paths: cfg.options.skills_paths.clone(), global_skills_paths: cfg.options.global_skills_paths.clone(), disabled_skills: cfg.options.disabled_skills.clone(), small_model: small_model_text, small_selection, data_dir: data_dir(custom_data_dir), session_id: session_id.clone(), interactive: options.interactive }, move agent.transcript_history(prior))
         if !options.defer_session_end {
             agent.run_lifecycle_hooks(agent.LifecycleHookInput { hooks: session_end_hooks, event: "SessionEnd", session_id: session_id.clone(), root: root.clone(), reason: "exit" })

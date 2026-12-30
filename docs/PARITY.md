@@ -193,7 +193,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 
 | Integration | Status | Notes |
 | --- | --- | --- |
-| MCP stdio | partial | Uses Blood `mcp.process` for bounded newline JSON-RPC startup, auto/legacy negotiation, list/call, resources, prompts, stderr tails, and clean close; connections are currently short-lived per discovery/call rather than persistent session children |
+| MCP stdio | partial | Uses Blood `mcp.process` for bounded newline JSON-RPC startup in the workspace directory, auto/legacy negotiation, list/call, resources, prompts, stderr tails, and clean close; connections are currently short-lived per discovery/call rather than persistent session children |
 | MCP HTTP/SSE | partial | Streamable HTTP discovery/calls/resources/prompts use `mcp.http` with modern/legacy negotiation, static request headers, response decoding, retries, and bounded per-call sessions; deprecated HTTP+SSE, reconnecting persistent sessions, and unsolicited channels pending |
 | MCP OAuth | planned | Remote server sign-in |
 | MCP channels | planned | Server-initiated events into sessions |

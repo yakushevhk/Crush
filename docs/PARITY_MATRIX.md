@@ -23,10 +23,10 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 | P0-CLI-12 | config migration | Legacy JSON/config migration diagnostics | missing | crush.json and crushrc load separately | Migration command/flow, schema validation, backups |
 | P0-LSP-01 | `lsp_diagnostics` | Project/file diagnostics from configured/discovered servers | missing | none | Framed LSP client, initialize/didOpen/wait/format tests |
 | P0-LSP-02 | LSP navigation/edit tools | definitions/references/symbols/rename/replace/hierarchy | missing | none | Full LSP tool family and server lifecycle |
-| P0-MCP-01 | MCP stdio tools | Persistent stdio servers, tools, health, approvals | partial | Mock stdio end-to-end discovery/call | Persistent lifecycle, health, notifications, exact approval |
+| P0-MCP-01 | MCP stdio tools | Persistent stdio servers, tools, health, approvals | partial | Mock stdio end-to-end discovery/call; stdio servers now start in the workspace directory like upstream | Persistent lifecycle, health, notifications, exact approval |
 | P0-MCP-02 | MCP Streamable HTTP tools | Dual-era negotiation, headers, retries, calls | partial | Mock HTTP end-to-end initialize/list/call | Persistent lifecycle, OAuth, SSE legacy, exact errors |
 | P0-MCP-03 | MCP resources | list/read resources with safe text/blob behavior | partial | HTTP resource mock and formatting/binary unit tests | Spill/caching, stdio integration proof, subscriptions |
-| P0-MCP-04 | MCP prompts | list/get prompts and expose to users/agents | partial | Native `list_mcp_prompts`/`get_mcp_prompt` implementations exist for both stdio and Streamable HTTP with metadata/binary-safe formatting unit tests | End-to-end mock transport proof, upstream TUI/slash-command exposure, subscriptions/pagination |
+| P0-MCP-04 | MCP prompts | list/get prompts and expose to users/agents | partial | Native `list_mcp_prompts`/`get_mcp_prompt` implementations exist for both stdio and Streamable HTTP; synthetic stdio auto-probe/list/get/provider transcript proof passes in `docs/integrations/mcp-prompts-blood-2026-12-30.json` | End-to-end HTTP fixture, upstream TUI/slash-command exposure, subscriptions/pagination |
 
 ## CLI command and flag matrix
 

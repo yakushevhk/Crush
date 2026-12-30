@@ -1023,13 +1023,13 @@ priv fn mcp_server_result(input: RunInput, name: str, args: std.json.Value, root
     }
     if find_mcp_server(input.mcp_servers, server_name) is .Some(server) {
         if name == "list_mcp_resources" {
-            mcp_client.list_resources(server.config)
+            mcp_client.list_resources(server.config, root)
         } else if name == "read_mcp_resource" {
-            mcp_client.read_resource(server.config, tools.string_field(args, "uri") ?? "")
+            mcp_client.read_resource(server.config, root, tools.string_field(args, "uri") ?? "")
         } else if name == "list_mcp_prompts" {
-            mcp_client.list_prompts(server.config)
+            mcp_client.list_prompts(server.config, root)
         } else {
-            mcp_client.get_prompt(server.config, tools.string_field(args, "prompt_name") ?? "", mcp_client.prompt_arguments(args))
+            mcp_client.get_prompt(server.config, root, tools.string_field(args, "prompt_name") ?? "", mcp_client.prompt_arguments(args))
         }
     } else {
         tools.ToolResult { content: "MCP server not found: $server_name", is_error: true }
@@ -1277,7 +1277,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
                         if input.agent_access == "read" {
                             tools.ToolResult { content: "MCP tools are unavailable to a read-only subagent", is_error: true }
                         } else if find_mcp_server(input.mcp_servers, remote_tool.server) is .Some(mcp_server) {
-                            mcp_client.call_one(mcp_server.config, remote_tool.remote_name, effective_arguments)
+                            mcp_client.call_one(mcp_server.config, root, remote_tool.remote_name, effective_arguments)
                         } else {
                             tools.ToolResult { content: "MCP server not found: ${remote_tool.server}", is_error: true }
                         }
