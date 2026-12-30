@@ -80,6 +80,30 @@ pub struct NamedCustomTool {
     pub config: CustomToolConfig = CustomToolConfig {},
 }
 
+
+/// One MCP server declaration. Only stdio command servers are executable in
+/// this milestone; HTTP/SSE fields are retained in the decoded shape.
+@derive(std.Json, std.Eq, std.Show)
+pub struct McpServerConfig {
+    pub command: str = "",
+    pub args: Vec<str> = [],
+    pub env: Map<str, str> = Map.new(),
+    pub type: str = "stdio",
+    pub url: str = "",
+    pub disabled: bool = false,
+    pub disabled_tools: Vec<str> = [],
+    pub enabled_tools: Vec<str> = [],
+    pub timeout: u64 = 0,
+    pub tool_timeout: u64 = 0,
+}
+
+/// An MCP server plus the key under which configuration declared it.
+@derive(std.Eq, std.Show)
+pub struct NamedMcpServer {
+    pub name: str = "",
+    pub config: McpServerConfig = McpServerConfig {},
+}
+
 /// Miscellaneous upstream options that are independent of the TUI.
 @derive(std.Json, std.Eq, std.Show)
 pub struct OptionsConfig {
@@ -105,6 +129,7 @@ pub struct CrushConfig {
     pub options: OptionsConfig = OptionsConfig {},
     pub hooks: Map<str, Vec<HookConfig>> = Map.new(),
     pub custom_tools: Map<str, CustomToolConfig> = Map.new(),
+    pub mcp: Map<str, McpServerConfig> = Map.new(),
 }
 
 pub fn CrushConfig.empty() -> CrushConfig {
@@ -290,6 +315,13 @@ priv fn merge_config(base: CrushConfig, overlay: CrushConfig) -> CrushConfig {
         }
     }
     out.custom_tools = custom_tools
+    let mcp = base.mcp.clone()
+    for key in overlay.mcp.keys_view() {
+        if overlay.mcp.lookup(key) is .Some(value) {
+            mcp.insert(key.clone(), value.clone())
+        }
+    }
+    out.mcp = mcp
     out
 }
 

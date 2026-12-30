@@ -152,6 +152,8 @@ pub struct RunInput {
     pub allowed_write_paths: Vec<str> = [],
     pub allowed_tools: Vec<str> = [],
     pub disabled_tools: Vec<str> = [],
+    pub mcp_servers: Vec<config.NamedMcpServer> = [],
+    pub mcp_tools: Vec<mcp_client.RemoteTool> = [],
     pub context_paths: Vec<str> = [],
     pub global_context_paths: Vec<str> = [],
     pub pre_tool_hooks: Vec<config.HookConfig> = [],
@@ -454,7 +456,7 @@ priv fn read_subagent_builtin(name: str) -> bool {
     name == "view" || name == "ls" || name == "grep" || name == "glob" || name == "bash" || name == "job_output" || name == "crush_info"
 }
 
-priv fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>, include_agent: bool, read_only: bool, disabled_tools: Vec<str>) -> Vec<provider.ChatTool> {
+priv fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>, include_agent: bool, read_only: bool, disabled_tools: Vec<str>, mcp_tools: Vec<mcp_client.RemoteTool>) -> Vec<provider.ChatTool> {
     let specs: Vec<provider.ChatTool> = []
     for builtin in tools.tool_specs() {
         if read_only && !read_subagent_builtin(builtin.function.name) { continue }
@@ -472,6 +474,17 @@ priv fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>, include_agen
         })
     }
     if !read_only {
+        for remote in mcp_tools {
+            if disabled_tools.contains(remote.exposed_name) { continue }
+            specs.push(provider.ChatTool {
+                type: "function",
+                function: provider.ChatToolFunction {
+                    name: remote.exposed_name.clone(),
+                    description: remote.description.clone(),
+                    parameters: remote.input_schema.clone(),
+                },
+            })
+        }
         for tool in custom_tools {
             if tool.config.disabled || tool.config.command.trim().is_empty() || disabled_tools.contains(tool.name) { continue }
             specs.push(provider.ChatTool {
@@ -663,6 +676,21 @@ priv fn crush_info_result(input: RunInput, args: std.json.Value, skill_count: u6
     tools.ToolResult { content: out }
 }
 
+
+priv fn find_mcp_tool(remote_tools: Vec<mcp_client.RemoteTool>, name: str) -> Option<mcp_client.RemoteTool> {
+    for tool in remote_tools {
+        if tool.exposed_name == name { return .Some(tool.clone()) }
+    }
+    .None
+}
+
+priv fn find_mcp_server(servers: Vec<config.NamedMcpServer>, name: str) -> Option<config.NamedMcpServer> {
+    for server in servers {
+        if server.name == name { return .Some(server.clone()) }
+    }
+    .None
+}
+
 /// Construct the child input for one synchronous subagent invocation.
 priv fn subagent_input(input: RunInput, prompt: str, access: str) -> RunInput {
     RunInput {
@@ -676,6 +704,8 @@ priv fn subagent_input(input: RunInput, prompt: str, access: str) -> RunInput {
         allowed_write_paths: input.allowed_write_paths.clone(),
         allowed_tools: input.allowed_tools.clone(),
         disabled_tools: input.disabled_tools.clone(),
+        mcp_servers: input.mcp_servers.clone(),
+        mcp_tools: input.mcp_tools.clone(),
         context_paths: input.context_paths.clone(),
         global_context_paths: input.global_context_paths.clone(),
         pre_tool_hooks: input.pre_tool_hooks.clone(),
@@ -748,7 +778,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
     let total_tokens: u64 = 0
     while steps < MAX_STEPS {
         steps += 1
-        let request = provider.chat_request(selection.model, messages.clone(), agent_tool_specs(input.custom_tools, input.depth == 0, input.agent_access == "read", input.disabled_tools))
+        let request = provider.chat_request(selection.model, messages.clone(), agent_tool_specs(input.custom_tools, input.depth == 0, input.agent_access == "read", input.disabled_tools, input.mcp_tools))
         let effective_effort = if reasoning_effort.is_empty() { selection.reasoning_effort.clone() } else { reasoning_effort.clone() }
         if !effective_effort.is_empty() { request.reasoning_effort = .Some(effective_effort) }
         if selection.max_tokens > 0 { request.max_tokens = .Some(selection.max_tokens) }
@@ -807,6 +837,14 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
                     } else if call.function.name == "crush_info" {
                         let discovered_count = skills.discover_project(root).len() + skills.discover_global(input.global_skills_paths).len()
                         crush_info_result(input, effective_arguments, discovered_count)
+                    } else if find_mcp_tool(input.mcp_tools, call.function.name) is .Some(remote_tool) {
+                        if input.agent_access == "read" {
+                            tools.ToolResult { content: "MCP tools are unavailable to a read-only subagent", is_error: true }
+                        } else if find_mcp_server(input.mcp_servers, remote_tool.server) is .Some(mcp_server) {
+                            mcp_client.call_one(mcp_server.config, remote_tool.remote_name, effective_arguments)
+                        } else {
+                            tools.ToolResult { content: "MCP server not found: ${remote_tool.server}", is_error: true }
+                        }
                     } else if find_custom_tool(input.custom_tools, call.function.name) is .Some(custom_tool) {
                         if mode == "normal" && !custom_tool.config.skip_permission && !hook_outcome.allow && !allowed_tools.contains(call.function.name) {
                             tools.ToolResult { content: "permission denied in normal mode; configure skip_permission, use a PreToolUse allow hook, or use the interactive permission flow when implemented", is_error: true }
