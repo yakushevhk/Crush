@@ -36,6 +36,8 @@ pub fn tool_specs() -> Vec<provider.ChatTool> {
         spec("download", "Download an HTTP or HTTPS URL into a project-relative file.", r#"{"type":"object","properties":{"url":{"type":"string"},"file_path":{"type":"string"}},"required":["url","file_path"],"additionalProperties":false}"#),
         spec("job_output", "Get stdout/stderr from a background shell by ID; omit shell_id to list this session's jobs. Set wait=true to block briefly until it finishes.", r#"{"type":"object","properties":{"shell_id":{"type":"string"},"wait":{"type":"boolean"}},"additionalProperties":false}"#),
         spec("job_kill", "Stop a background job by its shell ID. It ends at once (like SIGTERM) and the ID stops working.", r#"{"type":"object","properties":{"shell_id":{"type":"string"}},"required":["shell_id"],"additionalProperties":false}"#),
+        spec("list_mcp_resources", "List available resource URIs from an MCP server by name; use before read_mcp_resource.", r#"{"type":"object","properties":{"mcp_name":{"type":"string","description":"The MCP server name"}},"required":["mcp_name"],"additionalProperties":false}"#),
+        spec("read_mcp_resource", "Read a resource by URI from an MCP server; returns text content.", r#"{"type":"object","properties":{"mcp_name":{"type":"string","description":"The MCP server name"},"uri":{"type":"string","description":"The resource URI to read"}},"required":["mcp_name","uri"],"additionalProperties":false}"#),
         spec("question", "Ask the user structured questions and wait for answers. Use for clarification or choices you cannot make yourself.", r#"{"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":5,"items":{"type":"object","properties":{"label":{"type":"string"},"type":{"type":"string","enum":["yes_no","single_choice","multi_choice","free_text"]},"question":{"type":"string"},"description":{"type":"string"},"choices":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"label":{"type":"string"},"description":{"type":"string"}},"required":["id","label"],"additionalProperties":false}}},"required":["type","question"],"additionalProperties":false}},"confirm_title":{"type":"string"},"confirm_description":{"type":"string"}},"required":["questions"],"additionalProperties":false}"#),
         spec("todos", "Manage a structured task list for multi-step work; each task has pending/in_progress/completed state. Keep exactly one task in_progress at a time.", r#"{"type":"object","properties":{"todos":{"type":"array","items":{"type":"object","properties":{"content":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","completed"]},"active_form":{"type":"string"}},"required":["content","status","active_form"],"additionalProperties":false}}},"required":["todos"],"additionalProperties":false}"#),
         spec("crush_info", "Get Crush runtime state for diagnostics: active model/provider, permissions, hooks, custom tools, skills, and optionally recent logs.", r#"{"type":"object","properties":{"models":{"type":"boolean"},"logs":{"type":"integer","minimum":0,"maximum":100}},"additionalProperties":false}"#),
@@ -946,6 +948,10 @@ priv fn permission_key(name: str, args: std.json.Value) -> str {
     if string_field(args, "action") is .Some(action) && !action.is_empty() { return "$name:$action" }
     if file_path_field(args) is .Some(path) { return "$name:$path" }
     if string_field(args, "url") is .Some(url) { return "$name:$url" }
+    if string_field(args, "mcp_name") is .Some(server) {
+        if string_field(args, "uri") is .Some(uri) { return "$name:$server:$uri" }
+        return "$name:$server"
+    }
     name.clone()
 }
 
@@ -1190,7 +1196,7 @@ test "json field extraction reads scalars" {
 
 test "tool schemas are valid JSON objects" {
     let specs = tool_specs()
-    assert specs.len() == 15
+    assert specs.len() == 17
     assert specs[0].function.parameters.is_object()
     let encoded = std.json.encode(specs[0])
     assert encoded.contains("\"name\":\"view\"")

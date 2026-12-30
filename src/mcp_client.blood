@@ -184,6 +184,263 @@ priv fn content_text(content: Vec<mcp.client.Content>) -> str {
     out
 }
 
+priv fn resource_line(resource: mcp.Resource) -> str {
+    let title = if resource.title is .Some(t) && !t.is_empty() {
+        t.clone()
+    } else if !resource.name.is_empty() {
+        resource.name.clone()
+    } else {
+        resource.uri.clone()
+    }
+    let line = "- $title"
+    if !resource.uri.is_empty() { line.push(" (${resource.uri})") }
+    if resource.description is .Some(description) && !description.is_empty() { line.push(": $description") }
+    if resource.mime_type is .Some(mime) && !mime.is_empty() { line.push(" [mime: $mime]") }
+    if resource.size is .Some(size) && size > 0 { line.push(" [size: $size]") }
+    line
+}
+
+priv fn resources_text(resources: Vec<mcp.Resource>) -> str {
+    if resources.len() == 0 { return "No resources found" }
+    let lines: Vec<str> = []
+    for resource in resources {
+        lines.push(resource_line(resource))
+    }
+    lines.sort()
+    let out = ""
+    for line in lines {
+        if !out.is_empty() { out.push("\n") }
+        out.push(line)
+    }
+    out
+}
+
+priv fn method_not_found(error: mcp.client.Error) -> bool {
+    match error.kind {
+        mcp.client.Error.Kind.Protocol { code, .. } => code == -32601,
+        _ => false,
+    }
+}
+
+priv fn list_resources_stdio(server: config.McpServerConfig) -> tools.ToolResult needs { std.sys.Process, std.sys.Clock } {
+    match connect_result(server) {
+        std.Result.Err { error } => tools.ToolResult { content: "MCP server failed to start: ${error.message}", is_error: true },
+        std.Result.Ok { value } => {
+            let (child, client) = move value
+            let text = "MCP server did not return resources"
+            let failed = true
+            if (try client.list_resources_page()) is .Ok(call_id) {
+                let attempts: u64 = 0
+                let done = false
+                while !done && attempts < 80 {
+                    attempts += 1
+                    match try child.next(mut client, .Some(std.time.millis(500))) {
+                        std.Result.Ok { value: step } => {
+                            match step {
+                                mcp.process.Step.Event { event } => {
+                                    match event {
+                                        mcp.client.Event.Response { call, response } => {
+                                            if call == call_id {
+                                                if response is .Resources { page } {
+                                                    text = resources_text(page.resources)
+                                                    failed = false
+                                                }
+                                                done = true
+                                            }
+                                        },
+                                        mcp.client.Event.Failed { call, error } => {
+                                            if call == call_id {
+                                                if method_not_found(error) {
+                                                    text = "No resources found"
+                                                    failed = false
+                                                } else {
+                                                    text = "MCP resources/list failed: ${error.message}"
+                                                    failed = true
+                                                }
+                                                done = true
+                                            }
+                                        },
+                                        _ => {},
+                                    }
+                                },
+                                mcp.process.Step.Closed { .. } => done = true,
+                                mcp.process.Step.Timeout => {},
+                            }
+                        },
+                        std.Result.Err { error } => {
+                            text = "MCP transport failed: ${error.message}"
+                            failed = true
+                            done = true
+                        },
+                    }
+                }
+            }
+            let _ = child.close(mut client)
+            tools.ToolResult { content: text, is_error: failed }
+        },
+    }
+}
+
+priv fn list_resources_http(server: config.McpServerConfig) -> tools.ToolResult needs { http.Client, std.sys.Clock } {
+    let connected = try mcp.http.Client.connect(http_config(server))
+    match move connected {
+        std.Result.Ok { value: client } => {
+            let listed = try client.list_resources_page()
+            if listed is .Ok(page) {
+                let text = resources_text(page.resources)
+                client.close()
+                tools.ToolResult { content: text, is_error: false }
+            } else if listed is .Err(err) {
+                let missing = method_not_found(err.inner)
+                let message = if missing { "No resources found" } else { "MCP resources/list failed: ${err.inner.message}" }
+                client.close()
+                tools.ToolResult { content: message, is_error: !missing }
+            } else {
+                client.close()
+                tools.ToolResult { content: "MCP server did not return resources", is_error: true }
+            }
+        },
+        std.Result.Err { error } => tools.ToolResult { content: "MCP server failed to connect: ${error.inner.message}", is_error: true },
+    }
+}
+
+/// List resources exposed by one configured MCP server and format them in the
+/// upstream tool's sorted human-readable form.
+pub fn list_resources(server: config.McpServerConfig) -> tools.ToolResult needs { std.sys.Process, std.sys.Clock, http.Client } {
+    if server.disabled || (server.type != "stdio" && server.type != "http") {
+        return tools.ToolResult { content: "MCP server is unavailable", is_error: true }
+    }
+    if server.type == "http" {
+        list_resources_http(server)
+    } else {
+        list_resources_stdio(server)
+    }
+}
+
+priv fn blob_text(uri: str, mime_type: Option<str>, encoded: str) -> str {
+    if (try std.enc.base64_decode_vec(encoded, std.enc.Base64.Standard)) is .Ok(bytes) {
+        let has_nul = false
+        for byte in bytes {
+            if byte == 0u8 { has_nul = true }
+        }
+        if !has_nul {
+            if (try std.text.from_utf8_slice(bytes.view_of())) is .Ok(text) {
+                return text
+            }
+        }
+        let mime = mime_type ?? "unknown type"
+        let name = if uri.is_empty() { "unnamed" } else { uri.clone() }
+        return "[binary resource $name, $mime, ${bytes.len()} bytes omitted]"
+    }
+    let mime = mime_type ?? "unknown type"
+    let name = if uri.is_empty() { "unnamed" } else { uri.clone() }
+    "[binary resource $name, $mime, ${encoded.len() / 4 * 3} bytes omitted]"
+}
+
+priv fn resource_contents_text(contents: Vec<mcp.Resource.Contents>) -> str {
+    let out = ""
+    for content in contents {
+        let part = match content {
+            mcp.Resource.Contents.Text { text, .. } => text.clone(),
+            mcp.Resource.Contents.Blob { uri, mime_type, blob_base64, .. } => blob_text(uri, mime_type, blob_base64),
+        }
+        if part.is_empty() { continue }
+        if !out.is_empty() { out.push("\n") }
+        out.push(part)
+    }
+    out
+}
+
+priv fn read_resource_stdio(server: config.McpServerConfig, uri: str) -> tools.ToolResult needs { std.sys.Process, std.sys.Clock } {
+    match connect_result(server) {
+        std.Result.Err { error } => tools.ToolResult { content: "MCP server failed to start: ${error.message}", is_error: true },
+        std.Result.Ok { value } => {
+            let (child, client) = move value
+            let text = "MCP server did not return resource contents"
+            let failed = true
+            if (try client.read_resource(uri)) is .Ok(call_id) {
+                let attempts: u64 = 0
+                let done = false
+                while !done && attempts < 80 {
+                    attempts += 1
+                    match try child.next(mut client, .Some(std.time.millis(500))) {
+                        std.Result.Ok { value: step } => {
+                            match step {
+                                mcp.process.Step.Event { event } => {
+                                    match event {
+                                        mcp.client.Event.Response { call, response } => {
+                                            if call == call_id {
+                                                if response is .ReadResource { result } {
+                                                    text = resource_contents_text(result.contents)
+                                                    failed = false
+                                                }
+                                                done = true
+                                            }
+                                        },
+                                        mcp.client.Event.Failed { call, error } => {
+                                            if call == call_id {
+                                                text = "MCP resources/read failed: ${error.message}"
+                                                failed = true
+                                                done = true
+                                            }
+                                        },
+                                        _ => {},
+                                    }
+                                },
+                                mcp.process.Step.Closed { .. } => done = true,
+                                mcp.process.Step.Timeout => {},
+                            }
+                        },
+                        std.Result.Err { error } => {
+                            text = "MCP transport failed: ${error.message}"
+                            failed = true
+                            done = true
+                        },
+                    }
+                }
+            }
+            let _ = child.close(mut client)
+            tools.ToolResult { content: text, is_error: failed }
+        },
+    }
+}
+
+priv fn read_resource_http(server: config.McpServerConfig, uri: str) -> tools.ToolResult needs { http.Client, std.sys.Clock } {
+    let connected = try mcp.http.Client.connect(http_config(server))
+    match move connected {
+        std.Result.Ok { value: client } => {
+            let read = try client.read_resource(uri)
+            if read is .Ok(result) {
+                let text = resource_contents_text(result.contents)
+                client.close()
+                tools.ToolResult { content: text, is_error: false }
+            } else if read is .Err(err) {
+                client.close()
+                tools.ToolResult { content: "MCP resources/read failed: ${err.inner.message}", is_error: true }
+            } else {
+                client.close()
+                tools.ToolResult { content: "MCP server did not return resource contents", is_error: true }
+            }
+        },
+        std.Result.Err { error } => tools.ToolResult { content: "MCP server failed to connect: ${error.inner.message}", is_error: true },
+    }
+}
+
+/// Read one resource by URI from a configured MCP server. Text resources are
+/// passed through; binary blobs are decoded only when they are NUL-free UTF-8
+/// and otherwise replaced by a bounded binary-placeholder, matching upstream's
+/// rule that binary resource data never enters the conversation.
+pub fn read_resource(server: config.McpServerConfig, uri: str) -> tools.ToolResult needs { std.sys.Process, std.sys.Clock, http.Client } {
+    if server.disabled || (server.type != "stdio" && server.type != "http") {
+        return tools.ToolResult { content: "MCP server is unavailable", is_error: true }
+    }
+    if server.type == "http" {
+        read_resource_http(server, uri)
+    } else {
+        read_resource_stdio(server, uri)
+    }
+}
+
 /// Invoke one remote tool over Streamable HTTP. The upstream-style persistent
 /// per-session client lifecycle is still pending, but the wire protocol,
 /// negotiation, retries, headers, and tool result adaptation are real.
@@ -310,4 +567,20 @@ pub fn call_one(server: config.McpServerConfig, remote_name: str, arguments: std
             tools.ToolResult { content: text, is_error }
         },
     }
+}
+
+test "mcp resource formatting sorts metadata and protects binary blobs" {
+    let resources: Vec<mcp.Resource> = [
+        mcp.Resource { uri: "mem://z", name: "z" },
+        mcp.Resource { uri: "mem://a", name: "a", title: .Some("Alpha"), description: .Some("first"), mime_type: .Some("text/plain"), size: .Some(4) },
+    ]
+    let text = resources_text(resources)
+    assert text == "- Alpha (mem://a): first [mime: text/plain] [size: 4]\n- z (mem://z)"
+    let text_contents: Vec<mcp.Resource.Contents> = [mcp.Resource.Contents.Text { uri: "mem://a", text: "hello" }]
+    assert resource_contents_text(text_contents) == "hello"
+    let utf8_blob: Vec<mcp.Resource.Contents> = [mcp.Resource.Contents.Blob { uri: "mem://b", blob_base64: "aGVsbG8=" }]
+    assert resource_contents_text(utf8_blob) == "hello"
+    let binary_blob: Vec<mcp.Resource.Contents> = [mcp.Resource.Contents.Blob { uri: "mem://bin", mime_type: .Some("application/octet-stream"), blob_base64: "AAE=" }]
+    let binary = resource_contents_text(binary_blob)
+    assert binary.contains("binary resource mem://bin") && binary.contains("bytes omitted")
 }

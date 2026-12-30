@@ -23,7 +23,7 @@ Statuses:
 | Session persistence | partial | JSONL bootstrap persists user, assistant tool-call, tool-result, and final-assistant messages with resumable metadata; list/show exist; SQLite parity pending |
 | Built-in tools | partial | Ten core local/network tools exist; file-mutating and view/download schemas now use upstream file_path names, and fetch can save file_path bodies with legacy path input accepted internally; registry coverage, upstream edge semantics, grep include/literal_text implemented, comprehensive capping, file tracking, and remaining tool families pending |
 | Permissions | partial | Read-only tools are allowed in normal mode; safe shell subset, configured command/write/tool allowlists, credential-path protection, yolo dangerous-command blocking, sysadmin override, interactive once/session prompts for bash/write/network/custom tools, and exact per-session grant persistence exist; full upstream command analysis, rich dialogs, program-level/persistent approvals, cancellation, and audit state pending |
-| MCP | partial | Stdio MCP servers connect through Blood `mcp.process`, and Streamable HTTP MCP servers connect through Blood `mcp.http` with dual-era negotiation, static headers, retries, discovery, and calls; both project tools as namespaced model tools and flatten text/resource-link results. Persistent lifecycle, deprecated HTTP+SSE, resources/prompts, OAuth, approvals, health, and channels pending |
+| MCP | partial | Stdio MCP servers connect through Blood `mcp.process`, and Streamable HTTP MCP servers connect through Blood `mcp.http` with dual-era negotiation, static headers, retries, discovery, and calls; both project tools as namespaced model tools and flatten text/resource-link results. Persistent lifecycle, deprecated HTTP+SSE, prompts, OAuth, approvals, health, channels, and resource spill semantics pending |
 | LSP | planned | Client, discovery, lifecycle, tools pending |
 | Server/client mode | planned | HTTP API and workspace sharing pending |
 | ACP | planned | Editor protocol pending |
@@ -94,9 +94,9 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | `lsp_replace_symbol` | planned | Symbol-scoped textual replacement |
 | `lsp_call_hierarchy` | planned | Incoming/outgoing calls |
 | `lsp_restart` | planned | Server lifecycle management |
-| `list_mcp_resources` | planned | Resource listing across connected MCP servers |
-| `read_mcp_resource` | planned | Resource content retrieval |
-| MCP dynamic tools | partial | Stdio and Streamable HTTP tools are projected as `mcp__<server>__<tool>` with upstream schemas, enabled/disabled tool filtering, and text/resource-link result flattening; persistent sessions, approvals, annotations, structured output, binary content, and channel events pending |
+| `list_mcp_resources` | partial | Lists resources from one named stdio or Streamable HTTP MCP server, formats title/URI/description/MIME/size in sorted upstream shape, applies permission prompts, and treats unsupported `resources/list` as no resources; persistent manager cache, exact health state, and spill semantics pending |
+| `read_mcp_resource` | partial | Reads one resource URI from stdio or Streamable HTTP MCP, passes text through, decodes NUL-free UTF-8 blobs, replaces other binary blobs with safe placeholders, and applies permission prompts; persistent lifecycle, exact spill/truncation, and rich binary metadata pending |
+| MCP dynamic tools | partial | Stdio and Streamable HTTP tools are projected as `mcp__<server>__<tool>` with upstream schemas, enabled/disabled tool filtering, and text/resource-link result flattening; persistent sessions, approvals, annotations, structured output, binary tool content, resource spill/caching, and channel events pending |
 | `todos` | partial | Full-list replacement validates statuses, persists per session, and returns upstream-style progress summary; metadata transitions, one-in-progress enforcement, and TUI rendering pending |
 | `question` | partial | Interactive line-oriented structured questions support 1-5 yes_no/single_choice/multi_choice/free_text entries, numbered choice mapping, cancellation, and answer feedback; tabbed TUI confirmation, rich markdown, keyboard multi-select, metadata, cancellation propagation, and ACP forms pending |
 | `recall` | planned | Prior-session/context recall |
