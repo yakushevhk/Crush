@@ -29,7 +29,7 @@ pub fn tool_specs() -> Vec<provider.ChatTool> {
         spec("edit", "Replace an exact string in a project file. The match must be unique unless replace_all is true.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["file_path","old_string","new_string"],"additionalProperties":false}"#),
         spec("multiedit", "Apply a batch of exact string edits to one project file atomically.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"edits":{"type":"array","items":{"type":"object","properties":{"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["old_string","new_string"],"additionalProperties":false}}},"required":["file_path","edits"],"additionalProperties":false}"#),
         spec("ls", "List a project directory. Directory names end with a slash.", r#"{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}"#),
-        spec("grep", "Find regex matches in a project file or recursively in a directory. Non-UTF-8 files are skipped.", r#"{"type":"object","properties":{"path":{"type":"string"},"pattern":{"type":"string"},"max_results":{"type":"integer","minimum":1}},"required":["pattern"],"additionalProperties":false}"#),
+        spec("grep", "Find regex matches in a project file or recursively in a directory. Non-UTF-8 files are skipped.", r#"{"type":"object","properties":{"path":{"type":"string"},"pattern":{"type":"string"},"include":{"type":"string"},"literal_text":{"type":"boolean"},"max_results":{"type":"integer","minimum":1}},"required":["pattern"],"additionalProperties":false}"#),
         spec("glob", "Find project files by relative-path glob. Supports *, **, and ?.", r#"{"type":"object","properties":{"pattern":{"type":"string"}},"required":["pattern"],"additionalProperties":false}"#),
         spec("bash", "Run a shell command in the project and return captured stdout and stderr.", r#"{"type":"object","properties":{"description":{"type":"string"},"command":{"type":"string"},"working_dir":{"type":"string"},"timeout_ms":{"type":"integer","minimum":1}},"required":["description","command"],"additionalProperties":false}"#),
         spec("fetch", "Retrieve an HTTP or HTTPS URL as UTF-8 text. Large responses are truncated.", r#"{"type":"object","properties":{"url":{"type":"string"},"max_bytes":{"type":"integer","minimum":1}},"required":["url"],"additionalProperties":false}"#),
@@ -363,12 +363,41 @@ priv fn append_grep_file(matcher: regex.Matcher, root: str, rel: str, mut out: s
     }
 }
 
+
+pub fn regex_escape_literal(text: str) -> str {
+    let b = std.text.Builder.new()
+    for c: u32 in text.chars() {
+        let meta = c == '.' || c == '+' || c == '*' || c == '?' || c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}' || c == '^' || c == '$' || c == '|' || c == '\\'
+        if meta { b.push_byte('\\') }
+        b.push_scalar(c)
+    }
+    b.finish()
+}
+
+
+@derive(std.Eq, std.Show)
+pub struct GrepInput {
+    pub root: str = "",
+    pub path: str = "",
+    pub pattern: str = "",
+    pub include: str = "",
+    pub literal_text: bool = false,
+    pub max_results: u64 = 100,
+}
+
 /// Regex search over one file or recursively over a project directory. Binary
 /// and non-UTF-8 files are skipped in this bootstrap.
-pub fn grep_path(root: str, path: str, pattern: str, max_results: u64) -> ToolResult needs { std.sys.Fs } {
+pub fn grep_path(input: GrepInput) -> ToolResult needs { std.sys.Fs } {
+    let root = input.root
+    let path = input.path
+    let pattern = input.pattern
+    let include = input.include
+    let literal_text = input.literal_text
+    let max_results = input.max_results
     if pattern.is_empty() { return err("pattern must not be empty") }
     let rel = if path.is_empty() { "." } else { path }
-    let matcher = try { regex.Matcher.compile(pattern, regex.CompileOptions {})? } catch {
+    let effective_pattern = if literal_text { regex_escape_literal(pattern) } else { pattern.clone() }
+    let matcher = try { regex.Matcher.compile(effective_pattern, regex.CompileOptions {})? } catch {
         regex.Refused { .. } => return err("invalid regex pattern"),
     }
     let full = try { project_path(root, rel)? } catch {
@@ -380,8 +409,15 @@ pub fn grep_path(root: str, path: str, pattern: str, max_results: u64) -> ToolRe
     let out = ""
     let count: u64 = 0
     let max = if max_results == 0 { 100 } else { max_results }
+    let include_matcher: Option<regex.Matcher> = .None
+    if !include.is_empty() {
+        include_matcher = try { .Some(regex.Matcher.compile(glob_to_regex(include), regex.CompileOptions {})?) } catch {
+            regex.Refused { .. } => return err("invalid include glob"),
+        }
+    }
     if stat.kind is std.sys.FileKind.File {
-        append_grep_file(matcher, root, rel, mut out, mut count, max)
+        let include_file = if include_matcher is .Some(im) { im.matches(rel) } else { true }
+        if include_file { append_grep_file(matcher, root, rel, mut out, mut count, max) }
     } else if stat.kind is std.sys.FileKind.Dir {
         let files: Vec<str> = []
         let walked: Option<()> = try { walk_files(root, rel, mut files, 0)? }
@@ -389,7 +425,8 @@ pub fn grep_path(root: str, path: str, pattern: str, max_results: u64) -> ToolRe
         files.sort()
         for file in files {
             if count >= max { break }
-            append_grep_file(matcher, root, file, mut out, mut count, max)
+            let include_file = if include_matcher is .Some(im) { im.matches(file) } else { true }
+            if include_file { append_grep_file(matcher, root, file, mut out, mut count, max) }
         }
     } else {
         return err("grep path is not a regular file or directory: $rel")
@@ -697,7 +734,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
         "ls" => list_dir(root, string_field(args, "path") ?? "."),
         "grep" => {
             let .Some(pattern) = string_field(args, "pattern") else { return err("grep requires pattern") }
-            grep_path(root, string_field(args, "path") ?? ".", pattern, u64_field(args, "max_results") ?? 100)
+            grep_path(GrepInput { root: root.clone(), path: string_field(args, "path") ?? ".", pattern, include: string_field(args, "include") ?? "", literal_text: bool_field(args, "literal_text") ?? false, max_results: u64_field(args, "max_results") ?? 100 })
         },
         "glob" => {
             let .Some(pattern) = string_field(args, "pattern") else { return err("glob requires pattern") }
@@ -807,4 +844,8 @@ test "explicit allowed write paths use directory boundaries" {
     assert explicitly_allowed_path("src", ["src"])
     assert !explicitly_allowed_path("src2/a.txt", ["src"])
     assert !explicitly_allowed_path("x", [])
+}
+
+test "literal grep patterns escape regex metacharacters" {
+    assert regex_escape_literal("a+b[.]") == "a\\+b\\[\\.\\]"
 }
