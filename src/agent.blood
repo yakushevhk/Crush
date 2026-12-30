@@ -1167,7 +1167,11 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
                         let resolved_custom = resolve_custom_tool(custom_tool, effective_arguments)
                         let action_allow_key = "${call.function.name}:${resolved_custom.action}"
                         if mode == "normal" && !resolved_custom.skip_permission && resolved_custom.problem.is_empty() && !hook_outcome.allow && !allowed_tools.contains(call.function.name) && !allowed_tools.contains(action_allow_key) {
-                            tools.ToolResult { content: "permission denied in normal mode; configure skip_permission, allow ${call.function.name} or $action_allow_key, or use a PreToolUse allow hook", is_error: true }
+                            if tools.interactive_permission_allowed(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive) {
+                                execute_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root, input.session_id, resolved_custom)
+                            } else {
+                                tools.ToolResult { content: "permission denied in normal mode; approve interactively, configure skip_permission, allow ${call.function.name} or $action_allow_key, or use a PreToolUse allow hook", is_error: true }
+                            }
                         } else {
                             execute_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root, input.session_id, resolved_custom)
                         }

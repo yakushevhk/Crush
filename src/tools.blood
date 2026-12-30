@@ -933,6 +933,59 @@ priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, au
     }
 }
 
+
+@derive(std.Json, std.Eq, std.Show)
+priv struct PermissionGrantStore {
+    pub grants: Vec<str> = [],
+}
+
+priv fn permission_key(name: str, args: std.json.Value) -> str {
+    if name == "bash" {
+        if string_field(args, "command") is .Some(command) && !command.is_empty() { return "bash:$command" }
+    }
+    if string_field(args, "action") is .Some(action) && !action.is_empty() { return "$name:$action" }
+    if file_path_field(args) is .Some(path) { return "$name:$path" }
+    if string_field(args, "url") is .Some(url) { return "$name:$url" }
+    name.clone()
+}
+
+priv fn permission_store_path(job_root: str) -> str {
+    if job_root.is_empty() { return "" }
+    let jobs_dir = std.path.parent(job_root) ?? ""
+    let data_dir = std.path.parent(jobs_dir) ?? ""
+    let session_id = std.path.file_name(job_root) ?? ""
+    if data_dir.is_empty() || session_id.is_empty() { return "" }
+    std.path.join(std.path.join(data_dir, "permissions"), "$session_id.json")
+}
+
+priv fn load_permission_grants(job_root: str) -> Vec<str> needs { std.sys.Fs } {
+    let path = permission_store_path(job_root)
+    if path.is_empty() { return [] }
+    if try { !std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => true } { return [] }
+    let text = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } => return [], std.Malformed { .. } => return [] }
+    let decoded = try { std.json.decode<PermissionGrantStore>(text)? } catch { std.json.Bad { .. } => return [] }
+    decoded.grants
+}
+
+priv fn permission_granted(job_root: str, key: str) -> bool needs { std.sys.Fs } {
+    load_permission_grants(job_root).contains(key)
+}
+
+priv fn save_permission_grant(job_root: str, key: str) -> bool needs { std.sys.Fs } {
+    let path = permission_store_path(job_root)
+    if path.is_empty() { return false }
+    let dir = std.path.parent(path) ?? ""
+    let grants = load_permission_grants(job_root)
+    if !grants.contains(key) { grants.push(key.clone()) }
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.write_text(path, std.json.encode(PermissionGrantStore { grants }))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
 priv fn permission_write(text: str) -> bool needs { std.sys.Stdio } {
     try {
         std.sys.Stdio.write_out(text)?
@@ -942,29 +995,46 @@ priv fn permission_write(text: str) -> bool needs { std.sys.Stdio } {
     }
 }
 
-/// Ask for one interactive permission decision. Approval is deliberately
-/// scoped to this single call until persistent/session allowlists land.
-priv fn confirm_permission(name: str, args: std.json.Value) -> bool needs { std.sys.Stdio } {
+/// Ask for one interactive permission decision. `session` persists the exact
+/// command/path grant for this session; broad program-level upstream grants
+/// and rich dialog choices remain later parity work.
+priv fn confirm_permission(name: str, args: std.json.Value) -> str needs { std.sys.Stdio } {
     let detail = if name == "bash" {
         string_field(args, "command") ?? ""
     } else {
         file_path_field(args) ?? string_field(args, "url") ?? ""
     }
     if detail.is_empty() {
-        if !permission_write("\nPermission required: allow $name? [y/N] ") { return false }
+        if !permission_write("\nPermission required: allow $name? [y]es once/[s]ession/[N]o ") { return "no" }
     } else {
-        if !permission_write("\nPermission required: allow $name `$detail`? [y/N] ") { return false }
+        if !permission_write("\nPermission required: allow $name `$detail`? [y]es once/[s]ession/[N]o ") { return "no" }
     }
     let answer = try {
         terminal_io.read_line()?
     } catch {
-        std.sys.IoError { .. } => return false,
+        std.sys.IoError { .. } => return "no",
     }
     if answer is .Some(text) {
         let lower = text.trim().lower()
-        lower == "y" || lower == "yes"
+        if lower == "s" || lower == "session" { return "session" }
+        if lower == "y" || lower == "yes" { return "once" }
+    }
+    "no"
+}
+
+/// Resolve one interactive permission prompt and persist exact session grants.
+/// Non-interactive calls and negative/EOF answers deny. This is the shared
+/// bootstrap prompt used by built-in and custom tools.
+pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root: str, interactive: bool) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let grant_key = permission_key(name, args)
+    if permission_granted(job_root, grant_key) { return true }
+    if !interactive { return false }
+    let decision = confirm_permission(name, args)
+    if decision == "session" {
+        let _ = save_permission_grant(job_root, grant_key)
+        true
     } else {
-        false
+        decision == "once"
     }
 }
 
@@ -989,10 +1059,8 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
             }
             denied = !permitted
         }
-        if denied {
-            if !interactive || !confirm_permission(name, args) {
-                return err("permission denied in normal mode; approve interactively, rerun with --yolo, or configure permissions")
-            }
+        if denied && !interactive_permission_allowed(name, args, job_root, interactive) {
+            return err("permission denied in normal mode; approve interactively, rerun with --yolo, or configure permissions")
         }
     }
     if file_path_field(args) is .Some(path) {
@@ -1082,6 +1150,21 @@ test "managed shell migrates slow commands to background" {
         assert !result.is_error
         assert result.content.contains("moved to background")
         assert result.content.contains("Background shell ID:")
+    }
+}
+
+
+test "session permission grants persist exact keys" {
+    provide { std.sys.Host } {
+        let root = "/tmp/crush-permission-grants-test"
+        assert remove_tree_if_present(root)
+        let job_root = std.path.join(std.path.join(root, "jobs"), "session-1")
+        assert !permission_granted(job_root, "bash:echo hi")
+        assert save_permission_grant(job_root, "bash:echo hi")
+        assert permission_granted(job_root, "bash:echo hi")
+        assert !permission_granted(job_root, "bash:echo other")
+        let args = std.json.Value.parse(r#"{"command":"echo hi"}"#)?
+        assert permission_key("bash", args) == "bash:echo hi"
     }
 }
 
