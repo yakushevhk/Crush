@@ -237,6 +237,133 @@ pub fn CrushConfig.empty() -> CrushConfig {
     CrushConfig {}
 }
 
+priv fn json_key_index(keys: buf<str>, wanted: str) -> Option<u64> {
+    for i in 0..keys.len() {
+        if keys[i] == wanted { return .Some(i) }
+    }
+    .None
+}
+
+priv fn json_get(keys: buf<str>, values: buf<std.json.Value>, wanted: str) -> Option<std.json.Value> {
+    if json_key_index(keys, wanted) is .Some(index) {
+        return .Some(values[index].clone())
+    }
+    .None
+}
+
+priv fn json_object(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let keys = std.buf.new<str>()
+    let values = std.buf.new<std.json.Value>()
+    for pair in pairs {
+        let (key, value) = pair
+        keys.push(key.clone())
+        values.push(value.clone())
+    }
+    .Object { keys, values }
+}
+
+priv fn json_object_set(move base: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    match move base {
+        .Object { keys, values } => {
+            if json_key_index(keys, key) is .Some(index) {
+                values[index] = value.clone()
+            } else {
+                keys.push(key.clone())
+                values.push(value.clone())
+            }
+            .Object { keys, values }
+        },
+        _ => json_object([(key.clone(), value.clone())]),
+    }
+}
+
+priv fn effort_display(value: str) -> str {
+    if value == "xhigh" { return "X-High" }
+    if value.is_empty() { return "" }
+    let first = value[0..1].upper()
+    if value.len() > 1 { first.push(value[1..]) }
+    first
+}
+
+/// Apply upstream's catwalk v2-to-v3 model field migration in memory. File
+/// persistence and exact removal of legacy keys are still pending; decoding
+/// nevertheless keeps legacy pricing, attachment, and reasoning semantics
+/// instead of dropping them.
+priv fn migrate_catwalk_v2_model(move model: std.json.Value) -> std.json.Value {
+    match move model {
+        .Object { keys, values } => {
+            let pricing_exists = json_key_index(keys, "pricing").is_some()
+            let pricing_pairs: Vec<(str, std.json.Value)> = []
+            let pricing_fields = [
+                ("cost_per_1m_in", "input"),
+                ("cost_per_1m_out", "output"),
+                ("cost_per_1m_in_cached", "cache_create"),
+                ("cost_per_1m_out_cached", "cache_hit"),
+            ]
+            for pair in pricing_fields {
+                let (legacy, modern) = pair
+                if json_get(keys, values, legacy) is .Some(cost) {
+                    if !pricing_exists { pricing_pairs.push((modern.clone(), cost.clone())) }
+                }
+            }
+            if !pricing_exists && !pricing_pairs.is_empty() {
+                let pricing = json_object(pricing_pairs)
+                keys.push("pricing")
+                values.push(pricing)
+            }
+
+            if json_get(keys, values, "supports_attachments") is .Some(attachments) {
+                let capabilities_index = json_key_index(keys, "capabilities")
+                let capabilities = if capabilities_index is .Some(index) { values[index].clone() } else { json_object([]) }
+                let has_vision = if capabilities is .Object { keys: capability_keys, .. } {
+                    json_key_index(capability_keys, "vision").is_some()
+                } else {
+                    false
+                }
+                if !has_vision {
+                    let updated = json_object_set(move capabilities, "vision", attachments)
+                    if capabilities_index is .Some(index) {
+                        values[index] = updated
+                    } else {
+                        keys.push("capabilities")
+                        values.push(updated)
+                    }
+                }
+            }
+
+            let can_reason = json_get(keys, values, "can_reason")
+            let levels = json_get(keys, values, "reasoning_levels")
+            let default_effort = json_get(keys, values, "default_reasoning_effort")
+            if json_key_index(keys, "reasoning").is_none() && (can_reason.is_some() || levels.is_some() || default_effort.is_some()) {
+                let reasoning_pairs: Vec<(str, std.json.Value)> = []
+                let thinking = if can_reason is .Some(.Bool { value: false }) { "never" } else { "toggleable" }
+                reasoning_pairs.push(("thinking", .Str { value: thinking.clone() }))
+                let effort_items = std.buf.new<std.json.Value>()
+                if levels is .Some(.List { items }) {
+                    for item_index in 0..items.len() {
+                        if items[item_index] is .Str { value } {
+                            effort_items.push(json_object([
+                                ("value", .Str { value: value.clone() }),
+                                ("display", .Str { value: effort_display(value) }),
+                            ]))
+                        }
+                    }
+                }
+                if effort_items.len() > 0 {
+                    reasoning_pairs.push(("effort_levels", .List { items: effort_items }))
+                    if default_effort is .Some(.Str { value: effort }) && !effort.is_empty() {
+                        reasoning_pairs.push(("default_effort_level", .Str { value: effort.clone() }))
+                    }
+                }
+                keys.push("reasoning")
+                values.push(json_object(reasoning_pairs))
+            }
+            .Object { keys, values }
+        },
+        other => move other,
+    }
+}
+
 /// Upstream provider model lists contain full catalog objects (`{"id": ...}`),
 /// while the native runtime keeps only model ids. Normalize those entries before
 /// typed decoding so both upstream objects and the early string form load.
@@ -252,7 +379,10 @@ priv fn normalize_model_objects(move value: std.json.Value) -> std.json.Value {
                             encoded.push(std.json.encode(id))
                             encoded.push("}")
                             items[item_index] = std.json.Value.parse(encoded) ?? items[item_index].clone()
-                        } else if !(items[item_index] is .Object { .. }) {
+                        } else if items[item_index] is .Object { .. } {
+                            let object_item = items[item_index].clone()
+                            items[item_index] = migrate_catwalk_v2_model(move object_item)
+                        } else {
                             let nested_item = items[item_index].clone()
                             items[item_index] = normalize_model_objects(move nested_item)
                         }
@@ -1267,6 +1397,20 @@ test "json config accepts upstream provider model objects" {
     assert local.models[0].reasoning.default_effort_level == "low"
     assert local.models[0].capabilities.vision
     assert cfg.models.get("large")?.model == "alpha"
+}
+
+test "catwalk v2 model fields migrate to v3 metadata" {
+    let text = r#"{"providers":{"local":{"type":"openai-compat","models":[{"id":"alpha","cost_per_1m_in":1.5,"cost_per_1m_out":6.0,"supports_attachments":true,"can_reason":true,"reasoning_levels":["low","xhigh"],"default_reasoning_effort":"low"}]}}}"#
+    let cfg = decode_json(text)?
+    let model = cfg.providers.get("local")?.models[0]
+    assert model.pricing.input == 1.5
+    assert model.pricing.output == 6.0
+    assert model.capabilities.vision
+    assert model.reasoning.thinking == "toggleable"
+    assert model.reasoning.effort_levels.len() == 2
+    assert model.reasoning.effort_levels[1].value == "xhigh"
+    assert model.reasoning.effort_levels[1].display == "X-High"
+    assert model.reasoning.default_effort_level == "low"
 }
 
 test "legacy string provider models normalize to catalog objects" {

@@ -187,7 +187,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | file tracker records | planned | Session diff/file list |
 | usage ledger | planned | Costs and tokens by model/session |
 | logs | planned | Structured ring/file logging |
-| data-directory migration | planned | Compatibility/upgrade behavior |
+| data-directory migration | planned | Compatibility/upgrade behavior; catwalk v2 model fields already migrate in memory but are not atomically persisted yet |
 
 ## Integration parity
 

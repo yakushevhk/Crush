@@ -20,7 +20,7 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 | P0-CLI-09 | streaming text/diff/tool/code blocks | Incremental rendered markdown/code/diff/tool state in TUI | missing | Provider SSE parsers buffer complete body | Incremental callbacks, renderer, diffs, code blocks, width tests |
 | P0-CLI-10 | file mentions and fuzzy search | `@` file mention completion/fuzzy picker | missing | none | TUI completion index, ignore rules, fuzzing, width tests |
 | P0-CLI-11 | cancellation | Esc/cancel interrupts provider/tools/subagents/jobs safely | missing | none | Cancellation propagation and cleanup adversarial tests |
-| P0-CLI-12 | config migration | Legacy JSON/config migration diagnostics | missing | crush.json and crushrc load separately | Migration command/flow, schema validation, backups |
+| P0-CLI-12 | config migration | Legacy JSON/config migration diagnostics | partial | Catwalk v2 model pricing/attachment/reasoning fields migrate in memory to v3 with native tests | Atomic file rewrite, exact key removal, diagnostics/backups, notification/attribution migrations |
 | P0-LSP-01 | `lsp_diagnostics` | Project/file diagnostics from configured/discovered servers | missing | none | Framed LSP client, initialize/didOpen/wait/format tests |
 | P0-LSP-02 | LSP navigation/edit tools | definitions/references/symbols/rename/replace/hierarchy | missing | none | Full LSP tool family and server lifecycle |
 | P0-MCP-01 | MCP stdio tools | Persistent stdio servers, tools, health, approvals | partial | Mock stdio end-to-end discovery/call; stdio servers now start in the workspace directory like upstream | Persistent lifecycle, health, notifications, exact approval |
@@ -62,7 +62,7 @@ Legend: **pass** means behavior is implemented and covered by an automated unit 
 
 | Surface | Status | Evidence | Missing exactness |
 |---|---|---|---|
-| `crush.json` loading | partial | layered config tests | deprecation/migration diagnostics |
+| `crush.json` loading | partial | layered config plus catwalk v2 in-memory model migration tests | atomic migration persistence/deprecation diagnostics |
 | `crushrc` Bash builtins | partial | real shell harness tests for provider/model/mcp/hook/permissions/option/tool/export | stateful query builtins, exact env propagation, full option surface |
 | config precedence | partial | `.crushrc`/crushrc/JSON order implemented | deep removal/merge edge cases |
 | provider definitions | partial | legacy type normalization, upstream-shaped model objects with pricing/context/capability/reasoning metadata, extra headers/body, affinity, discovery | OAuth/catalog refresh/gateway/usage meters/full v2-to-v3 persistence migration |
