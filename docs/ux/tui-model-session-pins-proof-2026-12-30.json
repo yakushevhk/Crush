@@ -1,0 +1,61 @@
+{
+  "blood_a2_provider_models": [
+    {
+      "has_tools": true,
+      "model": "synthetic-model"
+    }
+  ],
+  "blood_b2_provider_models": [
+    {
+      "has_tools": true,
+      "model": "synthetic-two"
+    }
+  ],
+  "blood_binary": "/tmp/crush-blood-dev3",
+  "blood_binary_sha256": "21e5edf81bf4e95ecd3545502620c4bef9ef93b759e1b77b884e9a1af9f55b14",
+  "blood_checks": {
+    "first_a_response": true,
+    "first_b_response": true,
+    "ready": true,
+    "second_a_response": true,
+    "second_a_uses_original_model": true,
+    "second_b_response": true,
+    "second_b_uses_picked_model": true,
+    "switch_a_sidebar_uses_original_model": true,
+    "switch_b_sidebar_uses_picked_model": true
+  },
+  "checks": {
+    "a2_provider_sequence_equal": true,
+    "b2_provider_sequence_equal": true,
+    "blood_passed": true,
+    "upstream_passed": true
+  },
+  "passed": true,
+  "scope_note": "measured two-session in-process fullscreen workflow: first session remains pinned/sticky to its original model after global preference changes, while the second session uses the picked model",
+  "suite": "tui_model_session_pins",
+  "upstream_a2_provider_models": [
+    {
+      "has_tools": true,
+      "model": "synthetic-model"
+    }
+  ],
+  "upstream_b2_provider_models": [
+    {
+      "has_tools": true,
+      "model": "synthetic-two"
+    }
+  ],
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_checks": {
+    "first_a_response": true,
+    "first_b_response": true,
+    "ready": true,
+    "second_a_response": true,
+    "second_a_uses_original_model": true,
+    "second_b_response": true,
+    "second_b_uses_picked_model": true,
+    "switch_a_sidebar_uses_original_model": true,
+    "switch_b_sidebar_uses_picked_model": true
+  }
+}
