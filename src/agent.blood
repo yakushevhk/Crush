@@ -167,6 +167,7 @@ pub struct RunInput {
     pub global_skills_paths: Vec<str> = [],
     pub disabled_skills: Vec<str> = [],
     pub small_model: str = "",
+    pub small_selection: provider.Selection = provider.Selection {},
     pub data_dir: str = "",
     pub session_id: str = "",
     pub depth: u64 = 0,
@@ -978,7 +979,7 @@ priv fn find_mcp_server(servers: Vec<config.NamedMcpServer>, name: str) -> Optio
 /// Construct the child input for one synchronous subagent invocation.
 priv fn subagent_input(input: RunInput, prompt: str, access: str) -> RunInput {
     RunInput {
-        selection: input.selection.clone(),
+        selection: if input.small_selection.model.is_empty() { input.selection.clone() } else { input.small_selection.clone() },
         prompt: prompt.clone(),
         root: input.root.clone(),
         mode: input.mode.clone(),
@@ -1003,6 +1004,7 @@ priv fn subagent_input(input: RunInput, prompt: str, access: str) -> RunInput {
         global_skills_paths: input.global_skills_paths.clone(),
         disabled_skills: input.disabled_skills.clone(),
         small_model: input.small_model.clone(),
+        small_selection: input.small_selection.clone(),
         data_dir: input.data_dir.clone(),
         session_id: input.session_id.clone(),
         depth: input.depth + 1,

@@ -688,8 +688,8 @@ pub fn discover_model_ids(base_url: str, api_key: str, extra_headers: Map<str, s
     out
 }
 
-priv fn configured_model(cfg: config.CrushConfig, key: str, provider: config.ProviderConfig) -> str {
-    if cfg.models.lookup("large") is .Some(selected) {
+priv fn configured_model(cfg: config.CrushConfig, key: str, provider: config.ProviderConfig, role: str) -> str {
+    if cfg.models.lookup(role) is .Some(selected) {
         if (selected.provider.is_empty() || selected.provider == key) && !selected.model.is_empty() {
             return selected.model.clone()
         }
@@ -701,13 +701,13 @@ priv fn configured_model(cfg: config.CrushConfig, key: str, provider: config.Pro
     }
 }
 
-priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.ProviderConfig) -> Option<Selection> needs { std.sys.Env, http.Client } {
+priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.ProviderConfig, role: str) -> Option<Selection> needs { std.sys.Env, http.Client } {
     if p.disable || p.base_url.is_empty() { return .None }
     let normalized_type = config.normalize_provider_type(p.type)
     if !(normalized_type == "openai" || normalized_type == "anthropic" || normalized_type == "responses") { return .None }
     let api_key = config.resolve_credential(p.api_key)
     if !p.api_key.is_empty() && api_key.is_empty() { return .None }
-    let model = configured_model(cfg, key, p)
+    let model = configured_model(cfg, key, p, role)
     if model.is_empty() && p.discover_models {
         let discovered = discover_model_ids(p.base_url, api_key, p.extra_headers)
         if discovered.len() > 0 { model = discovered[0].clone() }
@@ -724,7 +724,7 @@ priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.
         extra_body: p.extra_body.clone(),
         extra_headers: p.extra_headers.clone(),
     }
-    if cfg.models.lookup("large") is .Some(selected) {
+    if cfg.models.lookup(role) is .Some(selected) {
         if (selected.provider.is_empty() || selected.provider == key) && !selected.model.is_empty() {
             selection.reasoning_effort = selected.reasoning_effort.clone()
             selection.max_tokens = selected.max_tokens
@@ -742,14 +742,14 @@ priv fn select_configured_provider(cfg: config.CrushConfig, key: str, p: config.
 /// models.large gets first precedence; remaining providers follow JSON map
 /// insertion order. Exact upstream catalog/default semantics arrive with the
 /// catalog milestone.
-pub fn resolve_configured(cfg: config.CrushConfig) -> Option<Selection> needs { std.sys.Env, http.Client } {
+pub fn resolve_configured_role(cfg: config.CrushConfig, role: str) -> Option<Selection> needs { std.sys.Env, http.Client } {
     let preferred = ""
-    if cfg.models.lookup("large") is .Some(selected) {
+    if cfg.models.lookup(role) is .Some(selected) {
         preferred = selected.provider.clone()
     }
     if !preferred.is_empty() {
         if cfg.providers.lookup(preferred) is .Some(p) {
-            if select_configured_provider(cfg, preferred, p) is .Some(selection) {
+            if select_configured_provider(cfg, preferred, p, role) is .Some(selection) {
                 return .Some(selection)
             }
         }
@@ -757,12 +757,23 @@ pub fn resolve_configured(cfg: config.CrushConfig) -> Option<Selection> needs { 
     for key in cfg.providers.keys_view() {
         if key == preferred { continue }
         if cfg.providers.lookup(key) is .Some(p) {
-            if select_configured_provider(cfg, key, p) is .Some(selection) {
+            if select_configured_provider(cfg, key, p, role) is .Some(selection) {
                 return .Some(selection)
             }
         }
     }
     .None
+}
+
+pub fn resolve_configured(cfg: config.CrushConfig) -> Option<Selection> needs { std.sys.Env, http.Client } {
+    resolve_configured_role(cfg, "large")
+}
+
+/// Resolve one configured model role. Explicit roles are used for small-model
+/// subagents; callers fall back to the large selection when the role is not
+/// configured, matching upstream's degraded behavior.
+pub fn resolve_role(cfg: config.CrushConfig, role: str) -> Option<Selection> needs { std.sys.Env, http.Client } {
+    resolve_configured_role(cfg, role)
 }
 
 /// Resolve a provider from explicit configuration, then conventional OpenAI
