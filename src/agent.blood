@@ -168,6 +168,7 @@ pub struct RunInput {
     pub session_id: str = "",
     pub depth: u64 = 0,
     pub agent_access: str = "",
+    pub interactive: bool = false,
 }
 
 
@@ -594,6 +595,93 @@ priv fn find_custom_tool(custom_tools: Vec<config.NamedCustomTool>, name: str) -
 
 
 
+
+priv fn question_write(text: str) -> bool needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn normalize_question_answer(answer: str, question_type: str, choices: std.json.Value) -> str {
+    let trimmed = answer.trim()
+    if choices is .List { items } {
+        if trimmed.len() > 0 {
+            let digit = trimmed.byte(0)
+            if digit >= '1' && digit <= '9' {
+                let index = (digit - '1').to_u64()
+                if index < items.len() {
+                    return tools.string_field(items[index], "label") ?? trimmed
+                }
+            }
+        }
+    }
+    if question_type == "yes_no" {
+        let lower = trimmed.lower()
+        if lower == "y" || lower == "yes" { return "yes" }
+        if lower == "n" || lower == "no" { return "no" }
+    }
+    trimmed
+}
+
+/// Ask a bounded batch of structured questions on the interactive terminal.
+/// This line-oriented implementation is deliberately simpler than the TUI's
+/// tabbed dialog but preserves the model-facing contract and answer text.
+priv fn question_result(input: RunInput, args: std.json.Value) -> tools.ToolResult needs { std.sys.Stdio } {
+    if !input.interactive {
+        return tools.ToolResult { content: "question requires interactive mode", is_error: true }
+    }
+    let list_value = if (try args.get("questions")) is .Ok(value) { value } else {
+        return tools.ToolResult { content: "at least one question is required", is_error: true }
+    }
+    if !(list_value is .List { .. }) {
+        return tools.ToolResult { content: "questions must be an array", is_error: true }
+    }
+    if list_value is .List { items } {
+        if items.len() == 0 { return tools.ToolResult { content: "at least one question is required", is_error: true } }
+        if items.len() > 5 { return tools.ToolResult { content: "exceeds maximum of 5 questions per batch", is_error: true } }
+        let response = ""
+        for index in 0..items.len() {
+            let item = items[index]
+            let question = tools.string_field(item, "question") ?? ""
+            if question.is_empty() { return tools.ToolResult { content: "every question needs a one-line question", is_error: true } }
+            let question_type = tools.string_field(item, "type") ?? "free_text"
+            if question_type != "yes_no" && question_type != "single_choice" && question_type != "multi_choice" && question_type != "free_text" {
+                return tools.ToolResult { content: "question type must be yes_no, single_choice, multi_choice, or free_text", is_error: true }
+            }
+            let label = tools.string_field(item, "label") ?? "Question ${index + 1}"
+            let description = tools.string_field(item, "description") ?? ""
+            if !question_write("\n$label: $question\n") { return tools.ToolResult { content: "failed to write question prompt", is_error: true } }
+            if !description.is_empty() && !question_write("$description\n") { return tools.ToolResult { content: "failed to write question prompt", is_error: true } }
+            let choices = if (try item.get("choices")) is .Ok(value) { value } else { std.json.Value.Null }
+            if choices is .List { items: choice_items } {
+                for choice_index in 0..choice_items.len() {
+                    let choice_label = tools.string_field(choice_items[choice_index], "label") ?? ""
+                    if !choice_label.is_empty() {
+                        if !question_write("  ${choice_index + 1}. $choice_label\n") { return tools.ToolResult { content: "failed to write question prompt", is_error: true } }
+                    }
+                }
+            }
+            if !question_write("> ") { return tools.ToolResult { content: "failed to write question prompt", is_error: true } }
+            let answer = try {
+                terminal_io.read_line()?
+            } catch {
+                std.sys.IoError { .. } => return tools.ToolResult { content: "failed to read question answer", is_error: true },
+            }
+            if answer is .Some(text) {
+                let normalized = normalize_question_answer(text, question_type, choices)
+                response.push("Q: $question\nA: $normalized\n")
+            } else {
+                return tools.ToolResult { content: "User cancelled this question", is_error: true }
+            }
+        }
+        return tools.ToolResult { content: response.trim_end() }
+    }
+    tools.ToolResult { content: "questions must be an array", is_error: true }
+}
+
 /// Validate, persist, and summarize one full todo-list replacement.
 priv fn todos_result(input: RunInput, args: std.json.Value) -> tools.ToolResult needs { std.sys.Fs } {
     let list_value = if (try args.get("todos")) is .Ok(value) { value } else {
@@ -720,6 +808,7 @@ priv fn subagent_input(input: RunInput, prompt: str, access: str) -> RunInput {
         session_id: input.session_id.clone(),
         depth: input.depth + 1,
         agent_access: access.clone(),
+        interactive: input.interactive,
     }
 }
 
@@ -832,6 +921,8 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
                         run_agent_tool(input, effective_arguments)
                     } else if input.agent_access == "read" && !read_subagent_builtin(call.function.name) {
                         tools.ToolResult { content: "tool ${call.function.name} is unavailable to a read-only subagent", is_error: true }
+                    } else if call.function.name == "question" {
+                        question_result(input, effective_arguments)
                     } else if call.function.name == "todos" {
                         todos_result(input, effective_arguments)
                     } else if call.function.name == "crush_info" {

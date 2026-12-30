@@ -98,7 +98,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | `read_mcp_resource` | planned | Resource content retrieval |
 | MCP dynamic tools | partial | Stdio tools are projected as `mcp__<server>__<tool>` with upstream schemas, enabled/disabled tool filtering, and text/resource-link result flattening; persistent sessions, approvals, annotations, structured output, binary content, and channel events pending |
 | `todos` | partial | Full-list replacement validates statuses, persists per session, and returns upstream-style progress summary; metadata transitions, one-in-progress enforcement, and TUI rendering pending |
-| `question` | planned | User clarification flow in interactive/ACP modes |
+| `question` | partial | Interactive line-oriented structured questions support 1-5 yes_no/single_choice/multi_choice/free_text entries, numbered choice mapping, cancellation, and answer feedback; tabbed TUI confirmation, rich markdown, keyboard multi-select, metadata, cancellation propagation, and ACP forms pending |
 | `recall` | planned | Prior-session/context recall |
 | `references` | planned | Context reference insertion |
 | `sourcegraph` | planned | Remote code search integration |
@@ -205,7 +205,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 
 | Interface | Status | Notes |
 | --- | --- | --- |
-| interactive chat TUI | partial | Basic prompt/response loop exists; chat/editor/status/model picker/permission dialogs still pending |
+| interactive chat TUI | partial | Basic prompt/response loop and question prompts exist with typeahead-safe unbuffered line input; full-screen chat/editor/status/model picker/permission dialogs still pending |
 | markdown/syntax rendering | planned | Blood `md`/`syntax`/terminal packages under evaluation |
 | diff rendering | planned | Edit previews and file diffs |
 | spinner/progress/elapsed time | planned | Agent/tool progress |

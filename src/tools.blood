@@ -36,13 +36,14 @@ pub fn tool_specs() -> Vec<provider.ChatTool> {
         spec("download", "Download an HTTP or HTTPS URL into a project-relative file.", r#"{"type":"object","properties":{"url":{"type":"string"},"file_path":{"type":"string"}},"required":["url","file_path"],"additionalProperties":false}"#),
         spec("job_output", "Get stdout/stderr from a background shell by ID; omit shell_id to list this session's jobs. Set wait=true to block briefly until it finishes.", r#"{"type":"object","properties":{"shell_id":{"type":"string"},"wait":{"type":"boolean"}},"additionalProperties":false}"#),
         spec("job_kill", "Stop a background job by its shell ID. It ends at once (like SIGTERM) and the ID stops working.", r#"{"type":"object","properties":{"shell_id":{"type":"string"}},"required":["shell_id"],"additionalProperties":false}"#),
+        spec("question", "Ask the user structured questions and wait for answers. Use for clarification or choices you cannot make yourself.", r#"{"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":5,"items":{"type":"object","properties":{"label":{"type":"string"},"type":{"type":"string","enum":["yes_no","single_choice","multi_choice","free_text"]},"question":{"type":"string"},"description":{"type":"string"},"choices":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"label":{"type":"string"},"description":{"type":"string"}},"required":["id","label"],"additionalProperties":false}}},"required":["type","question"],"additionalProperties":false}},"confirm_title":{"type":"string"},"confirm_description":{"type":"string"}},"required":["questions"],"additionalProperties":false}"#),
         spec("todos", "Manage a structured task list for multi-step work; each task has pending/in_progress/completed state. Keep exactly one task in_progress at a time.", r#"{"type":"object","properties":{"todos":{"type":"array","items":{"type":"object","properties":{"content":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","completed"]},"active_form":{"type":"string"}},"required":["content","status","active_form"],"additionalProperties":false}}},"required":["todos"],"additionalProperties":false}"#),
         spec("crush_info", "Get Crush runtime state for diagnostics: active model/provider, permissions, hooks, custom tools, skills, and optionally recent logs.", r#"{"type":"object","properties":{"models":{"type":"boolean"},"logs":{"type":"integer","minimum":0,"maximum":100}},"additionalProperties":false}"#),
     ]
 }
 
 priv fn read_only(name: str) -> bool {
-    name == "view" || name == "ls" || name == "grep" || name == "glob" || name == "fetch" || name == "job_output" || name == "job_kill" || name == "crush_info"
+    name == "view" || name == "ls" || name == "grep" || name == "glob" || name == "fetch" || name == "job_output" || name == "job_kill" || name == "question" || name == "crush_info"
 }
 
 priv fn protected_path(path: str) -> bool {
@@ -997,7 +998,7 @@ test "json field extraction reads scalars" {
 
 test "tool schemas are valid JSON objects" {
     let specs = tool_specs()
-    assert specs.len() == 14
+    assert specs.len() == 15
     assert specs[0].function.parameters.is_object()
     let encoded = std.json.encode(specs[0])
     assert encoded.contains("\"name\":\"view\"")
