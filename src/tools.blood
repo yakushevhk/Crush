@@ -210,11 +210,250 @@ priv fn occurrence_count(text: str, needle: str) -> u64 {
     count
 }
 
-priv fn apply_edit_text(text: str, old: str, new: str, replace_all: bool) -> Result<(str, u64), str> {
-    if old.is_empty() { return Result<(str, u64), str>.Err("old_string must not be empty") }
+@derive(Copy)
+priv struct NormMatch {
+    start_line: u64 = 0,
+    end_line: u64 = 0,
+}
+
+priv fn ascii_whitespace(byte: u32) -> bool {
+    byte == ' ' || byte == '\t' || byte == '\r' || byte == '\n' || byte == 0x0bu8 || byte == 0x0cu8
+}
+
+priv fn collapse_ascii_whitespace(text: str) -> str {
+    let out = ""
+    let in_ws = true
+    for byte: u32 in text.chars() {
+        if ascii_whitespace(byte) {
+            if !in_ws {
+                out.push(" ")
+                in_ws = true
+            }
+        } else {
+            out.push_scalar(byte)
+            in_ws = false
+        }
+    }
+    out.trim_end()
+}
+
+priv fn join_text_lines(lines: Vec<str>) -> str {
+    let out = ""
+    for i in 0..lines.len() {
+        if i > 0 { out.push("\n") }
+        out.push(lines[i])
+    }
+    out
+}
+
+priv fn normalized_lines(lines: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in lines { out.push(collapse_ascii_whitespace(line)) }
+    out
+}
+
+priv fn line_at_offset(lines: Vec<str>, offset: u64) -> u64 {
+    let pos: u64 = 0
+    for i in 0..lines.len() {
+        if pos + lines[i].len() >= offset { return i }
+        pos += lines[i].len() + 1
+    }
+    lines.len() - 1
+}
+
+/// Locate whole-line matches after collapsing ASCII whitespace runs on every
+/// line, following upstream's whitespace fallback contract.
+priv fn find_normalized_matches(content: str, old: str) -> Vec<NormMatch> {
+    let matches: Vec<NormMatch> = []
+    let content_lines = content.split("\n")
+    let old_lines = old.split("\n")
+    let norm_old = join_text_lines(normalized_lines(old_lines))
+    if norm_old.trim().is_empty() { return matches }
+    let norm_content_lines = normalized_lines(content_lines)
+    let norm_content = join_text_lines(norm_content_lines)
+    let search_from: u64 = 0
+    while search_from <= norm_content.len() {
+        let found = false
+        if (try norm_content[search_from..norm_content.len()].find(norm_old)) is .Ok(relative) {
+            found = true
+            let abs = search_from + relative
+            let end = abs + norm_old.len()
+            let at_line_start = abs == 0 || norm_content.byte(abs - 1) == '\n'
+            let at_line_end = end == norm_content.len() || norm_content.byte(end) == '\n'
+            if !at_line_start || !at_line_end {
+                search_from = abs + 1
+            } else {
+                let start_line = line_at_offset(norm_content_lines, abs)
+                let end_line = start_line + old_lines.len() - 1
+                if end_line >= content_lines.len() { break }
+                matches.push(NormMatch { start_line, end_line })
+                search_from = end + 1
+            }
+        }
+        if !found { break }
+    }
+    matches
+}
+
+priv fn leading_whitespace_len(line: str) -> u64 {
+    let count: u64 = 0
+    while count < line.len() && (line.byte(count) == ' ' || line.byte(count) == '\t') { count += 1 }
+    count
+}
+
+priv fn trim_left_indent(line: str) -> str {
+    line[leading_whitespace_len(line)..line.len()].clone()
+}
+
+priv fn repeat_text(unit: str, count: u64) -> str {
+    let out = ""
+    for _i in 0..count { out.push(unit) }
+    out
+}
+
+priv fn count_byte(text: str, needle: u8) -> u64 {
+    let count: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) == needle { count += 1 }
+    }
+    count
+}
+
+/// Detect the smallest indentation unit, preferring tabs exactly like
+/// upstream when any indented line begins with a tab-containing prefix.
+priv fn detect_indent_unit(lines: Vec<str>) -> str {
+    let min_spaces: u64 = 0
+    for line in lines {
+        let leading_len = leading_whitespace_len(line)
+        if leading_len == 0 || leading_len == line.len() { continue }
+        let leading = line[..leading_len]
+        if leading.contains("\t") { return "\t" }
+        if min_spaces == 0 || leading_len < min_spaces { min_spaces = leading_len }
+    }
+    if min_spaces > 0 { return repeat_text(" ", min_spaces) }
+    ""
+}
+
+priv fn measure_depth(leading: str, unit: str) -> u64 {
+    if unit.is_empty() { return 0 }
+    if unit == "\t" { return count_byte(leading, '\t') }
+    count_byte(leading, ' ') / unit.len()
+}
+
+priv fn first_indent_depth(lines: Vec<str>, unit: str) -> u64 {
+    for line in lines {
+        let leading_len = leading_whitespace_len(line)
+        if leading_len == line.len() { continue }
+        return measure_depth(line[..leading_len], unit)
+    }
+    0
+}
+
+priv fn adjusted_depth(depth: u64, base_depth: u64, old_base_depth: u64) -> u64 {
+    if base_depth >= old_base_depth { return depth + (base_depth - old_base_depth) }
+    let deficit = old_base_depth - base_depth
+    if deficit >= depth { return 0 }
+    depth - deficit
+}
+
+priv fn rewrite_replacement_indent(replacement: str, source_unit: str, file_unit: str, base_depth: u64, old_base_depth: u64) -> str {
+    if file_unit.is_empty() || (source_unit == file_unit && base_depth == old_base_depth) { return replacement.clone() }
+    let new_lines = replacement.split("\n")
+    let rewritten = ""
+    for i in 0..new_lines.len() {
+        if i > 0 { rewritten.push("\n") }
+        let line = new_lines[i]
+        let trimmed = trim_left_indent(line)
+        if trimmed.is_empty() {
+            rewritten.push(line)
+            continue
+        }
+        let leading_len = leading_whitespace_len(line)
+        let depth = adjusted_depth(measure_depth(line[..leading_len], source_unit), base_depth, old_base_depth)
+        rewritten.push(repeat_text(file_unit, depth))
+        rewritten.push(trimmed)
+    }
+    rewritten
+}
+
+priv fn first_indent_depth_range(lines: Vec<str>, start: u64, end: u64, unit: str) -> u64 {
+    for line_index in start..end + 1 {
+        let line = lines[line_index]
+        let leading_len = leading_whitespace_len(line)
+        if leading_len == line.len() { continue }
+        return measure_depth(line[..leading_len], unit)
+    }
+    0
+}
+
+/// Replace whole-line whitespace-equivalent matches, iterating backward so
+/// line indexes remain valid for replace-all.
+priv fn normalized_replace(content: str, old: str, new: str, replace_all: bool) -> Option<str> {
+    let matches = find_normalized_matches(content, old)
+    if matches.len() == 0 { return .None }
+    if !replace_all && matches.len() > 1 { return .None }
+    let content_lines = content.split("\n")
+    let old_lines = old.split("\n")
+    let new_lines = new.split("\n")
+    let file_unit = detect_indent_unit(content_lines)
+    let source_unit = {
+        let from_old = detect_indent_unit(old_lines)
+        if !from_old.is_empty() {
+            from_old
+        } else {
+            let from_new = detect_indent_unit(new_lines)
+            if !from_new.is_empty() { from_new } else { file_unit.clone() }
+        }
+    }
+    let old_base_depth = first_indent_depth(old_lines, source_unit)
+    let result_lines = content_lines.clone()
+    let index = matches.len()
+    while index > 0 {
+        index -= 1
+        let item = matches[index]
+        let base_depth = first_indent_depth_range(content_lines, item.start_line, item.end_line, file_unit)
+        let adapted_lines = rewrite_replacement_indent(new, source_unit, file_unit, base_depth, old_base_depth).split("\n")
+        let next_lines: Vec<str> = []
+        for line_index in 0..item.start_line { next_lines.push(result_lines[line_index].clone()) }
+        for line in adapted_lines { next_lines.push(line.clone()) }
+        for line_index in item.end_line + 1..result_lines.len() { next_lines.push(result_lines[line_index].clone()) }
+        result_lines = next_lines
+    }
+    .Some(join_text_lines(result_lines))
+}
+
+/// Restore the dominant line-ending style after editing LF-normalized text.
+/// Uniform CRLF files round-trip exactly; mixed files use the majority style
+/// as a conservative approximation of upstream's per-line restoration.
+priv fn restore_line_endings(raw: str, edited: str) -> str {
+    let crlf = occurrence_count(raw, "\r\n")
+    if crlf == 0 { return edited.clone() }
+    let lf = occurrence_count(raw, "\n")
+    if crlf * 2 >= lf { return edited.replace("\n", "\r\n") }
+    edited.clone()
+}
+
+priv fn normalize_line_endings(text: str) -> str {
+    text.replace("\r\n", "\n")
+}
+
+priv fn whitespace_corrected_note() -> str {
+    "Note: old_string did not match exactly. The edit was applied to whitespace-equivalent text in the file and new_string was re-indented to match the file's style. Verify the result."
+}
+
+priv fn apply_edit_text(text: str, old: str, new: str, replace_all: bool) -> Result<(str, u64, bool), str> {
+    if old.is_empty() { return Result<(str, u64, bool), str>.Err("old_string must not be empty") }
     let count = occurrence_count(text, old)
-    if count == 0 { return Result<(str, u64), str>.Err("old_string was not found") }
-    if count > 1 && !replace_all { return Result<(str, u64), str>.Err("old_string occurs $count times; use replace_all or a more specific string") }
+    if count == 0 {
+        let normalized_count = find_normalized_matches(text, old).len()
+        if normalized_count > 0 && (replace_all || normalized_count == 1) {
+            if normalized_replace(text, old, new, replace_all) is .Some(updated) {
+                return Result<(str, u64, bool), str>.Ok((updated, normalized_count, true))
+            }
+        }
+        return Result<(str, u64, bool), str>.Err("old_string not found in file. Make sure it matches exactly, including whitespace and line breaks")
+    }
+    if count > 1 && !replace_all { return Result<(str, u64, bool), str>.Err("old_string appears multiple times in the file. Please provide more context to ensure a unique match, or set replace_all to true") }
     let updated = if replace_all {
         text.replace(old, new)
     } else {
@@ -224,7 +463,7 @@ priv fn apply_edit_text(text: str, old: str, new: str, replace_all: bool) -> Res
         out.push(text[at + old.len()..text.len()])
         out
     }
-    Result<(str, u64), str>.Ok((updated, count))
+    Result<(str, u64, bool), str>.Ok((updated, count, false))
 }
 
 @derive(std.Eq, std.Show)
@@ -249,11 +488,14 @@ pub fn edit_file(input: EditInput) -> ToolResult needs { std.sys.Fs } {
         std.Malformed { .. } => return err("unsafe path: $path"),
     }
     try {
-        let text = std.sys.Fs.read_text(full)?
+        let raw = std.sys.Fs.read_text(full)?
+        let text = normalize_line_endings(raw)
         match apply_edit_text(text, old, new, replace_all) {
-            .Ok((updated, count)) => {
-                std.sys.write_text(full, updated)?
-                ok("edited $path ($count replacement(s))\n")
+            .Ok((updated, count, corrected)) => {
+                std.sys.write_text(full, restore_line_endings(raw, updated))?
+                let message = "edited $path ($count replacement(s))\n"
+                if corrected { message.push(whitespace_corrected_note()) }
+                ok(message)
             },
             .Err(message) => err("$message in $path"),
         }
@@ -296,7 +538,7 @@ pub fn create_file_with_edits(root: str, path: str, edits: std.json.Value) -> To
         let .Some(new) = string_field(item, "new_string") else { return err("edit ${i + 1} requires new_string") }
         let replace_all = bool_field(item, "replace_all") ?? false
         match apply_edit_text(content, old, new, replace_all) {
-            .Ok((updated, _count)) => content = updated,
+            .Ok((updated, _count, _corrected)) => content = updated,
             .Err(message) => return err("edit ${i + 1}: $message; no changes written"),
         }
     }
@@ -320,23 +562,28 @@ pub fn multiedit_file(root: str, path: str, edits: std.json.Value) -> ToolResult
         std.Malformed { .. } => return err("unsafe path: $path"),
     }
     try {
-        let text = std.sys.Fs.read_text(full)?
+        let raw = std.sys.Fs.read_text(full)?
+        let text = normalize_line_endings(raw)
         let total: u64 = 0
+        let corrected_any = false
         for i in 0..edits.len() {
             let item = edits.at(i) ?? std.json.Value.Null
             let .Some(old) = string_field(item, "old_string") else { return err("each edit requires old_string") }
             let .Some(new) = string_field(item, "new_string") else { return err("each edit requires new_string") }
             let replace_all = bool_field(item, "replace_all") ?? false
             match apply_edit_text(text, old, new, replace_all) {
-                .Ok((updated, count)) => {
+                .Ok((updated, count, corrected)) => {
                     text = updated
                     total += count
+                    corrected_any = corrected_any || corrected
                 },
                 .Err(message) => return err("edit ${i + 1}: $message; no changes written"),
             }
         }
-        std.sys.write_text(full, text)?
-        ok("edited $path ($total replacement(s) across ${edits.len()} edit(s))\n")
+        std.sys.write_text(full, restore_line_endings(raw, text))?
+        let message = "edited $path ($total replacement(s) across ${edits.len()} edit(s))\n"
+        if corrected_any { message.push(whitespace_corrected_note()) }
+        ok(message)
     } catch {
         std.sys.IoError { .. } => io_error_text("edit", path),
         std.Malformed { .. } => err("file is not valid UTF-8: $path"),
@@ -1560,6 +1807,82 @@ test "edit empty old string creates files and batches atomically" {
         assert create_file_with_edits(root, "invalid.txt", invalid).is_error
         assert !(try { std.sys.Fs.exists(std.path.join(root, "invalid.txt"))? } catch { std.sys.IoError { .. } => false })
     }
+}
+
+test "whitespace-normalized edit fallback preserves file indentation" {
+    let content = "fn x() {
+	alpha
+	beta
+}
+"
+    let .Some(updated) = normalized_replace(content, "  alpha
+  beta", "  gamma
+  delta", false) else { assert false; return }
+    assert updated == "fn x() {
+	gamma
+	delta
+}
+"
+    let nested = "outer {
+		alpha
+		beta
+}
+"
+    let .Some(reindented) = normalized_replace(nested, "  alpha
+  beta", "  gamma
+  delta", false) else { assert false; return }
+    assert reindented == "outer {
+		gamma
+		delta
+}
+"
+    assert normalized_replace("alpha
+alpha
+", " alpha", "x", false).is_none()
+}
+
+test "whitespace normalization collapses runs only within whole lines" {
+    assert collapse_ascii_whitespace("	  alpha   beta  ") == "alpha beta"
+    assert find_normalized_matches("xx alpha beta yy
+", "alpha beta").len() == 0
+    assert find_normalized_matches("  alpha   beta
+next
+", "alpha beta").len() == 1
+}
+
+test "edit fallback preserves uniform CRLF line endings" {
+    provide { std.sys.Host } {
+        let root = "/tmp/crush-edit-crlf-test"
+        let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
+        std.sys.Fs.make_dir_all(root)?
+        let path = std.path.join(root, "crlf.txt")
+        std.sys.write_text(path, "one
+	alpha
+")?
+        let result = edit_file(EditInput { root, path: "crlf.txt", old_string: "  alpha", new_string: "  beta" })
+        assert !result.is_error
+        assert result.content.contains("whitespace-equivalent")
+        assert std.sys.Fs.read_text(path)? == "one
+	beta
+"
+    }
+}
+
+test "line ending restoration uses CRLF only for CRLF-majority inputs" {
+    assert restore_line_endings("a
+b
+", "a
+x
+") == "a
+x
+"
+    assert restore_line_endings("a
+b
+", "a
+x
+") == "a
+x
+"
 }
 
 test "json field extraction reads scalars" {
