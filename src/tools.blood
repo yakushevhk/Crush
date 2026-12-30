@@ -26,7 +26,7 @@ pub fn tool_specs() -> Vec<provider.ChatTool> {
     [
         spec("view", "Read part of a UTF-8 project file with line numbers. Use offset and limit for large files.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":0}},"additionalProperties":false}"#),
         spec("write", "Create or replace a project file with exact UTF-8 content.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"content":{"type":"string"}},"required":["file_path","content"],"additionalProperties":false}"#),
-        spec("edit", "Replace an exact string in a project file. The match must be unique unless replace_all is true.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["file_path","old_string","new_string"],"additionalProperties":false}"#),
+        spec("edit", "Replace exact text in a project file, create it when the first old_string is empty, or apply an atomic edits batch.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"},"edits":{"type":"array","items":{"type":"object","properties":{"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"additionalProperties":false}}},"required":["file_path"],"additionalProperties":false}"#),
         spec("multiedit", "Apply a batch of exact string edits to one project file atomically.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"edits":{"type":"array","items":{"type":"object","properties":{"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["old_string","new_string"],"additionalProperties":false}}},"required":["file_path","edits"],"additionalProperties":false}"#),
         spec("ls", "List a project directory. Directory names end with a slash.", r#"{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}"#),
         spec("grep", "Find regex matches in a project file or recursively in a directory. Non-UTF-8 files are skipped.", r#"{"type":"object","properties":{"path":{"type":"string"},"pattern":{"type":"string"},"include":{"type":"string"},"literal_text":{"type":"boolean"},"max_results":{"type":"integer","minimum":1}},"required":["pattern"],"additionalProperties":false}"#),
@@ -263,6 +263,54 @@ pub fn edit_file(input: EditInput) -> ToolResult needs { std.sys.Fs } {
     }
 }
 
+
+priv fn write_created_file(full: str, path: str, content: str, edit_count: u64) -> ToolResult needs { std.sys.Fs } {
+    try {
+        ensure_parent(full)?
+        std.sys.write_text(full, content)?
+        if edit_count > 1 { return ok("File created with $edit_count edits: $path\n") }
+        ok("File created: $path\n")
+    } catch {
+        std.sys.IoError { .. } => io_error_text("write", path),
+        NotFound { .. } => err("path has no parent: $path"),
+    }
+}
+
+/// Create a missing file from the first batch entry's new_string, then apply
+/// the remaining entries atomically before anything is written.
+pub fn create_file_with_edits(root: str, path: str, edits: std.json.Value) -> ToolResult needs { std.sys.Fs } {
+    if !edits.is_array() || edits.len() == 0 { return err("edits must not be empty") }
+    let full = try { project_path(root, path)? } catch {
+        std.Malformed { .. } => return err("unsafe path: $path"),
+    }
+    if (try { std.sys.Fs.exists(full)? } catch { std.sys.IoError { .. } => false }) { return err("file already exists: $path") }
+    let first = edits.at(0) ?? std.json.Value.Null
+    let first_old = string_field(first, "old_string") ?? ""
+    let .Some(first_new) = string_field(first, "new_string") else { return err("edit 1 requires new_string") }
+    if !first_old.is_empty() { return err("file not found: $path") }
+    let content = first_new.clone()
+    for i in 1..edits.len() {
+        let item = edits.at(i) ?? std.json.Value.Null
+        let old = string_field(item, "old_string") ?? ""
+        if old.is_empty() { return err("edit ${i + 1}: only the first edit can have empty old_string (for file creation)") }
+        let .Some(new) = string_field(item, "new_string") else { return err("edit ${i + 1} requires new_string") }
+        let replace_all = bool_field(item, "replace_all") ?? false
+        match apply_edit_text(content, old, new, replace_all) {
+            .Ok((updated, _count)) => content = updated,
+            .Err(message) => return err("edit ${i + 1}: $message; no changes written"),
+        }
+    }
+    write_created_file(full, path, content, edits.len())
+}
+
+/// Create one missing file through upstream's empty-old_string edit form.
+pub fn create_file_edit(root: str, path: str, content: str) -> ToolResult needs { std.sys.Fs } {
+    let full = try { project_path(root, path)? } catch {
+        std.Malformed { .. } => return err("unsafe path: $path"),
+    }
+    if (try { std.sys.Fs.exists(full)? } catch { std.sys.IoError { .. } => false }) { return err("file already exists: $path") }
+    write_created_file(full, path, content, 1)
+}
 /// Apply a batch of exact edits atomically: either every edit validates and
 /// the file is written once, or no bytes are changed.
 pub fn multiedit_file(root: str, path: str, edits: std.json.Value) -> ToolResult needs { std.sys.Fs } {
@@ -1298,9 +1346,26 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
         },
         "edit" => {
             let .Some(path) = file_path_field(args) else { return err("edit requires file_path") }
-            let .Some(old) = string_field(args, "old_string") else { return err("edit requires old_string") }
-            let .Some(new) = string_field(args, "new_string") else { return err("edit requires new_string") }
-            edit_file(EditInput { root: root.clone(), path, old_string: old, new_string: new, replace_all: bool_field(args, "replace_all") ?? false })
+            let batch = args.get("edits") ?? std.json.Value.Null
+            if batch.is_array() && batch.len() > 0 {
+                if string_field(args, "old_string").is_some() || string_field(args, "new_string").is_some() || (bool_field(args, "replace_all") ?? false) {
+                    return err("use either old_string/new_string/replace_all or edits, not both")
+                }
+                let first = batch.at(0) ?? std.json.Value.Null
+                if (string_field(first, "old_string") ?? "").is_empty() {
+                    create_file_with_edits(root, path, batch)
+                } else {
+                    multiedit_file(root, path, batch)
+                }
+            } else {
+                let .Some(old) = string_field(args, "old_string") else { return err("edit requires old_string") }
+                let .Some(new) = string_field(args, "new_string") else { return err("edit requires new_string") }
+                if old.is_empty() {
+                    create_file_edit(root, path, new)
+                } else {
+                    edit_file(EditInput { root: root.clone(), path, old_string: old, new_string: new, replace_all: bool_field(args, "replace_all") ?? false })
+                }
+            }
         },
         "multiedit" => {
             let .Some(path) = file_path_field(args) else { return err("multiedit requires file_path") }
@@ -1476,6 +1541,25 @@ test "occurrence counting handles overlaps" {
     assert occurrence_count("aaaa", "aa") == 2
     assert occurrence_count("abc", "") == 0
     assert occurrence_count("abc", "z") == 0
+}
+
+test "edit empty old string creates files and batches atomically" {
+    provide { std.sys.Host } {
+        let root = "/tmp/crush-edit-create-test"
+        let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
+        std.sys.Fs.make_dir_all(root)?
+        let created = create_file_edit(root, "new.txt", "hello world")
+        assert !created.is_error
+        assert std.sys.Fs.read_text(std.path.join(root, "new.txt"))? == "hello world"
+        assert create_file_edit(root, "new.txt", "again").is_error
+        let batch = std.json.Value.parse(r#"[{"old_string":"","new_string":"alpha beta"},{"old_string":"beta","new_string":"gamma"}]"#)?
+        let batched = create_file_with_edits(root, "nested/batch.txt", batch)
+        assert !batched.is_error
+        assert std.sys.Fs.read_text(std.path.join(root, "nested/batch.txt"))? == "alpha gamma"
+        let invalid = std.json.Value.parse(r#"[{"old_string":"","new_string":"x"},{"old_string":"","new_string":"y"}]"#)?
+        assert create_file_with_edits(root, "invalid.txt", invalid).is_error
+        assert !(try { std.sys.Fs.exists(std.path.join(root, "invalid.txt"))? } catch { std.sys.IoError { .. } => false })
+    }
 }
 
 test "json field extraction reads scalars" {
