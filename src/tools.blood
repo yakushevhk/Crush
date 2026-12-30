@@ -24,7 +24,7 @@ priv fn spec(name: str, description: str, parameters: str) -> provider.ChatTool 
 /// descriptions are intentionally concise because every request carries them.
 pub fn tool_specs() -> Vec<provider.ChatTool> {
     [
-        spec("view", "Read part of a UTF-8 project file with line numbers. Use offset and limit for large files.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":0}},"required":["file_path"],"additionalProperties":false}"#),
+        spec("view", "Read part of a UTF-8 project file with line numbers. Use offset and limit for large files.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":0}},"additionalProperties":false}"#),
         spec("write", "Create or replace a project file with exact UTF-8 content.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"content":{"type":"string"}},"required":["file_path","content"],"additionalProperties":false}"#),
         spec("edit", "Replace an exact string in a project file. The match must be unique unless replace_all is true.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["file_path","old_string","new_string"],"additionalProperties":false}"#),
         spec("multiedit", "Apply a batch of exact string edits to one project file atomically.", r#"{"type":"object","properties":{"file_path":{"type":"string"},"edits":{"type":"array","items":{"type":"object","properties":{"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["old_string","new_string"],"additionalProperties":false}}},"required":["file_path","edits"],"additionalProperties":false}"#),
@@ -42,7 +42,7 @@ pub fn tool_specs() -> Vec<provider.ChatTool> {
         spec("get_mcp_prompt", "Get a prompt template from an MCP server with optional string arguments.", r#"{"type":"object","properties":{"mcp_name":{"type":"string","description":"The MCP server name"},"prompt_name":{"type":"string","description":"The prompt name to get"},"arguments":{"type":"object","additionalProperties":{"type":"string"}}},"required":["mcp_name","prompt_name"],"additionalProperties":false}"#),
         spec("question", "Ask the user structured questions and wait for answers. Use for clarification or choices you cannot make yourself.", r#"{"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":5,"items":{"type":"object","properties":{"label":{"type":"string"},"type":{"type":"string","enum":["yes_no","single_choice","multi_choice","free_text"]},"question":{"type":"string"},"description":{"type":"string"},"choices":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"label":{"type":"string"},"description":{"type":"string"}},"required":["id","label"],"additionalProperties":false}}},"required":["type","question"],"additionalProperties":false}},"confirm_title":{"type":"string"},"confirm_description":{"type":"string"}},"required":["questions"],"additionalProperties":false}"#),
         spec("todos", "Manage a structured task list for multi-step work; each task has pending/in_progress/completed state. Keep exactly one task in_progress at a time.", r#"{"type":"object","properties":{"todos":{"type":"array","items":{"type":"object","properties":{"content":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","completed"]},"active_form":{"type":"string"}},"required":["content","status","active_form"],"additionalProperties":false}}},"required":["todos"],"additionalProperties":false}"#),
-        spec("lsp_diagnostics", "Get LSP errors, warnings, and hints for a UTF-8 project file from a configured language server.", r#"{"type":"object","properties":{"file_path":{"type":"string"}},"required":["file_path"],"additionalProperties":false}"#),
+        spec("lsp_diagnostics", "Get LSP errors, warnings, and hints for a UTF-8 project file from a configured language server.", r#"{"type":"object","properties":{"file_path":{"type":"string"}},"additionalProperties":false}"#),
         spec("crush_info", "Get Crush runtime state for diagnostics: active model/provider, permissions, hooks, custom tools, skills, and optionally recent logs.", r#"{"type":"object","properties":{"models":{"type":"boolean"},"logs":{"type":"integer","minimum":0,"maximum":100}},"additionalProperties":false}"#),
     ]
 }
@@ -1341,12 +1341,16 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
             download_file(url, root, path)
         },
         "lsp_diagnostics" => {
-            let .Some(path) = file_path_field(args) else { return err("lsp_diagnostics requires file_path") }
-            let full = try { project_path(root, path)? } catch {
-                std.Malformed { .. } => return err("unsafe path: $path"),
+            if file_path_field(args) is .Some(path) {
+                let full = try { project_path(root, path)? } catch {
+                    std.Malformed { .. } => return err("unsafe path: $path"),
+                }
+                let result = lsp_client.diagnostics(root, full, path, lsp_servers)
+                if !result.error.is_empty() { err(result.error) } else { ok(result.output) }
+            } else {
+                let result = lsp_client.project_diagnostics(root, lsp_servers)
+                if !result.error.is_empty() { err(result.error) } else { ok(result.output) }
             }
-            let result = lsp_client.diagnostics(root, full, path, lsp_servers)
-            if !result.error.is_empty() { err(result.error) } else { ok(result.output) }
         },
         _ => err("unknown tool: $name"),
     }

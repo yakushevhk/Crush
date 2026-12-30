@@ -4,7 +4,7 @@ import json, os, pathlib, shutil, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 FAKE_LSP = r'''#!/usr/bin/env python3
-import json, sys
+import json, os, sys
 
 def read_message():
     headers = {}
@@ -33,7 +33,7 @@ while True:
         write_message({"jsonrpc":"2.0","id":msg["id"],"result":{"capabilities":{}}})
     elif method == "textDocument/didOpen":
         uri = msg["params"]["textDocument"]["uri"]
-        write_message({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"diagnostics":[{"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":5}},"severity":1,"source":"fake-lsp","message":"synthetic semantic error"}]}})
+        write_message({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"diagnostics":[{"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":5}},"severity":1,"source":"fake-lsp","message":"synthetic semantic error " + os.environ.get("FAKE_LSP_ENV", "missing")}]}})
     elif method == "shutdown":
         write_message({"jsonrpc":"2.0","id":msg["id"],"result":None})
     elif method == "exit":
@@ -60,17 +60,23 @@ class MockProvider:
                         outer.agent_requests += 1
                         count=outer.agent_requests
                         if count == 1:
-                            msg=tool_message('call_lsp','lsp_diagnostics',{'file_path':'sample.py'})
+                            msg=tool_message('call_lsp','lsp_diagnostics',{})
                         elif count == 2:
+                            assert '<project_diagnostics>' in json.dumps(body), json.dumps(body)
+                            assert 'sample.py' in json.dumps(body), json.dumps(body)
+                            msg=tool_message('call_lsp_file','lsp_diagnostics',{'file_path':'sample.py'})
+                        elif count == 3:
                             assert 'synthetic semantic error' in json.dumps(body), json.dumps(body)
                             assert 'fake-lsp' in json.dumps(body), json.dumps(body)
+                            assert 'synthetic semantic error injected' in json.dumps(body), json.dumps(body)
+                            assert 'sample.py' in json.dumps(body), json.dumps(body)
                             msg={"role":"assistant","content":"lsp-complete"}
                         else:
                             raise AssertionError('unexpected request')
                     response={"id":"chatcmpl-x","object":"chat.completion","created":1,"model":body['model'],"choices":[{"index":0,"message":msg,"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}
                     raw=json.dumps(response).encode()
                     self.send_response(200); self.send_header('content-type','application/json'); self.send_header('content-length',str(len(raw))); self.end_headers(); self.wfile.write(raw)
-                    if body.get('tools') and count == 2: outer.done.set()
+                    if body.get('tools') and count == 3: outer.done.set()
                 except Exception as exc:
                     outer.errors.append(repr(exc)); outer.done.set()
                     raw=json.dumps({'error':{'message':repr(exc)}}).encode()
@@ -92,7 +98,7 @@ def main():
         (project/'crush.json').write_text(json.dumps({
             'providers': {'local': {'type':'openai-compat','base_url':f'http://127.0.0.1:{provider.port}/v1','api_key':'synthetic','models':[{'id':'synthetic-model'}]}},
             'models': {'large': {'provider':'local','model':'synthetic-model'}},
-            'lsp': {'fake': {'command':'python3','args':[str(fake)],'filetypes':['py'],'timeout':5}},
+            'lsp': {'fake': {'command':'python3','args':[str(fake)],'filetypes':['py'],'timeout':5,'env':{'FAKE_LSP_ENV':'injected'}}},
         }))
         env=os.environ.copy(); env['CRUSH_DATA_DIR']=str(data); env['CRUSH_CONFIG_DIR']=str(config)
         started=time.perf_counter()
@@ -102,10 +108,10 @@ def main():
         checks={
             'exit_zero':proc.returncode==0,
             'final_answer':'lsp-complete' in proc.stdout,
-            'two_agent_requests':provider.agent_requests==2,
+            'three_agent_requests':provider.agent_requests==3,
             'mock_errors_empty':not provider.errors,
         }
-        report={'scenario':'lsp_diagnostics','passed':all(checks.values()),'checks':checks,'raw':{'wall_ms':wall_ms,'stdout':proc.stdout,'stderr':proc.stderr,'provider_errors':provider.errors,'agent_requests':provider.agent_requests,'request_count':len(provider.requests)}}
+        report={'scenario':'lsp_diagnostics','passed':all(checks.values()),'checks':checks,'raw':{'wall_ms':wall_ms,'stdout':proc.stdout,'stderr':proc.stderr,'provider_errors':provider.errors,'agent_requests':provider.agent_requests,'request_count':len(provider.requests),'final_wire_messages':provider.requests[-1].get('messages',[]) if provider.requests else []}}
         print(json.dumps(report,indent=2,sort_keys=True))
         return 0 if report['passed'] else 1
     finally:

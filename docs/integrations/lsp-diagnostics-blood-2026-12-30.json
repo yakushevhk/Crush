@@ -3,16 +3,62 @@
     "exit_zero": true,
     "final_answer": true,
     "mock_errors_empty": true,
-    "two_agent_requests": true
+    "three_agent_requests": true
   },
   "passed": true,
   "raw": {
-    "agent_requests": 2,
+    "agent_requests": 3,
+    "final_wire_messages": [
+      {
+        "content": "You are Crush, an AI coding assistant working in the project at /tmp/crush-lsp-synthetic-8b7jkbx7/project. Use the provided tools to inspect and modify the project when needed. Prefer small exact edits. Do not invent file contents; inspect files before changing them. Permission mode is yolo. When the task is complete, answer concisely without calling more tools.",
+        "role": "system"
+      },
+      {
+        "content": "check diagnostics",
+        "role": "user"
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "function": {
+              "arguments": "{}",
+              "name": "lsp_diagnostics"
+            },
+            "id": "call_lsp",
+            "type": "function"
+          }
+        ]
+      },
+      {
+        "content": "\n<project_diagnostics>\nError: /tmp/crush-lsp-synthetic-8b7jkbx7/project/fake_lsp.py:1:5 [fake fake-lsp] synthetic semantic error injected\nError: /tmp/crush-lsp-synthetic-8b7jkbx7/project/sample.py:1:5 [fake fake-lsp] synthetic semantic error injected\n</project_diagnostics>\n",
+        "role": "tool",
+        "tool_call_id": "call_lsp"
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "function": {
+              "arguments": "{\"file_path\": \"sample.py\"}",
+              "name": "lsp_diagnostics"
+            },
+            "id": "call_lsp_file",
+            "type": "function"
+          }
+        ]
+      },
+      {
+        "content": "Error: /tmp/crush-lsp-synthetic-8b7jkbx7/project/sample.py:1:5 [fake fake-lsp] synthetic semantic error injected",
+        "role": "tool",
+        "tool_call_id": "call_lsp_file"
+      }
+    ],
     "provider_errors": [],
-    "request_count": 3,
+    "request_count": 4,
     "stderr": "",
     "stdout": "lsp-complete\n",
-    "wall_ms": 37.181
+    "wall_ms": 109.775
   },
   "scenario": "lsp_diagnostics"
 }
