@@ -27,6 +27,7 @@ def sse_chunk(delta, finish=None, usage=None):
 
 class Handler(BaseHTTPRequestHandler):
     request_count = 0
+    request_prompts = []
 
     def log_message(self, *args):
         pass
@@ -34,10 +35,25 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         type(self).request_count += 1
         length = int(self.headers.get("content-length", "0"))
-        self.rfile.read(length)
+        raw = self.rfile.read(length)
+        prompt = ""
+        try:
+            payload = json.loads(raw)
+            contents = [str(m.get("content", "")) for m in payload.get("messages", [])]
+            joined = "\n".join(contents)
+            if payload.get("tools") and "second" in joined:
+                prompt = "second"
+            elif payload.get("tools") and "hello" in joined:
+                prompt = "hello"
+        except Exception:
+            pass
+        type(self).request_prompts.append(prompt or "other")
+        if prompt == "hello":
+            time.sleep(1.4)
+        reply = "reply to " + (prompt or "request")
         body = (
             sse_chunk({"role": "assistant"})
-            + sse_chunk({"content": "TUI agent reply"})
+            + sse_chunk({"content": reply})
             + sse_chunk({}, "stop")
             + sse_chunk({}, usage={"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3})
             + "data: [DONE]\n\n"
@@ -47,7 +63,6 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("content-length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
-
 
 def xterm_ids():
     proc = subprocess.run(["xdotool", "search", "--class", "xterm"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
@@ -92,11 +107,18 @@ def main():
         subprocess.run(["xdotool", "type", "--delay", "10", "hello"], stderr=subprocess.DEVNULL)
         time.sleep(0.4)
         subprocess.run(["xdotool", "key", "Return"], stderr=subprocess.DEVNULL)
+        time.sleep(0.35)
+        subprocess.run(["xdotool", "type", "--delay", "10", "second"], stderr=subprocess.DEVNULL)
+        time.sleep(0.25)
+        subprocess.run(["xdotool", "key", "Return"], stderr=subprocess.DEVNULL)
+        time.sleep(0.25)
+        mid_png = out_dir / "tui-agent-responsive-proof.png"
+        subprocess.run(["import", "-window", window, str(mid_png)], check=True)
         transcripts = []
         deadline = time.time() + 8
         while time.time() < deadline:
             transcripts = list((data / "sessions").glob("*/messages.jsonl"))
-            if transcripts and "TUI agent reply" in transcripts[0].read_text():
+            if transcripts and "reply to second" in transcripts[0].read_text():
                 break
             time.sleep(0.15)
         time.sleep(0.5)
@@ -113,11 +135,15 @@ def main():
             "binary": str(binary),
             "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
             "provider_requests": Handler.request_count,
-            "transcript_contains_reply": "TUI agent reply" in transcript,
+            "transcript_contains_reply": "reply to hello" in transcript and "reply to second" in transcript,
+            "request_prompts": Handler.request_prompts,
             "screenshot": str(png),
             "screenshot_sha256": hashlib.sha256(png.read_bytes()).hexdigest(),
             "screenshot_bytes": png.stat().st_size,
-            "scope": "synchronous child-process agent execution inside experimental pkg/tui shell; in-process streaming worker pending",
+            "responsive_screenshot": str(mid_png),
+            "responsive_screenshot_sha256": hashlib.sha256(mid_png.read_bytes()).hexdigest(),
+            "responsive_screenshot_bytes": mid_png.stat().st_size,
+            "scope": "queued child-process agent execution inside experimental pkg/tui shell with a nonblocking worker; in-process streaming/cancellation pending",
         }
         report["passed"] = report["provider_requests"] >= 1 and report["transcript_contains_reply"] and report["screenshot_bytes"] > 1000
         report_path = out_dir / "tui-agent-proof-2026-12-30.json"

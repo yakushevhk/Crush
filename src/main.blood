@@ -1810,7 +1810,7 @@ priv fn plugin_cmd(args: Vec<str>, cwd: str, project_scope: bool, global_scope: 
     usage_error("unknown plugin command: $subcommand")
 }
 
-priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, http.Client } {
+priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, http.Client } {
     let parsed = try { cli_parse.parse(args)? } catch {
         e => {
             print_err("crush: ${e.message}")
@@ -1853,7 +1853,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
             .with_allow_http(true)
             .with_allow_private_ips(true)
         provide { http.Client.Reactor(client_config) } {
-            provide { std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+            provide { std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys } {
                 dispatch(args)
             }
         }

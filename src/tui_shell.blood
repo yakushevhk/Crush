@@ -12,6 +12,15 @@ pub struct TuiShellOptions {
     pub model: str = "",
 }
 
+pub struct TuiAgentJob {
+    pub command: str = "",
+    pub root: str = ".",
+}
+
+pub enum TuiShellMsg {
+    AgentOutput { text: str, failed: bool },
+}
+
 priv struct TuiShellState {
     input: tui.TextInputState,
     lines: Vec<str> = [],
@@ -32,7 +41,7 @@ priv fn tui_push_line(mut state: TuiShellState, move line: str) {
     }
 }
 
-priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<u8>) {
+priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
     let theme = v.theme()
     v.col_keyed("root", width: .Fill, height: .Fill, gap: 1, padding: .all(1)) { mut v =>
         v.row_keyed("header", width: .Fill) { mut v =>
@@ -56,8 +65,14 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<u8>) {
     }
 }
 
-priv fn tui_shell_message(mut state: TuiShellState, _msg: u8) -> tui.Action {
-    .Redraw
+priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg) -> tui.Action {
+    match msg {
+        .AgentOutput { text, failed } => {
+            append_output_lines(mut state, text)
+            state.status = if failed { "child agent failed" } else { "ready" }
+            .Redraw
+        },
+    }
 }
 
 priv fn shell_quote(text: str) -> str {
@@ -110,31 +125,43 @@ priv fn append_output_lines(mut state: TuiShellState, output: str) {
     }
 }
 
-priv fn run_tui_child_prompt(mut state: TuiShellState, prompt: str) needs { std.sys.Env, std.sys.Process } {
-    state.status = "running child agent"
-    let command = tui_child_command(state, prompt)
-    try {
-        let cmd = std.sys.shell_command(command)
-        cmd.cwd = state.root.clone()
-        cmd.timeout_ns = 120_000_000_000
-        let output = std.sys.Process.run(cmd)?
-        append_output_lines(mut state, output.stdout)
-        if !output.stderr.trim().is_empty() { append_output_lines(mut state, output.stderr) }
-        state.status = "ready"
-    } catch {
-        std.sys.Nonzero { output } => {
-            append_output_lines(mut state, output.stdout)
-            append_output_lines(mut state, output.stderr)
-            state.status = "child agent failed"
-        },
-        std.sys.IoError { .. } => {
-            tui_push_line(mut state, "agent subprocess failed to start or timed out")
-            state.status = "child agent failed"
-        },
+priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Process, terminal.TermWakeSys } {
+    let out_sink = inbox.sink()
+    defer std.sync.Sink.release<TuiShellMsg>(move out_sink)
+    loop {
+        let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+        let failed = false
+        let text = ""
+        try {
+            let cmd = std.sys.command("/bin/sh")
+            std.sys.arg(mut cmd, "-c")
+            std.sys.arg(mut cmd, "--")
+            std.sys.arg(mut cmd, job.command)
+            std.sys.in_dir(mut cmd, job.root)
+            cmd.timeout_ns = 120_000_000_000
+            let output = std.sys.Process.run_status(cmd)?
+            failed = output.timed_out || !(output.status is std.sys.Exit.Code { code: 0u8 })
+            text.push(output.stdout)
+            if !output.stderr.trim().is_empty() {
+                if !text.is_empty() { text.push("\n") }
+                text.push(output.stderr)
+            }
+        } catch {
+            std.sys.IoError { .. } => {
+                failed = true
+                text.push("agent subprocess failed to start or timed out")
+            },
+        }
+        if std.sync.Sink.send<TuiShellMsg>(out_sink, .AgentOutput { text, failed }) is .Ok {
+            let _ = waker.wake()
+        } else {
+            break
+        }
     }
+    0
 }
 
-priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8]) -> tui.Action needs { std.sys.Env, std.sys.Process } {
+priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>) -> tui.Action {
     if ev is .Key { code, mods, kind, .. } {
         let action = state.input.handle_key(tui.KeyEvent { code, mods, kind })
         if action is .Submit {
@@ -146,7 +173,12 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8])
                 return .Quit
             }
             if state.agent_enabled {
-                run_tui_child_prompt(mut state, prompt)
+                let command = tui_child_command(state, prompt)
+                if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone() }) is .Ok {
+                    state.status = "running child agent"
+                } else {
+                    state.status = "agent worker unavailable"
+                }
             }
         }
         if action is .Cancel { return .Quit }
@@ -158,31 +190,43 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8])
 /// Run the bootstrapped full-screen shell. It currently proves native
 /// terminal rendering, resize handling, keyboard editing, scroll layout, and
 /// submission state without replacing the proven line-oriented agent path.
-pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, std.sys.Process, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, std.sys.Process, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.Tasks } {
     let config = tui.RunConfig { title: "Crush" }
-    let rt = tui.Runtime.new<u8>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+    let rt = tui.Runtime.new<TuiShellMsg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
     let wake = terminal.WakeChannel.open()
     defer terminal.WakeChannel.close(move wake)
-    let inbox = std.sync.Channel.new<u8>(16)
+    let inbox = std.sync.Channel.new<TuiShellMsg>(16)
     defer std.sync.Channel.release(inbox)
     let invoked_as = if std.os.args().len() > 0 { std.os.args()[0].clone() } else { "crush" }
     let binary = try { std.os.self_path()? } catch { std.os.Errno { .. } => invoked_as }
     let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model }
-    let status = tui.run(
-        mut rt,
-        mut state,
-        config,
-        wake,
-        inbox,
-        { mut s, mut v => tui_shell_draw(mut s, mut v) },
-        { mut s, move msg => tui_shell_message(mut s, msg) },
-        { mut s, ev, rx => tui_shell_event(mut s, ev, rx) },
-    )
+    let jobs = std.sync.Channel.new<TuiAgentJob>(16)
+    defer std.sync.Channel.release(jobs)
+    let job_sink = jobs.sink()
+    let status = scope {
+        let waker = wake.waker()
+        let worker = fork { tui_agent_worker(jobs, inbox, waker) }
+        let run_status = tui.run(
+            mut rt,
+            mut state,
+            config,
+            wake,
+            inbox,
+            { mut s, mut v => tui_shell_draw(mut s, mut v) },
+            { mut s, move msg => tui_shell_message(mut s, msg) },
+            { mut s, ev, rx => tui_shell_event(mut s, ev, rx, job_sink) },
+        )
+        std.sync.Channel.close(jobs)
+        std.sync.Channel.close(inbox)
+        std.sync.Sink.release<TuiAgentJob>(move job_sink)
+        let _ = std.tasks.Task.join_ok<u8>(move worker)
+        run_status
+    }
     if status == 0 { 0 } else { 1 }
 }
 
 test "tui shell draws bootstrapped transcript and prompt" {
-    let app = tui.TestApp.new<u8>(80, 24)
+    let app = tui.TestApp.new<TuiShellMsg>(80, 24)
     let state = TuiShellState { input: tui.TextInputState.single_line() }
     app.draw { mut v => tui_shell_draw(mut state, mut v) }
     assert app.contains("Crush")
@@ -193,7 +237,11 @@ test "tui shell draws bootstrapped transcript and prompt" {
 test "tui shell enter records a submission" {
     let state = TuiShellState { input: tui.TextInputState.single_line().with_text("hello") }
     provide { std.sys.Host } {
-        let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "")
+        let jobs = std.sync.Channel.new<TuiAgentJob>(1)
+        defer std.sync.Channel.release(jobs)
+        let job_sink = jobs.sink()
+        defer std.sync.Sink.release<TuiAgentJob>(move job_sink)
+        let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink)
         assert action is .Redraw
     }
     assert state.input.is_empty()
