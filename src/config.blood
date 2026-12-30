@@ -26,6 +26,7 @@ pub struct ProviderConfig {
     pub flat_rate: bool = false,
     pub models: Vec<str> = [],
     pub extra_headers: Map<str, str> = Map.new(),
+    pub extra_body: std.json.Value = std.json.Value.Null,
 }
 
 /// Permission defaults. The exact upstream rule language is larger; this

@@ -205,6 +205,7 @@ pub struct Selection {
     pub system_prompt_prefix: str = "",
     pub session_affinity_header: str = "",
     pub session_id: str = "",
+    pub extra_body: std.json.Value = std.json.Value.Null,
     pub extra_headers: Map<str, str> = Map.new(),
 }
 
@@ -240,6 +241,7 @@ pub fn resolve_configured(cfg: config.CrushConfig) -> Option<Selection> needs { 
                 model,
                 system_prompt_prefix: p.system_prompt_prefix.clone(),
                 session_affinity_header: p.session_affinity_header.clone(),
+                extra_body: p.extra_body.clone(),
                 extra_headers: p.extra_headers.clone(),
             }
             if cfg.models.lookup("large") is .Some(selected) {
@@ -279,6 +281,30 @@ pub fn resolve(cfg: config.CrushConfig) -> Option<Selection> needs { std.sys.Env
         })
     }
     .None
+}
+
+
+/// Encode a chat request and merge provider extra_body verbatim as additional
+/// top-level JSON object fields. Later duplicate keys in the encoded object win
+/// in standard JSON consumers; replacing typed fields is intentionally allowed
+/// because upstream documents the merge as verbatim provider-controlled data.
+pub fn encode_chat_payload(selection: Selection, request: ChatRequest) -> str fails { ProviderError, std.json.Bad } {
+    let payload = std.json.encode(request)
+    if selection.extra_body is .Null { return payload }
+    let base_value = std.json.Value.parse(payload)?
+    let extra_value = selection.extra_body.clone()
+    let .Object { keys: base_keys, values: base_values } = base_value else {
+        fail ProviderError { message: "internal chat request was not a JSON object", status: 0 }
+    }
+    let .Object { keys: extra_keys, values: extra_values } = extra_value else {
+        fail ProviderError { message: "provider extra_body must be a JSON object", status: 0 }
+    }
+    for i in 0..extra_keys.len() {
+        base_keys.push(extra_keys[i].clone())
+        base_values.push(extra_values[i].clone())
+    }
+    let merged: std.json.Value = .Object { keys: base_keys, values: base_values }
+    std.json.encode(merged)
 }
 
 priv fn post_chat(selection: Selection, payload: str) -> str
@@ -380,7 +406,7 @@ pub fn complete_openai(selection: Selection, request: ChatRequest) -> ChatRespon
     if request.model.is_empty() {
         fail ProviderError { message: "request model is empty" }
     }
-    let text = post_chat(selection, std.json.encode(request))?
+    let text = post_chat(selection, encode_chat_payload(selection, request)?)?
     std.json.decode<ChatResponse>(text)?
 }
 
@@ -455,7 +481,7 @@ pub fn complete_openai_streaming(selection: Selection, move request: ChatRequest
         fail ProviderError { message: "model is empty" }
     }
     request.stream = true
-    let text = post_chat(selection, std.json.encode(request))?
+    let text = post_chat(selection, encode_chat_payload(selection, request)?)?
     if text.trim().starts_with("data:") {
         parse_sse_chat(text)?
     } else {
