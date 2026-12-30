@@ -32,7 +32,7 @@ pub fn tool_specs() -> Vec<provider.ChatTool> {
         spec("grep", "Find regex matches in a project file or recursively in a directory. Non-UTF-8 files are skipped.", r#"{"type":"object","properties":{"path":{"type":"string"},"pattern":{"type":"string"},"include":{"type":"string"},"literal_text":{"type":"boolean"},"max_results":{"type":"integer","minimum":1}},"required":["pattern"],"additionalProperties":false}"#),
         spec("glob", "Find project files by relative-path glob. Supports *, **, and ?.", r#"{"type":"object","properties":{"pattern":{"type":"string"}},"required":["pattern"],"additionalProperties":false}"#),
         spec("bash", "Run a shell command in the project and return captured stdout and stderr.", r#"{"type":"object","properties":{"description":{"type":"string"},"command":{"type":"string"},"working_dir":{"type":"string"},"timeout_ms":{"type":"integer","minimum":1}},"required":["description","command"],"additionalProperties":false}"#),
-        spec("fetch", "Retrieve an HTTP or HTTPS URL as UTF-8 text. Large responses are truncated.", r#"{"type":"object","properties":{"url":{"type":"string"},"max_bytes":{"type":"integer","minimum":1}},"required":["url"],"additionalProperties":false}"#),
+        spec("fetch", "Retrieve an HTTP or HTTPS URL as UTF-8 text. Large responses are truncated.", r#"{"type":"object","properties":{"url":{"type":"string"},"file_path":{"type":"string"},"timeout":{"type":"integer","minimum":1},"max_bytes":{"type":"integer","minimum":1}},"required":["url"],"additionalProperties":false}"#),
         spec("download", "Download an HTTP or HTTPS URL into a project-relative file.", r#"{"type":"object","properties":{"url":{"type":"string"},"file_path":{"type":"string"}},"required":["url","file_path"],"additionalProperties":false}"#),
     ]
 }
@@ -624,7 +624,7 @@ pub fn explicitly_allowed_path(path: str, allowed: Vec<str>) -> bool {
 }
 
 priv fn write_capable(name: str) -> bool {
-    name == "write" || name == "edit" || name == "multiedit" || name == "download"
+    name == "write" || name == "edit" || name == "multiedit" || name == "download" || name == "fetch"
 }
 
 pub fn explicitly_allowed_command(command: str, allowed: Vec<str>) -> bool {
@@ -685,7 +685,8 @@ pub fn run_shell(root: str, command: str, timeout_ms: u64) -> ToolResult needs {
 
 /// Execute one built-in tool call by name with a JSON object argument.
 pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, allowed_write_paths: Vec<str>) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, http.Client } {
-    if !read_only(name) && mode == "normal" {
+    let saving_fetch = name == "fetch" && file_path_field(args).is_some()
+    if (!read_only(name) || saving_fetch) && mode == "normal" {
         if name == "bash" {
             if string_field(args, "command") is .Some(command) {
                 if !safe_read_only_shell(command) && !explicitly_allowed_command(command, allowed_commands) {
@@ -757,7 +758,11 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
         },
         "fetch" => {
             let .Some(url) = string_field(args, "url") else { return err("fetch requires url") }
-            fetch_url(url, u64_field(args, "max_bytes") ?? 20_000)
+            if file_path_field(args) is .Some(path) {
+                download_file(url, root, path)
+            } else {
+                fetch_url(url, u64_field(args, "max_bytes") ?? 20_000)
+            }
         },
         "download" => {
             let .Some(url) = string_field(args, "url") else { return err("download requires url") }
