@@ -517,6 +517,67 @@ priv fn stats_cmd(custom_data_dir: str) -> u8 needs { std.sys.Env, std.sys.Fs, s
     }
 }
 
+
+priv fn session_last_cmd(custom_data_dir: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let store = session.Store.at(sessions_root(custom_data_dir))
+    try {
+        let ids = session.list_ids(store)?
+        let best_id = ""
+        let best_time: i64 = -1
+        for id in ids {
+            let meta = session.load_meta(store, id)?
+            if meta.updated_unix_ms > best_time {
+                best_time = meta.updated_unix_ms
+                best_id = id.clone()
+            }
+        }
+        if best_id.is_empty() {
+            print_err("crush: no sessions")
+            return 1
+        }
+        print_out("$best_id\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => {
+            print_err("crush: could not read sessions")
+            1
+        },
+        std.Malformed { .. } => {
+            print_err("crush: a session is malformed")
+            1
+        },
+        std.json.Bad { .. } => {
+            print_err("crush: a session contains invalid JSON")
+            1
+        },
+    }
+}
+
+priv fn session_rename_cmd(custom_data_dir: str, id: str, words: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if words.len() == 0 { return usage_error("session rename requires a title") }
+    let store = session.Store.at(sessions_root(custom_data_dir))
+    try {
+        let meta = session.load_meta(store, id)?
+        meta.title = std.text.join(words, " ")
+        let _ = session.save_meta(store, meta)?
+        print_out("renamed $id\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => {
+            print_err("crush: could not rename session $id")
+            1
+        },
+        std.Malformed { .. } => {
+            print_err("crush: session $id is malformed")
+            1
+        },
+        std.json.Bad { .. } => {
+            print_err("crush: session $id contains invalid JSON")
+            1
+        },
+    }
+}
+
 priv fn session_cmd(args: Vec<str>, custom_data_dir: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     if args.len() == 0 || args[0] == "list" {
         return session_list_cmd(custom_data_dir)
@@ -524,6 +585,13 @@ priv fn session_cmd(args: Vec<str>, custom_data_dir: str) -> u8 needs { std.sys.
     if args[0] == "show" {
         if args.len() < 2 { return usage_error("session show requires a session id") }
         return session_show_cmd(custom_data_dir, args[1])
+    }
+    if args[0] == "last" {
+        return session_last_cmd(custom_data_dir)
+    }
+    if args[0] == "rename" {
+        if args.len() < 3 { return usage_error("session rename requires a session id and title") }
+        return session_rename_cmd(custom_data_dir, args[1], args[2..args.len()].to_vec())
     }
     usage_error("unknown session command: ${args[0]}")
 }
