@@ -770,6 +770,29 @@ priv fn run_warn(bridge: view agent_events.AgentBridge, text: str) needs { std.s
     }
 }
 
+priv fn configured_model_available(cfg: config.CrushConfig, provider_name: str, model: str) -> bool {
+    if cfg.providers.lookup(provider_name) is .Some(provider_cfg) {
+        if provider_cfg.disable { return false }
+        if provider_cfg.models.len() == 0 { return provider_cfg.discover_models }
+        for configured in provider_cfg.models {
+            if configured.id == model { return true }
+        }
+    }
+    false
+}
+
+priv fn sticky_reply_model_override(cfg: config.CrushConfig, messages: Vec<session.Message>) -> str {
+    let index = messages.len()
+    while index > 0u64 {
+        index -= 1u64
+        let message = messages[index].clone()
+        if message.role == session.Role.Assistant && !message.provider.is_empty() && !message.model.is_empty() && configured_model_available(cfg, message.provider, message.model) {
+            return "${message.provider}/${message.model}"
+        }
+    }
+    ""
+}
+
 priv fn run_cmd_with_empty_bridge(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, http.Client } {
     let bridge = agent_events.AgentBridge {}
     run_cmd(options, move bridge)
@@ -976,7 +999,8 @@ $arg_prompt" }
     }
     append_log(data_dir(custom_data_dir), "INFO", "run start session=$session_id cwd=$root mode=$mode")
     if provider.resolve(cfg) is .Some(resolved) {
-        let model_result = provider.resolve_model_override(cfg, resolved, model_override)
+        let effective_model_override = if model_override.is_empty() && resumed { sticky_reply_model_override(cfg, prior) } else { model_override.clone() }
+        let model_result = provider.resolve_model_override(cfg, resolved, effective_model_override)
         if model_result.is_err() {
             if emit_run_failure(bridge, "crush: invalid --model override", started_ns) { return 1 }
             print_err("crush: invalid --model override")

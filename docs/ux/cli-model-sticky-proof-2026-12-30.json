@@ -1,0 +1,101 @@
+{
+  "blood_binary": "/tmp/crush-blood-dev4",
+  "blood_binary_sha256": "208260a752b372082939898c0c7036eb34e9e9bfe27f3dec0a9939134dadc01b",
+  "checks": {
+    "sticky_blood_passed": true,
+    "sticky_provider_sequence_equal": true,
+    "sticky_upstream_passed": true,
+    "unavailable_blood_passed": true,
+    "unavailable_provider_sequence_equal": true,
+    "unavailable_upstream_passed": true
+  },
+  "passed": true,
+  "scope_note": "non-interactive process restart semantics: a resumed session follows its last available assistant reply model; when that model is removed from configuration, it falls back to the configured default",
+  "sticky_blood": {
+    "checks": {
+      "first_succeeded": true,
+      "follow_model_expected": true,
+      "follow_succeeded": true
+    },
+    "first_returncode": 0,
+    "first_stderr": "",
+    "first_stdout": "bench-response-pin-cli\n",
+    "follow_returncode": 0,
+    "follow_stderr": "",
+    "follow_stdout": "bench-response-pin-cli-follow\n",
+    "label": "blood",
+    "passed": true,
+    "provider_models": [
+      {
+        "has_tools": true,
+        "model": "synthetic-two"
+      }
+    ]
+  },
+  "sticky_upstream": {
+    "checks": {
+      "first_succeeded": true,
+      "follow_model_expected": true,
+      "follow_succeeded": true
+    },
+    "first_returncode": 0,
+    "first_stderr": "",
+    "first_stdout": "bench-response-pin-cli\n",
+    "follow_returncode": 0,
+    "follow_stderr": "",
+    "follow_stdout": "bench-response-pin-cli-follow\n",
+    "label": "upstream",
+    "passed": true,
+    "provider_models": [
+      {
+        "has_tools": true,
+        "model": "synthetic-two"
+      }
+    ]
+  },
+  "suite": "cli_model_sticky",
+  "unavailable_blood": {
+    "checks": {
+      "first_succeeded": true,
+      "follow_model_expected": true,
+      "follow_succeeded": true
+    },
+    "first_returncode": 0,
+    "first_stderr": "",
+    "first_stdout": "bench-response-pin-cli\n",
+    "follow_returncode": 0,
+    "follow_stderr": "",
+    "follow_stdout": "bench-response-pin-cli-follow\n",
+    "label": "blood",
+    "passed": true,
+    "provider_models": [
+      {
+        "has_tools": true,
+        "model": "synthetic-model"
+      }
+    ]
+  },
+  "unavailable_upstream": {
+    "checks": {
+      "first_succeeded": true,
+      "follow_model_expected": true,
+      "follow_succeeded": true
+    },
+    "first_returncode": 0,
+    "first_stderr": "",
+    "first_stdout": "bench-response-pin-cli\n",
+    "follow_returncode": 0,
+    "follow_stderr": "",
+    "follow_stdout": "bench-response-pin-cli-follow\n",
+    "label": "upstream",
+    "passed": true,
+    "provider_models": [
+      {
+        "has_tools": true,
+        "model": "synthetic-model"
+      }
+    ]
+  },
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+}
