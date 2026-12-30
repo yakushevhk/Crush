@@ -218,8 +218,13 @@ pub struct Summary {
     pub id: str = "",
     pub uuid: str = "",
     pub title: str = "",
-    pub created_unix_ms: i64 = 0,
-    pub modified_unix_ms: i64 = 0,
+    pub created: str = "",
+    pub modified: str = "",
+}
+
+/// Format a Unix-millisecond timestamp in upstream session JSON's UTC RFC3339 shape.
+pub fn rfc3339_unix_ms(unix_ms: i64) -> str {
+    std.time.format_rfc3339(std.time.Timestamp { ns: unix_ms * 1_000_000 })
 }
 
 /// Resolve an exact session id or unique id prefix. The result uses str errors
@@ -319,4 +324,9 @@ test "session id prefix resolution requires uniqueness" {
     // covered through CLI end-to-end fixtures.
     assert "abcdef".starts_with("abc")
     assert !"abcdef".starts_with("abd")
+}
+
+test "session timestamps format as UTC RFC3339" {
+    assert rfc3339_unix_ms(0) == "1970-01-01T00:00:00Z"
+    assert rfc3339_unix_ms(1_764_000_000_000) == "2025-11-24T16:00:00Z"
 }

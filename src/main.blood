@@ -945,24 +945,27 @@ priv fn session_list_cmd(custom_data_dir: str, json_output: bool) -> u8 needs { 
             }
             return 0
         }
+        let metas: Vec<session.Meta> = []
+        for id in ids {
+            metas.push(session.load_meta(store, id)?)
+        }
+        metas.sort_by(|a: session.Meta, b: session.Meta| -> std.Ordering { b.updated_unix_ms.cmp(a.updated_unix_ms) })
         if json_output {
             let summaries: Vec<session.Summary> = []
-            for id in ids {
-                let meta = session.load_meta(store, id)?
-                summaries.push(session.Summary { id: id.clone(), uuid: id.clone(), title: meta.title.clone(), created_unix_ms: meta.created_unix_ms, modified_unix_ms: meta.updated_unix_ms })
+            for meta in metas {
+                summaries.push(session.Summary { id: meta.id.clone(), uuid: meta.id.clone(), title: meta.title.clone(), created: session.rfc3339_unix_ms(meta.created_unix_ms), modified: session.rfc3339_unix_ms(meta.updated_unix_ms) })
             }
             print_out(std.json.encode(summaries))?
             print_out("\n")?
             return 0
         }
         let out = ""
-        for id in ids {
-            out.push(id)
-            let maybe_meta: Option<session.Meta> = try { session.load_meta(store, id)? }
-            if maybe_meta is .Some(meta) {
-                out.push("\t")
-                out.push(meta.title)
-            }
+        for meta in metas {
+            out.push(meta.id[..if meta.id.len() < 7 { meta.id.len() } else { 7 }])
+            out.push(" ")
+            out.push(session.rfc3339_unix_ms(meta.created_unix_ms))
+            out.push(" ")
+            out.push(meta.title.replace("\n", " "))
             out.push("\n")
         }
         print_out(out)?
