@@ -100,7 +100,7 @@ def main():
         for side in ("upstream", "blood"):
             (root / side / "data").mkdir(parents=True)
         commands = {
-            "upstream": f"cd '{project}' && exec env TERM=xterm-256color '{upstream}' --cwd '{project}' --data-dir '{root}/upstream/data' --yolo",
+            "upstream": f"cd '{project}' && exec env TERM=xterm-256color CRUSH_DISABLE_METRICS=1 CRUSH_DISABLE_PROVIDER_AUTO_UPDATE=1 HTTPS_PROXY=http://127.0.0.1:1 NO_PROXY=127.0.0.1,localhost '{upstream}' --cwd '{project}' --data-dir '{root}/upstream/data' --yolo",
             "blood": f"cd '{project}' && exec env TERM=xterm-256color CRUSH_TUI=1 '{blood}' --cwd '{project}' --data-dir '{root}/blood/data' interactive --yolo",
         }
         for side in ("upstream", "blood"):
