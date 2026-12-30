@@ -55,7 +55,7 @@ Statuses:
 | `crush run --quiet` | planned | Spinner/output mode missing |
 | `crush run --verbose` | partial | Tool call start/completion diagnostics stream to stderr; full provider/event/log streaming pending |
 | `crush run --model/-m` | partial | Bare and provider-qualified overrides affect the outbound model; catalog disambiguation, validation, and small-model coupling pending |
-| `crush run --small-model` | partial | Flag parses and is carried through CLI options, but no secondary-model runtime consumer exists yet |
+| `crush run --small-model` | partial | Flag parses, overrides session metadata, and falls back to models.small metadata, but no secondary-model runtime consumer exists yet |
 | `crush run --reasoning-effort` | partial | Value is sent as OpenAI-compatible `reasoning_effort`; provider/model capability validation pending |
 | `crush acp` | planned | Agent Client Protocol endpoint missing |
 | `crush dirs` | partial | Prints data/config/cache paths; upstream exact layout still needs verification |

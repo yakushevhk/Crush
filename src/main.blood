@@ -228,6 +228,7 @@ priv fn run_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.
     let continue_recent = options.continue_recent
     let model_override = options.model
     let reasoning_effort = options.reasoning_effort.clone()
+    let small_model_override = options.small_model.clone()
     let root = effective_root(flag_cwd)
     let cfg = try { config.load_project_config(root)? } catch {
         std.sys.IoError { .. } => {
@@ -351,6 +352,17 @@ $arg_prompt" }
         }
         let selection = model_result.unwrap_or(resolved)
         selection.session_id = session_id.clone()
+        meta.large_model = selection.model.clone()
+        meta.small_model = small_model_override
+        if meta.small_model.is_empty() {
+            if cfg.models.lookup("small") is .Some(selected_small) {
+                meta.small_model = selected_small.model.clone()
+            }
+        }
+        try { let _ = session.save_meta(store, meta)? } catch {
+            std.sys.IoError { .. } => print_err("crush: warning: could not persist model metadata"),
+            std.Malformed { .. } => print_err("crush: warning: generated a malformed session path"),
+        }
         let effective_prompt = if context.len() > 0 {
             "Use this project context when answering.\n$context\n\nUser request:\n$prompt"
         } else {
