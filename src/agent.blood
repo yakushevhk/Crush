@@ -34,11 +34,44 @@ priv fn success(message: str, steps: u64, tool_calls: u64, move events: Vec<Tran
     AgentOutcome { text: message.clone(), steps, tool_calls, events, prompt_tokens, completion_tokens, total_tokens }
 }
 
-pub fn system_prompt(root: str, mode: str, prefix: str) -> str {
-    let base = "You are Crush, an AI coding assistant working in the project at $root. Use the provided tools to inspect and modify the project when needed. Prefer small exact edits. Do not invent file contents; inspect files before changing them. Permission mode is $mode. When the task is complete, answer concisely without calling more tools."
-    if prefix.is_empty() { base } else { "$prefix
 
-$base" }
+/// Inputs used to construct the model-visible system prompt without making
+/// adjacent string parameters easy to transpose.
+pub struct SystemPromptInput {
+    pub root: str = "",
+    pub mode: str = "",
+    pub prefix: str = "",
+    pub project_context: str = "",
+}
+
+pub fn system_prompt(input: SystemPromptInput) -> str {
+    let base = "You are Crush, an AI coding assistant working in the project at ${input.root}. Use the provided tools to inspect and modify the project when needed. Prefer small exact edits. Do not invent file contents; inspect files before changing them. Permission mode is ${input.mode}. When the task is complete, answer concisely without calling more tools."
+    if !input.project_context.is_empty() {
+        base.push("\n\n# Project-Specific Context\nMake sure to follow the instructions in the context below.\n<project_context>\n")
+        base.push(input.project_context)
+        base.push("</project_context>\n")
+    }
+    if input.prefix.is_empty() { base } else { "${input.prefix}\n\n$base" }
+}
+
+/// Read configured project context files in upstream discovery order. Files
+/// that disappear, cannot be read, or are not valid UTF-8 are skipped rather
+/// than preventing the agent from starting.
+pub fn project_context(root: str) -> str needs { std.sys.Fs } {
+    let out = ""
+    let paths = try { config.discover_context_files(root)? } catch {
+        std.sys.IoError { .. } => return out,
+    }
+    for path in paths {
+        let maybe_text: Option<str> = try { std.sys.Fs.read_text(path)? }
+        if maybe_text is .Some(text) {
+            out.push("<file path=\"$path\">\n")
+            out.push(text)
+            if !text.ends_with("\n") { out.push("\n") }
+            out.push("</file>\n")
+        }
+    }
+    out
 }
 
 priv fn invalid_arguments_result() -> tools.ToolResult {
@@ -101,7 +134,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
     let verbose = input.verbose
     let allowed_commands = input.allowed_commands
     let allowed_write_paths = input.allowed_write_paths
-    let messages: Vec<provider.ChatMessage> = [provider.system_message(system_prompt(root, mode, selection.system_prompt_prefix))]
+    let messages: Vec<provider.ChatMessage> = [provider.system_message(system_prompt(SystemPromptInput { root: root.clone(), mode: mode.clone(), prefix: selection.system_prompt_prefix.clone(), project_context: project_context(root) }))]
     for message in history {
         messages.push(message.clone())
     }
@@ -176,7 +209,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>) -> Ag
 }
 
 test "system prompt names project and permission mode" {
-    let prompt = system_prompt("/repo", "normal", "")
+    let prompt = system_prompt(SystemPromptInput { root: "/repo", mode: "normal" })
     assert prompt.contains("/repo")
     assert prompt.contains("normal")
 }

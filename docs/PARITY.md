@@ -126,7 +126,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | keybindings/themes/options | planned | TUI integration dependent |
 | plugins as trusted shell config | planned | Install/lock model pending |
 | schema generation | partial | Placeholder schema output only |
-| context files (`AGENTS.md`, `CRUSH.md`, etc.) | partial | Direct root-file discovery and concatenation implemented; recursive rules and prompt integration pending |
+| context files (`AGENTS.md`, `CRUSH.md`, etc.) | partial | Root-file discovery in upstream precedence order and project_context XML injection into the system prompt implemented; recursive rules, configured context_paths, symlink deduplication, and global context files pending |
 
 ## Provider/model parity
 
@@ -158,8 +158,8 @@ Each row corresponds to a tool implementation or closely related tool family in 
 | main coder agent | planned | Core conversational coding loop |
 | plan agent/mode | planned | Read-only planning behavior and handoff |
 | task subagent | planned | Isolated delegated tasks |
-| system prompt templates | planned | Context, environment, tools, instructions injection |
-| project context files | planned | AGENTS/CRUSH/CLAUDE/GEMINI variants |
+| system prompt templates | partial | Base prompt, provider prefix, permission mode, and project context injection implemented; full Go-template environment/git/tools/skills rendering pending |
+| project context files | partial | AGENTS/CRUSH/CLAUDE/GEMINI root variants load into the coder prompt; global and recursive forms pending |
 | message compaction | planned | Token-aware summaries and continuation |
 | cancellation/interruption | planned | Ctrl-C/ACP/server cancellation semantics |
 | parallel tool execution | planned | Upstream semantics need mirror tests |
