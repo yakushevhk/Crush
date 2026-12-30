@@ -70,6 +70,7 @@ class BenchHandler(BaseHTTPRequestHandler):
     drop_attempts = {}
     request_count = 0
     agent_count = 0
+    request_models = []
 
     def log_message(self, *args):
         pass
@@ -119,6 +120,8 @@ class BenchHandler(BaseHTTPRequestHandler):
         type(self).request_count += 1
         length = int(self.headers.get("content-length", "0"))
         payload = json.loads(self.rfile.read(length))
+        with type(self).lock:
+            type(self).request_models.append({"model": payload.get("model", ""), "has_tools": bool(payload.get("tools"))})
         has_tools = bool(payload.get("tools"))
         if has_tools:
             type(self).agent_count += 1
@@ -1104,6 +1107,7 @@ def main():
     BenchHandler.drop_attempts = {}
     BenchHandler.request_count = 0
     BenchHandler.agent_count = 0
+    BenchHandler.request_models = []
     server = ThreadingHTTPServer(("127.0.0.1", 0), BenchHandler)
     server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever, daemon=True)

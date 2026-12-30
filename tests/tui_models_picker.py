@@ -142,7 +142,57 @@ def run_multi(binary, label):
     return out
 
 
-def compare(upstream, blood, upstream_multi, blood_multi):
+def run_small(binary, label):
+    root = pathlib.Path(tempfile.mkdtemp(prefix=f"models-small-{label}-"))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), bp.BenchHandler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    project = bp.make_project(root, server.server_port)
+    cfg = json.loads((project / "crush.json").read_text())
+    cfg["providers"]["local"]["models"] = [{"id": "synthetic-model", "name": "Synthetic One"}, {"id": "synthetic-two", "name": "Synthetic Two"}]
+    (project / "crush.json").write_text(json.dumps(cfg))
+    data = root / "data"
+    data.mkdir()
+    global_data = root / "global-data"
+    session, _pid = bp.launch(binary, label, project, data, 120, 30, f"small{label}", global_data=global_data)
+    out = {"label": label, "passed": False}
+    try:
+        checks = {}
+        checks["ready"] = bp.wait_text(session, "Ready", timeout=8)[0]
+        bp.send(session, "C-l")
+        time.sleep(0.55)
+        bp.send(session, "Tab")
+        time.sleep(0.25)
+        out["small_before"] = bp.capture(session)
+        bp.send(session, "Down")
+        time.sleep(0.08)
+        bp.send(session, "Enter")
+        time.sleep(0.55)
+        out["after_select"] = bp.capture(session)
+        checks["sidebar_large_unchanged"] = "◇ Synthetic One via local" in out["after_select"]
+        checks["small_notice_seen"] = "Small model changed to Synthetic Two" in out["after_select"]
+        global_file = global_data / "crush.json"
+        out["global_config"] = json.loads(global_file.read_text()) if global_file.exists() else {}
+        checks["global_small_saved"] = out["global_config"].get("models", {}).get("small", {}) == {"model": "synthetic-two", "provider": "local"}
+        checks["global_small_recent_saved"] = (out["global_config"].get("recent_models", {}).get("small") or [{}])[0] == {"model": "synthetic-two", "provider": "local"}
+        bp.BenchHandler.request_models = []
+        bp.type_prompt(session, "small-proof")
+        checks["agent_response_seen"] = bp.wait_token(session, "bench-response-small-proof", timeout=8)[0]
+        time.sleep(0.35)
+        out["provider_request_models"] = list(bp.BenchHandler.request_models)
+        title_requests = [row for row in out["provider_request_models"] if not row.get("has_tools")]
+        agent_requests = [row for row in out["provider_request_models"] if row.get("has_tools")]
+        checks["small_model_used_for_title"] = bool(title_requests) and title_requests[0].get("model") == "synthetic-two"
+        checks["large_model_used_for_agent"] = bool(agent_requests) and agent_requests[0].get("model") == "synthetic-model"
+        out["passed"] = all(checks.values())
+        out["checks"] = checks
+    finally:
+        subprocess.run(["tmux", "kill-session", "-t", session], capture_output=True)
+        server.shutdown()
+    return out
+
+
+def compare(upstream, blood, upstream_multi, blood_multi, upstream_small, blood_small):
     return {
         "initial_central_equal": central_lines(upstream["initial"]) == central_lines(blood["initial"]),
         "small_central_equal": central_lines(upstream["small"]) == central_lines(blood["small"]),
@@ -156,6 +206,11 @@ def compare(upstream, blood, upstream_multi, blood_multi):
         "global_recent_large_equal": upstream_multi["global_config"].get("recent_models", {}).get("large") == blood_multi["global_config"].get("recent_models", {}).get("large"),
         "upstream_passed": upstream["passed"],
         "blood_passed": blood["passed"],
+        "small_before_central_equal": central_lines(upstream_small["small_before"]) == central_lines(blood_small["small_before"]),
+        "small_selection_passed": upstream_small["passed"] and blood_small["passed"],
+        "small_provider_sequence_equal": upstream_small["provider_request_models"] == blood_small["provider_request_models"],
+        "global_small_equal": upstream_small["global_config"].get("models", {}).get("small") == blood_small["global_config"].get("models", {}).get("small"),
+        "global_recent_small_equal": upstream_small["global_config"].get("recent_models", {}).get("small") == blood_small["global_config"].get("recent_models", {}).get("small"),
     }
 
 
@@ -166,7 +221,9 @@ def main():
     blood = run(blood_bin, "blood")
     upstream_multi = run_multi(upstream_bin, "upstream")
     blood_multi = run_multi(blood_bin, "blood")
-    checks = compare(upstream, blood, upstream_multi, blood_multi)
+    upstream_small = run_small(upstream_bin, "upstream")
+    blood_small = run_small(blood_bin, "blood")
+    checks = compare(upstream, blood, upstream_multi, blood_multi, upstream_small, blood_small)
     report = {
         "suite": "tui_models_picker",
         "upstream_binary": upstream_bin,
@@ -179,12 +236,18 @@ def main():
         "blood_checks": blood["checks"],
         "upstream_multi_checks": upstream_multi["checks"],
         "blood_multi_checks": blood_multi["checks"],
+        "upstream_small_checks": upstream_small["checks"],
+        "blood_small_checks": blood_small["checks"],
+        "upstream_small_provider_models": upstream_small["provider_request_models"],
+        "blood_small_provider_models": blood_small["provider_request_models"],
         "upstream_small_central": central_lines(upstream["small"]),
         "blood_small_central": central_lines(blood["small"]),
         "upstream_restart_models_central": central_lines(upstream_multi["restart_models"]),
         "blood_restart_models_central": central_lines(blood_multi["restart_models"]),
         "upstream_reopen_models_central": central_lines(upstream_multi["reopen_models"]),
         "blood_reopen_models_central": central_lines(blood_multi["reopen_models"]),
+        "upstream_small_before_central": central_lines(upstream_small["small_before"]),
+        "blood_small_before_central": central_lines(blood_small["small_before"]),
         "scope_note": "configured local fixture plus compact Catwalk v3.14.11 catalog; initial, small-mode, and measured prism filter rows are covered, while auth/actions/recents/mouse remain open",
     }
     print(json.dumps(report, indent=2, sort_keys=True))

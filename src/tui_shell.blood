@@ -10,6 +10,7 @@ pub struct TuiShellOptions {
     pub mode: str = "normal",
     pub session: str = "",
     pub model: str = "",
+    pub small_model: str = "",
 }
 
 pub struct TuiAgentJob {
@@ -23,6 +24,7 @@ pub struct TuiAgentJob {
     pub requested_session: str = "",
     pub continue_recent: bool = false,
     pub model: str = "",
+    pub small_model: str = "",
     pub mode: str = "normal",
     pub instructions: str = "",
     pub compaction_preview: bool = true,
@@ -52,6 +54,9 @@ priv struct TuiShellState {
     model: str = "",
     provider: str = "",
     model_id: str = "",
+    small_provider: str = "",
+    small_model_id: str = "",
+    small_model_title: str = "",
     configured_models: Vec<ModelPickerItem> = [],
     recent_large_models: Vec<ModelPickerItem> = [],
     recent_small_models: Vec<ModelPickerItem> = [],
@@ -2320,6 +2325,11 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
     }
 }
 
+priv fn tui_small_model_override(state: TuiShellState) -> str {
+    if state.small_provider.is_empty() || state.small_model_id.is_empty() { return "" }
+    "${state.small_provider}/${state.small_model_id}"
+}
+
 priv fn tui_start_agent_prompt(mut state: TuiShellState, prompt: str, instructions: str, compaction_preview: bool, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> bool needs { std.sys.Random } {
     tui_push_line(mut state, "┃USER┃$prompt")
     tui_push_line(mut state, "")
@@ -2333,7 +2343,7 @@ priv fn tui_start_agent_prompt(mut state: TuiShellState, prompt: str, instructio
     let requested_session = if fresh_session || state.session.is_empty() { "" } else { state.session.clone() }
     let continue_recent = state.session.is_empty()
     if fresh_session { state.session = "" }
-    if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone(), meta: prompt != "/compact", inprocess, prompt: prompt.clone(), data_dir: state.data_dir.clone(), requested_session, continue_recent, model: state.model.clone(), mode: state.mode.clone(), instructions: instructions.clone(), compaction_preview }) is .Ok {
+    if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone(), meta: prompt != "/compact", inprocess, prompt: prompt.clone(), data_dir: state.data_dir.clone(), requested_session, continue_recent, model: state.model.clone(), small_model: tui_small_model_override(state), mode: state.mode.clone(), instructions: instructions.clone(), compaction_preview }) is .Ok {
         randomize_tui_placeholders(mut state)
         tui_animation_control(anim_sink, true)
         state.agent_busy = true
@@ -2691,22 +2701,26 @@ priv fn small_model_picker_items(state: TuiShellState) -> Vec<ModelPickerItem> {
         for recent in state.recent_small_models { out.push(recent.clone()) }
         out.push(ModelPickerItem { selectable: false, spacer: true, group_title: "Recently used" })
     }
-    if !state.model_id.is_empty() {
-        out.push(ModelPickerItem { title: state.provider.clone(), selectable: false, group_header: true, configured_group: true, group_title: state.provider.clone() })
+    if !state.small_model_id.is_empty() {
+        out.push(ModelPickerItem { title: state.small_provider.clone(), selectable: false, group_header: true, configured_group: true, group_title: state.small_provider.clone() })
+        let added_configured = false
         if state.configured_models.len() > 0u64 {
             for configured in state.configured_models {
+                if configured.provider != state.small_provider { continue }
                 let item = configured.clone()
-                item.group_title = state.provider.clone()
+                item.group_title = state.small_provider.clone()
                 item.configured_group = true
+                added_configured = true
                 out.push(item)
             }
-        } else {
-            let item = model_picker_item(state.provider, state.model_id, state.model_id)
-            item.group_title = state.provider.clone()
+        }
+        if !added_configured {
+            let item = model_picker_item(state.small_provider, state.small_model_id, state.small_model_id)
+            item.group_title = state.small_provider.clone()
             item.configured_group = true
             out.push(item)
         }
-        out.push(ModelPickerItem { selectable: false, spacer: true, group_title: state.provider.clone() })
+        out.push(ModelPickerItem { selectable: false, spacer: true, group_title: state.small_provider.clone() })
     }
     let catalog_start = state.models_items.len()
     for index in 0u64..state.models_items.len() {
@@ -3199,6 +3213,11 @@ priv fn tui_child_base_command(state: TuiShellState) -> str {
         command.push(" --model ")
         command.push(shell_quote(state.model))
     }
+    let small_model = tui_small_model_override(state)
+    if !small_model.is_empty() {
+        command.push(" --small-model ")
+        command.push(shell_quote(small_model))
+    }
     command
 }
 
@@ -3446,6 +3465,7 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
                         requested_session: job.requested_session.clone(),
                         continue_recent: job.continue_recent,
                         model: job.model.clone(),
+                        small_model: job.small_model.clone(),
                         read_stdin: false,
                         interactive: true,
                         fire_session_start: true,
@@ -3809,7 +3829,9 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 state.models_scroll_offset = 0u64
                 let type_matches = filtered_model_picker_items(state)
                 for item_index in 0u64..type_matches.len() {
-                    if type_matches[item_index].selectable && type_matches[item_index].provider == state.provider && type_matches[item_index].id == state.model_id {
+                    let current_provider = if state.models_type_small { state.small_provider.clone() } else { state.provider.clone() }
+                    let current_model = if state.models_type_small { state.small_model_id.clone() } else { state.model_id.clone() }
+                    if type_matches[item_index].selectable && type_matches[item_index].provider == current_provider && type_matches[item_index].id == current_model {
                         state.models_selected = item_index
                         state.models_scroll_offset = item_index
                         break
@@ -3833,15 +3855,23 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 state.models_selected = 0u64
                 state.models_scroll_offset = 0u64
                 if selected.selectable {
-                    if selected.provider == state.provider && selected.id == state.model_id {
+                    let current_provider = if state.models_type_small { state.small_provider.clone() } else { state.provider.clone() }
+                    let current_model = if state.models_type_small { state.small_model_id.clone() } else { state.model_id.clone() }
+                    if selected.provider == current_provider && selected.id == current_model {
                         state.status = "model unchanged"
                     } else if selected.provider == "hyper" {
                         state.status = "Hyper authentication/model switching parity pending"
                     } else {
-                        state.model_id = selected.id.clone()
-                        state.provider = selected.provider.clone()
-                        state.model = selected.id.clone()
-                        state.model_title = selected.title.clone()
+                        if state.models_type_small {
+                            state.small_model_id = selected.id.clone()
+                            state.small_provider = selected.provider.clone()
+                            state.small_model_title = selected.title.clone()
+                        } else {
+                            state.model_id = selected.id.clone()
+                            state.provider = selected.provider.clone()
+                            state.model = "${selected.provider}/${selected.id}"
+                            state.model_title = selected.title.clone()
+                        }
                         let model_type = if state.models_type_small { "small" } else { "large" }
                         state.notice = if state.models_type_small { "Small model changed to ${selected.title}" } else { "Large model changed to ${selected.title}" }
                         let _saved = try {
@@ -4355,12 +4385,18 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     defer std.sync.Channel.release(inbox)
     let provider = ""
     let model_id = options.model.clone()
+    let small_provider = ""
+    let small_model_id = ""
     let configured_models: Vec<ModelPickerItem> = []
     try {
         let cfg = config.load_project_config(options.root)?
         if cfg.models.lookup("large") is .Some(selected) {
             provider = selected.provider.clone()
             if model_id.is_empty() { model_id = selected.model.clone() }
+        }
+        if cfg.models.lookup("small") is .Some(selected_small) {
+            small_provider = selected_small.provider.clone()
+            small_model_id = selected_small.model.clone()
         }
         for provider_name in cfg.providers.keys_view() {
             if cfg.providers.lookup(provider_name) is .Some(provider_cfg) {
@@ -4392,9 +4428,29 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         std.Malformed { .. } => false,
         std.json.Bad { .. } => false,
     }
+    if small_model_id.is_empty() {
+        small_provider = provider.clone()
+        small_model_id = model_id.clone()
+    }
+    if !options.small_model.is_empty() {
+        let override_provider = small_provider.clone()
+        let override_model = options.small_model.clone()
+        if (try options.small_model.find("/")) is .Ok(at) {
+            override_provider = options.small_model[..at].clone()
+            override_model = options.small_model[at + 1..options.small_model.len()].clone()
+        }
+        if !override_provider.is_empty() && !override_model.is_empty() {
+            small_provider = override_provider
+            small_model_id = override_model
+        }
+    }
     let model_title = model_id.clone()
     for configured in configured_models {
         if configured.provider == provider && configured.id == model_id { model_title = configured.title.clone() }
+    }
+    let small_model_title = small_model_id.clone()
+    for configured in configured_models {
+        if configured.provider == small_provider && configured.id == small_model_id { small_model_title = configured.title.clone() }
     }
     let invoked_as = if std.os.args().len() > 0 { std.os.args()[0].clone() } else { "crush" }
     let binary = try { std.os.self_path()? } catch { std.os.Errno { .. } => invoked_as }
@@ -4402,7 +4458,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let logo_index = try { std.rand.below(5)? } catch { std.os.Errno { .. } => 0u64 }
     let logo_step5 = logo_index
     let logo_step4 = try { std.rand.below(4)? } catch { std.os.Errno { .. } => 0u64 }
-    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model, provider, model_id, configured_models, recent_large_models, recent_small_models, model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") }
+    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model, provider, model_id, small_provider, small_model_id, small_model_title, configured_models, recent_large_models, recent_small_models, model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") }
     randomize_tui_placeholders(mut state)
     let jobs = std.sync.Channel.new<TuiAgentJob>(16)
     defer std.sync.Channel.release(jobs)
