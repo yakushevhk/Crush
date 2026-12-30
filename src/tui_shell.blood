@@ -4,10 +4,25 @@
 /// fallback until agent execution is moved onto a worker task.
 namespace crush
 
+pub struct TuiShellOptions {
+    pub root: str = ".",
+    pub data_dir: str = "",
+    pub mode: str = "normal",
+    pub session: str = "",
+    pub model: str = "",
+}
+
 priv struct TuiShellState {
     input: tui.TextInputState,
     lines: Vec<str> = [],
     status: str = "ready",
+    root: str = ".",
+    data_dir: str = "",
+    mode: str = "normal",
+    agent_enabled: bool = false,
+    binary: str = "",
+    session: str = "",
+    model: str = "",
 }
 
 priv fn tui_push_line(mut state: TuiShellState, move line: str) {
@@ -45,7 +60,81 @@ priv fn tui_shell_message(mut state: TuiShellState, _msg: u8) -> tui.Action {
     .Redraw
 }
 
-priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8]) -> tui.Action {
+priv fn shell_quote(text: str) -> str {
+    let out = "'"
+    for c in text.chars() {
+        if c == '\'' {
+            out.push("'\"'\"'")
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    out.push("'")
+    out
+}
+
+priv fn tui_child_command(state: TuiShellState, prompt: str) -> str {
+    let command = "cd "
+    command.push(shell_quote(state.root))
+    command.push(" && env -u CRUSH_TUI ")
+    command.push(shell_quote(state.binary))
+    command.push(" --cwd ")
+    command.push(shell_quote(state.root))
+    if !state.data_dir.is_empty() {
+        command.push(" --data-dir ")
+        command.push(shell_quote(state.data_dir))
+    }
+    if state.session.is_empty() {
+        command.push(" --continue")
+    } else {
+        command.push(" --session ")
+        command.push(shell_quote(state.session))
+    }
+    if state.mode == "yolo" { command.push(" --yolo") }
+    if state.mode == "sysadmin" { command.push(" --sysadmin") }
+    if state.mode == "normal" { command.push(" --normal") }
+    if !state.model.is_empty() {
+        command.push(" --model ")
+        command.push(shell_quote(state.model))
+    }
+    command.push(" run ")
+    command.push(shell_quote(prompt))
+    command
+}
+
+priv fn append_output_lines(mut state: TuiShellState, output: str) {
+    for line in output.lines() {
+        if !line.trim().is_empty() {
+            tui_push_line(mut state, line.clone())
+        }
+    }
+}
+
+priv fn run_tui_child_prompt(mut state: TuiShellState, prompt: str) needs { std.sys.Env, std.sys.Process } {
+    state.status = "running child agent"
+    let command = tui_child_command(state, prompt)
+    try {
+        let cmd = std.sys.shell_command(command)
+        cmd.cwd = state.root.clone()
+        cmd.timeout_ns = 120_000_000_000
+        let output = std.sys.Process.run(cmd)?
+        append_output_lines(mut state, output.stdout)
+        if !output.stderr.trim().is_empty() { append_output_lines(mut state, output.stderr) }
+        state.status = "ready"
+    } catch {
+        std.sys.Nonzero { output } => {
+            append_output_lines(mut state, output.stdout)
+            append_output_lines(mut state, output.stderr)
+            state.status = "child agent failed"
+        },
+        std.sys.IoError { .. } => {
+            tui_push_line(mut state, "agent subprocess failed to start or timed out")
+            state.status = "child agent failed"
+        },
+    }
+}
+
+priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8]) -> tui.Action needs { std.sys.Env, std.sys.Process } {
     if ev is .Key { code, mods, kind, .. } {
         let action = state.input.handle_key(tui.KeyEvent { code, mods, kind })
         if action is .Submit {
@@ -56,8 +145,9 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8])
             if prompt == "/exit" || prompt == "/quit" {
                 return .Quit
             }
-            tui_push_line(mut state, "full-screen agent execution is still being wired; use line interactive mode for live prompts")
-            state.status = "agent worker pending"
+            if state.agent_enabled {
+                run_tui_child_prompt(mut state, prompt)
+            }
         }
         if action is .Cancel { return .Quit }
         return .Redraw
@@ -68,14 +158,16 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8])
 /// Run the bootstrapped full-screen shell. It currently proves native
 /// terminal rendering, resize handling, keyboard editing, scroll layout, and
 /// submission state without replacing the proven line-oriented agent path.
-pub fn run_tui_shell() -> u8 needs { std.sys.Env, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, std.sys.Process, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
     let config = tui.RunConfig { title: "Crush" }
     let rt = tui.Runtime.new<u8>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
     let wake = terminal.WakeChannel.open()
     defer terminal.WakeChannel.close(move wake)
     let inbox = std.sync.Channel.new<u8>(16)
     defer std.sync.Channel.release(inbox)
-    let state = TuiShellState { input: tui.TextInputState.single_line() }
+    let invoked_as = if std.os.args().len() > 0 { std.os.args()[0].clone() } else { "crush" }
+    let binary = try { std.os.self_path()? } catch { std.os.Errno { .. } => invoked_as }
+    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: options.mode, agent_enabled: true, binary, session: options.session, model: options.model }
     let status = tui.run(
         mut rt,
         mut state,
@@ -100,9 +192,11 @@ test "tui shell draws bootstrapped transcript and prompt" {
 
 test "tui shell enter records a submission" {
     let state = TuiShellState { input: tui.TextInputState.single_line().with_text("hello") }
-    let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "")
-    assert action is .Redraw
+    provide { std.sys.Host } {
+        let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "")
+        assert action is .Redraw
+    }
     assert state.input.is_empty()
-    assert state.lines.len() == 2
+    assert state.lines.len() == 1
     assert state.lines[0] == "> hello"
 }
