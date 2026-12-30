@@ -214,20 +214,60 @@ priv fn interactive_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.
         print_out("crush interactive (line-oriented bootstrap; full TUI pending)\ntype /exit or press EOF to quit\n")?
         let session_active = false
         let had_turn = false
+        let active_model = options.model.clone()
+        let active_session = options.requested_session.clone()
+        let active_continue = options.requested_session.is_empty()
         while true {
             print_out("crush> ")?
             if terminal_io.read_line()? is .Some(line) {
             let prompt = line.trim()
             if prompt.is_empty() { continue }
             if prompt == "/exit" || prompt == "/quit" { break }
+            if prompt == "/model" {
+                if active_model.is_empty() {
+                    print_out("active model: configured default\n")?
+                } else {
+                    print_out("active model: $active_model\n")?
+                }
+                continue
+            }
+            if prompt.starts_with("/model ") {
+                let requested_model = prompt[7..].trim()
+                if requested_model.is_empty() || !requested_model.contains("/") {
+                    print_err("usage: /model provider/model")
+                    continue
+                }
+                active_model = requested_model.clone()
+                print_out("active model: $active_model\n")?
+                continue
+            }
+            if prompt == "/session" {
+                if active_session.is_empty() {
+                    print_out("active session: latest\n")?
+                } else {
+                    print_out("active session: $active_session\n")?
+                }
+                continue
+            }
+            if prompt.starts_with("/session ") {
+                let requested_session = prompt[9..].trim()
+                if requested_session.is_empty() {
+                    print_err("usage: /session id-or-prefix")
+                    continue
+                }
+                active_session = requested_session.clone()
+                active_continue = false
+                print_out("active session: $active_session\n")?
+                continue
+            }
             let run_options = RunOptions {
                 words: [prompt],
                 custom_data_dir: options.custom_data_dir.clone(),
                 flag_cwd: options.flag_cwd.clone(),
                 mode: options.mode.clone(),
-                requested_session: options.requested_session.clone(),
-                continue_recent: options.requested_session.is_empty(),
-                model: options.model.clone(),
+                requested_session: active_session.clone(),
+                continue_recent: active_continue,
+                model: active_model.clone(),
                 small_model: options.small_model.clone(),
                 reasoning_effort: options.reasoning_effort.clone(),
                 verbose: options.verbose,

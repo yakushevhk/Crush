@@ -210,7 +210,7 @@ Each row corresponds to a tool implementation or closely related tool family in 
 
 | Interface | Status | Notes |
 | --- | --- | --- |
-| interactive chat TUI | partial | Basic prompt/response loop and question prompts exist with typeahead-safe unbuffered line input; simple `@path` mentions expand to upstream-shaped text attachments; full-screen chat/editor/status/model picker/fuzzy completion/permission dialogs still pending |
+| interactive chat TUI | partial | Basic prompt/response loop and question prompts exist with typeahead-safe unbuffered line input; simple `@path` mentions expand to upstream-shaped text attachments; line-oriented `/model` runtime switching and `/session` selection commands exist; full-screen chat/editor/status/model picker/fuzzy completion/permission dialogs still pending |
 | markdown/syntax rendering | planned | Blood `md`/`syntax`/terminal packages under evaluation |
 | diff rendering | planned | Edit previews and file diffs |
 | spinner/progress/elapsed time | planned | Agent/tool progress |
