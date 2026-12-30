@@ -1,0 +1,42 @@
+{
+  "checks": {
+    "deny_case_completed": true,
+    "deny_case_exit_zero": true,
+    "deny_case_no_errors": true,
+    "deny_case_two_prompts": true,
+    "once_case_completed": true,
+    "once_case_exit_zero": true,
+    "once_case_no_errors": true,
+    "once_case_two_prompts": true,
+    "session_case_completed": true,
+    "session_case_exit_zero": true,
+    "session_case_no_errors": true,
+    "session_case_one_prompt": true
+  },
+  "deny": {
+    "agent_requests": 3,
+    "errors": [],
+    "prompt_count": 2,
+    "returncode": 0,
+    "stderr": "",
+    "stdout": "crush interactive (line-oriented bootstrap; full TUI pending)\ntype /exit or press EOF to quit\ncrush> \nPermission required: allow bash `printf permission-hit`? [y]es once/[s]ession exact/[p]rogram/[N]o \nPermission required: allow bash `printf permission-hit`? [y]es once/[s]ession exact/[p]rogram/[N]o permission-workflow-complete\ncrush> \n"
+  },
+  "once": {
+    "agent_requests": 3,
+    "errors": [],
+    "prompt_count": 2,
+    "returncode": 0,
+    "stderr": "",
+    "stdout": "crush interactive (line-oriented bootstrap; full TUI pending)\ntype /exit or press EOF to quit\ncrush> \nPermission required: allow bash `printf permission-hit`? [y]es once/[s]ession exact/[p]rogram/[N]o \nPermission required: allow bash `printf permission-hit`? [y]es once/[s]ession exact/[p]rogram/[N]o permission-workflow-complete\ncrush> \n"
+  },
+  "passed": true,
+  "session": {
+    "agent_requests": 3,
+    "errors": [],
+    "prompt_count": 1,
+    "returncode": 0,
+    "stderr": "",
+    "stdout": "crush interactive (line-oriented bootstrap; full TUI pending)\ntype /exit or press EOF to quit\ncrush> \nPermission required: allow bash `printf permission-hit`? [y]es once/[s]ession exact/[p]rogram/[N]o permission-workflow-complete\ncrush> \n"
+  },
+  "suite": "permissions_interactive"
+}
