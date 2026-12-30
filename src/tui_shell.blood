@@ -730,7 +730,7 @@ priv fn transcript_visual_line_rows(line: str, width: u64) -> u64 {
 
 priv fn transcript_follow_offset(state: TuiShellState, root_height: u16, terminal_width: u16, transcript_width: u16) -> u32 {
     let root_rows = root_height.to_u64()
-    let chrome_rows = if terminal_width >= 120u16 && root_rows >= 30u64 { 7u64 } else { 9u64 }
+    let chrome_rows = if terminal_width >= 120u16 && root_rows >= 30u64 { 7u64 } else { 9u64 } + if state.plan_handoff_open && !state.plan_handoff_editing && terminal_width < 66u16 { 2u64 } else { 0u64 }
     let viewport_rows = if root_rows > chrome_rows { root_rows - chrome_rows } else { 1u64 }
     let visual_rows = 0u64
     for line in state.lines {
@@ -1543,16 +1543,29 @@ priv fn render_plan_handoff<Msg>(mut v: tui.View<Msg>, state: TuiShellState) {
         v.text("")
         v.text("")
     } else {
-        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-            v.span("    ", tui.Style {})
-            let labels = ["Start coding", "Code with YOLO", "Revise plan"]
+        let labels = ["Start coding", "Code with YOLO", "Revise plan"]
+        if state.window_width < 66u16 {
             for index in 0u64..3u64 {
-                if index > 0u64 { v.span("     ", tui.Style {}) }
-                let selected = !state.chat_focused && state.plan_handoff_selected == index
-                let style = if selected { tui.Style { foreground: ansi256(235u8), background: ansi256(255u8), bold: true } } else if state.chat_focused { ansi_style(250u8) } else { ansi_style(102u8) }
-                v.span(" ", style)
-                v.span(labels[index], style)
-                v.span(" ", style)
+                v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                    v.span("    ", tui.Style {})
+                    let selected = !state.chat_focused && state.plan_handoff_selected == index
+                    let style = if selected { tui.Style { foreground: ansi256(235u8), background: ansi256(255u8), bold: true } } else if state.chat_focused { ansi_style(250u8) } else { ansi_style(102u8) }
+                    v.span(" ", style)
+                    v.span(labels[index], style)
+                    v.span(" ", style)
+                }
+            }
+        } else {
+            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                v.span("    ", tui.Style {})
+                for index in 0u64..3u64 {
+                    if index > 0u64 { v.span("     ", tui.Style {}) }
+                    let selected = !state.chat_focused && state.plan_handoff_selected == index
+                    let style = if selected { tui.Style { foreground: ansi256(235u8), background: ansi256(255u8), bold: true } } else if state.chat_focused { ansi_style(250u8) } else { ansi_style(102u8) }
+                    v.span(" ", style)
+                    v.span(labels[index], style)
+                    v.span(" ", style)
+                }
             }
         }
         v.text("")
@@ -3221,7 +3234,15 @@ priv fn tui_small_model_override(state: TuiShellState) -> str {
 }
 
 priv fn plan_handoff_choice_at(col: u32, row: u32, width: u16, height: u16) -> Option<u64> {
-    if width < 66u16 || height < 12u16 { return .None }
+    if height < 12u16 { return .None }
+    if width < 66u16 {
+        if col < 5u32 || col > 21u32 { return .None }
+        let first = height.to_u32() - 7u32
+        if row == first { return .Some(0u64) }
+        if row == first + 1u32 { return .Some(1u64) }
+        if row == first + 2u32 { return .Some(2u64) }
+        return .None
+    }
     if row != height.to_u32() - 5u32 { return .None }
     if col >= 5u32 && col <= 21u32 { return .Some(0u64) }
     if col >= 23u32 && col <= 43u32 { return .Some(1u64) }
@@ -4139,7 +4160,7 @@ priv fn plan_fit_text(text: str, width: u64) -> str {
 }
 
 priv fn render_plan_card_line<Msg>(mut v: tui.View<Msg>, line: str, wrap_width: u64, focus_line: bool) {
-    let border_width = if wrap_width > 82u64 { 82u64 } else { wrap_width }
+    let border_width = if wrap_width > 120u64 { 120u64 } else { wrap_width }
     if border_width < 12u64 { return }
     let inner_width = border_width - 6u64
     let border_style = ansi_style(99u8)
@@ -6478,3 +6499,5 @@ test "narrow transcript follow accounts for markdown quote spacing" {
     assert transcript_visual_line_rows("> quote ~~old~~", 54u64) == 2u64
     assert transcript_follow_offset(state, 20u16, 60u16, 54u16) == 1u32
 }
+
+
