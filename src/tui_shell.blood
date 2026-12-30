@@ -128,6 +128,7 @@ priv struct TuiShellState {
     help_expanded: bool = false,
     transcript_scrollback: u32 = 0u32,
     transcript_scrollbar_seen: bool = false,
+    chat_focused: bool = false,
     models_items: Vec<ModelPickerItem> = [],
     animation_active: bool = false,
     animation_frame: u64 = 0,
@@ -1162,7 +1163,11 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
     v.text("")
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         if normal_mode {
-            v.span("  > ", tui.Style { foreground: ansi256(49u8), bold: true })
+            if state.chat_focused {
+                v.span("::: ", ansi_style(59u8))
+            } else {
+                v.span("  > ", tui.Style { foreground: ansi256(49u8), bold: true })
+            }
             if running {
                 v.span(state.working_placeholder, ansi_style(59u8))
             } else {
@@ -1226,9 +1231,9 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
             let help_width = if main_width > 15u64 { main_width - 15u64 } else { 0u64 }
             let hints: Vec<(str, str)> = []
             if normal_mode && running { hints.push(("esc", if state.queued_prompts.len() > 0u64 { "clear queue" } else { "cancel" })) }
-            hints.push(("tab", "focus chat"))
+            hints.push(("tab", if state.chat_focused { "focus editor" } else { "focus chat" }))
             hints.push(("shift+tab", "mode"))
-            hints.push(("/ or ctrl+p", "commands"))
+            hints.push((if state.chat_focused { "ctrl+p" } else { "/ or ctrl+p" }, "commands"))
             hints.push(("ctrl+l", "models"))
             hints.push(("ctrl+b", "toggle sidebar"))
             hints.push(("ctrl+j", "newline"))
@@ -1326,9 +1331,15 @@ priv fn clear_animation_line(mut state: TuiShellState) {
     state.animation_label = ""
 }
 
-priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme, terminal_width: u16, wrap_width: u64, animation_frame: u64, animation_label: str) {
+priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme, terminal_width: u16, wrap_width: u64, animation_frame: u64, animation_label: str, focus_line: bool) {
     if line.is_empty() {
-        v.text("")
+        if focus_line {
+            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                v.span("▌", ansi_style(49u8))
+            }
+        } else {
+            v.text("")
+        }
     } else if line.starts_with("┃ANIM┃") {
         render_animation_line(mut v, animation_frame, animation_label)
     } else if line.starts_with("┃COMPACTSCI┃") {
@@ -1487,14 +1498,14 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             } else {
                 for chunk in wrap_ascii_text(plain, narrow_width) {
                     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-                        v.span("  ", tui.Style {})
+                        v.span(if focus_line { "▌ " } else { "  " }, if focus_line { ansi_style(49u8) } else { tui.Style {} })
                         v.span(chunk, ansi_style(251u8))
                     }
                 }
             }
         } else {
             v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-                v.span("  ", tui.Style {})
+                v.span(if focus_line { "▌ " } else { "  " }, if focus_line { ansi_style(49u8) } else { tui.Style {} })
                 push_inline_markup_spans(mut v, line, theme)
             }
         }
@@ -2352,7 +2363,22 @@ priv fn render_transcript_lines<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
     let in_code = false
     let lexer = syntax.start("")
     let spans: Vec<syntax.Span> = []
-    for line in state.lines {
+    let in_assistant = false
+    for line_index in 0u64..state.lines.len() {
+        let line = state.lines[line_index].clone()
+        let special = line.starts_with("┃") || line.starts_with("@@")
+        let blank_has_more_assistant_text = false
+        if line.is_empty() && in_assistant {
+            for lookahead in line_index + 1u64..state.lines.len() {
+                let future = state.lines[lookahead].clone()
+                if future.starts_with("┃META┃") { break }
+                if !future.is_empty() {
+                    blank_has_more_assistant_text = true
+                    break
+                }
+            }
+        }
+        let focus_line = state.chat_focused && in_assistant && !line.starts_with("┃META┃") && (!line.is_empty() || blank_has_more_assistant_text)
         if line.starts_with("```") {
             if in_code {
                 in_code = false
@@ -2366,7 +2392,12 @@ priv fn render_transcript_lines<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
             }
             render_code_line(mut v, line, theme, mut lexer, mut spans)
         } else {
-            render_transcript_markup_line(mut v, line, theme, terminal_width, wrap_width, state.animation_frame, state.animation_label)
+            render_transcript_markup_line(mut v, line, theme, terminal_width, wrap_width, state.animation_frame, state.animation_label, focus_line)
+        }
+        if line.starts_with("┃USER┃") || line.starts_with("┃META┃") {
+            in_assistant = false
+        } else if !line.is_empty() && !special {
+            in_assistant = true
         }
     }
     if state.lines.len() > 0u64 {
@@ -4559,6 +4590,29 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             }
             return .Redraw
         }
+        if kind != terminal.KEY_RELEASE && code == terminal.KEY_TAB && (mods & terminal.MOD_CTRL) == 0 && (mods & terminal.MOD_SHIFT) == 0 {
+            state.chat_focused = !state.chat_focused
+            return .Redraw
+        }
+        if kind != terminal.KEY_RELEASE && state.chat_focused && (mods & terminal.MOD_CTRL) == 0 {
+            if code == terminal.KEY_UP || code == 'k' {
+                let max_scroll = transcript_max_scrollback(state)
+                if state.transcript_scrollback < max_scroll {
+                    state.transcript_scrollback += 1u32
+                    state.transcript_scrollbar_seen = true
+                }
+                return .Redraw
+            }
+            if code == terminal.KEY_DOWN || code == 'j' {
+                if state.transcript_scrollback > 0u32 { state.transcript_scrollback -= 1u32 }
+                return .Redraw
+            }
+            if code == terminal.KEY_ESCAPE {
+                state.chat_focused = false
+                return .Redraw
+            }
+            return .Redraw
+        }
         if kind != terminal.KEY_RELEASE && code == 'b' && (mods & terminal.MOD_CTRL) != 0 {
             if state.window_width >= 120u16 && state.window_height >= 30u16 && !state.session.is_empty() && state.session != "-" {
                 state.force_compact_mode = !state.force_compact_mode
@@ -4652,6 +4706,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             state.input.clear()
             state.transcript_scrollback = 0u32
             state.transcript_scrollbar_seen = false
+            state.chat_focused = false
             state.stream_open = false
             state.cancel_armed = false
             if prompt == "/compact" && state.agent_enabled && !state.agent_busy {
@@ -4694,6 +4749,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 state.stream_open = false
                 state.transcript_scrollback = 0u32
                 state.transcript_scrollbar_seen = false
+                state.chat_focused = false
                 state.compact_preview_pending = false
                 state.compact_preview_inline_open = false
                 state.compact_preview_focused = false
@@ -4728,6 +4784,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                         state.stream_open = false
                         state.transcript_scrollback = 0u32
                         state.transcript_scrollbar_seen = false
+                        state.chat_focused = false
                         let hashed = session.hash_id(id)
                         tui_push_line(mut state, "switched to session ${hashed[..7]}")
                     },
