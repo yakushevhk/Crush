@@ -626,7 +626,7 @@ pub fn custom_tool_schema(tool: config.NamedCustomTool) -> std.json.Value {
         text.push(std.json.encode(tool.config.required[i]))
         required_index += 1
     }
-    text.push("],\"additionalProperties\":false}")
+    text.push("]}")
     if (try std.json.Value.parse(text)) is .Ok(value) { value } else { std.json.Value.Null }
 }
 
@@ -652,6 +652,23 @@ pub fn custom_tool_description(tool: config.NamedCustomTool) -> str {
         }
     }
     out
+}
+
+
+/// Providers receive MCP input schemas in upstream fantasy ToolInfo form:
+/// a plain object schema with properties and a required array, even when the
+/// server omitted required.
+priv fn upstream_dynamic_object_schema(schema: std.json.Value) -> std.json.Value {
+    let empty_object = std.json.Value.parse("{}") ?? std.json.Value.Null
+    let empty_list = std.json.Value.parse("[]") ?? std.json.Value.Null
+    let properties = if (try schema.get("properties")) is .Ok(value) { value } else { empty_object }
+    let required = if (try schema.get("required")) is .Ok(value) {
+        if value is .List { .. } { value } else { empty_list.clone() }
+    } else {
+        empty_list
+    }
+    let text = "{\"type\":\"object\",\"properties\":${std.json.encode(properties)},\"required\":${std.json.encode(required)}}"
+    if (try std.json.Value.parse(text)) is .Ok(value) { value } else { std.json.Value.Null }
 }
 
 /// Built-in tools plus enabled configured custom tools.
@@ -702,7 +719,8 @@ priv fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>, include_agen
         if plan_mode && !plan_builtin_tool(builtin.function.name) { continue }
         if read_only && !read_subagent_builtin(builtin.function.name) { continue }
         if opt_in_tool(builtin.function.name) && !enabled_tools.contains(builtin.function.name) { continue }
-        if mcp_tools.len() == 0u64 && (builtin.function.name == "list_mcp_resources" || builtin.function.name == "read_mcp_resource" || builtin.function.name == "list_mcp_prompts" || builtin.function.name == "get_mcp_prompt") { continue }
+        if builtin.function.name == "list_mcp_prompts" || builtin.function.name == "get_mcp_prompt" { continue }
+        if mcp_tools.len() == 0u64 && (builtin.function.name == "list_mcp_resources" || builtin.function.name == "read_mcp_resource") { continue }
         if disabled_tools.contains(builtin.function.name) { continue }
         specs.push(builtin.clone())
     }
@@ -714,7 +732,7 @@ priv fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>, include_agen
                 function: provider.ChatToolFunction {
                     name: remote.exposed_name.clone(),
                     description: remote.description.clone(),
-                    parameters: remote.input_schema.clone(),
+                    parameters: upstream_dynamic_object_schema(remote.input_schema),
                 },
             })
         }
@@ -730,6 +748,7 @@ priv fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>, include_agen
             })
         }
     }
+    specs.sort_by(|a: provider.ChatTool, b: provider.ChatTool| -> std.Ordering { a.function.name.cmp(b.function.name) })
     specs
 }
 

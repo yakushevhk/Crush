@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Paired approval lifecycle proof for MCP/custom default-permission tools."""
+import json, os, pathlib, shutil, subprocess, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+import tui_runtime_block_wire as runtime
+from cell_sgr_compare import compare_sgr_lines
+from visual_permission_parity import normalize_dynamic_placeholders
+from tui_permission_content_types import MCP_SERVER
+
+CASES = {
+    "mcp_allow": {
+        "tool": "mcp__permsrv__payload",
+        "arguments": {"query": "release", "limit": 2, "options": {"include_body": True, "tags": ["alpha", "beta"]}},
+        "config": {"mcp": {"permsrv": {"type": "stdio", "command": "python3", "args": ["mcp_server.py"], "timeout": 5}}},
+        "write_mcp_server": True,
+    },
+    "custom_allow": {
+        "tool": "demo_deploy",
+        "arguments": {"target": "staging", "count": 3, "note": "line one\nline two"},
+        "config": {"custom_tools": {"demo_deploy": {
+            "description": "Deploy the synthetic build.",
+            "command": "printf deployed",
+            "params": {"target": "Target environment", "count": "Replica count", "note": "Operator note"},
+            "required": ["target"],
+        }}},
+    },
+}
+
+
+def run_case(case, side, binary, project, data, out_dir):
+    spec = CASES[case]
+    if spec.get("write_mcp_server"):
+        (project / "mcp_server.py").write_text(MCP_SERVER)
+    state = {"requests": 0, "errors": [], "payloads": []}
+    call_id = case + "_call"
+
+    def chunks(payload):
+        tool_results = {str(message.get("tool_call_id", "")) for message in payload.get("messages", []) if message.get("role") == "tool"}
+        if payload.get("tools") and call_id not in tool_results:
+            return [
+                {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": call_id, "type": "function", "function": {"name": spec["tool"], "arguments": json.dumps(spec["arguments"], separators=(",", ":"))}}]}}]},
+                {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
+            ]
+        return [
+            {"choices": [{"delta": {"role": "assistant", "content": "content-complete"}}]},
+            {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}},
+        ]
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            return
+        def do_POST(self):
+            try:
+                payload = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))).decode())
+                state["requests"] += 1
+                state["payloads"].append(payload)
+                body = "".join("data: " + json.dumps(item, separators=(",", ":")) + "\n\n" for item in chunks(payload)) + "data: [DONE]\n\n"
+                encoded = body.encode()
+                self.send_response(200)
+                self.send_header("content-type", "text/event-stream")
+                self.send_header("content-length", str(len(encoded)))
+                self.end_headers()
+                self.wfile.write(encoded)
+            except Exception as exc:
+                state["errors"].append(str(exc))
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    config = {
+        "providers": {"local": {"type": "openai-compat", "base_url": f"http://127.0.0.1:{server.server_port}/v1", "api_key": "synthetic", "models": [{"id": "synthetic-model"}]}},
+        "models": {"large": {"provider": "local", "model": "synthetic-model"}},
+    }
+    config.update(spec.get("config", {}))
+    (project / "crush.json").write_text(json.dumps(config))
+    session = f"crush-permlife-{side}-{case}-{os.getpid()}"
+    try:
+        if side == "upstream":
+            shell = f"cd '{project}' && exec env TERM=xterm-256color CRUSH_DISABLE_METRICS=1 CRUSH_DISABLE_PROVIDER_AUTO_UPDATE=1 HTTPS_PROXY=http://127.0.0.1:1 NO_PROXY=127.0.0.1,localhost '{binary}' --cwd '{project}' --data-dir '{data}'"
+        else:
+            shell = f"cd '{project}' && exec env TERM=xterm-256color CRUSH_TUI=1 '{binary}' --cwd '{project}' --data-dir '{data}' --normal interactive"
+        runtime.tmux("new-session", "-d", "-s", session, "-x", "110", "-y", "30", shell + "; sleep 3600")
+        time.sleep(2)
+        runtime.tmux("send-keys", "-t", session, "go")
+        runtime.tmux("send-keys", "-t", session, "Enter")
+        deadline = time.time() + 6
+        prompt = ""
+        while time.time() < deadline:
+            time.sleep(0.1)
+            prompt = runtime.capture(session, out_dir / f"{side}-{case}-prompt.sgr.txt")
+            if "Permission Required" in prompt:
+                break
+        time.sleep(0.75)
+        prompt = runtime.capture(session, out_dir / f"{side}-{case}-prompt.sgr.txt")
+        runtime.tmux("send-keys", "-t", session, "Enter")
+        final = ""
+        deadline = time.time() + 8
+        while time.time() < deadline:
+            time.sleep(0.15)
+            final = runtime.capture(session, out_dir / f"{side}-{case}-final.sgr.txt")
+            if "content-complete" in final and " in " in final:
+                break
+        time.sleep(0.5)
+        final = runtime.capture(session, out_dir / f"{side}-{case}-final.sgr.txt")
+        return {
+            "prompt_visible": "Permission Required" in prompt,
+            "final_complete": "content-complete" in final,
+            "provider_requests": state["requests"],
+            "agent_requests": sum(1 for payload in state["payloads"] if payload.get("tools")),
+            "payload_shapes": [{"tools": bool(payload.get("tools")), "messages": len(payload.get("messages", [])), "tool_messages": sum(1 for message in payload.get("messages", []) if message.get("role") == "tool")} for payload in state["payloads"]],
+            "payloads": state["payloads"],
+            "errors": state["errors"],
+        }
+    finally:
+        (out_dir / f"{side}-{case}-payloads.json").write_text(json.dumps(state["payloads"], indent=2, sort_keys=True) + "\n")
+        subprocess.run(["tmux", "kill-session", "-t", session], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        server.shutdown(); server.server_close(); thread.join(3)
+
+
+def compare_stage(out_dir, case, stage):
+    upstream = normalize_dynamic_placeholders((out_dir / f"upstream-{case}-{stage}.sgr.txt").read_text(errors="replace"))
+    blood = normalize_dynamic_placeholders((out_dir / f"blood-{case}-{stage}.sgr.txt").read_text(errors="replace"))
+    return compare_sgr_lines(upstream.splitlines(), blood.splitlines(), canonical=True, normalize_placeholders=True)
+
+
+def main():
+    upstream = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/crush-upstream-bin").resolve()
+    blood = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else "/tmp/crush-blood-agenticperm").resolve()
+    out_dir = pathlib.Path("docs/ux/permission-default-lifecycle")
+    shutil.rmtree(out_dir, ignore_errors=True)
+    out_dir.mkdir(parents=True)
+    fixture = pathlib.Path("/tmp/crush-permission-default-lifecycle-fixture")
+    shutil.rmtree(fixture, ignore_errors=True)
+    project = fixture / "project"
+    project.mkdir(parents=True)
+    (project / "AGENTS.md").write_text("# Synthetic fixture\n")
+    cases = {}
+    try:
+        for case in CASES:
+            results = {}
+            for side, binary in (("upstream", upstream), ("blood", blood)):
+                data = fixture / f"data-{side}-{case}"
+                data.mkdir(parents=True, exist_ok=True)
+                results[side] = run_case(case, side, binary, project, data, out_dir)
+            prompt_cmp = compare_stage(out_dir, case, "prompt")
+            final_cmp = compare_stage(out_dir, case, "final")
+            up = results["upstream"]
+            bl = results["blood"]
+            wire_equal = len(up["payloads"]) >= 3 and len(bl["payloads"]) >= 3 and up["payloads"][2] == bl["payloads"][2]
+            comparisons = {
+                "prompt_visible_exact": up["prompt_visible"] and bl["prompt_visible"],
+                "prompt_cell_sgr_exact": prompt_cmp["rows"] == 0 and prompt_cmp["cells"] == 0,
+                "final_complete_exact": up["final_complete"] and bl["final_complete"],
+                "final_cell_sgr_exact": final_cmp["rows"] == 0 and final_cmp["cells"] == 0,
+                "provider_request_count_exact": up["provider_requests"] == bl["provider_requests"] and up["agent_requests"] == bl["agent_requests"] == 2,
+                "post_tool_wire_exact": wire_equal,
+                "no_server_errors": not up["errors"] and not bl["errors"],
+            }
+            cases[case] = {"upstream": {k: v for k, v in up.items() if k != "payloads"}, "blood": {k: v for k, v in bl.items() if k != "payloads"}, "prompt_canonical": prompt_cmp, "final_canonical": final_cmp, "post_tool_wire_exact": wire_equal, "comparisons": comparisons, "passed": all(comparisons.values())}
+    finally:
+        shutil.rmtree(fixture, ignore_errors=True)
+    report = {
+        "date": "2026-12-30",
+        "purpose": "Prove approval execution lifecycle for MCP and custom tools after upstream-shaped default permission dialogs.",
+        "method": "Paired real tmux sessions at 110x30 against the same project path. Each deterministic provider emits one fixed MCP/custom tool call; Enter accepts the pending permission dialog; the second provider payload is compared byte-for-byte as decoded JSON and canonical cell+SGR comparison covers both pending and final screens. Only process-random placeholders, clock digits, and elapsed digits are normalized by the shared comparator.",
+        "upstream_sha256": runtime.hashlib.sha256(upstream.read_bytes()).hexdigest(),
+        "blood_sha256": runtime.hashlib.sha256(blood.read_bytes()).hexdigest(),
+        "cases": cases,
+        "passed": all(case["passed"] for case in cases.values()),
+    }
+    artifact = pathlib.Path("docs/ux/tui-permission-default-lifecycle-proof-2026-12-30.json")
+    artifact.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    print(json.dumps({"passed": report["passed"], "failed": [f"{name}.{key}" for name, case in cases.items() for key, value in case["comparisons"].items() if not value]}))
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

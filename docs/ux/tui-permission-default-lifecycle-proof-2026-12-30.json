@@ -1,0 +1,152 @@
+{
+  "blood_sha256": "924f8fcc6a9b3d1da5babac409ad608e1ce8ccbcf51d5135eae507e383d217b1",
+  "cases": {
+    "custom_allow": {
+      "blood": {
+        "agent_requests": 2,
+        "errors": [],
+        "final_complete": true,
+        "payload_shapes": [
+          {
+            "messages": 2,
+            "tool_messages": 0,
+            "tools": false
+          },
+          {
+            "messages": 3,
+            "tool_messages": 0,
+            "tools": true
+          },
+          {
+            "messages": 5,
+            "tool_messages": 1,
+            "tools": true
+          }
+        ],
+        "prompt_visible": true,
+        "provider_requests": 3
+      },
+      "comparisons": {
+        "final_cell_sgr_exact": true,
+        "final_complete_exact": true,
+        "no_server_errors": true,
+        "post_tool_wire_exact": true,
+        "prompt_cell_sgr_exact": true,
+        "prompt_visible_exact": true,
+        "provider_request_count_exact": true
+      },
+      "final_canonical": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
+      },
+      "passed": true,
+      "post_tool_wire_exact": true,
+      "prompt_canonical": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
+      },
+      "upstream": {
+        "agent_requests": 2,
+        "errors": [],
+        "final_complete": true,
+        "payload_shapes": [
+          {
+            "messages": 2,
+            "tool_messages": 0,
+            "tools": false
+          },
+          {
+            "messages": 3,
+            "tool_messages": 0,
+            "tools": true
+          },
+          {
+            "messages": 5,
+            "tool_messages": 1,
+            "tools": true
+          }
+        ],
+        "prompt_visible": true,
+        "provider_requests": 3
+      }
+    },
+    "mcp_allow": {
+      "blood": {
+        "agent_requests": 2,
+        "errors": [],
+        "final_complete": true,
+        "payload_shapes": [
+          {
+            "messages": 2,
+            "tool_messages": 0,
+            "tools": false
+          },
+          {
+            "messages": 3,
+            "tool_messages": 0,
+            "tools": true
+          },
+          {
+            "messages": 5,
+            "tool_messages": 1,
+            "tools": true
+          }
+        ],
+        "prompt_visible": true,
+        "provider_requests": 3
+      },
+      "comparisons": {
+        "final_cell_sgr_exact": true,
+        "final_complete_exact": true,
+        "no_server_errors": true,
+        "post_tool_wire_exact": true,
+        "prompt_cell_sgr_exact": true,
+        "prompt_visible_exact": true,
+        "provider_request_count_exact": true
+      },
+      "final_canonical": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
+      },
+      "passed": true,
+      "post_tool_wire_exact": true,
+      "prompt_canonical": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
+      },
+      "upstream": {
+        "agent_requests": 2,
+        "errors": [],
+        "final_complete": true,
+        "payload_shapes": [
+          {
+            "messages": 2,
+            "tool_messages": 0,
+            "tools": false
+          },
+          {
+            "messages": 3,
+            "tool_messages": 0,
+            "tools": true
+          },
+          {
+            "messages": 5,
+            "tool_messages": 1,
+            "tools": true
+          }
+        ],
+        "prompt_visible": true,
+        "provider_requests": 3
+      }
+    }
+  },
+  "date": "2026-12-30",
+  "method": "Paired real tmux sessions at 110x30 against the same project path. Each deterministic provider emits one fixed MCP/custom tool call; Enter accepts the pending permission dialog; the second provider payload is compared byte-for-byte as decoded JSON and canonical cell+SGR comparison covers both pending and final screens. Only process-random placeholders, clock digits, and elapsed digits are normalized by the shared comparator.",
+  "passed": true,
+  "purpose": "Prove approval execution lifecycle for MCP and custom tools after upstream-shaped default permission dialogs.",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+}

@@ -1771,7 +1771,7 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
             hints.push(("shift+tab", "mode"))
             hints.push((if state.chat_focused { "ctrl+p" } else { "/ or ctrl+p" }, "commands"))
             hints.push(("ctrl+l", "models"))
-            hints.push(("ctrl+b", "toggle sidebar"))
+            if terminal_width >= 120u16 && terminal_height >= 30u16 { hints.push(("ctrl+b", "toggle sidebar")) }
             hints.push(("ctrl+j", "newline"))
             hints.push(("ctrl+c", "quit"))
             hints.push(("?", "help"))
@@ -1937,13 +1937,13 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
         }
     } else if line.starts_with("┃TOOLPEND┃") {
         let (tool_name, param) = tool_marker_parts(line, "┃TOOLPEND┃")
-        push_tool_header_line(mut v, "pending", tool_name, param)
+        push_tool_header_line(mut v, "pending", tool_name, param, wrap_width)
     } else if line.starts_with("┃TOOLFIN┃") {
         let (tool_name, param) = tool_marker_parts(line, "┃TOOLFIN┃")
-        push_tool_header_line(mut v, "done", tool_name, param)
+        push_tool_header_line(mut v, "done", tool_name, param, wrap_width)
     } else if line.starts_with("┃TOOLERRHEAD┃") {
         let (tool_name, param) = tool_marker_parts(line, "┃TOOLERRHEAD┃")
-        push_tool_header_line(mut v, "error", tool_name, param)
+        push_tool_header_line(mut v, "error", tool_name, param, wrap_width)
     } else if line.starts_with("┃TOOLDONE┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span("  ", tui.Style {})
@@ -5803,15 +5803,34 @@ priv fn tool_marker_parts(line: str, prefix: str) -> (str, str) {
     (rest, "")
 }
 
-priv fn push_tool_header_line<Msg>(mut v: tui.View<Msg>, status: str, tool_name: str, param: str) {
+priv fn push_tool_header_line<Msg>(mut v: tui.View<Msg>, status: str, tool_name: str, param: str, wrap_width: u64) {
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         v.span("  ", tui.Style {})
         if status == "done" { v.span("✓", ansi_style(49u8)) } else if status == "error" { v.span("×", ansi_style(203u8)) } else { v.span("●", ansi_style(42u8)) }
         v.span(" ", tui.Style {})
-        v.span(tool_display_name(tool_name), ansi_style(39u8))
+        let display_name = tool_display_name(tool_name)
+        if mcp_tool_display_name(tool_name).is_empty() {
+            v.span(display_name, ansi_style(39u8))
+        } else {
+            let rest = tool_name[5u64..tool_name.len()].clone()
+            if (try rest.find("__")) is .Ok(separator) {
+                let server = title_case_tool_part(rest[..separator].clone())
+                let remote = title_case_tool_part(rest[separator + 2u64..rest.len()].clone())
+                v.span(server, ansi_style(39u8))
+                v.span(" ", tui.Style {})
+                v.span("→", ansi_style(39u8))
+                v.span(" ", tui.Style {})
+                v.span(remote, ansi_style(31u8))
+            } else {
+                v.span(display_name, ansi_style(39u8))
+            }
+        }
         if !param.is_empty() {
             v.span(" ", tui.Style {})
-            v.span(param, ansi_style(59u8))
+            let capped_width = if wrap_width > 2u64 { wrap_width - 2u64 } else { 1u64 }
+            let prefix_width = 3u64 + ui.tokens.str_width_with(display_name, .Wcwidth)
+            let param_width = if capped_width > prefix_width { capped_width - prefix_width } else { 0u64 }
+            v.span(queue_truncate_cells(param, param_width), ansi_style(59u8))
         }
     }
 }
