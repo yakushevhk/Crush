@@ -182,10 +182,12 @@ priv struct TuiShellState {
     mcp_argument_focused: u64 = 0,
     sessions_dialog_open: bool = false,
     sessions_filter: str = "",
+    sessions_filter_cursor: u64 = 0,
     sessions_selected: u64 = 0,
     sessions_items: Vec<SessionPickerItem> = [],
     sessions_mode: u64 = 0,
     sessions_rename_input: str = "",
+    sessions_rename_cursor: u64 = 0,
     models_dialog_open: bool = false,
     models_filter_cursor: u64 = 0,
     models_filter: str = "",
@@ -4743,27 +4745,39 @@ priv fn render_sessions_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
         width: .fixed(dialog_width),
         height: .fixed(22),
         border: .Rounded,
-        border_color: ansi256(63u8),
+        border_color: ansi256(if state.sessions_mode == 1u64 { 192u8 } else { 63u8 }),
         padding: .x(0),
         backdrop: false,
         trap_focus: true,
     ) { mut v =>
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span(" ", tui.Style {})
-            v.span("Sessions ", tui.Style { foreground: ansi256(255u8), bold: true })
+            v.span("Sessions ", tui.Style { foreground: ansi256(if state.sessions_mode == 1u64 { 192u8 } else { 255u8 }), bold: true })
             v.span(repeat_piece("╱", if content_width > 9u64 { content_width - 9u64 } else { 0u64 }), ansi_style(63u8))
         }
         v.text("")
-        let input_line = if state.sessions_mode == 1u64 {
-            " Rename this session?"
-        } else if state.sessions_mode == 2u64 {
-            " Delete this session?"
-        } else if state.sessions_filter.is_empty() {
-            " > Enter session name"
+        if state.sessions_mode == 0u64 {
+            let filter_content = if state.sessions_filter.is_empty() { "Enter session name" } else { state.sessions_filter }
+            let filter_display = " > ${filter_content}"
+            v.input_box("sessions-filter-input", filter_display, cursor_col: (3u64 + state.sessions_filter_cursor).to_u32())
+            v.input_span(1u32, 1u32, ansi_style(86u8))
+            let filter_cursor = if state.sessions_filter.is_empty() { 0u64 } else { std.num.min(state.sessions_filter_cursor, filter_content.len()) }
+            if state.sessions_filter.is_empty() {
+                v.input_span(3u32, filter_content.len().to_u32(), ansi_style(59u8))
+            } else if filter_cursor < filter_content.len() {
+                if filter_cursor > 0u64 {
+                    v.input_span(3u32, filter_cursor.to_u32(), ansi_style(255u8))
+                }
+                if filter_cursor + 1u64 < filter_content.len() {
+                    v.input_span((3u64 + filter_cursor + 1u64).to_u32(), (filter_content.len() - filter_cursor - 1u64).to_u32(), ansi_style(255u8))
+                }
+            } else {
+                v.input_span(3u32, filter_content.len().to_u32(), ansi_style(255u8))
+            }
         } else {
-            " > ${state.sessions_filter}"
+            let input_line = if state.sessions_mode == 1u64 { " Rename this session?" } else { " Delete this session?" }
+            v.text_untrusted(input_line, foreground: ansi256(251u8))
         }
-        v.text_untrusted(input_line, foreground: if state.sessions_mode != 0u64 || !state.sessions_filter.is_empty() { ansi256(251u8) } else { ansi256(59u8) })
         v.text("")
         let matches = filtered_session_picker_items(state)
         let shown = std.num.min(matches.len(), 14u64)
@@ -4785,9 +4799,26 @@ priv fn render_sessions_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
                 if item_index < matches.len() {
                     let scrollbar_mode = if matches.len() > 14u64 { if row >= thumb_pos && row < thumb_pos + thumb_size { 1u64 } else { 2u64 } } else { 0u64 }
                     let renaming_selected = state.sessions_mode == 1u64 && item_index == state.sessions_selected
-                    let row_title = if renaming_selected { state.sessions_rename_input.clone() } else { matches[item_index].title.clone() }
-                    let row_info = if renaming_selected { "" } else { matches[item_index].info.clone() }
-                    render_session_picker_row(mut v, row_title, row_info, item_index == state.sessions_selected, content_width, scrollbar_mode)
+                    if renaming_selected {
+                        let rename_display = " ${state.sessions_rename_input}"
+                        let rename_width = if scrollbar_mode > 0u64 { content_width + 1u64 } else { content_width + 2u64 }
+                        v.input_box("sessions-rename-input", rename_display, width: .fixed(rename_width.to_u16()), cursor_col: (1u64 + state.sessions_rename_cursor).to_u32())
+                        let rename_cursor = std.num.min(state.sessions_rename_cursor, state.sessions_rename_input.len())
+                        if rename_cursor < state.sessions_rename_input.len() {
+                            if rename_cursor > 0u64 {
+                                v.input_span(0u32, (rename_cursor + 1u64).to_u32(), ansi_style(255u8))
+                            } else {
+                                v.input_span(0u32, 1u32, ansi_style(255u8))
+                            }
+                            if rename_cursor + 1u64 < state.sessions_rename_input.len() {
+                                v.input_span((1u64 + rename_cursor + 1u64).to_u32(), (state.sessions_rename_input.len() - rename_cursor - 1u64).to_u32(), ansi_style(255u8))
+                            }
+                        } else {
+                            v.input_span(0u32, rename_display.len().to_u32(), ansi_style(255u8))
+                        }
+                    } else {
+                        render_session_picker_row(mut v, matches[item_index].title.clone(), matches[item_index].info.clone(), item_index == state.sessions_selected, content_width, scrollbar_mode)
+                    }
                 }
             }
         }
@@ -6652,6 +6683,7 @@ priv fn tui_load_sessions_picker(mut state: TuiShellState) -> bool needs { std.s
             })
         }
         state.sessions_filter = ""
+        state.sessions_filter_cursor = 0u64
         state.sessions_selected = 0u64
         for index in 0u64..state.sessions_items.len() {
             if state.sessions_items[index].id == state.session {
@@ -9113,6 +9145,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 if code == terminal.KEY_ESCAPE {
                     state.sessions_mode = 0u64
                     state.sessions_rename_input = ""
+                    state.sessions_rename_cursor = 0u64
                     return .Redraw
                 }
                 if code == terminal.KEY_ENTER {
@@ -9141,16 +9174,54 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                     }
                     state.sessions_mode = 0u64
                     state.sessions_rename_input = ""
+                    state.sessions_rename_cursor = 0u64
+                    return .Redraw
+                }
+                if code == terminal.KEY_LEFT || (code == 'b' && (mods & terminal.MOD_CTRL) != 0) {
+                    if state.sessions_rename_cursor > 0u64 { state.sessions_rename_cursor -= 1u64 }
+                    return .Redraw
+                }
+                if code == terminal.KEY_RIGHT || (code == 'f' && (mods & terminal.MOD_CTRL) != 0) {
+                    if state.sessions_rename_cursor < state.sessions_rename_input.len() { state.sessions_rename_cursor += 1u64 }
+                    return .Redraw
+                }
+                if code == terminal.KEY_HOME {
+                    state.sessions_rename_cursor = 0u64
+                    return .Redraw
+                }
+                if code == terminal.KEY_END {
+                    state.sessions_rename_cursor = state.sessions_rename_input.len()
                     return .Redraw
                 }
                 if code == terminal.KEY_BACKSPACE {
-                    if state.sessions_rename_input.len() > 0u64 {
-                        state.sessions_rename_input = state.sessions_rename_input[..state.sessions_rename_input.len() - 1u64].clone()
+                    if state.sessions_rename_cursor > 0u64 {
+                        let cursor = state.sessions_rename_cursor
+                        let edited = ""
+                        edited.push(state.sessions_rename_input[..cursor - 1u64])
+                        edited.push(state.sessions_rename_input[cursor..])
+                        state.sessions_rename_input = edited
+                        state.sessions_rename_cursor = cursor - 1u64
+                    }
+                    return .Redraw
+                }
+                if code == terminal.KEY_DELETE {
+                    if state.sessions_rename_cursor < state.sessions_rename_input.len() {
+                        let cursor = state.sessions_rename_cursor
+                        let edited = ""
+                        edited.push(state.sessions_rename_input[..cursor])
+                        edited.push(state.sessions_rename_input[cursor + 1u64..])
+                        state.sessions_rename_input = edited
                     }
                     return .Redraw
                 }
                 if code >= 32u32 && code < 127u32 && (mods & terminal.MOD_CTRL) == 0 {
-                    state.sessions_rename_input.push_char(std.text.Char(code))
+                    let cursor = std.num.min(state.sessions_rename_cursor, state.sessions_rename_input.len())
+                    let edited = ""
+                    edited.push(state.sessions_rename_input[..cursor])
+                    edited.push_char(std.text.Char(code))
+                    edited.push(state.sessions_rename_input[cursor..])
+                    state.sessions_rename_input = edited
+                    state.sessions_rename_cursor = cursor + 1u64
                     return .Redraw
                 }
                 return .Redraw
@@ -9158,15 +9229,18 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             if code == terminal.KEY_ESCAPE {
                 state.sessions_dialog_open = false
                 state.sessions_filter = ""
+                state.sessions_filter_cursor = 0u64
                 state.sessions_selected = 0u64
                 state.sessions_mode = 0u64
                 state.sessions_rename_input = ""
+                state.sessions_rename_cursor = 0u64
                 return .Redraw
             }
             if matches.len() > 0u64 && code == 'r' && (mods & terminal.MOD_CTRL) != 0 {
                 let index = if state.sessions_selected >= matches.len() { 0u64 } else { state.sessions_selected }
                 state.sessions_mode = 1u64
                 state.sessions_rename_input = matches[index].title.clone()
+                state.sessions_rename_cursor = state.sessions_rename_input.len()
                 return .Redraw
             }
             if matches.len() > 0u64 && code == 'x' && (mods & terminal.MOD_CTRL) != 0 {
@@ -9186,23 +9260,63 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 let selected = matches[index].clone()
                 state.sessions_dialog_open = false
                 state.sessions_filter = ""
+                state.sessions_filter_cursor = 0u64
                 state.sessions_selected = 0u64
                 state.sessions_mode = 0u64
                 state.sessions_rename_input = ""
+                state.sessions_rename_cursor = 0u64
                 if selected.id != state.session {
                     tui_switch_to_session(mut state, selected.id)
                 }
                 return .Redraw
             }
+            if code == terminal.KEY_LEFT || (code == 'b' && (mods & terminal.MOD_CTRL) != 0) {
+                if state.sessions_filter_cursor > 0u64 { state.sessions_filter_cursor -= 1u64 }
+                return .Redraw
+            }
+            if code == terminal.KEY_RIGHT || (code == 'f' && (mods & terminal.MOD_CTRL) != 0) {
+                if state.sessions_filter_cursor < state.sessions_filter.len() { state.sessions_filter_cursor += 1u64 }
+                return .Redraw
+            }
+            if code == terminal.KEY_HOME {
+                state.sessions_filter_cursor = 0u64
+                return .Redraw
+            }
+            if code == terminal.KEY_END {
+                state.sessions_filter_cursor = state.sessions_filter.len()
+                return .Redraw
+            }
             if code == terminal.KEY_BACKSPACE {
-                if state.sessions_filter.len() > 0u64 {
-                    state.sessions_filter = state.sessions_filter[..state.sessions_filter.len() - 1u64].clone()
+                if state.sessions_filter_cursor > 0u64 {
+                    let cursor = state.sessions_filter_cursor
+                    let edited = ""
+                    edited.push(state.sessions_filter[..cursor - 1u64])
+                    edited.push(state.sessions_filter[cursor..])
+                    state.sessions_filter = edited
+                    state.sessions_filter_cursor = cursor - 1u64
+                }
+                state.sessions_selected = 0u64
+                return .Redraw
+            }
+            if code == terminal.KEY_DELETE {
+                if state.sessions_filter_cursor < state.sessions_filter.len() {
+                    let cursor = state.sessions_filter_cursor
+                    let edited = ""
+                    edited.push(state.sessions_filter[..cursor])
+                    edited.push(state.sessions_filter[cursor + 1u64..])
+                    state.sessions_filter = edited
                 }
                 state.sessions_selected = 0u64
                 return .Redraw
             }
             if code >= 32u32 && code < 127u32 && (mods & terminal.MOD_CTRL) == 0 {
-                state.sessions_filter.push_char(std.text.Char(code))
+                let cursor = std.num.min(state.sessions_filter_cursor, state.sessions_filter.len())
+                let edited = ""
+                edited.push(state.sessions_filter[..cursor])
+                edited.push_char(std.text.Char(code))
+                edited.push(state.sessions_filter[cursor..])
+                state.sessions_filter = edited
+                state.sessions_filter_cursor = cursor + 1u64
                 state.sessions_selected = 0u64
                 return .Redraw
             }
