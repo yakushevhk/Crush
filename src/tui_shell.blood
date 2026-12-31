@@ -2136,7 +2136,7 @@ priv fn push_wrapped_ascii_lines<Msg>(mut v: tui.View<Msg>, text: str, width: u6
 priv fn permission_slash_gradient_color(index: u64, count: u64) -> u8 {
     if count <= 1u64 { return 63u8 }
     let t = index.to_f64() / (count - 1u64).to_f64()
-    if t < 0.0388801433308084 { 63u8 } else if t < 0.2669632676732959 { 99u8 } else if t < 0.5335 { 135u8 } else if t < 0.833 { 171u8 } else { 207u8 }
+    if t < 0.0388801433308084 { 63u8 } else if t < 0.26376 { 99u8 } else if t < 0.5335 { 135u8 } else if t < 0.83405 { 171u8 } else { 207u8 }
 }
 
 priv fn push_permission_title<Msg>(mut v: tui.View<Msg>, width: u64) {
@@ -2685,25 +2685,27 @@ priv fn push_split_half<Msg>(mut v: tui.View<Msg>, kind: str, number: str, conte
     if full_width > used { v.span(repeat_piece(" ", full_width - used), diff_style(-1i64, code_bg)) }
 }
 
-priv fn push_permission_split_row<Msg>(mut v: tui.View<Msg>, row: PermissionDiffRow, diff_width: u64, before_digits: u64, after_digits: u64, scrollbar: str, x_offset: u64) {
+priv fn push_permission_split_row<Msg>(mut v: tui.View<Msg>, row: PermissionDiffRow, diff_width: u64, before_digits: u64, after_digits: u64, scrollbar: str, x_offset: u64, manual_mode_width: bool) {
     let number_width = before_digits + after_digits + 4u64
-    let remaining = if diff_width > number_width + 4u64 { diff_width - number_width - 4u64 } else { 0u64 }
+    // Default split mode is rendered at the viewport width. A manually
+    // toggled split is rendered one column wider and then clipped by the
+    // viewport, matching upstream's cached-content lifecycle.
+    let effective_width = if manual_mode_width { diff_width + 1u64 } else { diff_width }
+    let remaining = if effective_width > number_width + 4u64 { effective_width - number_width - 4u64 } else { 0u64 }
     let code_width = remaining / 2u64
-    // Measured upstream split layout gives the odd slack column to the
-    // before half despite the upstream helper's misleading extraColOnAfter
-    // name; the measured geometry below is what terminals display.
-    let extra_before = remaining % 2u64
-    let before_full = code_width + 2u64 + extra_before
-    let after_full = code_width + 2u64
+    let extra_after = remaining % 2u64
+    let after_clip = if manual_mode_width { 1u64 } else { 0u64 }
+    let before_full = code_width + 2u64
+    let after_full = if code_width + 2u64 + extra_after > after_clip { code_width + 2u64 + extra_after - after_clip } else { 0u64 }
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         if row.kind == "hunk" {
             let hunk_content = "  "
             hunk_content.push(row.content)
-            push_split_half(mut v, "hunk", "", hunk_content, before_digits, code_width + extra_before, before_full, x_offset)
+            push_split_half(mut v, "hunk", "", hunk_content, before_digits, code_width, before_full, x_offset)
             push_split_half(mut v, "hunk", "", " ", after_digits, code_width, after_full, x_offset)
         } else {
-            push_split_half(mut v, row.before_kind, row.before, row.before_content, before_digits, code_width + extra_before, before_full, x_offset)
-            push_split_half(mut v, row.after_kind, row.after, row.after_content, after_digits, code_width, after_full, x_offset)
+            push_split_half(mut v, row.before_kind, row.before, row.before_content, before_digits, code_width, before_full, x_offset)
+            push_split_half(mut v, row.after_kind, row.after, row.after_content, after_digits, code_width + extra_after, after_full, x_offset)
         }
         if scrollbar == "thumb" {
             v.span("┃", ansi_style(207u8))
@@ -2715,7 +2717,7 @@ priv fn push_permission_split_row<Msg>(mut v: tui.View<Msg>, row: PermissionDiff
     }
 }
 
-priv fn push_permission_split_diff<Msg>(mut v: tui.View<Msg>, rows: Vec<PermissionDiffRow>, diff_width: u64, viewport_rows: u64, scroll_offset: u64, x_offset: u64) {
+priv fn push_permission_split_diff<Msg>(mut v: tui.View<Msg>, rows: Vec<PermissionDiffRow>, diff_width: u64, viewport_rows: u64, scroll_offset: u64, x_offset: u64, manual_mode_width: bool) {
     let before_digits = 1u64
     let after_digits = 1u64
     for row in rows {
@@ -2736,7 +2738,7 @@ priv fn push_permission_split_diff<Msg>(mut v: tui.View<Msg>, rows: Vec<Permissi
         if shown >= viewport_rows { break }
         if row_index >= scroll_offset {
             let scrollbar = if !has_scrollbar { "" } else if shown >= thumb_start && shown < thumb_start + thumb_size { "thumb" } else { "track" }
-            push_permission_split_row(mut v, row, diff_width, before_digits, after_digits, scrollbar, x_offset)
+            push_permission_split_row(mut v, row, diff_width, before_digits, after_digits, scrollbar, x_offset, manual_mode_width)
             shown += 1u64
         }
         row_index += 1u64
@@ -2920,21 +2922,96 @@ priv fn push_permission_buttons<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
     }
 }
 
-priv fn push_permission_help<Msg>(mut v: tui.View<Msg>, diff_view: bool) {
+priv struct PermissionHelpBinding {
+    key: str = "",
+    description: str = "",
+}
+
+priv struct PermissionHelpPiece {
+    key: str = "",
+    description: str = "",
+    width: u64 = 0,
+    ellipsis: bool = false,
+}
+
+priv fn permission_help_width(binding: PermissionHelpBinding, first: bool) -> u64 {
+    (if first { 0u64 } else { 3u64 }) + simple_display_width(binding.key) + 1u64 + simple_display_width(binding.description)
+}
+
+priv fn pack_permission_help_order(bindings: Vec<PermissionHelpBinding>, width: u64) -> (Vec<PermissionHelpPiece>, bool) {
+    let pieces: Vec<PermissionHelpPiece> = []
+    if width == 0u64 { return (pieces, true) }
+    let has_esc_binding = false
+    for binding in bindings {
+        if binding.key == "esc" { has_esc_binding = true }
+    }
+    let total = 0u64
+    for binding in bindings {
+        let first = pieces.is_empty()
+        let segment_width = permission_help_width(binding, first)
+        if total + segment_width > width {
+            while !pieces.is_empty() {
+                if total + 2u64 <= width {
+                    pieces.push(PermissionHelpPiece { width: 2u64, ellipsis: true })
+                    break
+                }
+                let last = pieces.len() - 1u64
+                if pieces[last].key == "esc" { break }
+                total -= pieces[last].width
+                let _ = pieces.remove(last) ?? PermissionHelpPiece {}
+            }
+            break
+        }
+        total += segment_width
+        pieces.push(PermissionHelpPiece { key: binding.key.clone(), description: binding.description.clone(), width: segment_width })
+    }
+    let esc_kept = !has_esc_binding
+    for piece in pieces {
+        if piece.key == "esc" { esc_kept = true }
+    }
+    (pieces, esc_kept)
+}
+
+priv fn pack_permission_help(diff_view: bool, width: u64) -> Vec<PermissionHelpPiece> {
+    let bindings: Vec<PermissionHelpBinding> = [
+        PermissionHelpBinding { key: "←/→", description: "choose" },
+        PermissionHelpBinding { key: "enter", description: "confirm" },
+        PermissionHelpBinding { key: "esc", description: "deny" },
+    ]
+    if diff_view {
+        bindings.push(PermissionHelpBinding { key: "shift+←↓↑→", description: "scroll" })
+        bindings.push(PermissionHelpBinding { key: "t", description: "toggle diff view" })
+        bindings.push(PermissionHelpBinding { key: "f", description: "toggle fullscreen" })
+    }
+    let (pieces, esc_kept) = pack_permission_help_order(bindings.clone(), width)
+    if esc_kept { return pieces }
+    let reordered: Vec<PermissionHelpBinding> = []
+    let esc_index = 0u64
+    for i in 0u64..bindings.len() {
+        if bindings[i].key == "esc" { esc_index = i }
+    }
+    reordered.push(bindings[esc_index].clone())
+    for i in 0u64..bindings.len() {
+        if i != esc_index { reordered.push(bindings[i].clone()) }
+    }
+    let (reordered_pieces, _) = pack_permission_help_order(reordered, width)
+    reordered_pieces
+}
+
+priv fn push_permission_help<Msg>(mut v: tui.View<Msg>, diff_view: bool, content_width: u64) {
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-        v.span("←/→", ansi_style(102u8))
-        v.span(" choose", ansi_style(59u8))
-        v.span(" • ", ansi_style(237u8))
-        v.span("enter", ansi_style(102u8))
-        v.span(" confirm", ansi_style(59u8))
-        v.span(" • ", ansi_style(237u8))
-        v.span("esc", ansi_style(102u8))
-        v.span(" deny", ansi_style(59u8))
-        if diff_view {
-            v.span(" • ", ansi_style(237u8))
-            v.span("shift+←↓↑→", ansi_style(102u8))
-            v.span(" scroll ", ansi_style(59u8))
-            v.span("…", ansi_style(237u8))
+        let pieces = pack_permission_help(diff_view, content_width)
+        for i in 0u64..pieces.len() {
+            let piece = pieces[i].clone()
+            if piece.ellipsis {
+                v.span(" ", tui.Style {})
+                v.span("…", ansi_style(237u8))
+                continue
+            }
+            if i > 0u64 { v.span(" • ", ansi_style(237u8)) }
+            v.span(piece.key, ansi_style(102u8))
+            v.span(" ", tui.Style {})
+            v.span(piece.description, ansi_style(59u8))
         }
     }
 }
@@ -3653,6 +3730,13 @@ priv fn permission_diff_viewport_rows(state: TuiShellState, width: u16, height: 
     if inner_height > chrome_height { inner_height - chrome_height } else { 1u64 }
 }
 
+priv fn upstream_center_correction(total: u16, child: u16) -> u16 {
+    if total <= child { return 0u16 }
+    let upstream_origin = total / 2u16 - child / 2u16
+    let floored_spare_origin = (total - child) / 2u16
+    if upstream_origin > floored_spare_origin { upstream_origin - floored_spare_origin } else { 0u16 }
+}
+
 priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
     let (diff_file_path, diff_old_content, diff_new_content) = permission_diff_parts(state.permission_arguments_json)
     let has_diff_view = (state.permission_tool == "write" || state.permission_tool == "edit" || state.permission_tool == "replace_symbol") && !diff_file_path.is_empty()
@@ -3677,7 +3761,6 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
     } else {
         15u16 + warning_extra
     }
-    let spare_height = if height > dialog_height { height - dialog_height } else { 0u16 }
     let overlay_height = if has_diff_view { tui.Sizing.fixed(dialog_height) } else { tui.Sizing.Hug }
     v.overlay(if fullscreen { "permission-dialog-fullscreen" } else { "permission-dialog" },
         width: .fixed(dialog_width),
@@ -3685,7 +3768,8 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
         border: .Rounded,
         border_color: ansi256(63u8),
         padding: .x(1),
-        offset_y: (spare_height % 2u16).to_i16(),
+        offset_x: upstream_center_correction(width, dialog_width).to_i16(),
+        offset_y: upstream_center_correction(height, dialog_height).to_i16(),
         backdrop: false,
         trap_focus: true,
     ) { mut v =>
@@ -3712,7 +3796,7 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
             let rows = permission_diff_rows(diff_old_content, diff_new_content)
             let split_mode = if state.permission_split_override { state.permission_split_enabled } else { dialog_width >= 140u16 }
             if split_mode {
-                push_permission_split_diff(mut v, split_diff_rows(rows), if content_width > 0u64 { content_width - 1u64 } else { content_width }, viewport_rows, state.permission_diff_scroll, state.permission_diff_x_scroll)
+                push_permission_split_diff(mut v, split_diff_rows(rows), if content_width > 0u64 { content_width - 1u64 } else { content_width }, viewport_rows, state.permission_diff_scroll, state.permission_diff_x_scroll, state.permission_split_override)
             } else {
                 push_permission_diff(mut v, rows, if content_width > 0u64 { content_width - 1u64 } else { content_width }, viewport_rows, state.permission_diff_scroll, state.permission_diff_x_scroll)
             }
@@ -3725,7 +3809,7 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
         }
         push_permission_buttons(mut v, state, content_width, fullscreen)
         v.text("")
-        push_permission_help(mut v, has_diff_view)
+        push_permission_help(mut v, has_diff_view, content_width)
     }
 }
 
@@ -8221,4 +8305,23 @@ test "permission diff rows preserve final-newline add and remove changes" {
     assert removed[2].content == "beta"
     assert removed[3].kind == "insert"
     assert removed[3].content == "beta"
+}
+
+test "permission help packs upstream bindings by available width" {
+    let narrow = pack_permission_help(true, 60u64)
+    assert narrow.len() == 5u64
+    assert narrow[0].key == "←/→"
+    assert narrow[1].key == "enter"
+    assert narrow[2].key == "esc"
+    assert narrow[3].key == "shift+←↓↑→"
+    assert narrow[4].ellipsis
+    let tighter = pack_permission_help(true, 58u64)
+    assert tighter.len() == 4u64
+    assert tighter[2].key == "esc"
+    assert tighter[3].ellipsis
+    let wide = pack_permission_help(true, 136u64)
+    assert wide.len() == 6u64
+    assert wide[4].key == "t"
+    assert wide[5].key == "f"
+    assert !wide[5].ellipsis
 }
