@@ -165,6 +165,7 @@ priv struct TuiShellState {
     compact_instructions: str = "",
     commands_dialog_open: bool = false,
     commands_filter: str = "",
+    commands_filter_cursor: u64 = 0,
     commands_selected: u64 = 0,
     commands_type: u64 = 0,
     mcp_arguments_dialog_open: bool = false,
@@ -4405,15 +4406,22 @@ priv fn render_commands_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
             }
         }
         v.text("")
-        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-            v.span(" ", tui.Style {})
-            v.span(">", ansi_style(86u8))
-            v.span(" ", tui.Style {})
-            if state.commands_filter.is_empty() {
-                v.span("Type to filter", ansi_style(59u8))
-            } else {
-                v.span(state.commands_filter, ansi_style(255u8))
+        let filter_content = if state.commands_filter.is_empty() { "Type to filter" } else { state.commands_filter }
+        let filter_display = " > ${filter_content}"
+        v.input_box("commands-filter-input", filter_display, cursor_col: (3u64 + state.commands_filter_cursor).to_u32())
+        v.input_span(1u32, 1u32, ansi_style(86u8))
+        let filter_cursor = if state.commands_filter.is_empty() { 0u64 } else { std.num.min(state.commands_filter_cursor, filter_content.len()) }
+        if state.commands_filter.is_empty() {
+            v.input_span(3u32, filter_content.len().to_u32(), ansi_style(59u8))
+        } else if filter_cursor < filter_content.len() {
+            if filter_cursor > 0u64 {
+                v.input_span(3u32, filter_cursor.to_u32(), ansi_style(255u8))
             }
+            if filter_cursor + 1u64 < filter_content.len() {
+                v.input_span((3u64 + filter_cursor + 1u64).to_u32(), (filter_content.len() - filter_cursor - 1u64).to_u32(), ansi_style(255u8))
+            }
+        } else {
+            v.input_span(3u32, filter_content.len().to_u32(), ansi_style(255u8))
         }
         v.text("")
         let matches = filtered_command_palette_items(state)
@@ -8203,6 +8211,7 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
     let item = matches[index].clone()
     state.commands_dialog_open = false
     state.commands_filter = ""
+    state.commands_filter_cursor = 0u64
     state.commands_selected = 0u64
     state.commands_type = 0u64
     if item.id.starts_with("mcp_") {
@@ -8760,6 +8769,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
         if kind != terminal.KEY_RELEASE && !state.commands_dialog_open && ((code == '/' && state.input.is_empty() && (mods & terminal.MOD_CTRL) == 0) || (code == 'p' && (mods & terminal.MOD_CTRL) != 0)) {
             state.commands_dialog_open = true
             state.commands_filter = ""
+            state.commands_filter_cursor = 0u64
             state.commands_selected = 0u64
             state.commands_type = 0u64
             return .Redraw
@@ -8768,6 +8778,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             if code == terminal.KEY_ESCAPE {
                 state.commands_dialog_open = false
                 state.commands_filter = ""
+                state.commands_filter_cursor = 0u64
                 state.commands_selected = 0u64
                 state.commands_type = 0u64
                 return .Redraw
@@ -8775,6 +8786,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             if code == terminal.KEY_TAB && state.mcp_prompts.len() > 0u64 {
                 state.commands_type = if state.commands_type == 0u64 { 2u64 } else { 0u64 }
                 state.commands_filter = ""
+                state.commands_filter_cursor = 0u64
                 state.commands_selected = 0u64
                 return .Redraw
             }
@@ -8805,15 +8817,53 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             if code == terminal.KEY_ENTER {
                 return tui_command_palette_confirm(mut state, job_sink, anim_sink)
             }
+            if code == terminal.KEY_LEFT {
+                if state.commands_filter_cursor > 0u64 { state.commands_filter_cursor -= 1u64 }
+                return .Redraw
+            }
+            if code == terminal.KEY_RIGHT {
+                if state.commands_filter_cursor < state.commands_filter.len() { state.commands_filter_cursor += 1u64 }
+                return .Redraw
+            }
+            if code == terminal.KEY_HOME {
+                state.commands_filter_cursor = 0u64
+                return .Redraw
+            }
+            if code == terminal.KEY_END {
+                state.commands_filter_cursor = state.commands_filter.len()
+                return .Redraw
+            }
             if code == terminal.KEY_BACKSPACE {
-                if state.commands_filter.len() > 0u64 {
-                    state.commands_filter = state.commands_filter[..state.commands_filter.len() - 1u64].clone()
+                if state.commands_filter_cursor > 0u64 {
+                    let cursor = state.commands_filter_cursor
+                    let edited = ""
+                    edited.push(state.commands_filter[..cursor - 1u64])
+                    edited.push(state.commands_filter[cursor..])
+                    state.commands_filter = edited
+                    state.commands_filter_cursor = cursor - 1u64
+                }
+                state.commands_selected = 0u64
+                return .Redraw
+            }
+            if code == terminal.KEY_DELETE {
+                if state.commands_filter_cursor < state.commands_filter.len() {
+                    let cursor = state.commands_filter_cursor
+                    let edited = ""
+                    edited.push(state.commands_filter[..cursor])
+                    edited.push(state.commands_filter[cursor + 1u64..])
+                    state.commands_filter = edited
                 }
                 state.commands_selected = 0u64
                 return .Redraw
             }
             if code >= 32u32 && code < 127u32 && (mods & terminal.MOD_CTRL) == 0 {
-                state.commands_filter.push_char(std.text.Char(code))
+                let cursor = std.num.min(state.commands_filter_cursor, state.commands_filter.len())
+                let edited = ""
+                edited.push(state.commands_filter[..cursor])
+                edited.push_char(std.text.Char(code))
+                edited.push(state.commands_filter[cursor..])
+                state.commands_filter = edited
+                state.commands_filter_cursor = cursor + 1u64
                 state.commands_selected = 0u64
                 return .Redraw
             }
