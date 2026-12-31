@@ -126,7 +126,7 @@ def final_compare(out_dir):
         return out
     return compare_cell_rows(rows(upstream_text, us), rows(blood_text, bs))
 
-def run_side(side, binary, fixture_root, out_dir):
+def run_side(side, binary, fixture_root, out_dir, width=100, height=30):
     root = fixture_root / side
     project = root / "project"
     data = root / "data"
@@ -171,7 +171,7 @@ def run_side(side, binary, fixture_root, out_dir):
             shell = f"cd '{project}' && exec env TERM=xterm-256color CRUSH_DISABLE_METRICS=1 CRUSH_DISABLE_PROVIDER_AUTO_UPDATE=1 HTTPS_PROXY=http://127.0.0.1:1 NO_PROXY=127.0.0.1,localhost '{binary}' --cwd '{project}' --data-dir '{data}'"
         else:
             shell = f"cd '{project}' && exec env TERM=xterm-256color CRUSH_TUI=1 '{binary}' --cwd '{project}' --data-dir '{data}' --normal interactive"
-        runtime.tmux("new-session", "-d", "-s", session, "-x", "100", "-y", "30", shell + "; sleep 3600")
+        runtime.tmux("new-session", "-d", "-s", session, "-x", str(width), "-y", str(height), shell + "; sleep 3600")
         time.sleep(3)
         runtime.tmux("send-keys", "-t", session, "/")
         time.sleep(0.5)

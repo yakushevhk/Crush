@@ -4055,20 +4055,41 @@ priv fn mcp_arguments_base_width(state: TuiShellState, screen_width: u16) -> u64
     width
 }
 
-priv fn mcp_arguments_description_lines(state: TuiShellState, base_width: u64) -> Vec<str> {
+priv fn mcp_arguments_description_render_lines(state: TuiShellState, screen_height: u16, base_width: u64) -> Vec<str> {
     if state.mcp_arguments_description.is_empty() { return [] }
-    wrap_ascii_text(state.mcp_arguments_description, std.num.max(1u64, base_width))
+    let room = screen_height.to_i64() - 7i64
+    if room - 2i64 - 1i64 < 1i64 { return [] }
+    let max_lines = std.num.max(1i64, room - 3i64 - 1i64).to_u64()
+    let lines = wrap_ascii_text(state.mcp_arguments_description, std.num.max(1u64, base_width))
+    if lines.len() > max_lines {
+        let clamped: Vec<str> = []
+        for index in 0u64..max_lines {
+            clamped.push(lines[index].clone())
+        }
+        let last = clamped[max_lines - 1u64].clone()
+        let keep = if last.len() > 0u64 { last.len() - 1u64 } else { 0u64 }
+        clamped[max_lines - 1u64] = "${last[..keep]}…"
+        lines = clamped
+    }
+    lines
 }
 
 priv fn mcp_arguments_viewport_height(state: TuiShellState, screen_height: u16, base_width: u64) -> u64 {
     let field_rows = state.mcp_arguments.len() * 3u64
     if field_rows == 0u64 { return 0u64 }
-    let screen = screen_height.to_u64()
-    let room = if screen > 7u64 { screen - 7u64 } else { 0u64 }
-    let description_rows = if state.mcp_arguments_description.is_empty() { 0u64 } else { mcp_arguments_description_lines(state.clone(), base_width).len() + 1u64 }
-    let available = if room > description_rows { room - description_rows } else { 0u64 }
-    let viewport = std.num.min(field_rows, std.num.min(20u64, available))
-    if viewport > 0u64 { viewport } else { std.num.min(field_rows, 1u64) }
+    let room = screen_height.to_i64() - 7i64
+    let description_lines = mcp_arguments_description_render_lines(state, screen_height, base_width)
+    let description_height = if description_lines.len() == 0u64 { 1i64 } else { description_lines.len().to_i64() + 1i64 }
+    let available = room - description_height
+    let viewport = std.num.min(field_rows.to_i64(), std.num.min(20i64, available))
+    if viewport < 2i64 {
+        let full_room = room + 2i64
+        if description_lines.len() > 0u64 {
+            full_room -= description_height
+        }
+        viewport = std.num.min(field_rows.to_i64(), std.num.min(2i64, full_room))
+    }
+    if viewport > 0i64 { viewport.to_u64() } else { 0u64 }
 }
 
 priv fn mcp_arguments_max_scroll(state: TuiShellState, screen_height: u16, base_width: u64) -> u64 {
@@ -4110,6 +4131,51 @@ priv fn render_mcp_arguments_scrollbar<Msg>(mut v: tui.View<Msg>, current_width:
     v.span(if thumb { "┃" } else { "│" }, ansi_style(if thumb { 207u8 } else { 237u8 }))
 }
 
+priv fn mcp_argument_help_segment_width(index: u64, first: bool) -> u64 {
+    let base = if index == 0u64 { 13u64 } else if index == 1u64 { 8u64 } else { 10u64 }
+    base + if first { 0u64 } else { 3u64 }
+}
+
+priv fn mcp_argument_help_pack_order(order: Vec<u64>, width: u64) -> Vec<u64> {
+    let chosen: Vec<u64> = []
+    let total: u64 = 0
+    for index in order {
+        let segment = mcp_argument_help_segment_width(index, chosen.len() == 0u64)
+        if total + segment > width {
+            let dropping = true
+            while dropping && chosen.len() > 0u64 {
+                if total + 2u64 <= width {
+                    chosen.push(99u64)
+                    dropping = false
+                } else {
+                    let last = chosen[chosen.len() - 1u64]
+                    if last == 1u64 {
+                        dropping = false
+                    } else {
+                        let removal = mcp_argument_help_segment_width(last, chosen.len() == 1u64)
+                        total -= removal
+                        let _removed = try { chosen.pop()? } catch { std.NotFound { .. } => 0u64 }
+                    }
+                }
+            }
+            break
+        }
+        total += segment
+        chosen.push(index)
+    }
+    chosen
+}
+
+priv fn mcp_argument_help_layout(width: u64) -> Vec<u64> {
+    let packed = mcp_argument_help_pack_order([0u64, 1u64, 2u64], width)
+    let has_esc = false
+    for index in packed {
+        if index == 1u64 { has_esc = true }
+    }
+    if has_esc { return packed }
+    mcp_argument_help_pack_order([1u64, 0u64, 2u64], width)
+}
+
 priv fn render_mcp_arguments_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
     let argument_count = state.mcp_arguments.len()
     if argument_count == 0u64 { return }
@@ -4118,10 +4184,9 @@ priv fn render_mcp_arguments_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellSt
     if viewport_height == 0u64 { return }
     let total_field_rows = argument_count * 3u64
     let scrolling = total_field_rows > viewport_height
-    let desired_width = (base_width + 4u64 + if scrolling { 1u64 } else { 0u64 }).to_u16()
-    let dialog_width = if width >= desired_width + 4u16 { desired_width } else if width > 20u16 { width - 4u16 } else { width }
-    if dialog_width < 24u16 || height < 8u16 { return }
-    let description_lines = mcp_arguments_description_lines(state, base_width)
+    let dialog_width = (base_width + 4u64 + if scrolling { 1u64 } else { 0u64 }).to_u16()
+    if dialog_width < 24u16 || height < 6u16 { return }
+    let description_lines = mcp_arguments_description_render_lines(state, height, base_width)
     let description_rows = if description_lines.len() == 0u64 { 0u64 } else { description_lines.len() + 1u64 }
     let dialog_height = 5u64 + description_rows + viewport_height
     if dialog_height > height.to_u64() { return }
@@ -4161,6 +4226,12 @@ priv fn render_mcp_arguments_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellSt
             v.text("")
         }
         let scroll = std.num.min(state.mcp_arguments_scroll, if total_field_rows > viewport_height { total_field_rows - viewport_height } else { 0u64 })
+        let focused_input_row = state.mcp_argument_focused * 3u64 + 1u64
+        if focused_input_row < scroll {
+            scroll = focused_input_row
+        } else if focused_input_row >= scroll + viewport_height {
+            scroll = focused_input_row + 1u64 - viewport_height
+        }
         for index in 0u64..argument_count {
             let focused = index == state.mcp_argument_focused
             let argument = state.mcp_arguments[index].clone()
@@ -4224,16 +4295,24 @@ priv fn render_mcp_arguments_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellSt
         }
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span(" ", tui.Style {})
-            v.span("enter", ansi_style(102u8))
-            v.span(" confirm ", ansi_style(59u8))
-            v.span("•", ansi_style(237u8))
-            v.span(" ", ansi_style(59u8))
-            v.span("esc", ansi_style(102u8))
-            v.span(" exit ", ansi_style(59u8))
-            v.span("•", ansi_style(237u8))
-            v.span(" ", ansi_style(59u8))
-            v.span("↓/tab", ansi_style(102u8))
-            v.span(" next", ansi_style(59u8))
+            let text_width = if base_width > 2u64 { base_width - 2u64 } else { 0u64 }
+            let help_layout = mcp_argument_help_layout(text_width)
+            let rendered_hints: u64 = 0
+            for index in help_layout {
+                if index == 99u64 {
+                    v.span(" ", tui.Style {})
+                    v.span("…", ansi_style(237u8))
+                } else {
+                    if rendered_hints > 0u64 {
+                        v.span(" • ", ansi_style(237u8))
+                    }
+                    let key = if index == 0u64 { "enter" } else if index == 1u64 { "esc" } else { "↓/tab" }
+                    let desc = if index == 0u64 { "confirm" } else if index == 1u64 { "exit" } else { "next" }
+                    v.span(key, ansi_style(102u8))
+                    v.span(" ${desc}", ansi_style(59u8))
+                    rendered_hints += 1
+                }
+            }
         }
     }
 }
