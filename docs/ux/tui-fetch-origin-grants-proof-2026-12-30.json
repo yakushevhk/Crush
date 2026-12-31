@@ -1,0 +1,44 @@
+{
+  "blood_sha256": "cf69957d4e3a52a3721c8922bb24083856cbf578114f8f3ae1af4592e57c2060",
+  "comparisons": {
+    "fetch_hits_exact": true,
+    "final_complete_both": true,
+    "no_server_errors": true,
+    "prompt_visible_both": true,
+    "provider_wire_exact": true,
+    "request_counts_exact": true,
+    "second_fetch_autoapproved": true
+  },
+  "date": "2026-12-30",
+  "method": "Paired real tmux sessions at 110x30 share one deterministic loopback server. The mock provider first calls fetch for /one?x=1, the user chooses Allow for Session, and the provider then calls fetch for /two?x=2 on the same scheme/host/port. The scoped pass measures autoapproval, exact loopback fetch hits, provider request counts, provider wires, and final completion; dedicated fetch transcript rendering is outside this grant-key proof.",
+  "passed": true,
+  "provider_wire_exact": true,
+  "purpose": "Prove that a fetch session grant follows the upstream URL origin rather than the complete URL path/query.",
+  "results": {
+    "blood": {
+      "agent_requests": 3,
+      "errors": [],
+      "fetch_hits": [
+        "/one?x=1",
+        "/two?x=2"
+      ],
+      "final_complete": true,
+      "final_permission_open": false,
+      "prompt_visible": true,
+      "provider_requests": 4
+    },
+    "upstream": {
+      "agent_requests": 3,
+      "errors": [],
+      "fetch_hits": [
+        "/one?x=1",
+        "/two?x=2"
+      ],
+      "final_complete": true,
+      "final_permission_open": false,
+      "prompt_visible": true,
+      "provider_requests": 4
+    }
+  },
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+}

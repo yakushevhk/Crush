@@ -1956,13 +1956,39 @@ pub fn program_permission_key(command: str) -> str {
     program_permission_key_danger(command, false)
 }
 
+/// Upstream URLOrigin: lowercase scheme and host authority, dropping only the
+/// scheme's literal default port. Userinfo is not part of the host grant.
+pub fn url_origin(raw_url: str) -> str {
+    let scheme_end = if (try raw_url.find("://")) is .Ok(at) { at } else { return raw_url.clone() }
+    let scheme = raw_url[..scheme_end].lower()
+    if scheme != "http" && scheme != "https" { return raw_url.clone() }
+    let rest = raw_url[scheme_end + 3u64..raw_url.len()].clone()
+    let authority_len = rest.len()
+    for index in 0u64..rest.len() {
+        let byte = rest.byte(index)
+        if byte == '/' || byte == '?' || byte == '#' {
+            authority_len = index
+            break
+        }
+    }
+    let authority = rest[..authority_len].clone()
+    let host_port = if (try authority.rfind("@")) is .Ok(at) { authority[at + 1u64..authority.len()].clone() } else { authority }
+    let host = host_port.lower()
+    if scheme == "http" && host.ends_with(":80") { return "${scheme}://${host[..host.len() - 3u64]}" }
+    if scheme == "https" && host.ends_with(":443") { return "${scheme}://${host[..host.len() - 4u64]}" }
+    "${scheme}://$host"
+}
+
 priv fn permission_key(name: str, args: std.json.Value) -> str {
     if name == "bash" {
         if string_field(args, "command") is .Some(command) && !command.is_empty() { return "bash:$command" }
     }
     if string_field(args, "action") is .Some(action) && !action.is_empty() { return "$name:$action" }
     if file_path_field(args) is .Some(path) { return "$name:$path" }
-    if string_field(args, "url") is .Some(url) { return "$name:$url" }
+    if string_field(args, "url") is .Some(url) {
+        if name == "fetch" || name == "agentic_fetch" { return "$name:${url_origin(url)}" }
+        return "$name:$url"
+    }
     if string_field(args, "mcp_name") is .Some(server) {
         if string_field(args, "uri") is .Some(uri) { return "$name:$server:$uri" }
         return "$name:$server"
@@ -2924,6 +2950,15 @@ test "shell output truncation keeps both ends and spills complete plain output" 
         let path = std.path.join(std.path.join(root, "shell-output"), "output-job-test.log")
         assert std.sys.Fs.read_text(path)? == output
     }
+}
+
+test "URL origin session grants follow upstream normalization" {
+    assert url_origin("https://Example.com/a?b") == "https://example.com"
+    assert url_origin("http://example.com:8080/") == "http://example.com:8080"
+    assert url_origin("https://example.com:443/") == "https://example.com"
+    assert url_origin("http://example.com:443/") == "http://example.com:443"
+    assert url_origin("https://example.com@evil.com") == "https://evil.com"
+    assert url_origin("https://example.com") != url_origin("https://example.com@evil.com")
 }
 
 test "ansi stripping removes csi and osc sequences" {
