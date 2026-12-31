@@ -104,6 +104,10 @@ priv struct TuiShellState {
     default_mode: str = "normal",
     confirm_sysadmin_default: bool = false,
     notice_warning: bool = false,
+    notice_seq: u64 = 0,
+    notice_ttl_seq: u64 = 0,
+    notice_ttl_text: str = "",
+    notice_deadline_ns: u64 = 0,
     agent_enabled: bool = false,
     binary: str = "",
     session: str = "",
@@ -7561,6 +7565,17 @@ priv fn restore_nested_tool_rows(lines: Vec<str>, nested_rows: Vec<str>) -> Vec<
 priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
     match msg {
         .AnimTick => {
+            if state.notice_deadline_ns != 0u64 && std.time.wall_ns().to_u64() >= state.notice_deadline_ns {
+                if state.notice_ttl_seq == state.notice_seq && state.notice == state.notice_ttl_text {
+                    state.notice = ""
+                    state.notice_warning = false
+                }
+                state.notice_deadline_ns = 0u64
+                state.notice_ttl_seq = 0u64
+                state.notice_ttl_text = ""
+                tui_sync_animation_clock(state, anim_sink)
+                return .Redraw
+            }
             if state.permission_reopen_frames > 0u64 {
                 state.permission_reopen_frames -= 1u64
                 return .Redraw
@@ -9525,7 +9540,7 @@ priv fn tui_animation_control(sink: std.sync.Sink<bool>, running: bool) {
 }
 
 priv fn tui_sync_animation_clock(state: TuiShellState, anim_sink: std.sync.Sink<bool>) {
-    tui_animation_control(anim_sink, state.animation_active || state.api_key_state == 1u64)
+    tui_animation_control(anim_sink, state.animation_active || state.api_key_state == 1u64 || state.notice_deadline_ns != 0u64)
 }
 
 priv fn tui_animation_clock(control: std.sync.Channel<bool>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Clock, terminal.TermWakeSys } {
@@ -10041,15 +10056,24 @@ priv fn paste_span_has_end_marker(rx: [u8], off: u64, len: u64) -> bool {
     pos + 6u64 <= rx.len() && rx[pos] == 0x1Bu8 && rx[pos + 1u64] == 0x5Bu8 && rx[pos + 2u64] == 0x32u8 && rx[pos + 3u64] == 0x30u8 && rx[pos + 4u64] == 0x31u8 && rx[pos + 5u64] == 0x7Eu8
 }
 
-priv fn tui_apply_paste_text(mut state: TuiShellState, raw: str) -> tui.Action needs { std.sys.Fs } {
+
+priv fn show_timed_warning(mut state: TuiShellState, text: str) needs { std.sys.Clock } {
+    state.notice = text.clone()
+    state.notice_warning = true
+    state.notice_seq += 1u64
+    state.notice_ttl_seq = state.notice_seq
+    state.notice_ttl_text = text.clone()
+    state.notice_deadline_ns = std.time.wall_ns().to_u64() + 5_000_000_000u64
+}
+
+priv fn tui_apply_paste_text(mut state: TuiShellState, raw: str) -> tui.Action needs { std.sys.Clock, std.sys.Fs } {
     let dialog_input_open = state.commands_dialog_open || state.mcp_arguments_dialog_open || state.sessions_dialog_open || state.models_dialog_open || state.api_key_dialog_open || state.compact_dialog_open
     if !state.chat_focused && !dialog_input_open && !compact_inline_active(state) {
         if paste_exceeded_upstream_threshold(raw) {
             if raw.len() <= 5_242_880u64 {
                 state.paste_attachments.push(make_large_paste_attachment(state, raw))
             } else {
-                state.notice = "Paste is too big (>5mb)"
-                state.notice_warning = true
+                show_timed_warning(mut state, "Paste is too big (>5mb)")
             }
             return .Redraw
         }
@@ -10062,26 +10086,22 @@ priv fn tui_apply_paste_text(mut state: TuiShellState, raw: str) -> tui.Action n
                 if is_pasted_audio_path(path) { has_audio = true }
             }
             if has_image && !state.supports_vision {
-                state.notice = "The current model does not support image attachments"
-                state.notice_warning = true
+                show_timed_warning(mut state, "The current model does not support image attachments")
                 return .Redraw
             }
             if has_audio && !state.supports_audio {
-                state.notice = "The current model does not support audio attachments"
-                state.notice_warning = true
+                show_timed_warning(mut state, "The current model does not support audio attachments")
                 return .Redraw
             }
             let new_file_attachments: Vec<TuiAttachment> = []
             for path in pasted_paths {
                 if pasted_path_stat(path) is .Some(stat) {
                     if stat.kind is std.sys.FileKind.Dir {
-                        state.notice = "Cannot attach a directory"
-                        state.notice_warning = true
+                        show_timed_warning(mut state, "Cannot attach a directory")
                         continue
                     }
                     if stat.len > 5_242_880u64 {
-                        state.notice = "File is too big (>5mb)"
-                        state.notice_warning = true
+                        show_timed_warning(mut state, "File is too big (>5mb)")
                         continue
                     }
                 }
@@ -10157,7 +10177,9 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
             let chunk = std.text.from_utf8_lossy(rx[off..off + len])
             let paste_end = paste_span_has_end_marker(rx, off, len)
             if !state.paste_stream_open && paste_end {
-                return tui_apply_paste_text(mut state, chunk)
+                let action = tui_apply_paste_text(mut state, chunk)
+                tui_sync_animation_clock(state, anim_sink)
+                return action
             }
             state.paste_stream_open = true
             state.paste_stream_text.push(chunk)
@@ -10165,7 +10187,9 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 let raw = state.paste_stream_text.clone()
                 state.paste_stream_open = false
                 state.paste_stream_text = ""
-                return tui_apply_paste_text(mut state, raw)
+                let action = tui_apply_paste_text(mut state, raw)
+                tui_sync_animation_clock(state, anim_sink)
+                return action
             }
         }
         return .None
