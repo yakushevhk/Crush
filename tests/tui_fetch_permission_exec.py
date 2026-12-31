@@ -15,7 +15,7 @@ def normalize(value, project, data, port):
     text = json.dumps(value, sort_keys=True, separators=(",", ":")).replace(str(port), "<PORT>")
     return json.loads(text)
 
-def run_side(side, binary, fixture_root, out_dir, width=110, url_suffix=""):
+def run_side(side, binary, fixture_root, out_dir, width=110, url_suffix="", tool_format="markdown", response_body=b"approved fetch body\n", content_type="text/plain; charset=utf-8"):
     root = fixture_root / side
     project = root / "project"
     data = root / "data"
@@ -36,9 +36,9 @@ def run_side(side, binary, fixture_root, out_dir, width=110, url_suffix=""):
             return
         def do_GET(self):
             state["page_hits"].append({"path": self.path, "host": self.headers.get("host", ""), "user_agent": self.headers.get("user-agent", "")})
-            body = b"approved fetch body\n"
+            body = response_body
             self.send_response(200)
-            self.send_header("content-type", "text/plain; charset=utf-8")
+            self.send_header("content-type", content_type)
             self.send_header("content-length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -49,7 +49,7 @@ def run_side(side, binary, fixture_root, out_dir, width=110, url_suffix=""):
                 state["payloads"].append(payload)
                 tool_results = {str(message.get("tool_call_id", "")) for message in payload.get("messages", []) if message.get("role") == "tool"}
                 if payload.get("tools") and call_id not in tool_results:
-                    args = {"url": f"http://127.0.0.1:{self.server.server_port}/approved{url_suffix}", "format": "markdown"}
+                    args = {"url": f"http://127.0.0.1:{self.server.server_port}/approved{url_suffix}", "format": tool_format}
                     chunks = [
                         {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": call_id, "type": "function", "function": {"name": "fetch", "arguments": json.dumps(args, separators=(",", ":"))}}]}}]},
                         {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},

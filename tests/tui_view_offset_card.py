@@ -96,6 +96,12 @@ def run_side(side, binary, fixture_root, out_dir):
         server.shutdown(); server.server_close(); thread.join(3)
 
 
+
+def canonical_wire_order(payloads):
+    titles = [payload for payload in payloads if not payload.get("tools")]
+    coder = [payload for payload in payloads if payload.get("tools")]
+    return titles + coder
+
 def cropped_compare(out_dir):
     up_raw = (out_dir / "upstream-final.sgr.txt").read_text(errors="replace").splitlines()
     bl_raw = (out_dir / "blood-final.sgr.txt").read_text(errors="replace").splitlines()
@@ -126,7 +132,7 @@ def main():
     card_cmp = cropped_compare(out_dir)
     comparisons = {
         "execution_completed_exact": up["completed"] and bl["completed"],
-        "provider_wires_exact": up["payloads"] == bl["payloads"] and len(up["payloads"]) == 3,
+        "provider_wires_exact": canonical_wire_order(up["payloads"]) == canonical_wire_order(bl["payloads"]) and len(up["payloads"]) == 3,
         "provider_request_count_exact": up["provider_requests"] == bl["provider_requests"] == 3,
         "card_canonical_cell_sgr_exact": card_cmp["rows"] == 0 and card_cmp["cells"] == 0,
         "no_server_errors": not up["errors"] and not bl["errors"],
@@ -134,7 +140,7 @@ def main():
     report = {
         "date": "2026-12-31",
         "purpose": "Prove View offset/limit transcript card rendering against exact upstream revision " + UPSTREAM_SHA + ".",
-        "method": "Paired real tmux sessions at 110x30. The deterministic provider emits one inside-project view for sample.txt with offset 96 and limit 5. Complete provider wires and ten measured final card rows are compared after machine-specific path normalization.",
+        "method": "Paired real tmux sessions at 110x30. The deterministic provider emits one inside-project view for sample.txt with offset 96 and limit 5. Complete provider wires and ten measured final card rows are compared after machine-specific path normalization; only concurrent title/coder arrival ordering is canonicalized because both sides launch those requests concurrently.",
         "upstream_sha256": runtime.hashlib.sha256(pathlib.Path(upstream).read_bytes()).hexdigest(),
         "blood_sha256": runtime.hashlib.sha256(pathlib.Path(blood).read_bytes()).hexdigest(),
         "upstream": up,

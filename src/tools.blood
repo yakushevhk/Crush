@@ -1156,6 +1156,31 @@ priv fn html_body_inner(html: str) -> str {
     html[open_end + 1u64..close_at].clone()
 }
 
+
+priv fn html_serialize_inner_simple(html: str) -> str {
+    let out = ""
+    let pos = 0u64
+    let in_tag = false
+    while pos < html.len() {
+        let ch = html[pos..pos + 1u64]
+        if ch == "<" {
+            in_tag = true
+            out.push(ch)
+        } else if ch == ">" && in_tag {
+            in_tag = false
+            out.push(ch)
+        } else if !in_tag && ch == "\"" {
+            out.push("&#34;")
+        } else if !in_tag && ch == "'" {
+            out.push("&#39;")
+        } else {
+            out.push(ch)
+        }
+        pos += 1u64
+    }
+    out
+}
+
 priv fn html_plain_text_simple(html: str) -> str {
     let body = html_body_inner(html)
     let source = if body.is_empty() { html.clone() } else { body }
@@ -1834,7 +1859,7 @@ pub fn fetch_url(url: str, format: str, timeout_seconds: u64) -> ToolResult need
                 let body_inner = html_body_inner(text)
                 if body_inner.is_empty() { return err("No body content found in HTML") }
                 let wrapped = "<html>\n<body>\n"
-                wrapped.push(body_inner)
+                wrapped.push(html_serialize_inner_simple(body_inner))
                 wrapped.push("\n</body>\n</html>")
                 wrapped
             } else {

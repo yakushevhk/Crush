@@ -2089,8 +2089,10 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
     } else if line.starts_with("┃TOOLCODE┃") {
         let parts = line.split("┃")
         let number = if parts.len() > 2u64 { parts[2].clone() } else { "" }
-        let text = if parts.len() > 3u64 { parts[3].clone() } else { "" }
-        push_tool_code_row(mut v, number, text, terminal_width)
+        let legacy_shape = parts.len() == 4u64
+        let lang = if !legacy_shape && parts.len() > 3u64 { parts[3].clone() } else { "" }
+        let text = if legacy_shape { parts[3].clone() } else if parts.len() > 4u64 { parts[4].clone() } else { "" }
+        push_tool_code_row(mut v, number, lang, text, terminal_width)
     } else if line.starts_with("┃TOOLDIFF┃") || line.starts_with("┃TOOLDIFFN┃") {
         let narrow_write_width = line.starts_with("┃TOOLDIFFN┃")
         let parts = line.split("┃")
@@ -3206,7 +3208,142 @@ priv fn transcript_code_block_width(terminal_width: u16) -> u64 {
     if terminal_width > 8u16 { terminal_width.to_u64() - 8u64 } else { terminal_width.to_u64() }
 }
 
-priv fn push_tool_code_row<Msg>(mut v: tui.View<Msg>, number: str, text: str, terminal_width: u16) {
+
+priv fn new_code_colors(len: u64, color: u8) -> Vec<u8> {
+    let colors: Vec<u8> = []
+    for _ in 0u64..len { colors.push(color) }
+    colors
+}
+
+priv fn set_code_color(mut colors: Vec<u8>, start: u64, end: u64, color: u8) {
+    let pos = start
+    while pos < end && pos < colors.len() {
+        colors[pos] = color
+        pos += 1u64
+    }
+}
+
+priv fn ascii_name_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '!'
+}
+
+priv fn html_code_colors(text: str) -> Vec<u8> {
+    let colors = new_code_colors(text.len(), 251u8)
+    let in_tag = false
+    let tag_name = false
+    let attr_name = false
+    let quoted = false
+    let pos = 0u64
+    while pos < text.len() {
+        let b = text.byte(pos)
+        if !in_tag {
+            if b == '<' {
+                colors[pos] = 192u8
+                in_tag = true
+                tag_name = true
+                attr_name = false
+            }
+            pos += 1u64
+            continue
+        }
+        if quoted {
+            colors[pos] = 137u8
+            if b == '"' { quoted = false }
+        } else if b == '"' {
+            colors[pos] = 137u8
+            quoted = true
+        } else if b == '>' {
+            colors[pos] = 192u8
+            in_tag = false
+            tag_name = false
+            attr_name = false
+        } else if b == '/' || b == '=' {
+            colors[pos] = 192u8
+            if b == '=' { attr_name = false }
+        } else if b == ' ' || b == '\t' {
+            if tag_name { tag_name = false }
+            attr_name = false
+        } else if tag_name && ascii_name_byte(b) {
+            colors[pos] = 171u8
+        } else {
+            if !tag_name {
+                if pos > 0u64 && (text.byte(pos - 1u64) == ' ' || text.byte(pos - 1u64) == '\t') { attr_name = true }
+                if attr_name { colors[pos] = 105u8 }
+            }
+        }
+        pos += 1u64
+    }
+    colors
+}
+
+priv fn markdown_code_colors(text: str, lang: str, number: str) -> Vec<u8> {
+    let truncated_lexer = lang == "md-trunc"
+    let default_color = if truncated_lexer { 137u8 } else { 251u8 }
+    let colors = new_code_colors(text.len(), default_color)
+    let trimmed = text.trim()
+    if trimmed.starts_with("```") {
+        let first_two_plain = truncated_lexer && number.trim() == "1"
+        for pos in 0u64..text.len() {
+            if text.byte(pos) == '`' {
+                colors[pos] = if first_two_plain && pos < 2u64 { 251u8 } else { 137u8 }
+            } else if text.byte(pos) != ' ' && text.byte(pos) != '\t' {
+                colors[pos] = 137u8
+            }
+        }
+        return colors
+    }
+    if !truncated_lexer { return colors }
+    let first_nonspace = 0u64
+    while first_nonspace < text.len() && (text.byte(first_nonspace) == ' ' || text.byte(first_nonspace) == '\t') { first_nonspace += 1u64 }
+    if first_nonspace < text.len() && (text.byte(first_nonspace) == '-' || text.byte(first_nonspace) == '*') && first_nonspace + 1u64 < text.len() && text.byte(first_nonspace + 1u64) == ' ' {
+        colors[first_nonspace] = 39u8
+        set_code_color(mut colors, first_nonspace + 1u64, text.len(), 251u8)
+        return colors
+    }
+    let digit_at = first_nonspace
+    while digit_at < text.len() && text.byte(digit_at) >= '0' && text.byte(digit_at) <= '9' { digit_at += 1u64 }
+    if digit_at > first_nonspace && digit_at + 1u64 < text.len() && text.byte(digit_at) == '.' && text.byte(digit_at + 1u64) == ' ' {
+        set_code_color(mut colors, first_nonspace, digit_at + 1u64, 39u8)
+        set_code_color(mut colors, digit_at + 1u64, text.len(), 251u8)
+        return colors
+    }
+    if (try text.find("`")) is .Ok(open_tick) {
+        if (try text.find_from("`", open_tick + 1u64)) is .Ok(close_tick) {
+            set_code_color(mut colors, open_tick + 1u64, close_tick + 1u64, 251u8)
+        }
+    }
+    let scan = 0u64
+    while scan < text.len() {
+        if text.byte(scan) != '[' { scan += 1u64; continue }
+        if (try text.find_from("](", scan + 1u64)) is .Ok(label_end) {
+            if (try text.find_from(")", label_end + 2u64)) is .Ok(url_end) {
+                set_code_color(mut colors, scan + 1u64, label_end, 171u8)
+                set_code_color(mut colors, label_end + 2u64, url_end, 105u8)
+                set_code_color(mut colors, scan, scan + 1u64, 251u8)
+                set_code_color(mut colors, label_end, label_end + 2u64, 251u8)
+                set_code_color(mut colors, url_end, url_end + 1u64, 251u8)
+                scan = url_end + 1u64
+                continue
+            }
+        }
+        break
+    }
+    colors
+}
+
+priv fn push_syntax_code_text<Msg>(mut v: tui.View<Msg>, text: str, lang: str, number: str) {
+    let colors = if lang == "html" { html_code_colors(text) } else if lang == "md" || lang == "md-trunc" { markdown_code_colors(text, lang, number) } else { new_code_colors(text.len(), 251u8) }
+    let pos = 0u64
+    while pos < text.len() {
+        let color = colors[pos]
+        let end = pos + 1u64
+        while end < text.len() && colors[end] == color { end += 1u64 }
+        v.span(text[pos..end].clone(), diff_style(color.to_i64(), 235u8))
+        pos = end
+    }
+}
+
+priv fn push_tool_code_row<Msg>(mut v: tui.View<Msg>, number: str, lang: str, text: str, terminal_width: u16) {
     let block_width = transcript_code_block_width(terminal_width)
     let digits = if number.len() == 0u64 { 1u64 } else { number.len() }
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -3217,8 +3354,7 @@ priv fn push_tool_code_row<Msg>(mut v: tui.View<Msg>, number: str, text: str, te
         v.span("  ", diff_style(-1i64, 235u8))
         let code_capacity = if block_width > digits + 4u64 { block_width - digits - 4u64 } else { 0u64 }
         let clipped_text = truncate_display_cells(text, code_capacity)
-        let code_fg = if clipped_text.trim().starts_with("```") { 137i64 } else { 251i64 }
-        v.span(clipped_text, diff_style(code_fg, 235u8))
+        push_syntax_code_text(mut v, clipped_text, lang, number)
         let used = digits + 4u64 + simple_display_width(clipped_text)
         if block_width > used { v.span(repeat_piece(" ", block_width - used), diff_style(-1i64, 235u8)) }
     }
@@ -5168,16 +5304,17 @@ priv fn metadata_text(metadata_json: str, key: str) -> str {
     ""
 }
 
-priv fn push_tool_code_sentinels_offset(mut out: Vec<str>, lines: Vec<str>, offset: u64) {
+priv fn push_tool_code_sentinels_offset(mut out: Vec<str>, lines: Vec<str>, offset: u64, lang: str = "") {
     let max_lines = if lines.len() > 11u64 { 10u64 } else { lines.len() }
     let max_number_text = ""
     max_number_text.push_u64(max_lines + offset)
     let digits = max_number_text.len()
+    let row_lang = if lines.len() > 11u64 && lang == "md" { "md-trunc" } else { lang }
     for i in 0u64..max_lines {
         let number_text = ""
         number_text.push_u64(i + 1u64 + offset)
         let number = right_align_number(number_text, digits)
-        out.push("┃TOOLCODE┃$number┃${lines[i]}")
+        out.push("┃TOOLCODE┃$number┃$row_lang┃${lines[i]}")
     }
     if lines.len() > 11u64 {
         let hidden = lines.len() - 10u64
@@ -5207,6 +5344,21 @@ priv fn push_tool_diff_sentinels(mut out: Vec<str>, rows: Vec<PermissionDiffRow>
         let trunc_prefix = if write_capped_width { "┃TOOLTRUNCN┃" } else { "┃TOOLTRUNC┃" }
         out.push("${trunc_prefix}diff┃$hidden")
     }
+}
+
+
+priv fn code_lang_for_path(path: str) -> str {
+    if (try path.rfind(".")) is .Ok(at) && at + 1u64 < path.len() {
+        return path[at + 1u64..path.len()].lower()
+    }
+    ""
+}
+
+priv fn argument_u64(arguments_json: str, key: str) -> u64 {
+    if (try std.json.Value.parse(arguments_json)) is .Ok(args) {
+        return tools.u64_field(args, key) ?? 0u64
+    }
+    0u64
 }
 
 priv struct ToolResultRenderInput {
@@ -5243,12 +5395,12 @@ priv fn tool_result_sentinel_lines_for(input: ToolResultRenderInput) -> Vec<str>
     }
     let out: Vec<str> = []
     if tool_name == "view" {
-        let offset = if (try std.json.Value.parse(arguments_json)) is .Ok(args) { tools.u64_field(args, "offset") ?? 0u64 } else { 0u64 }
-        push_tool_code_sentinels_offset(mut out, view_result_content_lines(content), offset)
+        let offset = argument_u64(arguments_json, "offset")
+        push_tool_code_sentinels_offset(mut out, view_result_content_lines(content), offset, code_lang_for_path(argument_text(arguments_json, "file_path")))
         return out
     }
     if tool_name == "write" {
-        push_tool_code_sentinels(mut out, trim_trailing_empty_lines(argument_text(arguments_json, "content").split("\n")))
+        push_tool_code_sentinels_offset(mut out, trim_trailing_empty_lines(argument_text(arguments_json, "content").split("\n")), 0u64, code_lang_for_path(argument_text(arguments_json, "file_path")))
         return out
     }
     if tool_name == "edit" {
@@ -5265,7 +5417,9 @@ priv fn tool_result_sentinel_lines_for(input: ToolResultRenderInput) -> Vec<str>
         }
     }
     if tool_name == "fetch" {
-        push_tool_code_sentinels(mut out, content.split("\n"))
+        let format = argument_text(arguments_json, "format")
+        let lang = if format == "html" { "html" } else if format == "text" { "txt" } else { "md" }
+        push_tool_code_sentinels_offset(mut out, content.split("\n"), 0u64, lang)
         return out
     }
     if tool_name == "agentic_fetch" {
