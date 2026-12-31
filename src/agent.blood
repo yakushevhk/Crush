@@ -2085,6 +2085,17 @@ priv fn stamped_tool_result(result: tools.ToolResult, started_unix_ms: i64) -> t
     }
 }
 
+
+priv fn run_timed_custom_tool(tool: config.NamedCustomTool, args: std.json.Value, args_json: str, root: str, session_id: str, resolved: ResolvedCustomTool) -> tools.ToolResult needs { std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let started_unix_ms = std.time.wall_ns() / 1_000_000
+    stamped_tool_result(execute_custom_tool(tool, args, args_json, root, session_id, resolved), started_unix_ms)
+}
+
+priv fn run_timed_mcp_call(server: config.McpServerConfig, root: str, remote_name: str, arguments: std.json.Value) -> tools.ToolResult needs { std.sys.Process, std.sys.Clock, http.Client } {
+    let started_unix_ms = std.time.wall_ns() / 1_000_000
+    stamped_tool_result(mcp_client.call_one(server, root, remote_name, arguments), started_unix_ms)
+}
+
 priv fn run_timed_agentic_fetch_tool(input: RunInput, args: std.json.Value, parent_call_id: str, parent_bridge: view agent_events.AgentBridge) -> tools.ToolResult
     needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
@@ -2344,6 +2355,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             }
             let ran_tool = false
             let executed_arguments_json = "{}"
+            let dispatch_started_unix_ms = std.time.wall_ns() / 1_000_000
             let result = if (try std.json.Value.parse(call.function.arguments)) is .Ok(arguments) {
                 let hook_outcome = run_tool_hooks(PreToolHookInput { hooks: input.pre_tool_hooks.clone(), session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: std.json.encode(arguments) })
                 executed_arguments_json = hook_outcome.updated_input.clone()
@@ -2437,12 +2449,12 @@ Use the $nested_readers $nested_noun to analyze this file." }
                                 let mcp_permission_bridge = agent_events.AgentBridge.share(bridge)
                                 let mcp_permission_description = "execute ${call.function.name} with the following parameters:"
                                 if tools.interactive_custom_permission_allowed(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, mcp_permission_description, executed_arguments_json, move mcp_permission_bridge) {
-                                    mcp_client.call_one(mcp_server.config, root, remote_tool.remote_name, effective_arguments)
+                                    run_timed_mcp_call(mcp_server.config, root, remote_tool.remote_name, effective_arguments)
                                 } else {
                                     tools.ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
                                 }
                             } else {
-                                mcp_client.call_one(mcp_server.config, root, remote_tool.remote_name, effective_arguments)
+                                run_timed_mcp_call(mcp_server.config, root, remote_tool.remote_name, effective_arguments)
                             }
                         } else {
                             tools.ToolResult { content: "MCP server not found: ${remote_tool.server}", is_error: true }
@@ -2455,12 +2467,12 @@ Use the $nested_readers $nested_noun to analyze this file." }
                             let custom_permission_description = custom_permission_summary(custom_tool, resolved_custom, effective_arguments)
                             let custom_permission_details_text = custom_permission_details(custom_tool, resolved_custom, effective_arguments)
                             if tools.interactive_custom_permission_allowed(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, custom_permission_description, custom_permission_details_text, move custom_permission_bridge) {
-                                execute_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root, input.session_id, resolved_custom)
+                                run_timed_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root, input.session_id, resolved_custom)
                             } else {
                                 tools.ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
                             }
                         } else {
-                            execute_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root, input.session_id, resolved_custom)
+                            run_timed_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root, input.session_id, resolved_custom)
                         }
                     } else {
                         let tool_bridge = agent_events.AgentBridge.share(bridge)
@@ -2471,6 +2483,10 @@ Use the $nested_readers $nested_noun to analyze this file." }
                 }
             } else {
                 invalid_arguments_result()
+            }
+            if result.started_unix_ms == 0 {
+                result.started_unix_ms = dispatch_started_unix_ms
+                result.finished_unix_ms = std.time.wall_ns() / 1_000_000
             }
             if ran_tool {
                 let post_event = if result.is_error { "PostToolUseFailure" } else { "PostToolUse" }
