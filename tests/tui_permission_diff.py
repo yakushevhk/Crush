@@ -39,9 +39,12 @@ def response_chunks(payload, case):
     tool_ids = {str(m.get("tool_call_id", "")) for m in payload.get("messages", []) if m.get("role") == "tool"}
     if "diffwrite" in tool_ids or "diffedit" in tool_ids:
         return final_chunks()
-    if case == "edit_existing":
+    if case in ("edit_existing", "multi_hunk"):
         if "diffview" not in tool_ids:
             return tool_chunks("diffview", "view", {"file_path": "file.txt"})
+        if case == "multi_hunk":
+            context="\n".join(f"c{i}" for i in range(1,9))
+            return tool_chunks("diffedit", "edit", {"file_path": "file.txt", "old_string": "one\n"+context+"\neight", "new_string": "ONE\n"+context+"\nEIGHT"})
         return tool_chunks("diffedit", "edit", {"file_path": "file.txt", "old_string": "beta", "new_string": "gamma"})
     return tool_chunks("diffwrite", "write", {"file_path": "new.txt", "content": "alpha\ngamma\n"})
 
@@ -53,11 +56,11 @@ def normalize_lines(lines):
         out.append(line.rstrip())
     return out
 
-def cropped_dialog_compare(out_dir, side_a, side_b, case):
+def cropped_dialog_compare(out_dir, side_a, side_b, case, stage="prompt"):
     # Dialog occupies rows 4..22 and columns 8..71 in the deterministic
     # 80x24 fixture. Compare canonical cell+SGR state inside that rectangle.
-    a_lines=(out_dir/f"{side_a}-{case}-prompt.sgr.txt").read_text(errors="replace").splitlines()[3:22]
-    b_lines=(out_dir/f"{side_b}-{case}-prompt.sgr.txt").read_text(errors="replace").splitlines()[3:22]
+    a_lines=(out_dir/f"{side_a}-{case}-{stage}.sgr.txt").read_text(errors="replace").splitlines()[3:22]
+    b_lines=(out_dir/f"{side_b}-{case}-{stage}.sgr.txt").read_text(errors="replace").splitlines()[3:22]
     details=[]
     total=0
     for row,(a_line,b_line) in enumerate(zip(a_lines,b_lines)):
@@ -105,7 +108,11 @@ def run_case(side, binary, case, fixture_root, out_dir, cols, rows):
     project=root/"project"; data=root/"data"
     project.mkdir(parents=True); data.mkdir(parents=True)
     (project/"AGENTS.md").write_text("# Synthetic fixture\n")
-    (project/"file.txt").write_text("alpha\nbeta\n")
+    if case == "multi_hunk":
+        context="\n".join(f"c{i}" for i in range(1,9))
+        (project/"file.txt").write_text("alpha\none\n"+context+"\neight\nomega\n")
+    else:
+        (project/"file.txt").write_text("alpha\nbeta\n")
     state={"requests":0,"errors":[],"payloads":[]}
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args): return
@@ -141,6 +148,14 @@ def run_case(side, binary, case, fixture_root, out_dir, cols, rows):
             if "Permission Required" in prompt: break
         time.sleep(0.4)
         prompt=capture(session,out_dir/f"{side}-{case}-prompt.sgr.txt")
+        if case=="multi_hunk" and "Permission Required" in prompt:
+            tmux("send-keys","-t",session,"S-Down")
+            time.sleep(0.35)
+            capture(session,out_dir/f"{side}-{case}-scroll1.sgr.txt")
+            for _ in range(8):
+                tmux("send-keys","-t",session,"S-Down")
+            time.sleep(0.45)
+            capture(session,out_dir/f"{side}-{case}-bottom.sgr.txt")
         approved=False
         final=""
         if "Permission Required" in prompt:
@@ -163,11 +178,27 @@ def normalized_payloads(result):
     return text.replace(result["project"],"<PROJECT>")
 
 
+def normalized_wire_groups(result):
+    # The title request is concurrent with the first agent request in the real
+    # upstream architecture, so its arrival order against that agent request is
+    # a timing artifact rather than a wire-shape difference. Compare it as its
+    # own group while preserving order inside the agent/tool continuation sequence.
+    titles=[]; agents=[]
+    for payload in result["payloads"]:
+        normalized=json.dumps(payload,sort_keys=True,separators=(",",":")).replace(result["project"],"<PROJECT>")
+        if "You will generate a short title" in normalized:
+            titles.append(normalized)
+        else:
+            agents.append(normalized)
+    return titles,agents
+
+
 def wire_diff_summary(up,bl):
-    a=normalized_payloads(up); b=normalized_payloads(bl)
-    if a==b: return {"equal":True}
+    up_titles,up_agents=normalized_wire_groups(up); bl_titles,bl_agents=normalized_wire_groups(bl)
+    if up_titles==bl_titles and up_agents==bl_agents: return {"equal":True}
+    a="".join(up_agents); b="".join(bl_agents)
     at=next((i for i,(x,y) in enumerate(zip(a,b)) if x!=y),min(len(a),len(b)))
-    return {"equal":False,"first_difference":at,"upstream_excerpt":a[max(0,at-180):at+360],"blood_excerpt":b[max(0,at-180):at+360],"upstream_length":len(a),"blood_length":len(b)}
+    return {"equal":False,"title_equal":up_titles==bl_titles,"first_difference":at,"upstream_excerpt":a[max(0,at-180):at+360],"blood_excerpt":b[max(0,at-180):at+360],"upstream_length":len(a),"blood_length":len(b)}
 
 
 def main():
@@ -177,16 +208,23 @@ def main():
     fixture_root=pathlib.Path("/tmp/crush-permission-diff-fixture"); shutil.rmtree(fixture_root,ignore_errors=True); fixture_root.mkdir(parents=True)
     cases={}
     try:
-        for case in ["write_new","edit_existing"]:
+        for case in ["write_new","edit_existing","multi_hunk"]:
             up=run_case("upstream",upstream,case,fixture_root,out_dir,80,24)
             bl=run_case("blood",blood,case,fixture_root,out_dir,80,24)
             canonical=cropped_dialog_compare(out_dir,"upstream","blood",case)
+            scroll1=cropped_dialog_compare(out_dir,"upstream","blood",case,"scroll1") if case=="multi_hunk" else {"rows":0,"cells":0,"details":[]}
+            bottom=cropped_dialog_compare(out_dir,"upstream","blood",case,"bottom") if case=="multi_hunk" else {"rows":0,"cells":0,"details":[]}
             fullscreen=dialog_compare(out_dir,"upstream","blood",case)
             final_transcript=cropped_final_transcript_compare(out_dir,"upstream","blood",case)
-            expected_content="alpha\ngamma\n"
+            if case == "multi_hunk":
+                context="\n".join(f"c{i}" for i in range(1,9))
+                expected_content="alpha\nONE\n"+context+"\nEIGHT\nomega\n"
+            else:
+                expected_content="alpha\ngamma\n"
             comparisons={
                 "prompt_visible_exact": up["prompt_visible"] and bl["prompt_visible"],
                 "canonical_cell_sgr_exact": canonical["rows"]==0 and canonical["cells"]==0,
+                "scrolled_cell_sgr_exact": scroll1["rows"]==0 and scroll1["cells"]==0 and bottom["rows"]==0 and bottom["cells"]==0,
                 "final_transcript_cell_sgr_exact": final_transcript["rows"]==0 and final_transcript["cells"]==0,
                 "no_server_errors": not up["errors"] and not bl["errors"],
                 "approval_completes": up["approved"] and bl["approved"] and up["final_visible"] and bl["final_visible"],
@@ -194,10 +232,10 @@ def main():
                 "provider_wire_exact": wire_diff_summary(up,bl)["equal"],
             }
             hidden={"plain","payloads","project"}
-            cases[case]={"upstream":{k:v for k,v in up.items() if k not in hidden},"blood":{k:v for k,v in bl.items() if k not in hidden},"canonical":canonical,"final_transcript":final_transcript,"full_screen_informational":fullscreen,"wire_diff":wire_diff_summary(up,bl),"comparisons":comparisons,"passed":all(comparisons.values())}
+            cases[case]={"upstream":{k:v for k,v in up.items() if k not in hidden},"blood":{k:v for k,v in bl.items() if k not in hidden},"canonical":canonical,"scroll1":scroll1,"bottom":bottom,"final_transcript":final_transcript,"full_screen_informational":fullscreen,"wire_diff":wire_diff_summary(up,bl),"comparisons":comparisons,"passed":all(comparisons.values())}
     finally:
         shutil.rmtree(fixture_root,ignore_errors=True)
-    report={"date":"2026-12-30","purpose":"Prove upstream-shaped write/edit permission diff dialogs, approval execution, filesystem effects, and provider wires against exact upstream revision "+UPSTREAM_SHA+".","method":"Paired real tmux captures at 80x24 with deterministic mock providers. The measured acceptance gate is canonical cell+SGR equality inside the cropped 80x24 permission-dialog rectangle and rows 4..14 of the completed transcript. Full-screen comparison is retained only as informational evidence because the paired fixture paths necessarily differ and other transcript workflows remain partial.","upstream_sha256":sha256(upstream),"blood_sha256":sha256(blood),"cases":cases,"passed":all(c["passed"] for c in cases.values())}
+    report={"date":"2026-12-30","purpose":"Prove upstream-shaped write/edit permission diff dialogs, approval execution, filesystem effects, and provider wires against exact upstream revision "+UPSTREAM_SHA+".","method":"Paired real tmux captures at 80x24 with deterministic mock providers; concurrent title-request arrival order is normalized while the agent/tool sequence remains ordered. The measured acceptance gate is canonical cell+SGR equality inside the cropped 80x24 permission-dialog rectangle at initial, one-line-scrolled, and bottom-scrolled positions, plus rows 4..14 of the completed transcript. Full-screen comparison is retained only as informational evidence because the paired fixture paths necessarily differ and other transcript workflows remain partial.","upstream_sha256":sha256(upstream),"blood_sha256":sha256(blood),"cases":cases,"passed":all(c["passed"] for c in cases.values())}
     artifact=pathlib.Path("docs/ux/tui-permission-diff-proof-2026-12-30.json"); artifact.write_text(json.dumps(report,indent=2,sort_keys=True)+"\n")
     print(json.dumps({"passed":report["passed"],"failed":[f"{n}.{k}" for n,c in cases.items() for k,v in c["comparisons"].items() if not v],"case_passed":{n:c["passed"] for n,c in cases.items()}}))
     return 0 if report["passed"] else 1

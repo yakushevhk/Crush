@@ -109,6 +109,7 @@ priv struct TuiShellState {
     cancel_requested: bool = false,
     permission_pending: bool = false,
     permission_selected: u64 = 0,
+    permission_diff_scroll: u64 = 0,
     permission_tool: str = "",
     permission_detail: str = "",
     permission_description: str = "",
@@ -1958,7 +1959,14 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
         let before = if parts.len() > 3u64 { parts[3].clone() } else { "" }
         let after = if parts.len() > 4u64 { parts[4].clone() } else { "" }
         let text = if parts.len() > 5u64 { parts[5].clone() } else { "" }
-        push_tool_diff_row(mut v, PermissionDiffRow { kind, before, after, content: text }, terminal_width)
+        let before_digits = if parts.len() > 6u64 { parse_decimal_u64_or(parts[6], 1u64) } else { 1u64 }
+        let after_digits = if parts.len() > 7u64 { parse_decimal_u64_or(parts[7], 1u64) } else { 1u64 }
+        push_tool_diff_row(mut v, PermissionDiffRow { kind, before, after, content: text }, terminal_width, before_digits, after_digits)
+    } else if line.starts_with("┃TOOLTRUNC┃") {
+        let parts = line.split("┃")
+        let kind = if parts.len() > 2u64 { parts[2].clone() } else { "" }
+        let hidden = if parts.len() > 3u64 { parts[3].clone() } else { "0" }
+        push_tool_truncation_row(mut v, kind, hidden, terminal_width)
     } else if line.starts_with("┃TOOLOUT┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             let output = line[13u64..line.len()]
@@ -2296,55 +2304,159 @@ priv fn diff_content_lines(text: str) -> Vec<str> {
     lines
 }
 
-/// Build the contiguous-change unified diff rows needed by upstream's
-/// permission dialog. Multiple separated edit hunks are still collapsed into
-/// one middle change; that broader udiff/Myers parity gap is documented.
+priv struct DiffLineOp {
+    kind: str = "",
+    content: str = "",
+    before_line: u64 = 0,
+    after_line: u64 = 0,
+    before_pos: u64 = 0,
+    after_pos: u64 = 0,
+}
+
+priv fn diff_matrix_index(row: u64, col: u64, width: u64) -> u64 {
+    row * width + col
+}
+
+/// Build line operations with a longest-common-subsequence dynamic program.
+/// This matches upstream's minimal line-edit shape for ordinary source files;
+/// pathological repeated-line ties can still differ from go-udiff's exact
+/// Myers tie-breaking, and very large files fall back to the documented
+/// prefix/suffix approximation below rather than allocating quadratic memory.
+priv fn diff_line_operations(old_lines: Vec<str>, new_lines: Vec<str>) -> Vec<DiffLineOp> {
+    let ops: Vec<DiffLineOp> = []
+    let n = old_lines.len()
+    let m = new_lines.len()
+    let width = m + 1u64
+    if (n + 1u64) * width > 4_000_000u64 {
+        // Large-file fallback: preserve the common edges as equal operations
+        // and the whole middle as one replacement. The caller documents this
+        // as partial rather than silently claiming complete upstream parity.
+        let prefix = 0u64
+        while prefix < n && prefix < m && old_lines[prefix] == new_lines[prefix] { prefix += 1u64 }
+        let suffix = 0u64
+        while suffix < n - prefix && suffix < m - prefix && old_lines[n - 1u64 - suffix] == new_lines[m - 1u64 - suffix] { suffix += 1u64 }
+        for i in 0u64..prefix {
+            ops.push(DiffLineOp { kind: "equal", content: old_lines[i].clone(), before_line: i + 1u64, after_line: i + 1u64, before_pos: i + 1u64, after_pos: i + 1u64 })
+        }
+        for i in prefix..n - suffix {
+            ops.push(DiffLineOp { kind: "delete", content: old_lines[i].clone(), before_line: i + 1u64, before_pos: i + 1u64, after_pos: prefix + 1u64 })
+        }
+        for j in prefix..m - suffix {
+            ops.push(DiffLineOp { kind: "insert", content: new_lines[j].clone(), after_line: j + 1u64, before_pos: prefix + 1u64, after_pos: j + 1u64 })
+        }
+        for i in n - suffix..n {
+            let j = m - (n - i)
+            ops.push(DiffLineOp { kind: "equal", content: old_lines[i].clone(), before_line: i + 1u64, after_line: j + 1u64, before_pos: i + 1u64, after_pos: j + 1u64 })
+        }
+        return ops
+    }
+    let dp = Vec.filled((n + 1u64) * width, 0u64)
+    let ii = n
+    while ii > 0u64 {
+        ii -= 1u64
+        let jj = m
+        while jj > 0u64 {
+            jj -= 1u64
+            let at = diff_matrix_index(ii, jj, width)
+            if old_lines[ii] == new_lines[jj] {
+                dp[at] = dp[diff_matrix_index(ii + 1u64, jj + 1u64, width)] + 1u64
+            } else {
+                let delete_len = dp[diff_matrix_index(ii + 1u64, jj, width)]
+                let insert_len = dp[diff_matrix_index(ii, jj + 1u64, width)]
+                dp[at] = if delete_len >= insert_len { delete_len } else { insert_len }
+            }
+        }
+    }
+    let i = 0u64
+    let j = 0u64
+    while i < n && j < m {
+        if old_lines[i] == new_lines[j] {
+            ops.push(DiffLineOp { kind: "equal", content: old_lines[i].clone(), before_line: i + 1u64, after_line: j + 1u64, before_pos: i + 1u64, after_pos: j + 1u64 })
+            i += 1u64
+            j += 1u64
+        } else if dp[diff_matrix_index(i + 1u64, j, width)] >= dp[diff_matrix_index(i, j + 1u64, width)] {
+            ops.push(DiffLineOp { kind: "delete", content: old_lines[i].clone(), before_line: i + 1u64, before_pos: i + 1u64, after_pos: j + 1u64 })
+            i += 1u64
+        } else {
+            ops.push(DiffLineOp { kind: "insert", content: new_lines[j].clone(), after_line: j + 1u64, before_pos: i + 1u64, after_pos: j + 1u64 })
+            j += 1u64
+        }
+    }
+    while i < n {
+        ops.push(DiffLineOp { kind: "delete", content: old_lines[i].clone(), before_line: i + 1u64, before_pos: i + 1u64, after_pos: j + 1u64 })
+        i += 1u64
+    }
+    while j < m {
+        ops.push(DiffLineOp { kind: "insert", content: new_lines[j].clone(), after_line: j + 1u64, before_pos: i + 1u64, after_pos: j + 1u64 })
+        j += 1u64
+    }
+    ops
+}
+
+priv fn push_diff_output_row(mut rows: Vec<PermissionDiffRow>, op: DiffLineOp) {
+    rows.push(PermissionDiffRow {
+        kind: op.kind.clone(),
+        before: if op.before_line == 0u64 { "" } else { "${op.before_line}" },
+        after: if op.after_line == 0u64 { "" } else { "${op.after_line}" },
+        content: op.content.clone(),
+    })
+}
+
+/// Build upstream-shaped unified diff rows. Hunks contain three lines of
+/// context and merge neighboring changes when the unchanged gap is at most
+/// six lines, matching go-udiff's DefaultContextLines behavior.
 priv fn permission_diff_rows(old_content: str, new_content: str) -> Vec<PermissionDiffRow> {
     let rows: Vec<PermissionDiffRow> = []
-    let old_lines = diff_content_lines(old_content)
-    let new_lines = diff_content_lines(new_content)
-    let prefix = 0u64
-    while prefix < old_lines.len() && prefix < new_lines.len() && old_lines[prefix] == new_lines[prefix] { prefix += 1u64 }
-    let suffix = 0u64
-    while suffix < old_lines.len() - prefix && suffix < new_lines.len() - prefix && old_lines[old_lines.len() - 1u64 - suffix] == new_lines[new_lines.len() - 1u64 - suffix] { suffix += 1u64 }
-    let old_mid_len = old_lines.len() - prefix - suffix
-    let new_mid_len = new_lines.len() - prefix - suffix
-    if old_mid_len == 0u64 && new_mid_len == 0u64 { return rows }
-    let context_before = if prefix > 3u64 { 3u64 } else { prefix }
-    let context_after = if suffix > 3u64 { 3u64 } else { suffix }
-    let hunk_old_start_index = prefix - context_before
-    let hunk_new_start_index = hunk_old_start_index
-    let old_count = context_before + old_mid_len + context_after
-    let new_count = context_before + new_mid_len + context_after
-    let old_start = hunk_old_start_index + 1u64
-    let new_start = hunk_new_start_index + 1u64
-    rows.push(PermissionDiffRow { kind: "hunk", content: "@@ -$old_start,$old_count +$new_start,$new_count @@" })
-    let before_line = old_start
-    let after_line = new_start
-    for index in hunk_old_start_index..prefix {
-        rows.push(PermissionDiffRow { kind: "equal", before: "$before_line", after: "$after_line", content: old_lines[index].clone() })
-        before_line += 1u64
-        after_line += 1u64
+    let ops = diff_line_operations(diff_content_lines(old_content), diff_content_lines(new_content))
+    let change_positions: Vec<u64> = []
+    for i in 0u64..ops.len() {
+        if ops[i].kind != "equal" { change_positions.push(i) }
     }
-    for index in prefix..prefix + old_mid_len {
-        rows.push(PermissionDiffRow { kind: "delete", before: "$before_line", content: old_lines[index].clone() })
-        before_line += 1u64
-    }
-    for index in prefix..prefix + new_mid_len {
-        rows.push(PermissionDiffRow { kind: "insert", after: "$after_line", content: new_lines[index].clone() })
-        after_line += 1u64
-    }
-    for index in prefix + old_mid_len..prefix + old_mid_len + context_after {
-        rows.push(PermissionDiffRow { kind: "equal", before: "$before_line", after: "$after_line", content: old_lines[index].clone() })
-        before_line += 1u64
-        after_line += 1u64
+    if change_positions.is_empty() { return rows }
+    let group_index = 0u64
+    while group_index < change_positions.len() {
+        let group_start = change_positions[group_index]
+        let group_end = change_positions[group_index]
+        let next_index = group_index + 1u64
+        while next_index < change_positions.len() {
+            let candidate = change_positions[next_index]
+            let equal_gap = candidate - group_end - 1u64
+            if equal_gap > 6u64 { break }
+            group_end = candidate
+            next_index += 1u64
+        }
+        group_index = next_index
+        let row_start = if group_start > 3u64 { group_start - 3u64 } else { 0u64 }
+        let row_end = if group_end + 4u64 < ops.len() { group_end + 4u64 } else { ops.len() }
+        let old_count = 0u64
+        let new_count = 0u64
+        let old_start = 0u64
+        let new_start = 0u64
+        for op_index in row_start..row_end {
+            let op = ops[op_index]
+            if op.kind != "insert" { old_count += 1u64 }
+            if op.kind != "delete" { new_count += 1u64 }
+            if old_start == 0u64 {
+                old_start = if op.before_line > 0u64 { op.before_line } else { op.before_pos }
+            }
+            if new_start == 0u64 {
+                new_start = if op.after_line > 0u64 { op.after_line } else { op.after_pos }
+            }
+        }
+        if old_start == 0u64 { old_start = 1u64 }
+        if new_start == 0u64 { new_start = 1u64 }
+        rows.push(PermissionDiffRow { kind: "hunk", content: "@@ -$old_start,$old_count +$new_start,$new_count @@" })
+        for op_index in row_start..row_end {
+            push_diff_output_row(mut rows, ops[op_index])
+        }
     }
     rows
 }
 
 priv fn right_align_number(text: str, width: u64) -> str {
-    if text.len() >= width { return text.clone() }
-    let out = repeat_piece(" ", width - text.len())
+    let text_width = simple_display_width(text)
+    if text_width >= width { return text.clone() }
+    let out = repeat_piece(" ", width - text_width)
     out.push(text)
     out
 }
@@ -2357,7 +2469,7 @@ priv fn diff_style(fg: i64, bg: u8) -> tui.Style {
     }
 }
 
-priv fn push_permission_diff_row<Msg>(mut v: tui.View<Msg>, row: PermissionDiffRow, diff_width: u64, before_digits: u64, after_digits: u64) {
+priv fn push_permission_diff_row<Msg>(mut v: tui.View<Msg>, row: PermissionDiffRow, diff_width: u64, before_digits: u64, after_digits: u64, scrollbar: str) {
     let number_fg = if row.kind == "equal" { 102i64 } else if row.kind == "insert" { 65i64 } else if row.kind == "delete" { 131i64 } else { 251i64 }
     let number_bg = if row.kind == "equal" || row.kind == "delete" { 235u8 } else { 236u8 }
     let code_bg = if row.kind == "equal" { 235u8 } else { 236u8 }
@@ -2374,11 +2486,17 @@ priv fn push_permission_diff_row<Msg>(mut v: tui.View<Msg>, row: PermissionDiffR
         let number_width = before_digits + after_digits + 4u64
         let used = number_width + 2u64 + row.content.len()
         if diff_width > used { v.span(repeat_piece(" ", diff_width - used), diff_style(-1i64, code_bg)) }
-        v.span(" ", tui.Style {})
+        if scrollbar == "thumb" {
+            v.span("┃", ansi_style(207u8))
+        } else if scrollbar == "track" {
+            v.span("│", ansi_style(237u8))
+        } else {
+            v.span(" ", tui.Style {})
+        }
     }
 }
 
-priv fn push_permission_diff<Msg>(mut v: tui.View<Msg>, rows: Vec<PermissionDiffRow>, diff_width: u64, viewport_rows: u64) {
+priv fn push_permission_diff<Msg>(mut v: tui.View<Msg>, rows: Vec<PermissionDiffRow>, diff_width: u64, viewport_rows: u64, scroll_offset: u64) {
     let before_digits = 1u64
     let after_digits = 1u64
     for row in rows {
@@ -2386,10 +2504,23 @@ priv fn push_permission_diff<Msg>(mut v: tui.View<Msg>, rows: Vec<PermissionDiff
         if row.after.len() > after_digits { after_digits = row.after.len() }
     }
     let shown = 0u64
+    let has_scrollbar = rows.len() > viewport_rows
+    let thumb_size = if has_scrollbar {
+        let proportional = viewport_rows * viewport_rows / rows.len()
+        if proportional == 0u64 { 1u64 } else { proportional }
+    } else { 0u64 }
+    let max_offset = if has_scrollbar { rows.len() - viewport_rows } else { 0u64 }
+    let thumb_travel = if viewport_rows > thumb_size { viewport_rows - thumb_size } else { 0u64 }
+    let thumb_start = if max_offset > 0u64 && thumb_travel > 0u64 { scroll_offset * thumb_travel / max_offset } else { 0u64 }
+    let row_index = 0u64
     for row in rows {
         if shown >= viewport_rows { break }
-        push_permission_diff_row(mut v, row, diff_width, before_digits, after_digits)
-        shown += 1u64
+        if row_index >= scroll_offset {
+            let scrollbar = if !has_scrollbar { "" } else if shown >= thumb_start && shown < thumb_start + thumb_size { "thumb" } else { "track" }
+            push_permission_diff_row(mut v, row, diff_width, before_digits, after_digits, scrollbar)
+            shown += 1u64
+        }
+        row_index += 1u64
     }
     while shown < viewport_rows {
         v.text("")
@@ -2416,14 +2547,35 @@ priv fn push_tool_code_row<Msg>(mut v: tui.View<Msg>, number: str, text: str, te
     }
 }
 
-priv fn push_tool_diff_row<Msg>(mut v: tui.View<Msg>, row: PermissionDiffRow, terminal_width: u16) {
+priv fn parse_decimal_u64_or(text: str, fallback: u64) -> u64 {
+    if text.is_empty() { return fallback }
+    let value = 0u64
+    for ch in std.bytes.of_str(text) {
+        if ch < '0' || ch > '9' { return fallback }
+        value = value * 10u64 + (ch - '0').to_u64()
+    }
+    value
+}
+
+priv fn push_tool_truncation_row<Msg>(mut v: tui.View<Msg>, kind: str, hidden: str, terminal_width: u16) {
+    let block_width = transcript_code_block_width(terminal_width)
+    let bg = if kind == "diff" { 236u8 } else { 235u8 }
+    let message = "… ($hidden lines hidden) [click or space to expand]"
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span("    ", tui.Style {})
+        v.span("  ", diff_style(255i64, bg))
+        v.span(message, diff_style(102i64, bg))
+        let used = 2u64 + simple_display_width(message)
+        if block_width > used { v.span(repeat_piece(" ", block_width - used), diff_style(-1i64, bg)) }
+    }
+}
+
+priv fn push_tool_diff_row<Msg>(mut v: tui.View<Msg>, row: PermissionDiffRow, terminal_width: u16, before_digits: u64, after_digits: u64) {
     let kind = row.kind.clone()
     let before = row.before.clone()
     let after = row.after.clone()
     let content = row.content.clone()
     let diff_width = transcript_code_block_width(terminal_width)
-    let before_digits = if before.len() == 0u64 { 1u64 } else { before.len() }
-    let after_digits = if after.len() == 0u64 { 1u64 } else { after.len() }
     let number_fg = if kind == "equal" { 102i64 } else if kind == "insert" { 65i64 } else if kind == "delete" { 131i64 } else { 251i64 }
     let number_bg = if kind == "equal" || kind == "delete" { 235u8 } else { 236u8 }
     let code_bg = if kind == "equal" { 235u8 } else { 236u8 }
@@ -3229,6 +3381,21 @@ priv fn render_compact_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, w
     }
 }
 
+priv fn permission_diff_viewport_rows(state: TuiShellState, width: u16, height: u16) -> u64 {
+    let force = width <= 77u16 || height <= 20u16
+    let dialog_width = if force { width } else {
+        let ratio = ((width.to_u64() * 80u64) / 100u64).to_u16()
+        if ratio > 180u16 { 180u16 } else { ratio }
+    }
+    let content_width = dialog_width.to_u64() - 4u64
+    let warning_lines = if state.permission_danger.is_empty() { [] } else { wrap_simple_words("⚠ Potentially dangerous: ${state.permission_danger}", content_width) }
+    let warning_extra = if warning_lines.is_empty() { 0u64 } else { warning_lines.len() + 1u64 }
+    let dialog_height = if force { height.to_u64() } else { (height.to_u64() * 80u64) / 100u64 }
+    let inner_height = if dialog_height > 2u64 { dialog_height - 2u64 } else { 1u64 }
+    let chrome_height = 9u64 + warning_extra
+    if inner_height > chrome_height { inner_height - chrome_height } else { 1u64 }
+}
+
 priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
     let (diff_file_path, diff_old_content, diff_new_content) = permission_diff_parts(state.permission_arguments_json)
     let has_diff_view = (state.permission_tool == "write" || state.permission_tool == "edit" || state.permission_tool == "replace_symbol") && !diff_file_path.is_empty()
@@ -3283,11 +3450,9 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
         }
         v.text("")
         if has_diff_view {
-            let inner_height = if dialog_height > 2u16 { dialog_height.to_u64() - 2u64 } else { 1u64 }
-            let chrome_height = 9u64 + warning_extra.to_u64()
-            let viewport_rows = if inner_height > chrome_height { inner_height - chrome_height } else { 1u64 }
+            let viewport_rows = permission_diff_viewport_rows(state, width, height)
             let rows = permission_diff_rows(diff_old_content, diff_new_content)
-            push_permission_diff(mut v, rows, if content_width > 0u64 { content_width - 1u64 } else { content_width }, viewport_rows)
+            push_permission_diff(mut v, rows, if content_width > 0u64 { content_width - 1u64 } else { content_width }, viewport_rows, state.permission_diff_scroll)
             v.text("")
         } else {
             push_permission_panel_line(mut v, "", content_width, false)
@@ -3945,9 +4110,32 @@ priv fn metadata_text(metadata_json: str, key: str) -> str {
 }
 
 priv fn push_tool_code_sentinels(mut out: Vec<str>, lines: Vec<str>) {
-    for i in 0u64..lines.len() {
+    let max_lines = if lines.len() > 11u64 { 10u64 } else { lines.len() }
+    for i in 0u64..max_lines {
         let number = i + 1u64
         out.push("┃TOOLCODE┃$number┃${lines[i]}")
+    }
+    if lines.len() > 11u64 {
+        let hidden = lines.len() - 10u64
+        out.push("┃TOOLTRUNC┃code┃$hidden")
+    }
+}
+
+priv fn push_tool_diff_sentinels(mut out: Vec<str>, rows: Vec<PermissionDiffRow>) {
+    let max_lines = if rows.len() > 11u64 { 10u64 } else { rows.len() }
+    let before_digits = 1u64
+    let after_digits = 1u64
+    for row in rows {
+        if row.before.len() > before_digits { before_digits = row.before.len() }
+        if row.after.len() > after_digits { after_digits = row.after.len() }
+    }
+    for i in 0u64..max_lines {
+        let row = rows[i]
+        out.push("┃TOOLDIFF┃${row.kind}┃${row.before}┃${row.after}┃${row.content}┃$before_digits┃$after_digits")
+    }
+    if rows.len() > 11u64 {
+        let hidden = rows.len() - 10u64
+        out.push("┃TOOLTRUNC┃diff┃$hidden")
     }
 }
 
@@ -3981,9 +4169,7 @@ priv fn tool_result_sentinel_lines_for(input: ToolResultRenderInput) -> Vec<str>
         let old_content = metadata_text(metadata_json, "old_content")
         let new_content = metadata_text(metadata_json, "new_content")
         if !old_content.is_empty() || !new_content.is_empty() {
-            for row in permission_diff_rows(old_content, new_content) {
-                out.push("┃TOOLDIFF┃${row.kind}┃${row.before}┃${row.after}┃${row.content}")
-            }
+            push_tool_diff_sentinels(mut out, permission_diff_rows(old_content, new_content))
             return out
         }
     }
@@ -4092,6 +4278,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             state.permission_session_program = session_program.clone()
             state.permission_danger = danger.clone()
             state.permission_arguments_json = arguments_json.clone()
+            state.permission_diff_scroll = 0u64
             replace_permission_prompt_with_tool_card(mut state, detail, description)
             if tui_latest_session_meta(state.data_dir) is .Some(latest) {
                 state.session_title = latest.title.clone()
@@ -6552,10 +6739,22 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
         if kind != terminal.KEY_RELEASE && state.permission_pending {
             let answer = ""
             let navigate = false
-            if code == terminal.KEY_LEFT || code == 'h' {
+            if (mods & terminal.MOD_SHIFT) != 0 && (code == terminal.KEY_UP || code == terminal.KEY_DOWN) {
+                let (_, diff_old_content, diff_new_content) = permission_diff_parts(state.permission_arguments_json)
+                let row_count = permission_diff_rows(diff_old_content, diff_new_content).len()
+                let viewport_rows = permission_diff_viewport_rows(state, state.window_width, state.window_height)
+                let max_scroll = if row_count > viewport_rows { row_count - viewport_rows } else { 0u64 }
+                if code == terminal.KEY_UP {
+                    if state.permission_diff_scroll > 0u64 { state.permission_diff_scroll -= 1u64 }
+                } else if state.permission_diff_scroll < max_scroll {
+                    state.permission_diff_scroll += 1u64
+                }
+                return .Redraw
+            }
+            if (mods & terminal.MOD_SHIFT) == 0 && (code == terminal.KEY_LEFT || code == 'h') {
                 state.permission_selected = (state.permission_selected + 2u64) % 3u64
                 navigate = true
-            } else if code == terminal.KEY_RIGHT || code == terminal.KEY_TAB || code == 'l' {
+            } else if (mods & terminal.MOD_SHIFT) == 0 && (code == terminal.KEY_RIGHT || code == terminal.KEY_TAB || code == 'l') {
                 state.permission_selected = (state.permission_selected + 1u64) % 3u64
                 navigate = true
             } else if code == 'a' || code == 'A' {
