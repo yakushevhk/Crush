@@ -175,6 +175,9 @@ priv struct TuiShellState {
     mcp_arguments: Vec<mcp_client.RemotePromptArgument> = [],
     mcp_argument_values: Vec<str> = [],
     mcp_argument_cursors: Vec<u64> = [],
+    mcp_argument_offsets: Vec<u64> = [],
+    mcp_argument_offset_rights: Vec<u64> = [],
+    mcp_arguments_scroll: u64 = 0,
     mcp_argument_focused: u64 = 0,
     sessions_dialog_open: bool = false,
     sessions_filter: str = "",
@@ -2304,7 +2307,7 @@ priv fn push_wrapped_ascii_lines<Msg>(mut v: tui.View<Msg>, text: str, width: u6
 priv fn permission_slash_gradient_color(index: u64, count: u64) -> u8 {
     if count <= 1u64 { return 63u8 }
     let t = index.to_f64() / (count - 1u64).to_f64()
-    if t < 0.0388801433308084 { 63u8 } else if t < 0.26376 { 99u8 } else if t < 0.5335 { 135u8 } else if t < 0.83405 { 171u8 } else { 207u8 }
+    if t < 0.032 { 63u8 } else if t < 0.26376 { 99u8 } else if t < 0.5335 { 135u8 } else if t < 0.83405 { 171u8 } else { 207u8 }
 }
 
 priv fn push_permission_title<Msg>(mut v: tui.View<Msg>, width: u64) {
@@ -4000,19 +4003,135 @@ priv fn mcp_argument_label(title: str) -> str {
     out.trim().clone()
 }
 
+priv fn mcp_argument_refresh_overflow(mut state: TuiShellState, index: u64) {
+    if index >= state.mcp_argument_values.len() { return }
+    let input_width = if mcp_arguments_base_width(state.clone(), state.window_width) > 3u64 { mcp_arguments_base_width(state.clone(), state.window_width) - 3u64 } else { 1u64 }
+    let value_len = state.mcp_argument_values[index].len()
+    let pos = std.num.min(state.mcp_argument_cursors[index], value_len)
+    state.mcp_argument_cursors[index] = pos
+    if input_width == 0u64 || value_len <= input_width {
+        state.mcp_argument_offsets[index] = 0u64
+        state.mcp_argument_offset_rights[index] = value_len
+        return
+    }
+    state.mcp_argument_offset_rights[index] = std.num.min(state.mcp_argument_offset_rights[index], value_len)
+    if pos < state.mcp_argument_offsets[index] {
+        state.mcp_argument_offsets[index] = pos
+        let width_seen = 0u64
+        let count = 0u64
+        while count < value_len - pos && width_seen <= input_width {
+            width_seen += 1u64
+            if width_seen <= input_width + 1u64 { count += 1u64 }
+        }
+        state.mcp_argument_offset_rights[index] = pos + count
+    } else if pos >= state.mcp_argument_offset_rights[index] {
+        state.mcp_argument_offset_rights[index] = pos
+        let width_seen = 0u64
+        let reverse_index = pos
+        while reverse_index > 1u64 && width_seen < input_width {
+            width_seen += 1u64
+            if width_seen <= input_width { reverse_index -= 1u64 }
+        }
+        state.mcp_argument_offsets[index] = if pos >= reverse_index { reverse_index } else { 0u64 }
+    }
+}
+
+priv fn mcp_argument_display_width(argument: mcp_client.RemotePromptArgument) -> u64 {
+    let label_width = mcp_argument_label(argument.title).len()
+    if argument.required { label_width + 1u64 } else { label_width + 9u64 }
+}
+
+priv fn mcp_arguments_base_width(state: TuiShellState, screen_width: u16) -> u64 {
+    let screen = screen_width.to_u64()
+    if screen <= 5u64 { return 1u64 }
+    let possible_width = screen - 4u64
+    let width = if possible_width > 1u64 { std.num.min(50u64, possible_width - 1u64) } else { 1u64 }
+    for argument in state.mcp_arguments {
+        let label_width = mcp_argument_display_width(argument)
+        let room_width = if possible_width > 4u64 { possible_width - 4u64 } else { 1u64 }
+        let input_width = std.num.max(1u64, std.num.min(std.num.max(argument.description.len(), std.num.max(label_width, 30u64)), std.num.min(room_width, 120u64)))
+        width = std.num.max(width, std.num.max(label_width, input_width + 3u64))
+    }
+    width
+}
+
+priv fn mcp_arguments_description_lines(state: TuiShellState, base_width: u64) -> Vec<str> {
+    if state.mcp_arguments_description.is_empty() { return [] }
+    wrap_ascii_text(state.mcp_arguments_description, std.num.max(1u64, base_width))
+}
+
+priv fn mcp_arguments_viewport_height(state: TuiShellState, screen_height: u16, base_width: u64) -> u64 {
+    let field_rows = state.mcp_arguments.len() * 3u64
+    if field_rows == 0u64 { return 0u64 }
+    let screen = screen_height.to_u64()
+    let room = if screen > 7u64 { screen - 7u64 } else { 0u64 }
+    let description_rows = if state.mcp_arguments_description.is_empty() { 0u64 } else { mcp_arguments_description_lines(state.clone(), base_width).len() + 1u64 }
+    let available = if room > description_rows { room - description_rows } else { 0u64 }
+    let viewport = std.num.min(field_rows, std.num.min(20u64, available))
+    if viewport > 0u64 { viewport } else { std.num.min(field_rows, 1u64) }
+}
+
+priv fn mcp_arguments_max_scroll(state: TuiShellState, screen_height: u16, base_width: u64) -> u64 {
+    let field_rows = state.mcp_arguments.len() * 3u64
+    let viewport = mcp_arguments_viewport_height(state.clone(), screen_height, base_width)
+    if field_rows > viewport { field_rows - viewport } else { 0u64 }
+}
+
+priv fn mcp_arguments_ensure_focus_visible(mut state: TuiShellState) {
+    let base_width = mcp_arguments_base_width(state.clone(), state.window_width)
+    let viewport = mcp_arguments_viewport_height(state.clone(), state.window_height, base_width)
+    if viewport == 0u64 { return }
+    let start = state.mcp_argument_focused * 3u64
+    let end = start + 2u64
+    if start < state.mcp_arguments_scroll {
+        state.mcp_arguments_scroll = start
+    } else if end >= state.mcp_arguments_scroll + viewport {
+        state.mcp_arguments_scroll = end + 1u64 - viewport
+    }
+    let max_scroll = mcp_arguments_max_scroll(state.clone(), state.window_height, base_width)
+    if state.mcp_arguments_scroll > max_scroll { state.mcp_arguments_scroll = max_scroll }
+}
+
+priv fn render_mcp_arguments_scrollbar<Msg>(mut v: tui.View<Msg>, current_width: u64, base_width: u64, viewport_row: u64, viewport_height: u64, total_rows: u64, scroll: u64) {
+    let target_col = base_width + 1u64
+    if target_col > current_width {
+        let missing = target_col - current_width
+        let space_index: u64 = 0
+        while space_index < missing {
+            v.span(" ", tui.Style {})
+            space_index += 1
+        }
+    }
+    let thumb_size = std.num.max(1u64, (viewport_height * viewport_height) / std.num.max(1u64, total_rows))
+    let track_space = if viewport_height > thumb_size { viewport_height - thumb_size } else { 0u64 }
+    let max_scroll = if total_rows > viewport_height { total_rows - viewport_height } else { 0u64 }
+    let thumb_pos = if scroll == 0u64 || max_scroll == 0u64 { 0u64 } else { std.num.min(track_space, (scroll * track_space) / max_scroll) }
+    let thumb = viewport_row >= thumb_pos && viewport_row < thumb_pos + thumb_size
+    v.span(if thumb { "┃" } else { "│" }, ansi_style(if thumb { 207u8 } else { 237u8 }))
+}
+
 priv fn render_mcp_arguments_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
     let argument_count = state.mcp_arguments.len()
     if argument_count == 0u64 { return }
-    let desired_width = 54u16
+    let base_width = mcp_arguments_base_width(state, width)
+    let viewport_height = mcp_arguments_viewport_height(state, height, base_width)
+    if viewport_height == 0u64 { return }
+    let total_field_rows = argument_count * 3u64
+    let scrolling = total_field_rows > viewport_height
+    let desired_width = (base_width + 4u64 + if scrolling { 1u64 } else { 0u64 }).to_u16()
     let dialog_width = if width >= desired_width + 4u16 { desired_width } else if width > 20u16 { width - 4u16 } else { width }
     if dialog_width < 24u16 || height < 8u16 { return }
-    let content_width = if dialog_width > 2u16 { (dialog_width - 2u16).to_u64() } else { 1u64 }
-    let has_description = !state.mcp_arguments_description.is_empty()
-    let dialog_height = (if has_description { 7u64 } else { 5u64 }) + argument_count * 3u64
+    let description_lines = mcp_arguments_description_lines(state, base_width)
+    let description_rows = if description_lines.len() == 0u64 { 0u64 } else { description_lines.len() + 1u64 }
+    let dialog_height = 5u64 + description_rows + viewport_height
     if dialog_height > height.to_u64() { return }
+    let center_offset_x = if (width % 2u16) == 0u16 && (dialog_width % 2u16) == 1u16 { 1i16 } else { 0i16 }
+    let center_offset_y = if (height % 2u16) == 0u16 && (dialog_height % 2u64) == 1u64 { 1i16 } else { 0i16 }
     v.overlay("mcp-arguments-dialog",
         width: .fixed(dialog_width),
         height: .fixed(dialog_height.to_u16()),
+        offset_x: center_offset_x,
+        offset_y: center_offset_y,
         border: .Rounded,
         border_color: ansi256(63u8),
         padding: .x(0),
@@ -4021,7 +4140,7 @@ priv fn render_mcp_arguments_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellSt
     ) { mut v =>
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             let title = if state.mcp_arguments_title.is_empty() { "Arguments" } else { state.mcp_arguments_title.clone() }
-            let fill_width = if content_width > title.len() + 3u64 { content_width - title.len() - 3u64 } else { 0u64 }
+            let fill_width = if base_width > title.len() + 1u64 { base_width - title.len() - 1u64 } else { 0u64 }
             v.span(" ", tui.Style {})
             v.span(title, ansi_style(63u8))
             if fill_width > 0u64 { v.span(" ", ansi_style(63u8)) }
@@ -4032,45 +4151,76 @@ priv fn render_mcp_arguments_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellSt
             }
         }
         v.text("")
-        if has_description {
-            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-                v.span(" ", tui.Style {})
-                v.span(state.mcp_arguments_description, ansi_style(255u8))
+        if description_lines.len() > 0u64 {
+            for description_line in description_lines {
+                v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                    v.span(" ", tui.Style {})
+                    v.span(description_line, ansi_style(255u8))
+                }
             }
             v.text("")
         }
+        let scroll = std.num.min(state.mcp_arguments_scroll, if total_field_rows > viewport_height { total_field_rows - viewport_height } else { 0u64 })
         for index in 0u64..argument_count {
             let focused = index == state.mcp_argument_focused
             let argument = state.mcp_arguments[index].clone()
-            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-                v.span(" ", tui.Style {})
-                v.span(mcp_argument_label(argument.title), ansi_style(if focused { 255u8 } else { 102u8 }))
-                if argument.required {
-                    v.span("*", tui.Style { foreground: ansi256(if focused { 63u8 } else { 102u8 }), bold: focused })
-                } else {
-                    v.span(" optional", ansi_style(102u8))
-                }
-            }
-            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-                v.span(" ", tui.Style {})
-                v.span(">", ansi_style(if focused { 86u8 } else { 102u8 }))
-                v.span(" ", tui.Style {})
-                let value = state.mcp_argument_values[index].clone()
-                if value.is_empty() {
-                    v.span(argument.description, ansi_style(59u8))
-                } else {
-                    let cursor = state.mcp_argument_cursors[index]
-                    let text_style = ansi_style(if focused { 255u8 } else { 102u8 })
-                    if cursor < value.len() {
-                        v.span(value[..cursor].clone(), text_style)
-                        v.span(value[cursor..cursor + 1u64].clone(), tui.Style {})
-                        v.span(value[cursor + 1u64..].clone(), text_style)
+            for row_kind in 0u64..3u64 {
+                let logical_row = index * 3u64 + row_kind
+                if logical_row >= scroll && logical_row < scroll + viewport_height {
+                    let viewport_row = logical_row - scroll
+                    if row_kind == 0u64 {
+                        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                            v.span(" ", tui.Style {})
+                            let label = mcp_argument_label(argument.title)
+                            v.span(label, ansi_style(if focused { 255u8 } else { 102u8 }))
+                            if argument.required {
+                                v.span("*", tui.Style { foreground: ansi256(if focused { 63u8 } else { 102u8 }), bold: focused })
+                            } else {
+                                v.span(" optional", ansi_style(102u8))
+                            }
+                            if scrolling {
+                                render_mcp_arguments_scrollbar(mut v, mcp_argument_display_width(argument) + 1u64, base_width, viewport_row, viewport_height, total_field_rows, scroll)
+                            }
+                        }
+                    } else if row_kind == 1u64 {
+                        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                            v.span(" ", tui.Style {})
+                            v.span(">", ansi_style(if focused { 86u8 } else { 102u8 }))
+                            v.span(" ", tui.Style {})
+                            let value = state.mcp_argument_values[index].clone()
+                            let visible_width = if value.is_empty() {
+                                v.span(argument.description, ansi_style(59u8))
+                                argument.description.len()
+                            } else {
+                                let text_style = ansi_style(if focused { 255u8 } else { 102u8 })
+                                let offset = std.num.min(state.mcp_argument_offsets[index], value.len())
+                                let right = std.num.min(std.num.max(state.mcp_argument_offset_rights[index], offset), value.len())
+                                let visible = value[offset..right].clone()
+                                let cursor = if state.mcp_argument_cursors[index] >= offset { state.mcp_argument_cursors[index] - offset } else { 0u64 }
+                                if cursor < visible.len() {
+                                    v.span(visible[..cursor].clone(), text_style)
+                                    v.span(visible[cursor..cursor + 1u64].clone(), tui.Style {})
+                                    v.span(visible[cursor + 1u64..].clone(), text_style)
+                                } else {
+                                    v.span(visible.clone(), text_style)
+                                }
+                                visible.len()
+                            }
+                            if scrolling {
+                                render_mcp_arguments_scrollbar(mut v, visible_width + 3u64, base_width, viewport_row, viewport_height, total_field_rows, scroll)
+                            }
+                        }
                     } else {
-                        v.span(value, text_style)
+                        if scrolling {
+                            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                                render_mcp_arguments_scrollbar(mut v, 0u64, base_width, viewport_row, viewport_height, total_field_rows, scroll)
+                            }
+                        } else {
+                            v.text("")
+                        }
                     }
                 }
             }
-            v.text("")
         }
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span(" ", tui.Style {})
@@ -7932,6 +8082,7 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
         if selected_prompt is .Some(prompt) {
             if prompt.arguments.len() > 0u64 {
                 state.mcp_arguments_dialog_open = true
+                state.mcp_arguments_scroll = 0u64
                 state.mcp_arguments_server = prompt.server.clone()
                 state.mcp_arguments_prompt_name = prompt.name.clone()
                 state.mcp_arguments_title = if prompt.title.is_empty() { "MCP Prompt Arguments" } else { prompt.title.clone() }
@@ -7942,6 +8093,8 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
                 for _argument in prompt.arguments {
                     state.mcp_argument_values.push("")
                     state.mcp_argument_cursors.push(0u64)
+                    state.mcp_argument_offsets.push(0u64)
+                    state.mcp_argument_offset_rights.push(0u64)
                 }
                 state.mcp_argument_focused = 0u64
                 state.status = "MCP prompt arguments"
@@ -8316,6 +8469,9 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 state.mcp_arguments = []
                 state.mcp_argument_values = []
                 state.mcp_argument_cursors = []
+                state.mcp_argument_offsets = []
+                state.mcp_argument_offset_rights = []
+                state.mcp_arguments_scroll = 0u64
                 state.mcp_argument_focused = 0u64
                 state.status = "ready"
                 return .Redraw
@@ -8327,6 +8483,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             if code == terminal.KEY_ENTER {
                 if state.mcp_argument_focused + 1u64 < argument_count && argument_count > 1u64 {
                     state.mcp_argument_focused += 1u64
+                    mcp_arguments_ensure_focus_visible(mut state)
                     return .Redraw
                 }
                 let missing = false
@@ -8368,27 +8525,33 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             }
             if code == terminal.KEY_DOWN || (code == terminal.KEY_TAB && (mods & terminal.MOD_SHIFT) == 0) {
                 state.mcp_argument_focused = (state.mcp_argument_focused + 1u64) % argument_count
+                mcp_arguments_ensure_focus_visible(mut state)
                 return .Redraw
             }
             if code == terminal.KEY_UP || (code == terminal.KEY_TAB && (mods & terminal.MOD_SHIFT) != 0) {
                 state.mcp_argument_focused = if state.mcp_argument_focused == 0u64 { argument_count - 1u64 } else { state.mcp_argument_focused - 1u64 }
+                mcp_arguments_ensure_focus_visible(mut state)
                 return .Redraw
             }
             let focused = state.mcp_argument_focused
             if code == terminal.KEY_LEFT || (code == 'b' && (mods & terminal.MOD_CTRL) != 0) {
                 if state.mcp_argument_cursors[focused] > 0u64 { state.mcp_argument_cursors[focused] -= 1u64 }
+                mcp_argument_refresh_overflow(mut state, focused)
                 return .Redraw
             }
             if code == terminal.KEY_RIGHT || (code == 'f' && (mods & terminal.MOD_CTRL) != 0) {
                 if state.mcp_argument_cursors[focused] < state.mcp_argument_values[focused].len() { state.mcp_argument_cursors[focused] += 1u64 }
+                mcp_argument_refresh_overflow(mut state, focused)
                 return .Redraw
             }
             if code == terminal.KEY_HOME || (code == 'a' && (mods & terminal.MOD_CTRL) != 0) {
                 state.mcp_argument_cursors[focused] = 0u64
+                mcp_argument_refresh_overflow(mut state, focused)
                 return .Redraw
             }
             if code == terminal.KEY_END || (code == 'e' && (mods & terminal.MOD_CTRL) != 0) {
                 state.mcp_argument_cursors[focused] = state.mcp_argument_values[focused].len()
+                mcp_argument_refresh_overflow(mut state, focused)
                 return .Redraw
             }
             if code == terminal.KEY_BACKSPACE || (code == 'h' && (mods & terminal.MOD_CTRL) != 0) {
@@ -8401,6 +8564,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                     state.mcp_argument_values[focused] = edited
                     state.mcp_argument_cursors[focused] = cursor - 1u64
                 }
+                mcp_argument_refresh_overflow(mut state, focused)
                 return .Redraw
             }
             if code == terminal.KEY_DELETE || (code == 'd' && (mods & terminal.MOD_CTRL) != 0) {
@@ -8412,6 +8576,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                     edited.push(value[cursor + 1u64..])
                     state.mcp_argument_values[focused] = edited
                 }
+                mcp_argument_refresh_overflow(mut state, focused)
                 return .Redraw
             }
             if code >= 32u32 && code < 127u32 && (mods & terminal.MOD_CTRL) == 0 {
@@ -8423,6 +8588,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 edited.push(value[cursor..])
                 state.mcp_argument_values[focused] = edited
                 state.mcp_argument_cursors[focused] = cursor + 1u64
+                mcp_argument_refresh_overflow(mut state, focused)
                 return .Redraw
             }
             return .Redraw
