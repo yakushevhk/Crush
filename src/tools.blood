@@ -2034,7 +2034,10 @@ pub fn fetch_page_content(url: str) -> ToolResult needs { http.Client, std.sys.D
             let bytes: Vec<u8> = []
             while bytes.len() < 5_242_880u64 {
                 let remaining = 5_242_880u64 - bytes.len()
-                let chunk = http.Client.read_body(mut body, remaining)?
+                let chunk = try { http.Client.read_body(mut body, remaining)? } catch {
+                    http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } => return err("failed to read response body: context deadline exceeded (Client.Timeout or context cancellation while reading body)"),
+                    failure => fail failure,
+                }
                 let http.ClientBodyChunk { data, done } = move chunk
                 if data.len() > 0u64 { bytes.push_bytes(data.view_of()) }
                 if done { break }
