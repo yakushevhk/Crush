@@ -10829,7 +10829,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 let _ = tui_start_agent_prompt(mut state, prompt, "", true, job_sink, anim_sink)
             }
         }
-        if action is .Cancel { return .Quit }
+        if action is .Cancel { return .Redraw }
         return .Redraw
     }
     .None
@@ -11238,6 +11238,31 @@ test "double escape arms then requests child cancellation" {
         assert state.cancel_requested
         assert state.status == "cancelling child agent"
         assert std.sys.Fs.read_text_os(std.path.OsPath.from_str(path))? == "cancel\n"
+    }
+}
+
+test "plain escape in idle editor redraws without quitting" {
+    provide { std.sys.Host, std.os.Libc } {
+        let jobs = std.sync.Channel.new<TuiAgentJob>(1)
+        defer std.sync.Channel.release(jobs)
+        let job_sink = jobs.sink()
+        defer std.sync.Sink.release<TuiAgentJob>(move job_sink)
+        let answers = std.sync.Channel.new<str>(1)
+        defer std.sync.Channel.release(answers)
+        let answer_sink = answers.sink()
+        defer std.sync.Sink.release<str>(move answer_sink)
+        let decisions = std.sync.Channel.new<agent_events.PermissionDecision>(1)
+        defer std.sync.Channel.release(decisions)
+        let decision_sink = decisions.sink()
+        defer std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
+        let anim_control = std.sync.Channel.new<bool>(1)
+        defer std.sync.Channel.release(anim_control)
+        let anim_sink = anim_control.sink()
+        defer std.sync.Sink.release<bool>(move anim_sink)
+        let state = TuiShellState { input: tui.TextInputState.multiline().with_text("draft") }
+        let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink, anim_sink)
+        assert action is .Redraw
+        assert state.input.text() == "draft"
     }
 }
 
