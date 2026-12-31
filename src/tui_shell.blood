@@ -4562,7 +4562,7 @@ priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys
                     }
                     lines.push("")
                 }
-                if has_assistant_content || message_index == last_assistant_index {
+                if has_assistant_content || metadata.turn_end || message_index == last_assistant_index {
                     lines.push("┃META┃${if msg.model.is_empty() { "unknown" } else { msg.model.clone() }}┃${if msg.provider.is_empty() { "unknown" } else { msg.provider.clone() }}┃0┃${transcript_message_hhmm(msg.created_unix_ms)}")
                     lines.push("")
                 }
@@ -6471,6 +6471,27 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let startup_mode = if options.mode == "normal" && initial_default_mode == "plan" { "plan" } else if options.mode == "normal" && !options.explicit_normal && (initial_default_mode == "yolo" || initial_default_mode == "sysadmin") { initial_default_mode.clone() } else { options.mode.clone() }
     let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: startup_mode, agent_enabled: true, binary, session: options.session, model: options.model, provider: provider.clone(), model_id: model_id.clone(), small_provider, small_model_id, small_model_title, global_provider: provider.clone(), global_model_id: model_id.clone(), global_model_title: model_title.clone(), configured_models, recent_large_models, recent_small_models, model_title, sidebar_model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), force_compact_mode: initial_force_compact_mode, transparent: initial_transparent, mouse_enabled: initial_mouse_enabled, api_key_config_path: config.global_data_config_path(), default_mode: initial_default_mode, project_default_mode: direct_project_default_mode(options.root), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") && !initial_transparent }
     randomize_tui_placeholders(mut state)
+    if !state.session.is_empty() && state.session != "-" {
+        state.lines = tui_transcript_lines(state.data_dir, state.session)
+        state.compact_preview_pending = tui_compaction_preview_pending(state.data_dir, state.session)
+        state.compact_preview_inline_open = state.compact_preview_pending
+        state.compact_preview_focused = state.compact_preview_pending
+        state.has_checkpoint = tui_compaction_checkpoint_present(state.data_dir, state.session)
+        let _restored_meta_loaded = try {
+            let meta = session.load_meta(tui_session_store(state.data_dir), state.session)?
+            state.session_title = meta.title.clone()
+            state.prompt_tokens = meta.prompt_tokens
+            state.completion_tokens = meta.completion_tokens
+            state.total_tokens = meta.total_tokens
+            state.cost = meta.cost
+            state.estimated_usage = meta.estimated_usage
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+            std.Malformed { .. } => false,
+            std.json.Bad { .. } => false,
+        }
+    }
     let jobs = std.sync.Channel.new<TuiAgentJob>(16)
     defer std.sync.Channel.release(jobs)
     let answers = std.sync.Channel.new<str>(16)

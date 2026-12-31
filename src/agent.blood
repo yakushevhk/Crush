@@ -12,6 +12,7 @@ pub struct AssistantMetadata {
     pub completion_tokens: u64 = 0,
     pub total_tokens: u64 = 0,
     pub cost: f64 = 0.0,
+    pub turn_end: bool = false,
 }
 
 /// One model-visible transcript event suitable for session persistence.
@@ -1665,6 +1666,12 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             }),
         })
         if message.tool_calls.len() == 0 {
+            if events.len() > 0u64 {
+                let event_index = events.len() - 1u64
+                let metadata = std.json.decode<AssistantMetadata>(events[event_index].metadata_json) ?? AssistantMetadata {}
+                metadata.turn_end = true
+                events[event_index].metadata_json = std.json.encode(metadata)
+            }
             if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "TurnEnd", input.turn_end_hooks, assistant_text)) }
             return success(assistant_text, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens, streamed_output)
         }
@@ -1766,6 +1773,16 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             })
             messages.push(provider.tool_message(call.id, result.content))
             if result.stop_turn {
+                let event_index = events.len()
+                while event_index > 0u64 {
+                    event_index -= 1u64
+                    if events[event_index].role == session.Role.Assistant {
+                        let metadata = std.json.decode<AssistantMetadata>(events[event_index].metadata_json) ?? AssistantMetadata {}
+                        metadata.turn_end = true
+                        events[event_index].metadata_json = std.json.encode(metadata)
+                        event_index = 0u64
+                    }
+                }
                 if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "TurnEnd", input.turn_end_hooks, assistant_text)) }
                 return success(assistant_text, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens, streamed_output)
             }
