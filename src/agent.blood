@@ -997,6 +997,27 @@ priv fn upstream_dynamic_object_schema(schema: std.json.Value) -> std.json.Value
     if (try std.json.Value.parse(text)) is .Ok(value) { value } else { std.json.Value.Null }
 }
 
+/// Match Fantasy's pre-execution schema gate: only presence of keys listed in
+/// the selected tool schema's required array is validated; types are not.
+priv fn missing_required_tool_parameter(specs: Vec<provider.ChatTool>, name: str, args: std.json.Value) -> str {
+    for tool in specs {
+        if tool.function.name != name { continue }
+        if (try tool.function.parameters.get("required")) is .Ok(required) {
+            if required is .List { items } {
+                for item_index in 0u64..items.len() {
+                    if items[item_index].as_str() is .Some(key) {
+                        if !((try args.get(key)) is .Ok(_)) {
+                            return "missing required parameter: $key"
+                        }
+                    }
+                }
+            }
+        }
+        return ""
+    }
+    ""
+}
+
 /// Built-in tools plus enabled configured custom tools.
 priv fn read_subagent_builtin(name: str) -> bool {
     name == "view" || name == "ls" || name == "grep" || name == "glob" || name == "bash" || name == "sourcegraph"
@@ -2337,7 +2358,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
         } else {
             agent_tool_specs(input.custom_tools, input.depth == 0, input.agent_access == "read", mode == "plan", input.disabled_tools, input.enabled_tools, input.mcp_tools, input.interactive, selection.context_window, input.allowed_commands, input.blocked_commands, selection.model)
         }
-        let request = provider.chat_request(selection.model, messages.clone(), request_specs)
+        let request = provider.chat_request(selection.model, messages.clone(), request_specs.clone())
         let effective_effort = if reasoning_effort.is_empty() { selection.reasoning_effort.clone() } else { reasoning_effort.clone() }
         if !effective_effort.is_empty() { request.reasoning_effort = .Some(effective_effort) }
         if selection.max_tokens > 0 { request.max_tokens = .Some(selection.max_tokens) }
@@ -2451,10 +2472,17 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             let executed_arguments_json = "{}"
             let dispatch_started_unix_ms = std.time.wall_ns() / 1_000_000
             let result = if (try std.json.Value.parse(call.function.arguments)) is .Ok(arguments) {
-                let hook_outcome = run_tool_hooks(PreToolHookInput { hooks: input.pre_tool_hooks.clone(), session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: std.json.encode(arguments) })
+                let validation_error = missing_required_tool_parameter(request_specs, call.function.name.clone(), arguments.clone())
+                let hook_outcome = if validation_error.is_empty() {
+                    run_tool_hooks(PreToolHookInput { hooks: input.pre_tool_hooks.clone(), session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: std.json.encode(arguments) })
+                } else {
+                    PreToolHookOutcome { updated_input: std.json.encode(arguments) }
+                }
                 executed_arguments_json = hook_outcome.updated_input.clone()
                 let effective_arguments = if (try std.json.Value.parse(hook_outcome.updated_input)) is .Ok(rewritten) { rewritten } else { arguments }
-                if hook_outcome.deny_reason.is_empty() {
+                if !validation_error.is_empty() {
+                    tools.ToolResult { content: validation_error, is_error: true }
+                } else if hook_outcome.deny_reason.is_empty() {
                     ran_tool = true
                     if bridge.events is .Some(sink) {
                         if input.parent_tool_call_id.is_empty() {
