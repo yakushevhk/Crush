@@ -111,6 +111,7 @@ priv struct TuiShellState {
     permission_selected: u64 = 0,
     permission_diff_scroll: u64 = 0,
     permission_diff_x_scroll: u64 = 0,
+    permission_diff_width_cached: bool = false,
     permission_fullscreen: bool = false,
     permission_split_override: bool = false,
     permission_split_enabled: bool = false,
@@ -2200,11 +2201,21 @@ priv fn truncate_display_cells_no_tail(text: str, width: u64) -> str {
 }
 
 priv fn horizontal_diff_content(text: str, x_offset: u64, width: u64) -> str {
+    horizontal_diff_content_cached(text, x_offset, width, false)
+}
+
+priv fn horizontal_diff_content_cached(text: str, x_offset: u64, width: u64, wide_cached: bool) -> str {
     let scrolled = drop_display_cells(text, x_offset)
     // Upstream's measured horizontal-scroll path clips the newly exposed
-    // right edge without spending another cell on a trailing ellipsis;
-    // unscrolled content does use the ellipsis tail.
-    if x_offset > 0u64 { truncate_display_cells_no_tail(scrolled, width) } else { truncate_display_cells(scrolled, width) }
+    // right edge without spending another cell on a trailing ellipsis. Once
+    // horizontal input dirties the diff, upstream pre-renders it one column
+    // wider than the viewport and the viewport clips that final column.
+    if x_offset > 0u64 { return truncate_display_cells_no_tail(scrolled, width) }
+    if wide_cached {
+        let wide = truncate_display_cells(scrolled, width + 1u64)
+        return truncate_display_cells_no_tail(wide, width)
+    }
+    truncate_display_cells(scrolled, width)
 }
 
 priv fn wrap_simple_words(text: str, width: u64) -> Vec<str> {
@@ -2543,7 +2554,7 @@ priv fn diff_style(fg: i64, bg: u8) -> tui.Style {
     }
 }
 
-priv fn push_permission_diff_row<Msg>(mut v: tui.View<Msg>, row: PermissionDiffRow, diff_width: u64, before_digits: u64, after_digits: u64, scrollbar: str, x_offset: u64) {
+priv fn push_permission_diff_row<Msg>(mut v: tui.View<Msg>, row: PermissionDiffRow, diff_width: u64, before_digits: u64, after_digits: u64, scrollbar: str, x_offset: u64, wide_cached: bool) {
     let number_fg = if row.kind == "equal" { 102i64 } else if row.kind == "insert" { 65i64 } else if row.kind == "delete" { 131i64 } else { 251i64 }
     let number_bg = if row.kind == "equal" || row.kind == "delete" { 235u8 } else { 236u8 }
     let code_bg = if row.kind == "equal" { 235u8 } else { 236u8 }
@@ -2555,7 +2566,15 @@ priv fn push_permission_diff_row<Msg>(mut v: tui.View<Msg>, row: PermissionDiffR
         v.span(" ", diff_style(-1i64, number_bg))
         let number_width = before_digits + after_digits + 4u64
         let code_capacity = if diff_width > number_width + 2u64 { diff_width - number_width - 2u64 } else { 0u64 }
-        let scrolled_content = if row.kind == "hunk" { truncate_display_cells(row.content, code_capacity + 2u64) } else { horizontal_diff_content(row.content, x_offset, code_capacity) }
+        let scrolled_content = if row.kind == "hunk" {
+            if wide_cached {
+                truncate_display_cells_no_tail(truncate_display_cells(row.content, code_capacity + 3u64), code_capacity + 2u64)
+            } else {
+                truncate_display_cells(row.content, code_capacity + 2u64)
+            }
+        } else {
+            horizontal_diff_content_cached(row.content, x_offset, code_capacity, wide_cached)
+        }
         let leading_ellipsis = row.kind != "hunk" && x_offset > 0u64 && !scrolled_content.trim().is_empty()
         let prefix = if leading_ellipsis {
             if row.kind == "insert" { "+…" } else if row.kind == "delete" { "-…" } else { " …" }
@@ -2749,7 +2768,7 @@ priv fn push_permission_split_diff<Msg>(mut v: tui.View<Msg>, rows: Vec<Permissi
     }
 }
 
-priv fn push_permission_diff<Msg>(mut v: tui.View<Msg>, rows: Vec<PermissionDiffRow>, diff_width: u64, viewport_rows: u64, scroll_offset: u64, x_offset: u64) {
+priv fn push_permission_diff<Msg>(mut v: tui.View<Msg>, rows: Vec<PermissionDiffRow>, diff_width: u64, viewport_rows: u64, scroll_offset: u64, x_offset: u64, wide_cached: bool) {
     let before_digits = 1u64
     let after_digits = 1u64
     for row in rows {
@@ -2770,7 +2789,7 @@ priv fn push_permission_diff<Msg>(mut v: tui.View<Msg>, rows: Vec<PermissionDiff
         if shown >= viewport_rows { break }
         if row_index >= scroll_offset {
             let scrollbar = if !has_scrollbar { "" } else if shown >= thumb_start && shown < thumb_start + thumb_size { "thumb" } else { "track" }
-            push_permission_diff_row(mut v, row, diff_width, before_digits, after_digits, scrollbar, x_offset)
+            push_permission_diff_row(mut v, row, diff_width, before_digits, after_digits, scrollbar, x_offset, wide_cached)
             shown += 1u64
         }
         row_index += 1u64
@@ -3916,9 +3935,9 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
             let rows = permission_diff_rows(diff_old_content, diff_new_content)
             let split_mode = if state.permission_split_override { state.permission_split_enabled } else { dialog_width >= 140u16 }
             if split_mode {
-                push_permission_split_diff(mut v, split_diff_rows(rows), if content_width > 0u64 { content_width - 1u64 } else { content_width }, viewport_rows, state.permission_diff_scroll, state.permission_diff_x_scroll, state.permission_split_override)
+                push_permission_split_diff(mut v, split_diff_rows(rows), if content_width > 0u64 { content_width - 1u64 } else { content_width }, viewport_rows, state.permission_diff_scroll, state.permission_diff_x_scroll, state.permission_split_override || state.permission_diff_width_cached)
             } else {
-                push_permission_diff(mut v, rows, if content_width > 0u64 { content_width - 1u64 } else { content_width }, viewport_rows, state.permission_diff_scroll, state.permission_diff_x_scroll)
+                push_permission_diff(mut v, rows, if content_width > 0u64 { content_width - 1u64 } else { content_width }, viewport_rows, state.permission_diff_scroll, state.permission_diff_x_scroll, state.permission_diff_width_cached)
             }
             if chrome_layout.gap_below { v.text("") }
         } else {
@@ -4777,6 +4796,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             state.permission_arguments_json = arguments_json.clone()
             state.permission_diff_scroll = 0u64
             state.permission_diff_x_scroll = 0u64
+            state.permission_diff_width_cached = false
             state.permission_fullscreen = false
             state.permission_split_override = false
             state.permission_split_enabled = false
@@ -6659,6 +6679,44 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             }
             return .None
         }
+        if state.permission_pending {
+            let (diff_file_path, diff_old_content, diff_new_content) = permission_diff_parts(state.permission_arguments_json)
+            let has_diff_view = (state.permission_tool == "write" || state.permission_tool == "edit" || state.permission_tool == "replace_symbol") && !diff_file_path.is_empty()
+            if has_diff_view {
+                if kind == terminal.MOUSE_SCROLL_LEFT {
+                    if state.permission_diff_x_scroll >= 5u64 { state.permission_diff_x_scroll -= 5u64 } else { state.permission_diff_x_scroll = 0u64 }
+                    state.permission_diff_width_cached = true
+                    return .Redraw
+                }
+                if kind == terminal.MOUSE_SCROLL_RIGHT {
+                    state.permission_diff_x_scroll += 5u64
+                    state.permission_diff_width_cached = true
+                    return .Redraw
+                }
+                if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
+                    if (mods & terminal.MOD_SHIFT) != 0 {
+                        if kind == terminal.MOUSE_SCROLL_UP {
+                            if state.permission_diff_x_scroll >= 6u64 { state.permission_diff_x_scroll -= 6u64 } else { state.permission_diff_x_scroll = 0u64 }
+                        } else {
+                            state.permission_diff_x_scroll += 6u64
+                        }
+                        state.permission_diff_width_cached = true
+                        return .Redraw
+                    }
+                    let row_count = permission_diff_rows(diff_old_content, diff_new_content).len()
+                    let viewport_rows = permission_diff_viewport_rows(state, state.window_width, state.window_height)
+                    let max_scroll = if row_count > viewport_rows { row_count - viewport_rows } else { 0u64 }
+                    if kind == terminal.MOUSE_SCROLL_UP {
+                        if state.permission_diff_scroll >= 3u64 { state.permission_diff_scroll -= 3u64 } else { state.permission_diff_scroll = 0u64 }
+                    } else if state.permission_diff_scroll < max_scroll {
+                        state.permission_diff_scroll += 3u64
+                        if state.permission_diff_scroll > max_scroll { state.permission_diff_scroll = max_scroll }
+                    }
+                    return .Redraw
+                }
+            }
+            return .None
+        }
         if state.plan_handoff_open && !state.plan_handoff_editing && kind == terminal.MOUSE_RELEASE && button == 0u8 {
             if plan_handoff_choice_at(col, row, state.window_width, state.window_height) is .Some(choice) {
                 state.plan_handoff_selected = choice
@@ -7239,10 +7297,12 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             let navigate = false
             if ((mods & terminal.MOD_SHIFT) != 0 && code == terminal.KEY_RIGHT) || ((mods & terminal.MOD_SHIFT) == 0 && code == 'L') {
                 state.permission_diff_x_scroll += 5u64
+                state.permission_diff_width_cached = true
                 return .Redraw
             }
             if ((mods & terminal.MOD_SHIFT) != 0 && code == terminal.KEY_LEFT) || ((mods & terminal.MOD_SHIFT) == 0 && code == 'H') {
                 if state.permission_diff_x_scroll >= 5u64 { state.permission_diff_x_scroll -= 5u64 } else { state.permission_diff_x_scroll = 0u64 }
+                state.permission_diff_width_cached = true
                 return .Redraw
             }
             if (mods & terminal.MOD_SHIFT) == 0 && code == 'f' {

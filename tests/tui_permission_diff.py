@@ -162,7 +162,7 @@ def settled_file_tool_metadata(side, data_dir, timeout=2.5):
         time.sleep(0.08)
     return latest
 
-def run_case(side, binary, case, fixture_root, out_dir, cols, rows):
+def run_case(side, binary, case, fixture_root, out_dir, cols, rows, mouse_hook=None):
     root=fixture_root/side/case
     project=root/"project"; data=root/"data"
     project.mkdir(parents=True); data.mkdir(parents=True)
@@ -209,6 +209,8 @@ def run_case(side, binary, case, fixture_root, out_dir, cols, rows):
             if "Permission Required" in prompt: break
         time.sleep(0.4)
         prompt=capture(session,out_dir/f"{side}-{case}-prompt.sgr.txt")
+        if mouse_hook is not None and "Permission Required" in prompt:
+            mouse_hook(session, out_dir, side, case)
         if case == "write_new" and "Permission Required" in prompt:
             tmux("send-keys","-t",session,"f")
             time.sleep(0.35)

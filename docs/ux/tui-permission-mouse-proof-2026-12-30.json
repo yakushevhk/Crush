@@ -1,0 +1,66 @@
+{
+  "blood_sha256": "c5677f7acf1f4ef3a960b515418085f0f4ee2bf2d6a7ea2b76bdc1e104c6a80b",
+  "cases": {
+    "long_write": {
+      "comparisons": {
+        "file_tool_metadata_exact": true,
+        "no_server_errors": true,
+        "provider_wire_exact": true,
+        "wheelleft_cell_sgr_exact": true,
+        "wheelright_cell_sgr_exact": true
+      },
+      "height": 24,
+      "passed": true,
+      "stages": {
+        "wheelleft": {
+          "cells": 0,
+          "columns": "8..71",
+          "details": [],
+          "rows": 0,
+          "screen_rows": "4..22"
+        },
+        "wheelright": {
+          "cells": 0,
+          "columns": "8..71",
+          "details": [],
+          "rows": 0,
+          "screen_rows": "4..22"
+        }
+      },
+      "width": 80
+    },
+    "multi_hunk": {
+      "comparisons": {
+        "file_tool_metadata_exact": true,
+        "no_server_errors": true,
+        "provider_wire_exact": true,
+        "wheeldown_cell_sgr_exact": true,
+        "wheelup_cell_sgr_exact": true
+      },
+      "height": 24,
+      "passed": true,
+      "stages": {
+        "wheeldown": {
+          "cells": 0,
+          "columns": "8..71",
+          "details": [],
+          "rows": 0,
+          "screen_rows": "4..22"
+        },
+        "wheelup": {
+          "cells": 0,
+          "columns": "8..71",
+          "details": [],
+          "rows": 0,
+          "screen_rows": "4..22"
+        }
+      },
+      "width": 80
+    }
+  },
+  "date": "2026-12-30",
+  "method": "Paired real tmux captures with deterministic mock providers at 80x24. multi_hunk verifies one vertical wheel-down event scrolls the diff viewport three rows and one wheel-up event clamps back to zero. long_write verifies one horizontal wheel-right event scrolls five columns and one wheel-left event clamps back to zero. Canonical cell+SGR comparison is restricted to the exact centered dialog rectangle. Permission buttons are intentionally not clickable in upstream, so no click action is expected or tested.",
+  "passed": true,
+  "purpose": "Prove permission-dialog mouse-wheel routing and scroll magnitudes against exact upstream revision b97e2cce1646ced0bcce9429ddc1ac8035cd56e9.",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+}
