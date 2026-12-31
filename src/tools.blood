@@ -1666,6 +1666,133 @@ priv fn url_authority(url: str) -> str {
     if (try authority.rfind("@")) is .Ok(at) { authority[at + 1u64..authority.len()].clone() } else { authority }
 }
 
+priv struct Ipv6SideParse {
+    ok: bool = false,
+    parts: Vec<u64> = [],
+}
+
+priv struct Ipv6Canonical {
+    ok: bool = false,
+    text: str = "",
+}
+
+priv fn ipv6_group_value(part: str) -> u64 {
+    if part.len() == 0u64 || part.len() > 4u64 { return 99999u64 }
+    let value: u64 = 0
+    for i in 0u64..part.len() {
+        let b = part.byte(i)
+        let digit = if b >= '0' && b <= '9' {
+            (b - '0').to_u64()
+        } else if b >= 'a' && b <= 'f' {
+            (b - 'a' + 10u8).to_u64()
+        } else if b >= 'A' && b <= 'F' {
+            (b - 'A' + 10u8).to_u64()
+        } else {
+            return 99999u64
+        }
+        value = value * 16u64 + digit
+    }
+    value
+}
+
+priv fn ipv6_parse_side(side: str) -> Ipv6SideParse {
+    let parts: Vec<u64> = []
+    if side.len() == 0u64 { return Ipv6SideParse { ok: true, parts: parts.clone() } }
+    let start: u64 = 0
+    while start < side.len() {
+        let end = start
+        while end < side.len() && side.byte(end) != ':' { end += 1u64 }
+        let value = ipv6_group_value(side[start..end])
+        if value > 65535u64 { return Ipv6SideParse {} }
+        parts.push(value)
+        if end >= side.len() { break }
+        start = end + 1u64
+        if start >= side.len() { return Ipv6SideParse {} }
+    }
+    Ipv6SideParse { ok: true, parts: parts.clone() }
+}
+
+priv fn ipv6_hex_lower(value: u64) -> str {
+    if value == 0u64 { return "0" }
+    let digits: Vec<u8> = []
+    let remaining = value
+    while remaining > 0u64 {
+        let digit = (remaining % 16u64).to_u8()
+        if digit < 10u8 { digits.push('0' + digit) } else { digits.push('a' + digit - 10u8) }
+        remaining /= 16u64
+    }
+    let out = ""
+    let index = digits.len()
+    while index > 0u64 {
+        index -= 1u64
+        out.push_char(std.text.Char(digits[index].to_u32()))
+    }
+    out
+}
+
+priv fn ipv6_join_groups(groups: Vec<u64>, start: u64, end: u64) -> str {
+    let out = ""
+    for i in start..end {
+        if !out.is_empty() { out.push(":") }
+        out.push(ipv6_hex_lower(groups[i]))
+    }
+    out
+}
+
+/// Canonicalize a dotted-decimal-free IPv6 literal using netip-style lowercase
+/// compression. Invalid or IPv4-embedded forms are reported as not ok here.
+priv fn canonical_ipv6_literal(host: str) -> Ipv6Canonical {
+    if host.is_empty() || host.contains(".") { return Ipv6Canonical {} }
+    let groups: Vec<u64> = []
+    if (try host.find("::")) is .Ok(double) {
+        if host[double + 2u64..host.len()].contains("::") { return Ipv6Canonical {} }
+        let left = ipv6_parse_side(host[0..double])
+        let right = ipv6_parse_side(host[double + 2u64..host.len()])
+        if !left.ok || !right.ok { return Ipv6Canonical {} }
+        let count = left.parts.len() + right.parts.len()
+        if count >= 8u64 { return Ipv6Canonical {} }
+        for part in left.parts { groups.push(part) }
+        for _i in 0u64..(8u64 - count) { groups.push(0u64) }
+        for part in right.parts { groups.push(part) }
+    } else {
+        let parsed = ipv6_parse_side(host)
+        if !parsed.ok || parsed.parts.len() != 8u64 { return Ipv6Canonical {} }
+        for part in parsed.parts { groups.push(part) }
+    }
+    if groups.len() != 8u64 { return Ipv6Canonical {} }
+    let best_start: u64 = 0
+    let best_len: u64 = 0
+    let index: u64 = 0
+    while index < 8u64 {
+        if groups[index] != 0u64 {
+            index += 1u64
+            continue
+        }
+        let run_start = index
+        while index < 8u64 && groups[index] == 0u64 { index += 1u64 }
+        let run_len = index - run_start
+        if run_len >= 2u64 && run_len > best_len {
+            best_start = run_start
+            best_len = run_len
+        }
+    }
+    if best_len == 0u64 {
+        return Ipv6Canonical { ok: true, text: ipv6_join_groups(groups, 0u64, 8u64) }
+    }
+    let left_text = ipv6_join_groups(groups, 0u64, best_start)
+    let right_text = ipv6_join_groups(groups, best_start + best_len, 8u64)
+    let text = if left_text.is_empty() && right_text.is_empty() {
+        "::"
+    } else if left_text.is_empty() {
+        "::$right_text"
+    } else if right_text.is_empty() {
+        "${left_text}::"
+    } else {
+        "${left_text}::$right_text"
+    }
+    Ipv6Canonical { ok: true, text: text.clone() }
+}
+
 /// Detect literal cloud-metadata IPs before dialing. The returned string is
 /// `dial-target|metadata-host`; hostnames are intentionally handled by the real
 /// dialer rather than this literal fast path.
@@ -1675,11 +1802,13 @@ priv fn cloud_metadata_target(url: str) -> str {
     let default_port = if url.starts_with("http://") { "80" } else { "443" }
     if authority.starts_with("[") {
         if (try authority.find("]")) is .Ok(close) {
-            let host = authority[1u64..close].lower()
-            let rest = authority[close + 1u64..authority.len()].clone()
-            let port = if rest.starts_with(":") && rest.len() > 1u64 { rest[1u64..rest.len()].clone() } else { default_port.clone() }
-            if host == "fd00:ec2::254" || host == "fd20:ce::254" {
-                return "[$host]:$port|$host"
+            let host = canonical_ipv6_literal(authority[1u64..close])
+            if host.ok {
+                let rest = authority[close + 1u64..authority.len()].clone()
+                let port = if rest.starts_with(":") && rest.len() > 1u64 { rest[1u64..rest.len()].clone() } else { default_port.clone() }
+                if host.text == "fd00:ec2::254" || host.text == "fd20:ce::254" {
+                    return "[${host.text}]:$port|${host.text}"
+                }
             }
         }
         return ""
@@ -3784,4 +3913,12 @@ test "lsp restart reports one-shot lifecycle honestly" {
             }
         }
     }
+}
+
+
+test "canonical ipv6 literal compression" {
+    assert canonical_ipv6_literal("FD00:EC2:0:0:0:0:0:0254").text == "fd00:ec2::254"
+    assert canonical_ipv6_literal("fd20:ce:0000:0000:0000:0000:0000:0254").text == "fd20:ce::254"
+    assert canonical_ipv6_literal("2001:0db8:0000:0000:0000:ff00:0042:8329").text == "2001:db8::ff00:42:8329"
+    assert !canonical_ipv6_literal("fd00:ec2:::254").ok
 }
