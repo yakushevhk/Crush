@@ -278,6 +278,7 @@ priv struct TuiShellState {
     attachment_preview_open: bool = false,
     attachment_preview_attachment: TuiAttachment = TuiAttachment {},
     attachment_preview_scroll: u64 = 0,
+    attachment_preview_wheel_ns: u64 = 0,
     mode_menu_mouse_pressed: bool = false,
     project_default_mode: str = "",
     plan_handoff_open: bool = false,
@@ -1838,8 +1839,166 @@ priv fn mode_menu_apply_default(mut state: TuiShellState, picked: u64) -> bool n
 
 
 
-priv fn attachment_preview_text_metrics(att: TuiAttachment, terminal_height: u16) -> (u64, u64, u64) {
-    let total = att.text_content.split("\n").len()
+
+priv fn normalize_attachment_preview_text(text: str) -> str {
+    let normalized = text.replace("\r\n", "\n").replace("\t", "    ")
+    while normalized.starts_with("\n") { normalized = normalized[1..normalized.len()].clone() }
+    while normalized.ends_with("\n") { normalized = normalized[..normalized.len() - 1u64].clone() }
+    let lines = normalized.split("\n")
+    if lines.len() <= 2000u64 { return normalized }
+    let out = ""
+    for index in 0u64..2000u64 {
+        if index > 0u64 { out.push_char(std.text.Char(10u32)) }
+        out.push(lines[index])
+    }
+    out.push_char(std.text.Char(10u32))
+    out.push("…")
+    out
+}
+
+priv fn preview_char_alphanumeric(code: u32) -> bool {
+    (code >= 48u32 && code <= 57u32) || (code >= 65u32 && code <= 90u32) || (code >= 97u32 && code <= 122u32) || code >= 128u32
+}
+
+priv fn preview_flush_word(move current: str, current_width: u64, move word: str, word_width: u64, move space: str, space_width: u64) -> (str, u64, str, u64, str, u64) {
+    if word.is_empty() { return (current, current_width, word, word_width, space, space_width) }
+    let out = current.clone()
+    let out_width = current_width
+    if space_width > 0u64 {
+        out.push(space)
+        out_width += space_width
+    }
+    out.push(word)
+    out_width += word_width
+    (out, out_width, "", 0u64, if space_width > 0u64 { "" } else { space.clone() }, if space_width > 0u64 { 0u64 } else { space_width })
+}
+
+
+priv fn wrap_attachment_preview_text(text: str, limit: u64) -> Vec<str> {
+    if limit == 0u64 { return [""] }
+    let lines: Vec<str> = []
+    let current = ""
+    let current_width = 0u64
+    let word = ""
+    let word_width = 0u64
+    let space = ""
+    let space_width = 0u64
+    let word_start = true
+    for code: u32 in text.chars() {
+        if code == 10u32 {
+            if word_width == 0u64 {
+                if current_width + space_width <= limit { current.push(space) }
+                space = ""
+                space_width = 0u64
+            }
+            let flushed = preview_flush_word(move current, current_width, move word, word_width, move space, space_width)
+            current = flushed.0
+            current_width = flushed.1
+            word = flushed.2
+            word_width = flushed.3
+            space = flushed.4
+            space_width = flushed.5
+            lines.push(current)
+            current = ""
+            current_width = 0u64
+            space = ""
+            space_width = 0u64
+            word_start = true
+        } else if code == 32u32 || code == 9u32 || code == 13u32 {
+            let flushed = preview_flush_word(move current, current_width, move word, word_width, move space, space_width)
+            current = flushed.0
+            current_width = flushed.1
+            word = flushed.2
+            word_width = flushed.3
+            space = flushed.4
+            space_width = flushed.5
+            space.push_char(std.text.Char(code))
+            space_width += 1u64
+            word_start = true
+        } else if code == 45u32 && !word_start && current_width + space_width + word_width + 1u64 <= limit {
+            if space_width > 0u64 {
+                current.push(space)
+                current_width += space_width
+                space = ""
+                space_width = 0u64
+            }
+            if !word.is_empty() {
+                current.push(word)
+                current_width += word_width
+                word = ""
+                word_width = 0u64
+            }
+            current.push_char('-')
+            current_width += 1u64
+            word_start = false
+        } else {
+            word_start = word_start && !preview_char_alphanumeric(code)
+            if current_width == limit {
+                lines.push(current)
+                current = ""
+                current_width = 0u64
+                space = ""
+                space_width = 0u64
+            }
+            let ch = std.text.Char(code)
+            word.push_char(ch)
+            let piece = ""
+            piece.push_char(ch)
+            let cell_width = ui.tokens.str_width_with(piece, .Wcwidth)
+            word_width += cell_width
+            if current_width + space_width + word_width > limit {
+                if current_width > 0u64 {
+                    lines.push(current)
+                    current = ""
+                    current_width = 0u64
+                }
+                space = ""
+                space_width = 0u64
+            }
+            if word_width == limit {
+                if space_width > 0u64 {
+                    current.push(space)
+                    current_width += space_width
+                    space = ""
+                    space_width = 0u64
+                }
+                current.push(word)
+                current_width += word_width
+                word = ""
+                word_width = 0u64
+            }
+        }
+    }
+    if word_width == 0u64 {
+        if current_width + space_width <= limit { current.push(space) }
+        space = ""
+    }
+    let flushed = preview_flush_word(move current, current_width, move word, word_width, move space, space_width)
+    current = flushed.0
+    word = flushed.2
+    lines.push(current)
+    lines
+}
+
+priv fn attachment_preview_lines(att: TuiAttachment, terminal_width: u16) -> Vec<str> {
+    let normalized = normalize_attachment_preview_text(att.text_content)
+    if normalized.is_empty() { return [] }
+    let max_content_width = std.num.max(1u64, terminal_width.to_u64() * 9u64 / 10u64 - 2u64)
+    let wrap_at = std.num.min(120u64, if max_content_width > 3u64 { max_content_width - 3u64 } else { 1u64 })
+    wrap_attachment_preview_text(normalized, wrap_at)
+}
+
+priv fn attachment_preview_text_width(att: TuiAttachment) -> u64 {
+    let normalized = normalize_attachment_preview_text(att.text_content)
+    let widest = 0u64
+    for line in normalized.split("\n") {
+        widest = std.num.max(widest, ui.tokens.str_width_with(line, .Wcwidth))
+    }
+    widest
+}
+
+priv fn attachment_preview_text_metrics(att: TuiAttachment, terminal_width: u16, terminal_height: u16) -> (u64, u64, u64) {
+    let total = attachment_preview_lines(att, terminal_width).len()
     let max_height = terminal_height.to_u64() * 9u64 / 10u64
     let max_visible = if max_height > 4u64 { max_height - 4u64 } else { 1u64 }
     let visible = std.num.min(total, max_visible)
@@ -1847,11 +2006,21 @@ priv fn attachment_preview_text_metrics(att: TuiAttachment, terminal_height: u16
     (total, visible, max_scroll)
 }
 
-priv fn attachment_preview_dialog_height(state: TuiShellState, terminal_height: u16) -> u32 {
+priv fn attachment_preview_content_width(att: TuiAttachment, terminal_width: u16, terminal_height: u16) -> u64 {
+    let max_width = std.num.max(1u64, terminal_width.to_u64() * 9u64 / 10u64 - 2u64)
+    let min_width = std.num.min(max_width, 40u64)
+    let wrap_at = std.num.min(120u64, if max_width > 3u64 { max_width - 3u64 } else { 1u64 })
+    let metrics = attachment_preview_text_metrics(att, terminal_width, terminal_height)
+    let scrollbar = if metrics.0 > metrics.1 { 1u64 } else { 0u64 }
+    std.num.min(max_width, std.num.max(min_width, std.num.min(attachment_preview_text_width(att), wrap_at) + 2u64 + scrollbar))
+}
+
+
+priv fn attachment_preview_dialog_height(state: TuiShellState, terminal_width: u16, terminal_height: u16) -> u32 {
     let att = state.attachment_preview_attachment
     if att.mime_type.starts_with("image/") { return 6u32 }
     if !att.text_content.is_empty() {
-        let metrics = attachment_preview_text_metrics(att, terminal_height)
+        let metrics = attachment_preview_text_metrics(att, terminal_width, terminal_height)
         return (metrics.1 + 5u64).to_u32()
     }
     6u32
@@ -1860,10 +2029,14 @@ priv fn attachment_preview_dialog_height(state: TuiShellState, terminal_height: 
 priv fn render_attachment_preview_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
     if width < 42u16 || height < 6u16 { return }
     let att = state.attachment_preview_attachment
-    let inner_width = 40u64
+    let inner_width = if !att.text_content.is_empty() { attachment_preview_content_width(att, width, height) } else { 40u64 }
+    let outer_width = (inner_width + 2u64).to_u16()
+    let outer_height = attachment_preview_dialog_height(state, width, height).to_u16()
     v.overlay("attachment-preview-dialog",
-        width: .fixed(42u16),
+        width: .fixed(outer_width),
         height: .Hug,
+        offset_x: upstream_center_correction(width, outer_width).to_i16(),
+        offset_y: upstream_center_correction(height, outer_height).to_i16(),
         border: .Rounded,
         border_color: ansi256(63u8),
         backdrop: false,
@@ -1893,8 +2066,8 @@ priv fn render_attachment_preview_dialog<Msg>(mut v: tui.View<Msg>, state: TuiSh
             v.text("")
         } else if !att.text_content.is_empty() {
             v.text("")
-            let preview_lines = att.text_content.split("\n")
-            let metrics = attachment_preview_text_metrics(att, height)
+            let preview_lines = attachment_preview_lines(att, width)
+            let metrics = attachment_preview_text_metrics(att, width, height)
             let total_lines = metrics.0
             let visible_count = metrics.1
             let max_scroll = metrics.2
@@ -1908,7 +2081,8 @@ priv fn render_attachment_preview_dialog<Msg>(mut v: tui.View<Msg>, state: TuiSh
                     if has_scrollbar {
                         let line_width = ui.tokens.str_width_with(line, .Wcwidth)
                         let used = 1u64 + line_width
-                        if 39u64 > used { v.span(repeat_piece(" ", 39u64 - used), tui.Style {}) }
+                        let body_target = inner_width - 1u64
+                        if body_target > used { v.span(repeat_piece(" ", body_target - used), tui.Style {}) }
                         let thumb_size = std.num.max(1u64, visible_count * visible_count / total_lines)
                         let track_space = if visible_count > thumb_size { visible_count - thumb_size } else { 0u64 }
                         let thumb_pos = if track_space > 0u64 && max_scroll > 0u64 { std.num.min(track_space, scroll * track_space / max_scroll) } else { 0u64 }
@@ -1928,7 +2102,7 @@ priv fn render_attachment_preview_dialog<Msg>(mut v: tui.View<Msg>, state: TuiSh
         }
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span(" ", ansi_style(255u8))
-            let preview_can_scroll = !att.text_content.is_empty() && attachment_preview_text_metrics(att, height).2 > 0u64
+            let preview_can_scroll = !att.text_content.is_empty() && attachment_preview_text_metrics(att, width, height).2 > 0u64
             if preview_can_scroll {
                 v.span("↑/↓", ansi_style(102u8))
                 v.span(" scroll ", ansi_style(59u8))
@@ -2967,6 +3141,7 @@ priv fn open_attachment_preview(mut state: TuiShellState, index: u64) {
     state.attachment_preview_attachment = chips[index].clone()
     state.attachment_preview_open = true
     state.attachment_preview_scroll = 0u64
+    state.attachment_preview_wheel_ns = 0u64
     state.paste_attachment_hover = -1
     state.paste_attachment_hover_remove = false
 }
@@ -10067,17 +10242,18 @@ priv fn show_timed_warning(mut state: TuiShellState, text: str) needs { std.sys.
 }
 
 priv fn tui_apply_paste_text(mut state: TuiShellState, raw: str) -> tui.Action needs { std.sys.Clock, std.sys.Fs } {
+    let normalized_raw = raw.replace("\r\n", "\n")
     let dialog_input_open = state.commands_dialog_open || state.mcp_arguments_dialog_open || state.sessions_dialog_open || state.models_dialog_open || state.api_key_dialog_open || state.compact_dialog_open
     if !state.chat_focused && !dialog_input_open && !compact_inline_active(state) {
-        if paste_exceeded_upstream_threshold(raw) {
-            if raw.len() <= 5_242_880u64 {
-                state.paste_attachments.push(make_large_paste_attachment(state, raw))
+        if paste_exceeded_upstream_threshold(normalized_raw) {
+            if normalized_raw.len() <= 5_242_880u64 {
+                state.paste_attachments.push(make_large_paste_attachment(state, normalized_raw))
             } else {
                 show_timed_warning(mut state, "Paste is too big (>5mb)")
             }
             return .Redraw
         }
-        let pasted_paths = parse_pasted_files(raw)
+        let pasted_paths = parse_pasted_files(normalized_raw)
         if pasted_paths_all_valid(pasted_paths) {
             let has_image = false
             let has_audio = false
@@ -10118,7 +10294,7 @@ priv fn tui_apply_paste_text(mut state: TuiShellState, raw: str) -> tui.Action n
             }
             return .Redraw
         }
-        let clean = editor_upstream_sanitize_paste(raw)
+        let clean = editor_upstream_sanitize_paste(normalized_raw)
         if !clean.is_empty() {
             let before_paste = state.input.text()
             let _ = state.input.insert(clean)
@@ -10129,7 +10305,7 @@ priv fn tui_apply_paste_text(mut state: TuiShellState, raw: str) -> tui.Action n
         return .Redraw
     }
     if dialog_input_open {
-        let clean = dialog_upstream_sanitize_paste(raw)
+        let clean = dialog_upstream_sanitize_paste(normalized_raw)
         if state.mcp_arguments_dialog_open {
             let focused = state.mcp_argument_focused
             if !clean.is_empty() && focused < state.mcp_argument_values.len() && focused < state.mcp_argument_cursors.len() {
@@ -10212,11 +10388,28 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
     if ev is .Mouse { kind, button, col, row, mods, .. } {
         if !state.mouse_enabled { return .None }
         if state.attachment_preview_open {
+            if (kind == terminal.MOUSE_SCROLL_DOWN || kind == terminal.MOUSE_SCROLL_UP) && !state.attachment_preview_attachment.text_content.is_empty() {
+                let now_ns = std.time.wall_ns().to_u64()
+                if state.attachment_preview_wheel_ns != 0u64 && now_ns >= state.attachment_preview_wheel_ns && now_ns - state.attachment_preview_wheel_ns < 16_000_000u64 {
+                    return .Redraw
+                }
+                state.attachment_preview_wheel_ns = now_ns
+                let metrics = attachment_preview_text_metrics(state.attachment_preview_attachment, state.window_width, state.window_height)
+                let max_scroll = metrics.2
+                if kind == terminal.MOUSE_SCROLL_DOWN {
+                    state.attachment_preview_scroll = std.num.min(max_scroll, state.attachment_preview_scroll + 3u64)
+                } else if state.attachment_preview_scroll > 3u64 {
+                    state.attachment_preview_scroll -= 3u64
+                } else {
+                    state.attachment_preview_scroll = 0u64
+                }
+                return .Redraw
+            }
             if kind == terminal.MOUSE_RELEASE && button == 0u8 && state.window_width >= 42u16 && state.window_height >= 6u16 {
-                let dialog_width = 42u32
-                let dialog_height = attachment_preview_dialog_height(state, state.window_height)
-                let left = (state.window_width.to_u32() - dialog_width) / 2u32
-                let top = (state.window_height.to_u32() - dialog_height) / 2u32
+                let dialog_width = if !state.attachment_preview_attachment.text_content.is_empty() { attachment_preview_content_width(state.attachment_preview_attachment, state.window_width, state.window_height) + 2u64 } else { 42u64 }.to_u32()
+                let dialog_height = attachment_preview_dialog_height(state, state.window_width, state.window_height)
+                let left = state.window_width.to_u32() / 2u32 - dialog_width / 2u32
+                let top = state.window_height.to_u32() / 2u32 - dialog_height / 2u32
                 let inside = col >= left && col < left + dialog_width && row >= top && row < top + dialog_height
                 if !inside { state.attachment_preview_open = false }
                 return .Redraw
@@ -10420,7 +10613,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
             if code == terminal.KEY_ESCAPE {
                 state.attachment_preview_open = false
             } else if !state.attachment_preview_attachment.text_content.is_empty() {
-                let metrics = attachment_preview_text_metrics(state.attachment_preview_attachment, state.window_height)
+                let metrics = attachment_preview_text_metrics(state.attachment_preview_attachment, state.window_width, state.window_height)
                 let max_scroll = metrics.2
                 if state.attachment_preview_scroll > max_scroll { state.attachment_preview_scroll = max_scroll }
                 if code == terminal.KEY_DOWN {
