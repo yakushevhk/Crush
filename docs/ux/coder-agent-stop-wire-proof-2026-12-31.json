@@ -1,0 +1,92 @@
+{
+  "passed": true,
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "blood_binary": "/tmp/crush-blood-stopfinal",
+  "blood_sha256": "7dbc5a8ebae4aebff82291594aa0e23574a908603bf5dde51228cde01cfaef7d",
+  "cases": {
+    "refused": {
+      "returncodes_equal_zero": true,
+      "wire_shape_exact": true,
+      "kinds_exact": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "passed": true,
+      "upstream_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "subagent-initial",
+        "outer-final"
+      ],
+      "blood_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "subagent-initial",
+        "outer-final"
+      ]
+    },
+    "truncated": {
+      "returncodes_equal_zero": true,
+      "wire_shape_exact": true,
+      "kinds_exact": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "passed": true,
+      "upstream_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "outer-final"
+      ],
+      "blood_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "outer-final"
+      ]
+    },
+    "halted": {
+      "returncodes_equal_zero": true,
+      "wire_shape_exact": true,
+      "kinds_exact": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "passed": true,
+      "upstream_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "outer-final"
+      ],
+      "blood_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "outer-final"
+      ]
+    }
+  },
+  "structural": {
+    "refused.returncodes_equal_zero": true,
+    "refused.wire_shape_exact": true,
+    "refused.kinds_exact": true,
+    "refused.all_agent_wires_exact": true,
+    "refused.stdout_exact": true,
+    "refused.stderr_empty": true,
+    "truncated.returncodes_equal_zero": true,
+    "truncated.wire_shape_exact": true,
+    "truncated.kinds_exact": true,
+    "truncated.all_agent_wires_exact": true,
+    "truncated.stdout_exact": true,
+    "truncated.stderr_empty": true,
+    "halted.returncodes_equal_zero": true,
+    "halted.wire_shape_exact": true,
+    "halted.kinds_exact": true,
+    "halted.all_agent_wires_exact": true,
+    "halted.stdout_exact": true,
+    "halted.stderr_empty": true
+  },
+  "scope": "physical paired noninteractive loopback proof at exact upstream SHA. The subagent ends by OpenAI finish_reason content_filter (including upstream's one retry) /length or by a PreToolUse halt after a view call, with partial assistant text; complete outer/subagent payloads are compared after only machine-specific project/data-path normalization, including exact refusal/truncation tool-result text and `Its last output before stopping` suffixes.",
+  "known_gaps": [
+    "cut-short physical variants, hook aggregation/exit-code breadth, finish reasons on partial tool-call responses, provider-specific refusal spellings, interactive continuation labels/backgrounding, cost/session rollup, and regular-agent refusal/truncation surfaces remain open"
+  ]
+}

@@ -1,0 +1,105 @@
+{
+  "passed": true,
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "blood_binary": "/tmp/crush-blood-stopfinal",
+  "blood_sha256": "7dbc5a8ebae4aebff82291594aa0e23574a908603bf5dde51228cde01cfaef7d",
+  "cases": {
+    "silent": {
+      "returncodes_equal_zero": true,
+      "wire_shape_twelve_agent_requests": true,
+      "kinds_exact": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "loop_error_exact": true,
+      "passed": true,
+      "upstream_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "outer-final"
+      ],
+      "blood_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "outer-final"
+      ]
+    },
+    "last_words": {
+      "returncodes_equal_zero": true,
+      "wire_shape_twelve_agent_requests": true,
+      "kinds_exact": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "loop_error_exact": true,
+      "passed": true,
+      "upstream_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "outer-final"
+      ],
+      "blood_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "outer-final"
+      ]
+    }
+  },
+  "structural": {
+    "silent.returncodes_equal_zero": true,
+    "silent.wire_shape_twelve_agent_requests": true,
+    "silent.kinds_exact": true,
+    "silent.all_agent_wires_exact": true,
+    "silent.stdout_exact": true,
+    "silent.stderr_empty": true,
+    "silent.loop_error_exact": true,
+    "last_words.returncodes_equal_zero": true,
+    "last_words.wire_shape_twelve_agent_requests": true,
+    "last_words.kinds_exact": true,
+    "last_words.all_agent_wires_exact": true,
+    "last_words.stdout_exact": true,
+    "last_words.stderr_empty": true,
+    "last_words.loop_error_exact": true
+  },
+  "scope": "physical paired noninteractive loopback proof at exact upstream SHA. The child repeats the same view call and receives the same result; upstream/Blood must stop after the ten-step repeated-call window rather than the 350-step subagent budget. The last_words case also proves the exact `Its last output before stopping` suffix. Complete decoded payloads are compared after only machine-specific project/data-path normalization.",
+  "known_gaps": [
+    "loop signatures across parallel/multiple distinct tools/error/media outputs, refusal/truncation/cut-short/halted classifications, interactive continuation labels/backgrounding, cost/session rollup, and regular-agent loop surface behavior remain open"
+  ]
+}

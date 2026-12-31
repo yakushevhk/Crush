@@ -1,0 +1,81 @@
+{
+  "passed": true,
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "blood_binary": "/tmp/crush-blood-stopfinal",
+  "blood_sha256": "7dbc5a8ebae4aebff82291594aa0e23574a908603bf5dde51228cde01cfaef7d",
+  "cases": {
+    "1": {
+      "returncodes_equal_zero": true,
+      "wire_shape_exact": true,
+      "kinds_exact": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "passed": true,
+      "upstream_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "wrapup",
+        "outer-final"
+      ],
+      "blood_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "wrapup",
+        "outer-final"
+      ],
+      "request_counts": {
+        "upstream": 4,
+        "blood": 4,
+        "expected": 4
+      }
+    },
+    "2": {
+      "returncodes_equal_zero": true,
+      "wire_shape_exact": true,
+      "kinds_exact": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "passed": true,
+      "upstream_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "subagent-final",
+        "wrapup",
+        "outer-final"
+      ],
+      "blood_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "subagent-final",
+        "wrapup",
+        "outer-final"
+      ],
+      "request_counts": {
+        "upstream": 5,
+        "blood": 5,
+        "expected": 5
+      }
+    }
+  },
+  "structural": {
+    "1.returncodes_equal_zero": true,
+    "1.wire_shape_exact": true,
+    "1.kinds_exact": true,
+    "1.all_agent_wires_exact": true,
+    "1.stdout_exact": true,
+    "1.stderr_empty": true,
+    "2.returncodes_equal_zero": true,
+    "2.wire_shape_exact": true,
+    "2.kinds_exact": true,
+    "2.all_agent_wires_exact": true,
+    "2.stdout_exact": true,
+    "2.stderr_empty": true
+  },
+  "scope": "physical paired noninteractive loopback proof at exact upstream SHA. Both sides use options.max_subagent_steps=1 and =2; the child exhausts its configured step budget with repeated view calls, receives upstream's hidden tool-free wrap-up prompt without tools/tool_choice, and returns the exact step-limit error/report to the parent. Complete decoded payloads are compared after only machine-specific project/data-path normalization.",
+  "known_gaps": [
+    "loop/refusal/truncation/cut-short/halted classifications, zero/negative/default-350 config normalization, wrapup failure variants, interactive continuation labels/backgrounding, cost/session rollup, and broader tool executions remain open"
+  ]
+}

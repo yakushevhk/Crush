@@ -40,6 +40,13 @@ pub struct AgentOutcome {
     pub completion_tokens: u64 = 0,
     pub total_tokens: u64 = 0,
     pub streamed_output: bool = false,
+    pub step_limited: bool = false,
+    pub loop_detected: bool = false,
+    pub refused: bool = false,
+    pub truncated: bool = false,
+    pub halted: bool = false,
+    pub final_messages: Vec<provider.ChatMessage> = [],
+    pub last_assistant_text: str = "",
 }
 
 priv fn failure(message: str, steps: u64, tool_calls: u64, move events: Vec<TranscriptEvent>, prompt_tokens: u64, completion_tokens: u64, total_tokens: u64) -> AgentOutcome {
@@ -213,6 +220,7 @@ pub struct RunInput {
     pub prune_tool_results: bool = true,
     pub compaction_tail_tokens: u64 = 0,
     pub max_cost_usd: f64 = 0.0,
+    pub max_subagent_steps: u64 = 0,
     pub starting_cost_usd: f64 = 0.0,
     pub system_prompt_override: str = "",
     pub force_todo_reminder: bool = false,
@@ -329,6 +337,7 @@ pub fn skills_prompt_xml(root: str, project_paths: Vec<str>, global_paths: Vec<s
 priv struct HookDecision {
     allow: bool = false,
     deny: bool = false,
+    halt: bool = false,
     reason: str = "",
     context: str = "",
     updated_input: str = "",
@@ -371,6 +380,7 @@ priv fn run_hook(exec: HookExecution) -> HookDecision needs { std.sys.Env, std.s
         let output = child.close()?
         let allow = false
         let deny = false
+        let halt = false
         let updated_input = ""
         let context = ""
         let updated_output = ""
@@ -397,14 +407,19 @@ priv fn run_hook(exec: HookExecution) -> HookDecision needs { std.sys.Env, std.s
             if tools.string_field(value, "updated_output") is .Some(replacement) {
                 updated_output = replacement
             }
+            if tools.bool_field(value, "halt") ?? false {
+                halt = true
+            }
         }
         if exit_code == 2 || exit_code == 49 {
             deny = true
+            if exit_code == 49 { halt = true }
             if reason.is_empty() {
                 reason = if exit_code == 2 { "blocked by hook" } else { "turn halted by hook" }
             }
         }
-        if deny { return HookDecision { allow, deny: true, reason, context, updated_input, updated_output } }
+        if halt { deny = true }
+        if deny { return HookDecision { allow, deny: true, halt, reason, context, updated_input, updated_output } }
         if exit_code != 0 { return hook_failure(exec) }
         HookDecision { allow, context, updated_input, updated_output }
     } catch {
@@ -468,6 +483,7 @@ priv fn hook_env_prefix(input: PreToolHookInput, current_input: str) -> str {
 priv struct PreToolHookOutcome {
     allow: bool = false,
     deny_reason: str = "",
+    halt: bool = false,
     context: str = "",
     updated_input: str = "",
     updated_output: str = "",
@@ -555,6 +571,7 @@ priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { st
         if !decision.updated_output.is_empty() { outcome.updated_output = decision.updated_output }
         if decision.deny {
             outcome.deny_reason = if decision.reason.is_empty() { "blocked by hook" } else { decision.reason }
+            outcome.halt = decision.halt
             outcome.updated_input = current_input
             return outcome
         }
@@ -1858,6 +1875,8 @@ priv fn subagent_input(input: RunInput, prompt: str, access: str) -> RunInput {
         interactive: input.interactive,
         prune_tool_results: input.prune_tool_results,
         compaction_tail_tokens: input.compaction_tail_tokens,
+        max_cost_usd: input.max_cost_usd,
+        max_subagent_steps: input.max_subagent_steps,
         system_prompt_override: input.system_prompt_override.clone(),
         force_todo_reminder: input.force_todo_reminder,
         parent_tool_call_id: input.parent_tool_call_id.clone(),
@@ -2072,8 +2091,46 @@ priv fn run_agent_tool(input: RunInput, args: std.json.Value) -> tools.ToolResul
     let child_input = subagent_input(input, prompt, access)
     child_input.system_prompt_override = task_system_prompt(child_input.root, prompt_date(), root_is_git_repo(child_input.root), access == "write")
     let outcome = run_coder(child_input, [], agent_events.AgentBridge {})
-    if outcome.failed {
-        tools.ToolResult { content: "subagent failed: ${outcome.error}", is_error: true }
+    if outcome.refused || outcome.truncated || outcome.halted {
+        let content = if outcome.refused {
+            "Subagent stopped early: the provider's safety classifier refused its response, so it never finished the task. The same task on the same model will likely be refused again; rephrase it or dispatch a new subagent on a different model."
+        } else if outcome.truncated {
+            "Subagent stopped early: it ran out of output tokens mid-response, so it never finished the task. Ask it to continue in smaller steps."
+        } else {
+            "Subagent stopped early: a tool call was denied or a hook halted its turn, so it never finished the task. Do not retry the denied action without asking the user."
+        }
+        let last_words = outcome.last_assistant_text.trim().clone()
+        if !last_words.is_empty() {
+            content.push("\n\nIts last output before stopping:\n\n")
+            content.push(last_words)
+        }
+        tools.ToolResult { content, is_error: true }
+    } else if outcome.loop_detected {
+        let content = "Subagent stopped early: it kept repeating the same tool calls, so it never finished the task. Send it different instructions or dispatch a new subagent with a narrower task."
+        let last_words = outcome.last_assistant_text.trim().clone()
+        if !last_words.is_empty() {
+            content.push("\n\nIts last output before stopping:\n\n")
+            content.push(last_words)
+        }
+        tools.ToolResult { content, is_error: true }
+    } else if outcome.step_limited {
+        let wrap_messages = outcome.final_messages.clone()
+        wrap_messages.push(provider.user_message("You have reached the step limit for this task. Reply now with a concise report of what you completed, what remains unfinished, and what the next step needs to know."))
+        let request = provider.chat_request(child_input.selection.model, move wrap_messages, [])
+        let wrap_response: Option<provider.ChatResponse> = try { provider.complete_chat_streaming(child_input.selection, request)? }
+        let report = if wrap_response is .Some(response) {
+            if response.choices.len() > 0u64 && response.choices[0].message.content is .Some(content) { content.trim().clone() } else { "" }
+        } else {
+            ""
+        }
+        let content = "Subagent stopped early: it hit its step limit before finishing the task. Dispatch a new subagent with a narrower task."
+        if !report.is_empty() {
+            content.push("\n\nIts report before stopping:\n\n")
+            content.push(report)
+        }
+        tools.ToolResult { content, is_error: true }
+    } else if outcome.failed {
+        tools.ToolResult { content: "Failed to generate response: ${outcome.error}", is_error: true }
     } else if outcome.text.is_empty() {
         tools.ToolResult { content: "subagent completed without text output" }
     } else {
@@ -2251,7 +2308,14 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
     if input.depth == 0 {
         fire_turn_hooks(turn_hook_input(turn_hook_base, "TurnStart", input.turn_start_hooks, ""))
     }
-    while steps < MAX_STEPS {
+    let step_signatures: Vec<str> = []
+    let refusal_retry_used = false
+    let max_steps = if input.depth > 0u64 {
+        if input.max_subagent_steps > 0u64 { input.max_subagent_steps } else { 350u64 }
+    } else {
+        MAX_STEPS
+    }
+    while steps < max_steps {
         if bridge_cancel_requested(bridge) {
             return failure("cancelled", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
         }
@@ -2332,6 +2396,14 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             return failure("provider returned no choices", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
         }
         let message = response.choices[0].message.clone()
+        if response.choices[0].finish_reason == "content_filter" {
+            if !refusal_retry_used {
+                refusal_retry_used = true
+                steps -= 1u64
+                continue
+            }
+            return failure("retry error: Refused: The provider's safety classifier refused this response. Rephrase the request or try a different model.", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+        }
         let request_message = message.clone()
         messages.push(provider.assistant_message(move request_message))
         let assistant_text = if message.content is .Some(content) { content.clone() } else { "" }
@@ -2346,6 +2418,13 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                 cost: response_cost,
             }),
         })
+        if response.choices[0].finish_reason == "length" {
+            let stopped = failure("provider response truncated", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+            stopped.truncated = true
+            stopped.final_messages = messages.clone()
+            stopped.last_assistant_text = assistant_text.clone()
+            return stopped
+        }
         if message.tool_calls.len() == 0 {
             if events.len() > 0u64 {
                 let event_index = events.len() - 1u64
@@ -2356,6 +2435,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "TurnEnd", input.turn_end_hooks, assistant_text)) }
             return success(assistant_text, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens, streamed_output)
         }
+        let step_signature_material = ""
         for call in message.tool_calls {
             tool_calls += 1
             if verbose {
@@ -2487,7 +2567,11 @@ Use the $nested_readers $nested_noun to analyze this file." }
                         provide { std.sys.ProcSys } { tools.execute(call.function.name, effective_arguments, root, if input.agent_access == "fetch" || ((hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal") { "sysadmin" } else { mode }, allowed_commands, blocked_commands, safe_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, input.lsp_servers, move tool_bridge) }
                     }
                 } else {
-                    tools.ToolResult { content: "PreToolUse hook denied the tool call: ${hook_outcome.deny_reason}", is_error: true }
+                    if hook_outcome.halt {
+                        tools.ToolResult { content: "Turn halted by hook. Reason: ${hook_outcome.deny_reason}", is_error: true, stop_turn: true }
+                    } else {
+                        tools.ToolResult { content: "Tool call blocked by hook. Reason: ${hook_outcome.deny_reason}", is_error: true }
+                    }
                 }
             } else {
                 invalid_arguments_result()
@@ -2535,6 +2619,12 @@ Use the $nested_readers $nested_noun to analyze this file." }
                 tool_started_unix_ms: result.started_unix_ms,
                 tool_finished_unix_ms: result.finished_unix_ms,
             })
+            step_signature_material.push(call.function.name)
+            step_signature_material.push("\x00")
+            step_signature_material.push(call.function.arguments)
+            step_signature_material.push("\x00")
+            step_signature_material.push(result.content)
+            step_signature_material.push("\x00")
             messages.push(provider.tool_message(call.id, result.content))
             if result.stop_turn {
                 let event_index = events.len()
@@ -2548,12 +2638,39 @@ Use the $nested_readers $nested_noun to analyze this file." }
                     }
                 }
                 if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "TurnEnd", input.turn_end_hooks, assistant_text)) }
-                return success(assistant_text, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens, streamed_output)
+                let stopped = success(assistant_text, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens, streamed_output)
+                stopped.halted = true
+                stopped.final_messages = messages.clone()
+                stopped.last_assistant_text = assistant_text.clone()
+                return stopped
+            }
+        }
+        step_signatures.push(std.enc.hex_32(std.crypto.sha256(step_signature_material)))
+        if step_signatures.len() >= 10u64 {
+            let start = step_signatures.len() - 10u64
+            let looped = false
+            for i in start..step_signatures.len() {
+                let count = 0u64
+                for j in start..step_signatures.len() {
+                    if step_signatures[j] == step_signatures[i] { count += 1u64 }
+                }
+                if count > 5u64 { looped = true }
+            }
+            if looped {
+                let looped_outcome = failure("agent stopped after repeating the same tool calls", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+                looped_outcome.loop_detected = true
+                looped_outcome.final_messages = messages.clone()
+                looped_outcome.last_assistant_text = assistant_text.clone()
+                return looped_outcome
             }
         }
     }
     if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, "agent reached the maximum of 12 steps")) }
-    failure("agent reached the maximum of 12 steps", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+    let limited = failure("agent reached the maximum of 12 steps", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+    limited.step_limited = true
+    limited.final_messages = messages.clone()
+    limited.last_assistant_text = ""
+    limited
 }
 
 
