@@ -53,10 +53,16 @@ def run_side(side, binary, project, data, server_port, state, out_dir):
                 {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}},
             ]
         if payload.get("tools") and "web content analysis agent" in system:
-            if tool_results:
+            if "webfetch-redirect-metadata" in tool_results:
                 return [
                     {"choices": [{"delta": {"role": "assistant", "content": "analysis answer\n\n## Sources\n- http://example.test/page"}}]},
                     {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 2, "completion_tokens": 2}},
+                ]
+            if "webfetch-redirect" in tool_results:
+                args = {"url": f"http://127.0.0.1:{server_port}/redirect-metadata"}
+                return [
+                    {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "webfetch-redirect-metadata", "type": "function", "function": {"name": "web_fetch", "arguments": json.dumps(args, separators=(",", ":"))}}]}}]},
+                    {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
                 ]
             args = {"url": f"http://127.0.0.1:{server_port}/redirect"}
             return [
@@ -161,6 +167,12 @@ def main():
                 self.send_header("content-length", "0")
                 self.end_headers()
                 return
+            if self.path == "/redirect-metadata":
+                self.send_response(302)
+                self.send_header("location", "http://169.254.169.254/latest/meta-data")
+                self.send_header("content-length", "0")
+                self.end_headers()
+                return
             if self.path == "/target":
                 body = b"redirect target body"
                 self.send_response(200)
@@ -216,7 +228,7 @@ def main():
     captures = {stage: compare_capture(out_dir, stage) for stage in ("permission", "final")}
     comparisons = {
         "permission_visible_both": up["permission_visible"] and bl["permission_visible"],
-        "redirect_sequence_exact": up["gets"] == ["/page", "/redirect", "/target"] and bl["gets"] == ["/page", "/redirect", "/target"],
+        "redirect_sequence_exact": up["gets"] == ["/page", "/redirect", "/target", "/redirect-metadata"] and bl["gets"] == ["/page", "/redirect", "/target", "/redirect-metadata"],
         "payload_classes_present": all(up["class_names"].values()) and all(bl["class_names"].values()),
         "title_wire_exact": payload_equal["title"],
         "outer_initial_wire_exact": payload_equal["outer_initial"],
@@ -233,7 +245,7 @@ def main():
     report = {
         "date": "2026-12-31",
         "purpose": "Prove upstream-shaped nested web_fetch redirect-followings inside synchronous agentic_fetch.",
-        "method": "Paired real tmux sessions at 110x30 share one deterministic loopback page/provider. The outer model calls agentic_fetch once; the web-analysis subagent is driven through a relative 302 redirect that must be followed to the final text page, then returns a fixed answer. Payloads are classified semantically and compared exactly after normalizing only the implementation-specific temporary crush-fetch directory path. Canonical cell+SGR comparison covers permission and final screens.",
+        "method": "Paired real tmux sessions at 110x30 share one deterministic loopback page/provider. The outer model calls agentic_fetch once; the web-analysis subagent is driven through a relative 302 redirect that must be followed to the final text page plus a second redirect to a literal cloud-metadata target that must be refused before any dial, then returns a fixed answer. Payloads are classified semantically and compared exactly after normalizing only the implementation-specific temporary crush-fetch directory path. Canonical cell+SGR comparison covers permission and final screens.",
         "upstream_sha256": runtime.hashlib.sha256(upstream.read_bytes()).hexdigest(),
         "blood_sha256": runtime.hashlib.sha256(blood.read_bytes()).hexdigest(),
         "results": {side: {key: value for key, value in result.items() if key != "classes"} for side, result in results.items()},

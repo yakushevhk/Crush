@@ -1824,6 +1824,41 @@ priv fn cloud_metadata_target(url: str) -> str {
     ""
 }
 
+/// Metadata-refusing HTTP client wrapper used inside redirect following. The
+/// direct fetch path has the same preflight; this layer makes sure redirect
+/// follow-up URLs cannot bypass it.
+pub layer tools.MetadataGuardClient: http.Client needs { http.Client } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let metadata_target = cloud_metadata_target(req.url)
+        if !metadata_target.is_empty() {
+            let metadata_dial = metadata_target.clone()
+            let metadata_host = metadata_target.clone()
+            if (try metadata_target.rfind("|")) is .Ok(at) {
+                metadata_dial = metadata_target[0..at].clone()
+                metadata_host = metadata_target[at + 1u64..metadata_target.len()].clone()
+            }
+            fail http.ClientError.Request {
+                method: req.method,
+                url: req.url.clone(),
+                kind: http.RequestError.Transport { detail: "dial tcp $metadata_dial: refusing to connect to cloud metadata address $metadata_host" },
+            }
+        }
+        http.Client.open(req)?
+    }
+
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
+        http.Client.read_body(mut handle, max_bytes)?
+    }
+
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } {
+        http.Client.close_body(move handle)?
+    }
+
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        http.Client.execute_all(reqs, max_in_flight)
+    }
+}
+
 priv fn go_connect_error(url: str, detail: str) -> str {
     let lower = detail.lower()
     let target = url_authority_with_port(url)
@@ -1918,7 +1953,7 @@ pub fn fetch_page_content(url: str) -> ToolResult needs { http.Client } {
             http.InvalidHeader.BadValueByte { .. } => return err("failed to create request"),
             http.InvalidHeader.EmptyBearerToken => return err("failed to create request"),
         }
-        provide { http.Client.Redirects(http.RedirectConfig {}) } {
+        provide { tools.MetadataGuardClient, http.Client.Redirects(http.RedirectConfig {}) } {
             let opened = http.Client.open(req)?
             let (status, headers, body) = http.OpenedResponse.into_parts(move opened)
             defer http.Client.close_body_quiet(move body)
@@ -1954,6 +1989,7 @@ pub fn fetch_page_content(url: str) -> ToolResult needs { http.Client } {
                 _ => err("failed to fetch URL: Get \"$failed_url\": context deadline exceeded"),
             },
             http.RequestError.InvalidUrl { detail } => err("failed to fetch URL: Get \"$failed_url\": $detail"),
+            http.RequestError.Transport { detail } => err("failed to fetch URL: Get \"$failed_url\": $detail"),
             _ => err("failed to fetch URL"),
         },
         http.ClientError.Response { kind, .. } => match kind {
