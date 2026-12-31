@@ -1945,6 +1945,21 @@ priv fn html_parse_tag(html: str, start: u64) -> HtmlTag {
     HtmlTag { end: end + 1u64, closing, name: trimmed[name_start..name_end].lower(), inside, comment: false }
 }
 
+priv fn html_decode_entities(text: str) -> str {
+    let out = ""
+    let pos: u64 = 0
+    while pos < text.len() {
+        let (decoded, width) = html_entity_or_char(text, pos)
+        if width > 0u64 {
+            out.push(decoded)
+            pos += width
+        } else {
+            pos += 1u64
+        }
+    }
+    out
+}
+
 priv fn html_attr(inside: str, wanted: str) -> str {
     let lower = inside.lower()
     let found = if (try lower.find(wanted)) is .Ok(at) { at } else { return "" }
@@ -1959,11 +1974,11 @@ priv fn html_attr(inside: str, wanted: str) -> str {
         pos += 1u64
         let end = pos
         while end < inside.len() && inside.byte(end) != quote { end += 1u64 }
-        return inside[pos..end].clone()
+        return html_decode_entities(inside[pos..end].clone())
     }
     let end = pos
     while end < inside.len() && inside.byte(end) != ' ' && inside.byte(end) != '\t' && inside.byte(end) != '\n' && inside.byte(end) != '\r' && inside.byte(end) != '/' { end += 1u64 }
-    inside[pos..end].clone()
+    html_decode_entities(inside[pos..end].clone())
 }
 
 priv fn html_trim_spaces(mut out: str) {
@@ -2708,6 +2723,256 @@ priv fn go_url_request_error(url: str) -> str {
         }
     }
     ""
+}
+
+/// One parsed DuckDuckGo Lite result. Position is assigned in result order,
+/// matching upstream's formatting-only field.
+@derive(std.Eq, std.Show)
+pub struct WebSearchResult {
+    pub title: str = "",
+    pub link: str = "",
+    pub snippet: str = "",
+    pub position: u64 = 0,
+}
+
+priv fn query_hex_nibble(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - '0') }
+    if b >= 'a' && b <= 'f' { return .Some(b - 'a' + 10u8) }
+    if b >= 'A' && b <= 'F' { return .Some(b - 'A' + 10u8) }
+    .None
+}
+
+/// Go url.QueryEscape: alphanumerics plus -_.~ survive, spaces become +,
+/// and every other UTF-8 byte is uppercase-percent escaped.
+pub fn go_query_escape(text: str) -> str {
+    let out = ""
+    for i in 0u64..text.len() {
+        let b = text.byte(i)
+        let safe = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b == '~'
+        if safe {
+            out.push(text[i..i + 1u64].clone())
+        } else if b == ' ' {
+            out.push("+")
+        } else {
+            let digits = "0123456789ABCDEF"
+            out.push("%")
+            out.push(digits[(b / 16u8).to_u64()..(b / 16u8).to_u64() + 1u64].clone())
+            out.push(digits[(b % 16u8).to_u64()..(b % 16u8).to_u64() + 1u64].clone())
+        }
+    }
+    out
+}
+
+/// Go url.QueryUnescape. Invalid percent sequences or invalid UTF-8 return
+/// none, which cleanDuckDuckGoURL treats by preserving the original URL.
+pub fn go_query_unescape(text: str) -> Option<str> {
+    let bytes: Vec<u8> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '+' {
+            bytes.push(' ')
+            i += 1u64
+        } else if b == '%' {
+            if i + 2u64 >= text.len() { return .None }
+            if query_hex_nibble(text.byte(i + 1u64)) is .Some(hi) && query_hex_nibble(text.byte(i + 2u64)) is .Some(lo) {
+                bytes.push(hi * 16u8 + lo)
+                i += 3u64
+            } else {
+                return .None
+            }
+        } else {
+            bytes.push(b)
+            i += 1u64
+        }
+    }
+    if (try std.text.from_utf8_slice(bytes.view_of())) is .Ok(decoded) { .Some(decoded) } else { .None }
+}
+
+/// Upstream cleanDuckDuckGoURL for //duckduckgo.com/l/?uddg= redirect links.
+pub fn clean_duckduckgo_url(raw_url: str) -> str {
+    if !raw_url.starts_with("//duckduckgo.com/l/?uddg=") { return raw_url.clone() }
+    let encoded_full = raw_url["//duckduckgo.com/l/?uddg=".len()..raw_url.len()].clone()
+    let encoded = if (try encoded_full.find("&")) is .Ok(at) { encoded_full[..at].clone() } else { encoded_full.clone() }
+    if go_query_unescape(encoded) is .Some(decoded) { decoded } else { raw_url.clone() }
+}
+
+priv fn html_class_has(inside: str, wanted: str) -> bool {
+    let class = html_attr(inside, "class")
+    for field in class.split_whitespace() {
+        if field == wanted { return true }
+    }
+    false
+}
+
+/// Parse the DuckDuckGo Lite result subset in upstream document order. This
+/// intentionally models only the elements upstream consumes: result-link
+/// anchors and result-snippet table cells; nested markup contributes text.
+pub fn parse_lite_search_results(html: str, max_results: u64) -> Vec<WebSearchResult> {
+    let results: Vec<WebSearchResult> = []
+    let current: Option<WebSearchResult> = .None
+    let capture_tag = ""
+    let capture_depth: u64 = 0
+    let capture_text = ""
+    let capture_anchor = false
+    let pos: u64 = 0
+    while pos < html.len() {
+        if html.byte(pos) == '<' {
+            let tag = html_parse_tag(html, pos)
+            pos = tag.end
+            if tag.comment || tag.name.is_empty() { continue }
+            if capture_depth > 0u64 {
+                if tag.name == capture_tag {
+                    if tag.closing {
+                        capture_depth -= 1u64
+                        if capture_depth == 0u64 && current is .Some(existing_copy) {
+                            let existing = existing_copy.clone()
+                            if capture_anchor {
+                                existing.title = capture_text.trim().clone()
+                            } else {
+                                existing.snippet = capture_text.trim().clone()
+                            }
+                            current = .Some(existing)
+                        }
+                    } else {
+                        capture_depth += 1u64
+                    }
+                }
+                continue
+            }
+            if !tag.closing && tag.name == "a" && html_class_has(tag.inside, "result-link") {
+                if current is .Some(previous_copy) && !previous_copy.link.is_empty() && results.len() < max_results {
+                    let previous = previous_copy.clone()
+                    previous.position = results.len() + 1u64
+                    results.push(previous)
+                }
+                if results.len() >= max_results { break }
+                current = .Some(WebSearchResult { link: clean_duckduckgo_url(html_attr(tag.inside, "href")) })
+                capture_tag = "a"
+                capture_depth = 1u64
+                capture_text = ""
+                capture_anchor = true
+            } else if !tag.closing && tag.name == "td" && html_class_has(tag.inside, "result-snippet") && current.is_some() {
+                capture_tag = "td"
+                capture_depth = 1u64
+                capture_text = ""
+                capture_anchor = false
+            }
+        } else if capture_depth > 0u64 {
+            let (decoded, width) = html_entity_or_char(html, pos)
+            if width == 0u64 {
+                pos += 1u64
+            } else {
+                capture_text.push(decoded)
+                pos += width
+            }
+        } else {
+            pos += 1u64
+        }
+    }
+    if current is .Some(last_copy) && !last_copy.link.is_empty() && results.len() < max_results {
+        let last = last_copy.clone()
+        last.position = results.len() + 1u64
+        results.push(last)
+    }
+    results
+}
+
+/// Upstream formatSearchResults exact text shape.
+pub fn format_search_results(results: Vec<WebSearchResult>) -> str {
+    if results.len() == 0u64 { return "No results found. Try rephrasing your search." }
+    let out = "Found ${results.len()} search results:\n\n"
+    for result in results {
+        out.push("${result.position}. ${result.title}\n")
+        out.push("   URL: ${result.link}\n")
+        out.push("   Summary: ${result.snippet}\n\n")
+    }
+    out
+}
+
+priv fn web_search_rate_limit_text() -> str {
+    "DuckDuckGo is rate-limiting this machine. Do not retry or rephrase; wait a few minutes or fetch known URLs directly"
+}
+
+/// Execute the upstream-shaped DuckDuckGo Lite search tool against upstream's
+/// fixed production endpoint. Process-wide randomized inter-search throttling
+/// remains an explicitly open lifecycle difference.
+pub fn web_search(query: str, max_results_input: u64) -> ToolResult needs { http.Client, std.sys.Random } {
+    if query.is_empty() { return err("query is required") }
+    let max_results = if max_results_input == 0u64 { 10u64 } else { std.num.min(max_results_input, 20u64) }
+    let search_url = "https://lite.duckduckgo.com/lite/?q=${go_query_escape(query)}"
+    let user_agents = [
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:132.0) Gecko/20100101 Firefox/132.0",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
+    ]
+    let accept_languages = ["en-US,en;q=0.9", "en-US,en;q=0.9,es;q=0.8", "en-GB,en;q=0.9,en-US;q=0.8", "en-US,en;q=0.5", "en-CA,en;q=0.9,en-US;q=0.8"]
+    let ua_index = try { std.rand.below(std.rand.Bound(user_agents.len()))? } catch { std.os.Errno { .. } => 0u64 }
+    let lang_index = try { std.rand.below(std.rand.Bound(accept_languages.len()))? } catch { std.os.Errno { .. } => 0u64 }
+    let dnt = try { std.rand.below(2u64)? } catch { std.os.Errno { .. } => 1u64 }
+    let headers: Vec<(str, str)> = [
+        ("User-Agent", user_agents[ua_index].clone()),
+        ("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
+        ("Accept-Language", accept_languages[lang_index].clone()),
+        ("Accept-Encoding", "identity"),
+        ("Connection", "keep-alive"),
+        ("Upgrade-Insecure-Requests", "1"),
+        ("Sec-Fetch-Dest", "document"),
+        ("Sec-Fetch-Mode", "navigate"),
+        ("Sec-Fetch-Site", "none"),
+        ("Sec-Fetch-User", "?1"),
+        ("Cache-Control", "max-age=0"),
+    ]
+    if dnt == 0u64 { headers.push(("DNT", "1")) }
+    let result_text = try {
+        let options = http.RequestOptions { headers, timeout: .Some(http.ClientTimeout { connect_ms: 30_000, headers_ms: 30_000, total_ms: 30_000, idle_ms: 0 }), max_response_bytes: .Some(5_242_880u64) }
+        let req0 = http.ClientRequest.get(search_url)
+        let req = try { req0.with_options(options)? } catch {
+            http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => return err("Failed to search: failed to create request"),
+        }
+        let opened = http.Client.open(req)?
+        let (status, _headers, body) = http.OpenedResponse.into_parts(move opened)
+        defer http.Client.close_body_quiet(move body)
+        if status == 202u16 { return err("Failed to search: ${web_search_rate_limit_text()}") }
+        if status != 200u16 { return err("Failed to search: search failed with status code: $status") }
+        let bytes: Vec<u8> = []
+        while bytes.len() < 5_242_880u64 {
+            let chunk = try { http.Client.read_body(mut body, 5_242_880u64 - bytes.len())? } catch {
+                http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } => return err("Failed to search: failed to read response: context deadline exceeded"),
+                failure => fail failure,
+            }
+            let http.ClientBodyChunk { data, done } = move chunk
+            if data.len() > 0u64 { bytes.push_bytes(data.view_of()) }
+            if done { break }
+        }
+        let content = std.text.from_utf8_lossy(bytes.view_of())
+        if content.contains("anomaly-modal") || content.contains("/anomaly.js") || content.contains("Unfortunately, bots use DuckDuckGo too") {
+            return err("Failed to search: ${web_search_rate_limit_text()}")
+        }
+        format_search_results(parse_lite_search_results(content, max_results))
+    } catch {
+        http.ClientError.Request { url: failed_url, kind, .. } => match kind {
+            http.RequestError.Connect { detail } => return err("Failed to search: failed to execute search: Get \"$failed_url\": ${go_connect_error(failed_url, detail)}"),
+            http.RequestError.Dns { detail, .. } => return err("Failed to search: failed to execute search: Get \"$failed_url\": $detail"),
+            http.RequestError.Timeout { phase, .. } => match phase {
+                http.TimeoutPhase.Header | http.TimeoutPhase.Total => return err("Failed to search: failed to execute search: Get \"$failed_url\": context deadline exceeded (Client.Timeout exceeded while awaiting headers)"),
+                _ => return err("Failed to search: failed to execute search: Get \"$failed_url\": context deadline exceeded"),
+            },
+            http.RequestError.InvalidUrl { detail } => return err("Failed to search: failed to execute search: Get \"$failed_url\": $detail"),
+            http.RequestError.Transport { detail } => return err("Failed to search: failed to execute search: Get \"$failed_url\": $detail"),
+            _ => return err("Failed to search: failed to execute search"),
+        },
+        http.ClientError.Response { .. } => return err("Failed to search: failed to read response"),
+    }
+    ok(result_text)
 }
 
 /// Fetch and convert one page using the upstream agentic-fetch browser-shaped
@@ -4773,6 +5038,37 @@ test "glob conversion matches path boundaries" {
 test "truncation does not split UTF-8" {
     let text = truncate_bytes_boundary("aéb", 3)
     assert text == "aé"
+}
+
+
+test "DuckDuckGo Lite parser matches upstream result extraction" {
+    let page = r#"<html><body><table>
+<tr><td><a class="result-link" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fpost">Example Post</a></td></tr>
+<tr><td class="result-snippet">A snippet about the example post.</td></tr>
+<tr><td><a class="result-link extra" href="https://direct.example/two?a=1&amp;b=2">Second &amp; Title</a></td></tr>
+<tr><td class="result-snippet"><b>Bold</b> snippet&nbsp;two.</td></tr>
+</table></body></html>"#
+    let results = parse_lite_search_results(page, 10)
+    assert results.len() == 2
+    assert results[0].position == 1
+    assert results[0].title == "Example Post"
+    assert results[0].link == "https://example.com/post"
+    assert results[0].snippet == "A snippet about the example post."
+    assert results[1].position == 2
+    assert results[1].title == "Second & Title"
+    assert results[1].link == "https://direct.example/two?a=1&b=2"
+    assert results[1].snippet == "Bold snippet two."
+    assert parse_lite_search_results(page, 1).len() == 1
+    assert format_search_results(results).starts_with("Found 2 search results:\n\n1. Example Post\n   URL: https://example.com/post\n   Summary: A snippet about the example post.\n\n")
+    assert format_search_results([]) == "No results found. Try rephrasing your search."
+}
+
+test "Go query escape and unescape match DuckDuckGo URL rules" {
+    assert go_query_escape("rust release 1.2/β?") == "rust+release+1.2%2F%CE%B2%3F"
+    assert go_query_unescape("https%3A%2F%2Fexample.com%2Fa+b") == .Some("https://example.com/a b")
+    assert go_query_unescape("%zz") == .None
+    assert clean_duckduckgo_url("//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fpost&rut=x") == "https://example.com/post"
+    assert clean_duckduckgo_url("https://direct.example/x") == "https://direct.example/x"
 }
 
 test "dangerous command detection covers upstream bootstrap cases" {
