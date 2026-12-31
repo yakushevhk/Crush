@@ -233,6 +233,9 @@ priv struct TuiShellState {
     transparent: bool = false,
     mouse_enabled: bool = true,
     mouse_mode_initialized: bool = false,
+    editor_visual_goal: u64 = 0,
+    editor_visual_goal_active: bool = false,
+    editor_scroll_offset: u64 = 0,
     completions_open: bool = false,
     completions_start: u64 = 0,
     completions_selected: u64 = 0,
@@ -1736,7 +1739,260 @@ priv fn render_plan_handoff<Msg>(mut v: tui.View<Msg>, state: TuiShellState) {
     }
 }
 
-priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, terminal_width: u16, terminal_height: u16) {
+
+priv fn editor_push_spaces(mut text: str, count: u64) {
+    for _i in 0u64..count { text.push(" ") }
+}
+
+priv fn editor_char_count(text: str) -> u64 {
+    let count: u64 = 0
+    for _c in text.chars() { count += 1u64 }
+    count
+}
+
+priv fn editor_byte_offset_after_chars(text: str, count: u64) -> u64 {
+    let pos: u64 = 0
+    let seen: u64 = 0
+    while seen < count && pos < text.len() {
+        let decoded = std.text.decode_char_bounded(text, pos, text.len())
+        if decoded.len == 0u64 { break }
+        pos += decoded.len
+        seen += 1u64
+    }
+    pos
+}
+
+priv fn editor_caret_line_col(text: str, caret: u64) -> (u64, u64) {
+    let limit = std.num.min(caret, text.len())
+    let row: u64 = 0
+    let line_start: u64 = 0
+    let pos: u64 = 0
+    while pos < limit {
+        if text.byte(pos) == '\n' {
+            row += 1u64
+            line_start = pos + 1u64
+        }
+        pos += 1u64
+    }
+    let col: u64 = 0
+    pos = line_start
+    while pos < limit {
+        let decoded = std.text.decode_char_bounded(text, pos, limit)
+        if decoded.len == 0u64 { break }
+        pos += decoded.len
+        col += 1u64
+    }
+    (row, col)
+}
+
+/// Mirrors bubbles textarea's word wrapping closely enough for terminal-cell parity:
+/// whitespace flushes words, overlong words hard-wrap, and every soft-wrapped segment
+/// carries the synthetic trailing cell used by upstream cursor accounting.
+priv fn editor_wrap_line(text: str, width: u64) -> Vec<str> {
+    let lines: Vec<str> = [""]
+    let row: u64 = 0
+    let word = ""
+    let spaces: u64 = 0
+    for c: u32 in text.chars() {
+        if std.text.is_whitespace(std.text.Char(c)) {
+            spaces += 1u64
+        } else {
+            word.push_scalar(c)
+        }
+        if spaces > 0u64 {
+            if ui.tokens.str_width_with(lines[row], .Unicode) + ui.tokens.str_width_with(word, .Unicode) + spaces > width {
+                row += 1u64
+                lines.push("")
+                lines[row].push(word)
+                editor_push_spaces(mut lines[row], spaces)
+                spaces = 0u64
+                word = ""
+            } else {
+                lines[row].push(word)
+                editor_push_spaces(mut lines[row], spaces)
+                spaces = 0u64
+                word = ""
+            }
+        } else if !word.is_empty() {
+            let last_width = ui.tokens.scalar_width(c)
+            if ui.tokens.str_width_with(word, .Unicode) + last_width > width {
+                if !lines[row].is_empty() {
+                    row += 1u64
+                    lines.push("")
+                }
+                lines[row].push(word)
+                word = ""
+            }
+        }
+    }
+    if ui.tokens.str_width_with(lines[row], .Unicode) + ui.tokens.str_width_with(word, .Unicode) + spaces >= width {
+        lines.push("")
+        row += 1u64
+        lines[row].push(word)
+        spaces += 1u64
+        editor_push_spaces(mut lines[row], spaces)
+    } else {
+        lines[row].push(word)
+        spaces += 1u64
+        editor_push_spaces(mut lines[row], spaces)
+    }
+    lines
+}
+
+priv fn editor_cursor_in_wrapped_line(segments: Vec<str>, col_chars: u64) -> (u64, u64) {
+    let counter: u64 = 0
+    for index in 0u64..segments.len() {
+        let segment_chars = editor_char_count(segments[index])
+        if counter + segment_chars == col_chars && index + 1u64 < segments.len() {
+            return (0u64, index + 1u64)
+        }
+        if counter + segment_chars >= col_chars {
+            let inner_chars = if col_chars >= counter { col_chars - counter } else { 0u64 }
+            let byte_end = editor_byte_offset_after_chars(segments[index], inner_chars)
+            return (ui.tokens.str_width_with(segments[index][0u64..byte_end].clone(), .Unicode), index)
+        }
+        counter += segment_chars
+    }
+    (0u64, 0u64)
+}
+
+
+priv struct EditorLineInfo {
+    start_column: u64 = 0,
+    width: u64 = 0,
+    height: u64 = 0,
+    row_offset: u64 = 0,
+    char_offset: u64 = 0,
+    char_width: u64 = 0,
+}
+
+priv fn editor_line_info(line: str, wrap_width: u64, col_chars: u64) -> EditorLineInfo {
+    let segments = editor_wrap_line(line, wrap_width)
+    let counter: u64 = 0
+    for index in 0u64..segments.len() {
+        let segment_chars = editor_char_count(segments[index])
+        if counter + segment_chars == col_chars && index + 1u64 < segments.len() {
+            return EditorLineInfo {
+                start_column: col_chars,
+                width: editor_char_count(segments[index + 1u64]),
+                height: segments.len(),
+                row_offset: index + 1u64,
+                char_offset: 0u64,
+                char_width: ui.tokens.str_width_with(segments[index], .Unicode),
+            }
+        }
+        if counter + segment_chars >= col_chars {
+            let inner_chars = if col_chars >= counter { col_chars - counter } else { 0u64 }
+            let byte_end = editor_byte_offset_after_chars(segments[index], inner_chars)
+            return EditorLineInfo {
+                start_column: counter,
+                width: segment_chars,
+                height: segments.len(),
+                row_offset: index,
+                char_offset: ui.tokens.str_width_with(segments[index][0u64..byte_end].clone(), .Unicode),
+                char_width: ui.tokens.str_width_with(segments[index], .Unicode),
+            }
+        }
+        counter += segment_chars
+    }
+    EditorLineInfo {}
+}
+
+priv fn editor_char_width_at(text: str, target_index: u64) -> u64 {
+    let pos: u64 = 0
+    let index: u64 = 0
+    while pos < text.len() {
+        let decoded = std.text.decode_char_bounded(text, pos, text.len())
+        if decoded.len == 0u64 { break }
+        if index == target_index { return ui.tokens.scalar_width(decoded.c) }
+        pos += decoded.len
+        index += 1u64
+    }
+    0u64
+}
+
+priv fn editor_byte_offset_for_row_col(rows: Vec<str>, target_row: u64, target_col: u64) -> u64 {
+    let offset: u64 = 0
+    for row_index in 0u64..std.num.min(target_row, rows.len()) {
+        offset += rows[row_index].len() + 1u64
+    }
+    if target_row < rows.len() {
+        offset += editor_byte_offset_after_chars(rows[target_row], target_col)
+    }
+    offset
+}
+
+/// Computes bubbles textarea vertical movement over soft-wrapped visual rows.
+/// The returned goal is upstream's sticky lastCharOffset and is preserved only
+/// across consecutive vertical movements.
+priv fn editor_visual_move_target(text: str, caret: u64, wrap_width: u64, up: bool, goal: u64, goal_active: bool) -> (u64, u64) {
+    let rows = text.split("\n")
+    let (current_row, current_col) = editor_caret_line_col(text, caret)
+    let row = current_row
+    let col = current_col
+    let li = if row < rows.len() { editor_line_info(rows[row], wrap_width, col) } else { EditorLineInfo {} }
+    let char_offset = if goal_active && goal > li.char_offset { goal } else { li.char_offset }
+    if up {
+        if li.row_offset == 0u64 && row > 0u64 {
+            row -= 1u64
+            col = editor_char_count(rows[row])
+        } else {
+            col = if li.start_column >= 2u64 { li.start_column - 2u64 } else { 0u64 }
+        }
+    } else {
+        if li.row_offset + 1u64 >= li.height && row + 1u64 < rows.len() {
+            row += 1u64
+            col = 0u64
+        } else if row < rows.len() {
+            let line_len = editor_char_count(rows[row])
+            let unclamped = li.start_column + li.width + 2u64
+            col = if line_len == 0u64 { 0u64 } else { std.num.min(unclamped, line_len - 1u64) }
+        }
+    }
+    if row >= rows.len() { return (caret, char_offset) }
+    let nli = editor_line_info(rows[row], wrap_width, col)
+    col = nli.start_column
+    if nli.width > 0u64 {
+        let line_len = editor_char_count(rows[row])
+        let offset: u64 = 0
+        while offset < char_offset {
+            if col >= line_len || (nli.char_width > 0u64 && offset + 1u64 >= nli.char_width) { break }
+            let char_width = editor_char_width_at(rows[row], col)
+            if char_width == 0u64 { break }
+            offset += char_width
+            col += 1u64
+        }
+    }
+    (editor_byte_offset_for_row_col(rows, row, col), char_offset)
+}
+
+priv fn editor_move_input_caret(mut input: tui.TextInputState, target: u64) {
+    let guard: u64 = 0
+    while input.caret() < target && guard < 1024u64 {
+        let before = input.caret()
+        let _ = input.handle_key(tui.KeyEvent { code: terminal.KEY_RIGHT, mods: 0u8, kind: terminal.KEY_PRESS })
+        if input.caret() == before { break }
+        guard += 1u64
+    }
+    while input.caret() > target && guard < 2048u64 {
+        let before = input.caret()
+        let _ = input.handle_key(tui.KeyEvent { code: terminal.KEY_LEFT, mods: 0u8, kind: terminal.KEY_PRESS })
+        if input.caret() == before { break }
+        guard += 1u64
+    }
+}
+
+
+priv fn editor_content_wrap_width(state: TuiShellState, terminal_width: u16, terminal_height: u16) -> u64 {
+    if state.lines.len() > 0u64 && terminal_width >= 120u16 && terminal_height >= 30u16 && !state.force_compact_mode {
+        if terminal_width > 38u16 { return (terminal_width - 38u16).to_u64() }
+        return 1u64
+    }
+    if terminal_width > 6u16 { return (terminal_width - 6u16).to_u64() }
+    1u64
+}
+
+priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, mut state: TuiShellState, terminal_width: u16, terminal_height: u16) {
     let normal_mode = state.mode == "normal"
     let plan_mode = state.mode == "plan"
     let sysadmin_mode = state.mode == "sysadmin"
@@ -1763,29 +2019,71 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
             state.input.text()
         }
         let rows = content.split("\n")
-        let row_count = if rows.len() > 3u64 { rows.len() } else { 3u64 }
-        let display = "  > "
-        let content_ranges: Vec<(u64, u64)> = []
-        let gutter_ranges: Vec<(u64, u64)> = []
-        if rows.len() > 0u64 && rows[0].len() > 0u64 {
-            content_ranges.push((display.len(), rows[0].len()))
-            display.push(rows[0])
+        let wrap_width = editor_content_wrap_width(state, terminal_width, terminal_height)
+        let wrapped_rows: Vec<Vec<str>> = []
+        for row in rows {
+            wrapped_rows.push(editor_wrap_line(row, wrap_width))
         }
-        for row_index in 1u64..row_count {
-            display.push("\n")
-            let gutter_start = display.len()
-            display.push(":::")
-            gutter_ranges.push((gutter_start, 3u64))
-            if row_index < rows.len() && rows[row_index].len() > 0u64 {
-                display.push(" ")
-                content_ranges.push((display.len(), rows[row_index].len()))
-                display.push(rows[row_index])
+        let total_visual_rows: u64 = 0
+        for wrapped in wrapped_rows { total_visual_rows += wrapped.len() }
+        let input_text = state.input.text()
+        let (caret_line, caret_col_chars) = editor_caret_line_col(input_text, state.input.caret())
+        let cursor_visual_row: u64 = 0
+        let cursor_visual_col: u64 = 0
+        for line_index in 0u64..std.num.min(caret_line, wrapped_rows.len()) {
+            cursor_visual_row += wrapped_rows[line_index].len()
+        }
+        if caret_line < wrapped_rows.len() {
+            let cursor_in_line = editor_cursor_in_wrapped_line(wrapped_rows[caret_line], caret_col_chars)
+            cursor_visual_col = cursor_in_line.0
+            cursor_visual_row += cursor_in_line.1
+        }
+        let editor_height = std.num.min(std.num.max(total_visual_rows, 3u64), 15u64)
+        let max_scroll = if total_visual_rows > editor_height { total_visual_rows - editor_height } else { 0u64 }
+        if state.editor_scroll_offset > max_scroll { state.editor_scroll_offset = max_scroll }
+        if cursor_visual_row < state.editor_scroll_offset {
+            state.editor_scroll_offset = cursor_visual_row
+        } else if cursor_visual_row >= state.editor_scroll_offset + editor_height {
+            state.editor_scroll_offset += cursor_visual_row - (state.editor_scroll_offset + editor_height) + 1u64
+        }
+        let row_count = editor_height
+        let display = ""
+        let content_ranges: Vec<(u64, u64)> = []
+        let first_prompt_ranges: Vec<(u64, u64)> = []
+        let gutter_ranges: Vec<(u64, u64)> = []
+        let visual_index: u64 = 0
+        let emitted_rows: u64 = 0
+        for wrapped in wrapped_rows {
+            for segment in wrapped {
+                if visual_index >= state.editor_scroll_offset && emitted_rows < row_count {
+                    if emitted_rows > 0u64 { display.push("\n") }
+                    let prompt = if visual_index == 0u64 { "  > " } else { "::: " }
+                    let prompt_start = display.len()
+                    display.push(prompt)
+                    if visual_index == 0u64 { first_prompt_ranges.push((prompt_start, 4u64)) } else { gutter_ranges.push((prompt_start, 3u64)) }
+                    if !segment.is_empty() {
+                        content_ranges.push((display.len(), segment.len()))
+                        display.push(segment)
+                    }
+                    emitted_rows += 1u64
+                }
+                visual_index += 1u64
             }
         }
-        let input_for_cursor = state.input.clone()
-        let (cursor_x, cursor_y) = input_for_cursor.cursor_coords()
-        v.input_box("main-editor-input", display, tui.InputOptions { cursor_col: (4u64 + cursor_x).to_u32(), cursor_row: cursor_y.to_u32(), multiline: true })
-        v.input_span(0u32, 4u32, tui.Style { foreground: ansi256(49u8), bold: true })
+        visual_index = std.num.max(visual_index, state.editor_scroll_offset + emitted_rows)
+        while emitted_rows < row_count {
+            if emitted_rows > 0u64 { display.push("\n") }
+            let prompt_start = display.len()
+            display.push(if visual_index == 0u64 { "  > " } else { "::: " })
+            if visual_index == 0u64 { first_prompt_ranges.push((prompt_start, 4u64)) } else { gutter_ranges.push((prompt_start, 3u64)) }
+            visual_index += 1u64
+            emitted_rows += 1u64
+        }
+        let viewport_cursor_row = if cursor_visual_row >= state.editor_scroll_offset { cursor_visual_row - state.editor_scroll_offset } else { 0u64 }
+        v.input_box("main-editor-input", display, tui.InputOptions { cursor_col: (4u64 + cursor_visual_col).to_u32(), cursor_row: viewport_cursor_row.to_u32(), multiline: true })
+        for range in first_prompt_ranges {
+            v.input_span(range.0.to_u32(), range.1.to_u32(), tui.Style { foreground: ansi256(49u8), bold: true })
+        }
         for range in gutter_ranges {
             v.input_span(range.0.to_u32(), range.1.to_u32(), ansi_style(42u8))
         }
@@ -5496,7 +5794,7 @@ priv fn compact_inline_active(state: TuiShellState) -> bool {
     state.compact_preview_pending && state.compact_preview_inline_open
 }
 
-priv fn render_chat_main<Msg>(mut v: tui.View<Msg>, state: TuiShellState, theme: tui.Theme, terminal_width: u16, terminal_height: u16) {
+priv fn render_chat_main<Msg>(mut v: tui.View<Msg>, mut state: TuiShellState, theme: tui.Theme, terminal_width: u16, terminal_height: u16) {
     let wrap_width = transcript_wrap_width(terminal_width, terminal_height, state.lines.len() > 0)
     v.scroll("transcript", width: .Fill, height: .Fill, focusable: false, scrollbar: false, offset_y: transcript_render_offset(state, v.height(), terminal_width, wrap_width.to_u16())) { mut v =>
         render_transcript_lines(mut v, state, theme, terminal_width, wrap_width)
@@ -5509,7 +5807,7 @@ priv fn render_chat_main<Msg>(mut v: tui.View<Msg>, state: TuiShellState, theme:
     }
     render_compact_preview_prompt(mut v, state)
     if !compact_inline_active(state) {
-        render_upstream_editor(mut v, state, terminal_width, terminal_height)
+        render_upstream_editor(mut v, mut state, terminal_width, terminal_height)
     }
 }
 
@@ -5524,7 +5822,7 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
         if wide_chat {
             v.row(width: .Fill, height: .Fill) { mut v =>
                 v.col_keyed("main", width: .Fill, height: .Fill, gap: 0) { mut v =>
-                    render_chat_main(mut v, state, theme, width, height)
+                    render_chat_main(mut v, mut state, theme, width, height)
                 }
                 v.col_keyed("sidebar", width: .fixed(32), height: .Fill, gap: 0, padding: tui.Insets { left: 1u8, right: 1u8 }) { mut v =>
                     render_sidebar(mut v, state, if height > 2u16 { height - 2u16 } else { height })
@@ -5537,7 +5835,7 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
                 render_upstream_header(mut v, state, width)
                 v.text("")
             }
-            render_chat_main(mut v, state, theme, width, height)
+            render_chat_main(mut v, mut state, theme, width, height)
         }
     }
     render_notice_overlay(mut v, state, width, height)
@@ -9880,6 +10178,40 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 return .Redraw
             }
         }
+        if kind != terminal.KEY_RELEASE && (mods & tui.engine.KEY_MOD_MASK) == 0 && (code == terminal.KEY_UP || code == terminal.KEY_DOWN) {
+            let editor_text = state.input.text()
+            let editor_lines = editor_text.split("\n")
+            let (editor_caret_line, _editor_caret_col) = editor_caret_line_col(editor_text, state.input.caret())
+            if code == terminal.KEY_UP {
+                if editor_text.is_empty() || state.input.caret() == 0u64 {
+                    return .Redraw
+                }
+                if editor_caret_line == 0u64 {
+                    let _ = state.input.handle_key(tui.KeyEvent { code: 'a', mods: terminal.MOD_CTRL, kind })
+                    state.editor_visual_goal_active = false
+                    state.editor_visual_goal = 0u64
+                    return .Redraw
+                }
+            } else if editor_caret_line + 1u64 >= editor_lines.len() {
+                if state.input.caret() >= editor_text.len() {
+                    return .Redraw
+                }
+                let _ = state.input.handle_key(tui.KeyEvent { code: 'e', mods: terminal.MOD_CTRL, kind })
+                state.editor_visual_goal_active = false
+                state.editor_visual_goal = 0u64
+                return .Redraw
+            }
+            let editor_wrap_width = editor_content_wrap_width(state, state.window_width, state.window_height)
+            let moved = editor_visual_move_target(editor_text, state.input.caret(), editor_wrap_width, code == terminal.KEY_UP, state.editor_visual_goal, state.editor_visual_goal_active)
+            editor_move_input_caret(mut state.input, moved.0)
+            state.editor_visual_goal = moved.1
+            state.editor_visual_goal_active = true
+            return .Redraw
+        }
+        if kind != terminal.KEY_RELEASE && code != terminal.KEY_UP && code != terminal.KEY_DOWN {
+            state.editor_visual_goal_active = false
+            state.editor_visual_goal = 0u64
+        }
         let action = state.input.handle_key(tui.KeyEvent { code, mods, kind })
         if kind != terminal.KEY_RELEASE && code == '@' && (mods & terminal.MOD_CTRL) == 0 && (mods & terminal.MOD_ALT) == 0 && !state.completions_open {
             let text = state.input.text()
@@ -11020,4 +11352,27 @@ test "custom display templates shape transcript tool headers" {
 test "tool header width drops key value pairs at upstream threshold" {
     assert width_adjusted_tool_param("http://x/approved (format=markdown)", 42u64) == "http://x/approved"
     assert width_adjusted_tool_param("http://x/approved (format=markdown)", 48u64) == "http://x/approved (format=markdown)"
+}
+
+test "editor softwrap matches upstream boundary and cursor accounting" {
+    let line = ""
+    for _i in 0u64..80u64 { line.push("x") }
+    let segments = editor_wrap_line(line, 54u64)
+    assert segments.len() == 2u64
+    assert editor_char_count(segments[0]) == 54u64
+    assert ui.tokens.str_width_with(segments[0], .Unicode) == 54u64
+    assert editor_char_count(segments[1]) == 27u64
+    assert editor_cursor_in_wrapped_line(segments, 54u64) == (0u64, 1u64)
+    assert editor_cursor_in_wrapped_line(segments, 80u64) == (26u64, 1u64)
+    let words = editor_wrap_line("alpha beta gamma delta epsilon zeta eta theta iota kappa", 54u64)
+    assert words.len() == 2u64
+}
+
+test "editor visual vertical target preserves softwrap column" {
+    let text = ""
+    for _i in 0u64..80u64 { text.push("x") }
+    text.push("\nz")
+    let moved = editor_visual_move_target(text, text.len(), 54u64, true, 0u64, false)
+    assert moved.0 == 55u64
+    assert moved.1 == 1u64
 }
