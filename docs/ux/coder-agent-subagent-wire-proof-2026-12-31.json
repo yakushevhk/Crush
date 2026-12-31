@@ -1,0 +1,75 @@
+{
+  "passed": true,
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "blood_binary": "/tmp/crush-blood-agentfinal",
+  "blood_sha256": "6cdb701aac2dabbde31ff5c4897c6a1ad20844625e85f96f51e4963b595b8605",
+  "cases": {
+    "read": {
+      "returncodes_equal_zero": true,
+      "wire_shape_four_agent_requests": true,
+      "kinds_exact": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "filesystem_exact": true,
+      "upstream_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "subagent-final",
+        "outer-final"
+      ],
+      "blood_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "subagent-final",
+        "outer-final"
+      ],
+      "passed": true
+    },
+    "write": {
+      "returncodes_equal_zero": true,
+      "wire_shape_four_agent_requests": true,
+      "kinds_exact": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "filesystem_exact": true,
+      "upstream_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "subagent-final",
+        "outer-final"
+      ],
+      "blood_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "subagent-final",
+        "outer-final"
+      ],
+      "passed": true
+    }
+  },
+  "structural": {
+    "read.returncodes_equal_zero": true,
+    "read.wire_shape_four_agent_requests": true,
+    "read.kinds_exact": true,
+    "read.all_agent_wires_exact": true,
+    "read.stdout_exact": true,
+    "read.stderr_empty": true,
+    "read.filesystem_exact": true,
+    "read.passed": true,
+    "write.returncodes_equal_zero": true,
+    "write.wire_shape_four_agent_requests": true,
+    "write.kinds_exact": true,
+    "write.all_agent_wires_exact": true,
+    "write.stdout_exact": true,
+    "write.stderr_empty": true,
+    "write.filesystem_exact": true,
+    "write.passed": true
+  },
+  "scope": "physical paired noninteractive loopback proof at exact upstream SHA. Each access case runs upstream and Blood in separate fresh synthetic projects, configures distinct large/small model IDs, makes the deterministic parent emit one synchronous agent call, makes the subagent execute one access-dependent file tool, and compares complete decoded parent/subagent/parent-continuation chat-completion requests after normalizing only machine-specific project/data paths.",
+  "known_gaps": [
+    "async dispatch/send/status/stop lifecycle, persistent child sessions/restart/cost rollup, step-limit/loop/refusal/truncation variants, interactive 60-second background handoff, parallel agent calls, model/reasoning overrides, plan-mode read-only narrowing, custom MCP/LSP catalog breadth, bash/LSP/MCP and multi-step subagent tool execution variants remain open"
+  ]
+}
