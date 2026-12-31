@@ -1250,6 +1250,31 @@ priv fn html_inline_space(mut out: str, mut pending_space: bool) {
     pending_space = false
 }
 
+priv fn html_numeric_entity(html: str, pos: u64) -> (str, u64) {
+    let rest = html[pos..html.len()]
+    if !rest.starts_with("&#") { return ("", 0u64) }
+    let at = pos + 2u64
+    let hex = at < html.len() && (html.byte(at) == 'x' || html.byte(at) == 'X')
+    if hex { at += 1u64 }
+    let value: u32 = 0
+    let digits: u64 = 0
+    while at < html.len() && digits < 10u64 {
+        let b = html.byte(at)
+        let digit: u32 = 999
+        if b >= '0' && b <= '9' { digit = (b - '0').to_u32() }
+        else if hex && b >= 'a' && b <= 'f' { digit = (b - 'a').to_u32() + 10u32 }
+        else if hex && b >= 'A' && b <= 'F' { digit = (b - 'A').to_u32() + 10u32 }
+        if digit == 999u32 { break }
+        value = if hex { value * 16u32 + digit } else { value * 10u32 + digit }
+        digits += 1u64
+        at += 1u64
+    }
+    if digits == 0u64 || at >= html.len() || html.byte(at) != ';' || value > 0x10ffffu32 { return ("", 0u64) }
+    let out = ""
+    out.push_char(std.text.Char(value))
+    (out.clone(), at + 1u64 - pos)
+}
+
 priv fn html_entity_or_char(html: str, pos: u64) -> (str, u64) {
     let rest = html[pos..html.len()]
     if rest.starts_with("&amp;") { return ("&", 5u64) }
@@ -1258,7 +1283,9 @@ priv fn html_entity_or_char(html: str, pos: u64) -> (str, u64) {
     if rest.starts_with("&quot;") { return ("\"", 6u64) }
     if rest.starts_with("&#39;") { return ("'", 5u64) }
     if rest.starts_with("&apos;") { return ("'", 6u64) }
-    if rest.starts_with("&nbsp;") { return (" ", 6u64) }
+    if rest.starts_with("&nbsp;") { return ("\u{a0}", 6u64) }
+    let numeric = html_numeric_entity(html, pos)
+    if numeric.1 > 0u64 { return numeric }
     let b = html.byte(pos)
     if b < 128u8 { return (html[pos..pos + 1u64].clone(), 1u64) }
     let decoded = std.text.decode_char_bounded(html, pos, html.len())
@@ -1278,7 +1305,9 @@ pub fn html_text_simple(html: str) -> str {
     let in_pre = false
     let ordered_items: Vec<u64> = []
     let unordered_depth: u64 = 0
+    let code_depth: u64 = 0
     let link_href = ""
+    let link_title = ""
     while pos < html.len() {
         if html.byte(pos) == '<' {
             let tag = html_parse_tag(html, pos)
@@ -1297,17 +1326,31 @@ pub fn html_text_simple(html: str) -> str {
             } else if tag.name == "em" || tag.name == "i" {
                 out.push("_")
             } else if tag.name == "code" {
-                if !in_pre { out.push("`") }
+                if !in_pre {
+                    out.push("`")
+                    if tag.closing {
+                        if code_depth > 0u64 { code_depth -= 1u64 }
+                    } else {
+                        code_depth += 1u64
+                    }
+                }
             } else if tag.name == "a" {
                 if tag.closing {
                     out.push("](")
                     out.push(link_href)
+                    let title = link_title.clone()
+                    if !title.is_empty() {
+                        out.push(" \"")
+                        out.push(title)
+                        out.push("\"")
+                    }
                     out.push(")")
                     link_href = ""
                 } else {
-                    if out.len() > 1u64 && out.byte(out.len() - 1u64) == 10u8 && out.byte(out.len() - 2u64) == 10u8 { out.push(" ") }
+                    if !out.is_empty() { out.push(" ") }
                     out.push("[")
                     link_href = html_attr(tag.inside, "href")
+                    link_title = html_attr(tag.inside, "title")
                 }
             } else if tag.name == "h1" || tag.name == "h2" || tag.name == "h3" || tag.name == "h4" || tag.name == "h5" || tag.name == "h6" {
                 pending_space = false
@@ -1330,24 +1373,26 @@ pub fn html_text_simple(html: str) -> str {
                 pending_space = false
                 if tag.closing {
                     if unordered_depth > 0u64 { unordered_depth -= 1u64 }
-                    html_newlines(mut out, 2u64)
+                    html_newlines(mut out, if unordered_depth == 0u64 { 2u64 } else { 1u64 })
                 } else {
+                    html_newlines(mut out, if unordered_depth == 0u64 && ordered_items.len() == 0u64 { 2u64 } else { 1u64 })
                     unordered_depth += 1u64
-                    html_newlines(mut out, 2u64)
                 }
             } else if tag.name == "ol" {
                 pending_space = false
                 if tag.closing {
                     let _removed = try { ordered_items.pop()? } catch { std.NotFound { .. } => 0u64 }
-                    html_newlines(mut out, 2u64)
+                    html_newlines(mut out, if ordered_items.len() == 0u64 && unordered_depth == 0u64 { 2u64 } else { 1u64 })
                 } else {
+                    html_newlines(mut out, if ordered_items.len() == 0u64 && unordered_depth == 0u64 { 2u64 } else { 1u64 })
                     ordered_items.push(0u64)
-                    html_newlines(mut out, 2u64)
                 }
             } else if tag.name == "li" {
                 pending_space = false
                 if !tag.closing {
                     html_newlines(mut out, 1u64)
+                    let list_depth = unordered_depth + ordered_items.len()
+                    if list_depth > 1u64 { for _i in 1u64..list_depth { out.push("  ") } }
                     if ordered_items.len() > 0u64 {
                         let last = ordered_items.len() - 1u64
                         ordered_items[last] += 1u64
@@ -1377,6 +1422,15 @@ pub fn html_text_simple(html: str) -> str {
                     out.push("\n")
                     in_pre = true
                 }
+            } else if tag.name == "img" {
+                if !tag.closing {
+                    html_inline_space(mut out, mut pending_space)
+                    out.push("![")
+                    out.push(html_attr(tag.inside, "alt"))
+                    out.push("](")
+                    out.push(html_attr(tag.inside, "src"))
+                    out.push(")")
+                }
             } else if tag.name == "hr" {
                 pending_space = false
                 html_newlines(mut out, 2u64)
@@ -1403,6 +1457,7 @@ pub fn html_text_simple(html: str) -> str {
         }
         html_inline_space(mut out, mut pending_space)
         let decoded = html_entity_or_char(html, pos)
+        if !in_pre && code_depth == 0u64 && (decoded.0 == "*" || decoded.0 == "_" || decoded.0 == "[" || decoded.0 == "]" || decoded.0 == "`") { out.push("\\") }
         out.push(decoded.0)
         pos += decoded.1
     }
@@ -3532,8 +3587,8 @@ test "json formatter preserves lexemes key order duplicates and escapes" {
 }
 
 test "html conversion renders common markdown elements" {
-    let html = "<html><head><title>T</title><style>x</style><script>y</script></head><body><h1>Heading</h1><h2>Sub</h2><p>Hello <strong>bold</strong> <em>em</em> <code>x+y</code></p><ul><li>one</li><li>two</li></ul><ol><li>first</li></ol><a href=\"https://example.test\">Example</a><blockquote><p>quote</p></blockquote><pre><code>line1\nline2</code></pre><hr><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table></body></html>"
-    let expected = "T\n\n# Heading\n\n## Sub\n\nHello **bold** _em_ `x+y`\n\n- one\n- two\n\n1. first\n\n [Example](https://example.test)\n\n> quote\n\n```\nline1\nline2\n```\n\n* * *\n\nAB12"
+    let html = "<html><head><title>T</title><style>x</style><script>y</script></head><body><h1>Heading</h1><h2>Sub</h2><p>Hello <strong>bold</strong> <em>em</em> <code>x+y</code></p><ul><li>one</li><li>two</li></ul><ol><li>first</li></ol><a href=\"https://example.test\">Example</a><blockquote><p>quote</p></blockquote><pre><code>line1\nline2</code></pre><hr><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table><div><p>div <span>span</span></p></div><ul><li>outer<ul><li>nested</li></ul></li></ul><p>escape *star* _under_ [br] #hash</p><p>entities &amp; &lt; &#169; &#xA9; &nbsp;end</p><img src=\"x.png\" alt=\"Alt\"><a href=\"/relative\" title=\"Title\">Rel</a></body></html>"
+    let expected = "T\n\n# Heading\n\n## Sub\n\nHello **bold** _em_ `x+y`\n\n- one\n- two\n\n1. first\n\n [Example](https://example.test)\n\n> quote\n\n```\nline1\nline2\n```\n\n* * *\n\nAB12\n\ndiv span\n\n- outer\n  - nested\n\nescape \\*star\\* \\_under\\_ \\[br\\] #hash\n\nentities & < © © \u{a0}end\n\n![Alt](x.png) [Rel](/relative \"Title\")"
     assert html_text_simple(html) == expected
 }
 

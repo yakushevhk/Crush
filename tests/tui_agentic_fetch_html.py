@@ -147,7 +147,7 @@ def main():
             return
         def do_GET(self):
             state["gets"].append(self.path)
-            body = b'<html><head><title>T</title><style>x</style><script>y</script></head><body><h1>Heading</h1><h2>Sub</h2><p>Hello <strong>bold</strong> <em>em</em> <code>x+y</code></p><ul><li>one</li><li>two</li></ul><ol><li>first</li></ol><a href="https://example.test">Example</a><blockquote><p>quote</p></blockquote><pre><code>line1\nline2</code></pre><hr><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table></body></html>'
+            body = b'<html><head><title>T</title><style>x</style><script>y</script></head><body><h1>Heading</h1><h2>Sub</h2><p>Hello <strong>bold</strong> <em>em</em> <code>x+y</code></p><ul><li>one</li><li>two</li></ul><ol><li>first</li></ol><a href="https://example.test">Example</a><blockquote><p>quote</p></blockquote><pre><code>line1\nline2</code></pre><hr><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table><div><p>div <span>span</span></p></div><ul><li>outer<ul><li>nested</li></ul></li></ul><p>escape *star* _under_ [br] #hash</p><p>entities &amp; &lt; &#169; &#xA9; &nbsp;end</p><img src="x.png" alt="Alt"><a href="/relative" title="Title">Rel</a></body></html>'
             self.send_response(200)
             self.send_header("content-type", "text/html")
             self.send_header("content-length", str(len(body)))
