@@ -1966,6 +1966,79 @@ priv fn editor_visual_move_target(text: str, caret: u64, wrap_width: u64, up: bo
     (editor_byte_offset_for_row_col(rows, row, col), char_offset)
 }
 
+/// Returns the end of a terminal control sequence starting at an ESC byte.
+/// Incomplete sequences are consumed through the end so their printable tail
+/// cannot leak into the editor.
+priv fn editor_ansi_sequence_end(text: str, at: u64) -> u64 {
+    let len = text.len()
+    if at + 1u64 >= len { return len }
+    let introducer = text.byte(at + 1u64)
+    if introducer == '[' {
+        let pos = at + 2u64
+        while pos < len {
+            let b = text.byte(pos)
+            pos += 1u64
+            if b >= 0x40u8 && b <= 0x7Eu8 { return pos }
+        }
+        return len
+    }
+    if introducer == ']' || introducer == 'P' || introducer == 'X' || introducer == '^' || introducer == '_' {
+        let pos = at + 2u64
+        while pos < len {
+            let b = text.byte(pos)
+            if b == 7u8 { return pos + 1u64 }
+            if b == 0x1Bu8 && pos + 1u64 < len && text.byte(pos + 1u64) == '\\' { return pos + 2u64 }
+            pos += 1u64
+        }
+        return len
+    }
+    if introducer >= 0x30u8 && introducer <= 0x7Eu8 { return at + 2u64 }
+    at + 1u64
+}
+
+/// Mirrors bubbles textarea paste sanitization: CRLF/CR/LF become line breaks,
+/// tabs become four spaces, complete terminal control sequences disappear,
+/// invalid replacement scalars and remaining C0/C1 controls drop.
+priv fn editor_upstream_sanitize_paste(raw: str) -> str {
+    let out = ""
+    let pos: u64 = 0
+    while pos < raw.len() {
+        let decoded = std.text.decode_char_bounded(raw, pos, raw.len())
+        if decoded.len == 0u64 { break }
+        let c = decoded.c
+        let next_pos = pos + decoded.len
+        if c == std.text.Char(0xFFFD) {
+            pos = next_pos
+            continue
+        }
+        if c == std.text.Char(0x1B) {
+            pos = editor_ansi_sequence_end(raw, pos)
+            continue
+        }
+        if c == std.text.Char('\r') {
+            let following = std.text.decode_char_bounded(raw, next_pos, raw.len())
+            out.push("\n")
+            if following.len > 0u64 && following.c == std.text.Char('\n') {
+                pos = next_pos + following.len
+            } else {
+                pos = next_pos
+            }
+            continue
+        }
+        if c == std.text.Char('\n') {
+            out.push("\n")
+        } else if c == std.text.Char('\t') {
+            out.push("    ")
+        } else if c < std.text.Char(32) || (c >= std.text.Char(0x7F) && c <= std.text.Char(0x9F)) {
+            // Drop other controls.
+        } else {
+            out.push_char(c)
+        }
+        pos = next_pos
+    }
+    out
+}
+
 priv fn editor_move_input_caret(mut input: tui.TextInputState, target: u64) {
     let guard: u64 = 0
     while input.caret() < target && guard < 1024u64 {
@@ -8809,7 +8882,25 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
     .Redraw
 }
 
-priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<agent_events.PermissionDecision>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc } {
+priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<agent_events.PermissionDecision>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc } {
+    if ev is .Paste { span } {
+        let off = span.off.to_u64()
+        let len = span.len.to_u64()
+        if off <= rx.len() && len <= rx.len() - off {
+            let dialog_input_open = state.commands_dialog_open || state.mcp_arguments_dialog_open || state.sessions_dialog_open || state.models_dialog_open || state.api_key_dialog_open || state.compact_dialog_open
+            if !state.chat_focused && !dialog_input_open && !compact_inline_active(state) {
+                let raw = std.text.from_utf8_lossy(rx[off..off + len])
+                let clean = editor_upstream_sanitize_paste(raw)
+                if !clean.is_empty() {
+                    let _ = state.input.insert(clean)
+                    state.editor_visual_goal = 0u64
+                    state.editor_visual_goal_active = false
+                }
+                return .Redraw
+            }
+        }
+        return .None
+    }
     if ev is .Background { rgb, .. } {
         if state.mouse_enabled { let _ = tui_initialize_mouse_mode(mut state) }
         if !state.terminal_bg_owned {
@@ -11375,4 +11466,13 @@ test "editor visual vertical target preserves softwrap column" {
     let moved = editor_visual_move_target(text, text.len(), 54u64, true, 0u64, false)
     assert moved.0 == 55u64
     assert moved.1 == 1u64
+}
+
+test "editor paste sanitization matches upstream control lifecycle" {
+    assert editor_upstream_sanitize_paste("abc") == "abc"
+    assert editor_upstream_sanitize_paste("one\ntwo") == "one\ntwo"
+    assert editor_upstream_sanitize_paste("a\r\nb") == "a\nb"
+    assert editor_upstream_sanitize_paste("a\rb") == "a\nb"
+    assert editor_upstream_sanitize_paste("a\tb\u{1}c\u{1b}[31md") == "a    bcd"
+    assert editor_upstream_sanitize_paste("a\u{fffd}b") == "ab"
 }
