@@ -236,6 +236,9 @@ priv struct TuiShellState {
     editor_visual_goal: u64 = 0,
     editor_visual_goal_active: bool = false,
     editor_scroll_offset: u64 = 0,
+    prompt_history: Vec<str> = [],
+    prompt_history_index: i64 = -1,
+    prompt_history_draft: str = "",
     completions_open: bool = false,
     completions_start: u64 = 0,
     completions_selected: u64 = 0,
@@ -2228,6 +2231,79 @@ priv fn editor_upstream_sanitize_paste(raw: str) -> str {
         pos = next_pos
     }
     out
+}
+
+/// Loads newest-first user prompts for upstream prompt-history navigation.
+/// The journal is chronological, while upstream SQLite returns created_at DESC.
+priv fn tui_load_prompt_history(mut state: TuiShellState) needs { std.sys.Fs } {
+    state.prompt_history = []
+    state.prompt_history_index = -1
+    state.prompt_history_draft = ""
+    if state.session.is_empty() || state.session == "-" { return }
+    try {
+        let messages = session.load_messages(tui_session_store(state.data_dir), state.session)?
+        let at = messages.len()
+        while at > 0u64 && state.prompt_history.len() < 200u64 {
+            at -= 1u64
+            let message = messages[at]
+            if message.role is session.Role.User && !message.content.is_empty() {
+                state.prompt_history.push(message.content.clone())
+            }
+        }
+    } catch {
+        std.sys.IoError { .. } => state.prompt_history = [],
+        std.Malformed { .. } => state.prompt_history = [],
+        std.json.Bad { .. } => state.prompt_history = [],
+    }
+}
+
+priv fn tui_history_reset_scroll(mut state: TuiShellState) {
+    state.editor_scroll_offset = 0u64
+    state.editor_visual_goal_active = false
+    state.editor_visual_goal = 0u64
+}
+
+priv fn tui_history_prev(mut state: TuiShellState) -> bool {
+    if state.prompt_history.len() == 0u64 { return false }
+    if state.prompt_history_index < 0 {
+        state.prompt_history_draft = state.input.text()
+    }
+    let next_index = state.prompt_history_index + 1
+    if next_index < 0 || next_index.to_u64() >= state.prompt_history.len() { return false }
+    state.prompt_history_index = next_index
+    state.input.set_text(state.prompt_history[next_index.to_u64()].clone())
+    editor_move_input_caret(mut state.input, 0u64)
+    tui_history_reset_scroll(mut state)
+    true
+}
+
+priv fn tui_history_next(mut state: TuiShellState) -> bool {
+    if state.prompt_history_index < 0 { return false }
+    let next_index = state.prompt_history_index - 1
+    if next_index < 0 {
+        state.prompt_history_index = -1
+        state.input.set_text(state.prompt_history_draft.clone())
+    } else {
+        state.prompt_history_index = next_index
+        state.input.set_text(state.prompt_history[next_index.to_u64()].clone())
+    }
+    tui_history_reset_scroll(mut state)
+    true
+}
+
+priv fn tui_history_escape(mut state: TuiShellState) -> bool {
+    if state.prompt_history_index < 0 { return false }
+    state.prompt_history_index = -1
+    state.input.set_text(state.prompt_history_draft.clone())
+    tui_history_reset_scroll(mut state)
+    true
+}
+
+priv fn tui_history_note_edit(mut state: TuiShellState, before: str) {
+    if state.input.text() != before {
+        state.prompt_history_draft = state.input.text()
+        state.prompt_history_index = -1
+    }
 }
 
 priv fn editor_move_input_caret(mut input: tui.TextInputState, target: u64) {
@@ -6734,6 +6810,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 state.cost = latest.cost
                 state.estimated_usage = latest.estimated_usage
                 if state.session.is_empty() { state.session = latest.id.clone() }
+                tui_load_prompt_history(mut state)
             }
             .Redraw
         },
@@ -6895,6 +6972,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 state.cost = latest.cost
                 state.estimated_usage = latest.estimated_usage
                 if state.session.is_empty() { state.session = latest.id.clone() }
+                tui_load_prompt_history(mut state)
                 let completed_model = tui_effective_large_model(state)
                 if !completed_model.model.is_empty() {
                     tui_set_session_pin(mut state, state.session, completed_model.provider, completed_model.model)
@@ -7332,6 +7410,7 @@ priv fn tui_switch_to_session(mut state: TuiShellState, id: str) needs { std.sys
     state.compact_preview_focused = state.compact_preview_pending
     state.has_checkpoint = tui_compaction_checkpoint_present(state.data_dir, id)
     state.stream_open = false
+    tui_load_prompt_history(mut state)
     tui_refresh_visible_model(mut state)
 }
 
@@ -7346,6 +7425,7 @@ priv fn tui_new_session(mut state: TuiShellState) needs { std.sys.Fs, std.sys.Cl
     state.compact_preview_inline_open = false
     state.compact_preview_focused = false
     state.has_checkpoint = false
+    tui_load_prompt_history(mut state)
     tui_refresh_visible_model(mut state)
 }
 
@@ -9089,7 +9169,9 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 let raw = std.text.from_utf8_lossy(rx[off..off + len])
                 let clean = editor_upstream_sanitize_paste(raw)
                 if !clean.is_empty() {
+                    let before_paste = state.input.text()
                     let _ = state.input.insert(clean)
+                    tui_history_note_edit(mut state, before_paste)
                     state.editor_visual_goal = 0u64
                     state.editor_visual_goal_active = false
                 }
@@ -10417,6 +10499,9 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
             return .Quit
         }
         if kind != terminal.KEY_RELEASE && code == terminal.KEY_ESCAPE && (mods & tui.engine.KEY_MOD_MASK) == 0 {
+            if !state.chat_focused && tui_history_escape(mut state) {
+                return .Redraw
+            }
             if state.agent_enabled && state.queued_prompts.len() > 0u64 {
                 state.queued_prompts = []
                 state.queue_expanded = false
@@ -10476,6 +10561,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 let target = editor_delete_word_right_end(text, caret)
                 if target > caret { let _ = state.input.replace_range(caret, target, "") }
             }
+            tui_history_note_edit(mut state, text)
             state.editor_visual_goal_active = false
             state.editor_visual_goal = 0u64
             return .Redraw
@@ -10537,6 +10623,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 handled = false
             }
             if handled {
+                tui_history_note_edit(mut state, text)
                 state.editor_visual_goal_active = false
                 state.editor_visual_goal = 0u64
                 return .Redraw
@@ -10563,6 +10650,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
             let (editor_caret_line, _editor_caret_col) = editor_caret_line_col(editor_text, state.input.caret())
             if code == terminal.KEY_UP {
                 if editor_text.is_empty() || state.input.caret() == 0u64 {
+                    if tui_history_prev(mut state) { return .Redraw }
                     return .Redraw
                 }
                 if editor_caret_line == 0u64 {
@@ -10573,6 +10661,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 }
             } else if editor_caret_line + 1u64 >= editor_lines.len() {
                 if state.input.caret() >= editor_text.len() {
+                    if tui_history_next(mut state) { return .Redraw }
                     return .Redraw
                 }
                 let _ = state.input.handle_key(tui.KeyEvent { code: 'e', mods: terminal.MOD_CTRL, kind })
@@ -10591,7 +10680,11 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
             state.editor_visual_goal_active = false
             state.editor_visual_goal = 0u64
         }
+        let text_before_input_edit = state.input.text()
         let action = state.input.handle_key(tui.KeyEvent { code, mods, kind })
+        if kind != terminal.KEY_RELEASE && code != terminal.KEY_UP && code != terminal.KEY_DOWN && code != terminal.KEY_LEFT && code != terminal.KEY_RIGHT {
+            tui_history_note_edit(mut state, text_before_input_edit)
+        }
         if kind != terminal.KEY_RELEASE && code == '@' && (mods & terminal.MOD_CTRL) == 0 && (mods & terminal.MOD_ALT) == 0 && !state.completions_open {
             let text = state.input.text()
             if !text.is_empty() {
@@ -10894,6 +10987,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
             std.json.Bad { .. } => false,
         }
     }
+    tui_load_prompt_history(mut state)
     let jobs = std.sync.Channel.new<TuiAgentJob>(16)
     defer std.sync.Channel.release(jobs)
     let answers = std.sync.Channel.new<str>(16)
