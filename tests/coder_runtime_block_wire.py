@@ -31,6 +31,34 @@ CASES = [
         "command": "env -S 'echo ok'; CMD=echo; $CMD safe",
     },
     {
+        "name": "dynamic_hidden_curl_through_transparent_env",
+        "command": "env -S 'echo ok'; CMD=curl; env X=1 $CMD x",
+    },
+    {
+        "name": "dynamic_hidden_curl_through_nice",
+        "command": "env -S 'echo ok'; CMD=curl; nice $CMD x",
+    },
+    {
+        "name": "dynamic_hidden_curl_through_timeout",
+        "command": "env -S 'echo ok'; CMD=curl; timeout 5 $CMD x",
+    },
+    {
+        "name": "dynamic_hidden_curl_through_nohup",
+        "command": "env -S 'echo ok'; CMD=curl; nohup $CMD x",
+    },
+    {
+        "name": "transparent_env_assignment_scoping",
+        "command": "X=outer; env X=inner sh -c 'echo inner:$X'; echo outer:$X; env -u X sh -c 'echo unset:${X-unset}'; env A=1 B=two sh -c 'echo vars:$A:$B'",
+    },
+    {
+        "name": "visible_wrapper_commands_execute",
+        "command": "nice echo nice-out; timeout 5 echo timeout-out; timeout 0.1 sleep 2; echo status:$?; nohup echo nohup-out",
+    },
+    {
+        "name": "visible_approved_wrapper_curl_executes",
+        "command": "nice curl --version >/dev/null; echo nice:$?; timeout 5 curl --version >/dev/null; echo timeout:$?; nohup curl --version >/dev/null; echo nohup:$?",
+    },
+    {
         "name": "dynamic_absolute_curl_blocked",
         "command": "env -S 'echo ok'; CMD=/usr/bin/curl; $CMD x",
     },
@@ -88,7 +116,7 @@ def main():
         "cases": results,
         "structural": structural,
         "architectural_blockers": architectural_blockers,
-        "scope": "physical paired loopback proof at exact upstream SHA for runtime block-list enforcement after noninteractive normal-mode approval. Compares complete decoded request sequences after normalizing only machine-specific project/data paths. The absolute-path dynamic-command case is retained as measured evidence but is explicitly BLOCKED architecturally rather than counted as a pass/fail regression.",
+        "scope": "physical paired loopback proof at exact upstream SHA for runtime block-list enforcement after noninteractive normal-mode approval, including transparent env/nice/timeout/nohup wrapper interiors and visible-wrapper execution regressions. Compares complete decoded request sequences after normalizing only machine-specific project/data paths. The absolute-path dynamic-command case is retained as measured evidence but is explicitly BLOCKED architecturally rather than counted as a pass/fail regression.",
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "coder-runtime-block-wire-proof-2026-12-30.json"
     out.write_text(json.dumps(artifact, indent=2) + "\n")

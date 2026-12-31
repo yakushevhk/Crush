@@ -1524,10 +1524,12 @@ priv fn shell_single_quote(text: str) -> str {
 /// commands remain documented gaps.
 pub fn runtime_shell_guard_prelude(blocked: Vec<str>, approved_names: Vec<str>, approved_wrappers: Vec<Vec<str>>) -> str {
     let out = ""
+    let guarded_names: Vec<str> = []
     for name in blocked {
         if approved_names.contains(name) { continue }
         if name == "env" || name == "eval" || name == "alias" || name == "nohup" || name == "xargs" { continue }
         if !shell_function_name_valid(name) { continue }
+        guarded_names.push(name.clone())
         out.push(name)
         out.push("() {\nprintf '%s\\n' ")
         out.push(shell_single_quote("Error: blocked: $name is a dangerous command"))
@@ -1540,9 +1542,22 @@ pub fn runtime_shell_guard_prelude(blocked: Vec<str>, approved_names: Vec<str>, 
         env_cases.push(shell_single_quote(joined))
         env_cases.push(")\nshift\nset -- $1\n\"$@\"\nreturn\n;;\n")
     }
+    if !guarded_names.is_empty() {
+        out.push("crush_is_wrapped_guard() {\ncase \"$1\" in\n")
+        out.push(std.text.join(guarded_names, "|"))
+        out.push(")\nreturn 0\n;;\nesac\nreturn 1\n}\n")
+        out.push("crush_block_wrapped() {\nprintf 'Error: blocked: %s is a dangerous command\\n' \"$1\" >&2\nexit 127\n}\n")
+        if !guarded_names.contains("nice") {
+            out.push("crush_nice_inner_guarded() {\nwhile [ $# -gt 0 ]; do\ncase \"$1\" in\n--)\nshift\nbreak\n;;\n-n|--adjustment)\nif [ $# -lt 2 ]; then\nreturn 1\nfi\nshift 2\n;;\n-n?*|--adjustment=*|-[0-9]*)\nshift\n;;\n-*)\nreturn 1\n;;\n*)\nbreak\n;;\nesac\ndone\nif [ $# -eq 0 ]; then\nreturn 1\nfi\ncrush_inner_command=$1\ncrush_is_wrapped_guard \"$1\"\n}\nnice() {\nif crush_nice_inner_guarded \"$@\"; then\ncrush_block_wrapped \"$$crush_inner_command\"\nfi\ncommand nice \"$@\"\n}\n")
+        }
+        if !guarded_names.contains("timeout") {
+            out.push("crush_timeout_inner_guarded() {\nwhile [ $# -gt 0 ]; do\ncase \"$1\" in\n--)\nshift\nbreak\n;;\n-p|--preserve-status|-f|--foreground|-v|--verbose)\nshift\n;;\n-s|--signal|-k|--kill-after)\nif [ $# -lt 2 ]; then\nreturn 1\nfi\nshift 2\n;;\n--signal=*|--kill-after=*)\nshift\n;;\n-*)\nreturn 1\n;;\n*)\nbreak\n;;\nesac\ndone\nif [ $# -lt 2 ]; then\nreturn 1\nfi\nshift\nif [ $# -eq 0 ]; then\nreturn 1\nfi\ncrush_inner_command=$1\ncrush_is_wrapped_guard \"$1\"\n}\ntimeout() {\nif crush_timeout_inner_guarded \"$@\"; then\ncrush_block_wrapped \"$$crush_inner_command\"\nfi\ncommand timeout \"$@\"\n}\n")
+        }
+        out.push("crush_nohup_inner_guarded() {\nif [ $# -eq 0 ]; then\nreturn 1\nfi\ncrush_inner_command=$1\ncrush_is_wrapped_guard \"$1\"\n}\nnohup() {\nif crush_nohup_inner_guarded \"$@\"; then\ncrush_block_wrapped \"$$crush_inner_command\"\nfi\ncommand nohup \"$@\"\n}\n")
+    }
     out.push("env() {\ncase \"$*\" in\n")
     out.push(env_cases)
-    out.push("esac\ncase \"$${1-}\" in\n-S|--split-string|-P|--preserve-path|-C|--chdir|-a|--argv0|-i|--ignore-environment|-)\nprintf '%s\\n' 'Error: blocked: env hides the command it runs' >&2\nexit 127\n;;\nesac\ncase \"$*\" in\n*-u\\ PATH*|*--unset=PATH*|*--unset\\ PATH*|PATH=*|*\\ PATH=*)\nprintf '%s\\n' 'Error: blocked: env hides the command it runs' >&2\nexit 127\n;;\nesac\ncommand env \"$@\"\n}\n")
+    out.push("esac\ncase \"$${1-}\" in\n-S|--split-string|-P|--preserve-path|-C|--chdir|-a|--argv0|-i|--ignore-environment|-)\nprintf '%s\\n' 'Error: blocked: env hides the command it runs' >&2\nexit 127\n;;\nesac\ncase \"$*\" in\n*-u\\ PATH*|*--unset=PATH*|*--unset\\ PATH*|PATH=*|*\\ PATH=*)\nprintf '%s\\n' 'Error: blocked: env hides the command it runs' >&2\nexit 127\n;;\nesac\n(\nwhile [ $# -gt 0 ]; do\ncase \"$1\" in\n*=*)\nexport \"$1\"\nshift\n;;\n-u|--unset)\nif [ $# -lt 2 ]; then\nprintf '%s\\n' 'env: option requires an argument' >&2\nexit 2\nfi\nunset \"$2\" 2>/dev/null || :\nshift 2\n;;\n--unset=*)\nunset \"$${1#--unset=}\" 2>/dev/null || :\nshift\n;;\n--)\nshift\nbreak\n;;\n*)\nbreak\n;;\nesac\ndone\nif [ $# -eq 0 ]; then\ncommand env\nelse\n\"$@\"\nfi\n)\nstatus=$?\nif [ $$status -eq 127 ]; then\nexit 127\nfi\nreturn $$status\n}\n")
     out
 }
 
