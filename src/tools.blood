@@ -1875,59 +1875,36 @@ priv fn resolve_metadata_candidates(host: str) -> Vec<str> needs { std.sys.Dns }
     }
 }
 
-/// Metadata-refusing HTTP client wrapper used inside redirect following. The
-/// direct fetch path has the same preflight; this layer makes sure redirect
-/// follow-up URLs cannot bypass it.
-pub layer tools.MetadataGuardClient: http.Client needs { http.Client, std.sys.Dns } {
-    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
-        let metadata_target = cloud_metadata_target(req.url)
-        if !metadata_target.is_empty() {
-            let metadata_dial = metadata_target.clone()
-            let metadata_host = metadata_target.clone()
-            if (try metadata_target.rfind("|")) is .Ok(at) {
-                metadata_dial = metadata_target[0..at].clone()
-                metadata_host = metadata_target[at + 1u64..metadata_target.len()].clone()
-            }
-            fail http.ClientError.Request {
-                method: req.method,
-                url: req.url.clone(),
-                kind: http.RequestError.Transport { detail: "dial tcp $metadata_dial: refusing to connect to cloud metadata address $metadata_host" },
-            }
+/// Return upstream's dial-control detail when a literal or resolved URL host is
+/// a protected cloud-metadata address; empty means the request may proceed.
+priv fn metadata_refusal_detail(url: str) -> str needs { std.sys.Dns } {
+    let metadata_target = cloud_metadata_target(url)
+    if !metadata_target.is_empty() {
+        let metadata_dial = metadata_target.clone()
+        let metadata_host = metadata_target.clone()
+        if (try metadata_target.rfind("|")) is .Ok(at) {
+            metadata_dial = metadata_target[0..at].clone()
+            metadata_host = metadata_target[at + 1u64..metadata_target.len()].clone()
         }
-        let (host, port) = url_host_and_port(req.url)
-        if !host.is_empty() && !decimal_ipv4_literal(host) && !host.contains(":") {
-            let resolved = resolve_metadata_candidates(host)
-            for addr in resolved {
-                if metadata_address_text(addr) {
-                    let metadata_target = metadata_dial_parts(addr, port)
-                    let metadata_dial = metadata_target.clone()
-                    let metadata_host = metadata_target.clone()
-                    if (try metadata_target.rfind("|")) is .Ok(at) {
-                        metadata_dial = metadata_target[0..at].clone()
-                        metadata_host = metadata_target[at + 1u64..metadata_target.len()].clone()
-                    }
-                    fail http.ClientError.Request {
-                        method: req.method,
-                        url: req.url.clone(),
-                        kind: http.RequestError.Transport { detail: "dial tcp $metadata_dial: refusing to connect to cloud metadata address $metadata_host" },
-                    }
+        return "dial tcp $metadata_dial: refusing to connect to cloud metadata address $metadata_host"
+    }
+    let (host, port) = url_host_and_port(url)
+    if !host.is_empty() && !decimal_ipv4_literal(host) && !host.contains(":") {
+        let resolved = resolve_metadata_candidates(host)
+        for addr in resolved {
+            if metadata_address_text(addr) {
+                let resolved_target = metadata_dial_parts(addr, port)
+                let metadata_dial = resolved_target.clone()
+                let metadata_host = resolved_target.clone()
+                if (try resolved_target.rfind("|")) is .Ok(at) {
+                    metadata_dial = resolved_target[0..at].clone()
+                    metadata_host = resolved_target[at + 1u64..resolved_target.len()].clone()
                 }
+                return "dial tcp $metadata_dial: refusing to connect to cloud metadata address $metadata_host"
             }
         }
-        http.Client.open(req)?
     }
-
-    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } {
-        http.Client.read_body(mut handle, max_bytes)?
-    }
-
-    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } {
-        http.Client.close_body(move handle)?
-    }
-
-    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
-        http.Client.execute_all(reqs, max_in_flight)
-    }
+    ""
 }
 
 priv fn go_connect_error(url: str, detail: str) -> str {
@@ -1997,52 +1974,59 @@ pub fn fetch_page_content(url: str) -> ToolResult needs { http.Client, std.sys.D
     if !malformed.is_empty() {
         return err("failed to create request: $malformed")
     }
-    let metadata_target = cloud_metadata_target(url)
-    if !metadata_target.is_empty() {
-        let metadata_dial = metadata_target.clone()
-        let metadata_host = metadata_target.clone()
-        if (try metadata_target.rfind("|")) is .Ok(at) {
-            metadata_dial = metadata_target[0..at].clone()
-            metadata_host = metadata_target[at + 1u64..metadata_target.len()].clone()
-        }
-        return err("failed to fetch URL: Get \"$url\": dial tcp $metadata_dial: refusing to connect to cloud metadata address $metadata_host")
-    }
-    let (fetch_host, fetch_port) = url_host_and_port(url)
-    if !fetch_host.is_empty() && !decimal_ipv4_literal(fetch_host) && !fetch_host.contains(":") {
-        let resolved = resolve_metadata_candidates(fetch_host)
-        for addr in resolved {
-            if metadata_address_text(addr) {
-                let resolved_target = metadata_dial_parts(addr, fetch_port)
-                let metadata_dial = resolved_target.clone()
-                let metadata_host = resolved_target.clone()
-                if (try resolved_target.rfind("|")) is .Ok(at) {
-                    metadata_dial = resolved_target[0..at].clone()
-                    metadata_host = resolved_target[at + 1u64..resolved_target.len()].clone()
-                }
-                return err("failed to fetch URL: Get \"$url\": dial tcp $metadata_dial: refusing to connect to cloud metadata address $metadata_host")
-            }
-        }
-    }
     try {
-        let options = http.RequestOptions {
-            headers: [
-                ("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"),
-                ("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
-                ("Accept-Language", "en-US,en;q=0.5"),
-            ],
-            timeout: .Some(http.ClientTimeout { connect_ms: 30_000, headers_ms: 0, total_ms: 30_000, idle_ms: 0 }),
-            max_response_bytes: .Some(5_242_880u64),
-        }
-        let req0 = http.ClientRequest.get(url)
-        let req = try { req0.with_options(options)? } catch {
-            http.InvalidHeader.EmptyName => return err("failed to create request"),
-            http.InvalidHeader.BadNameByte { .. } => return err("failed to create request"),
-            http.InvalidHeader.BadValueByte { .. } => return err("failed to create request"),
-            http.InvalidHeader.EmptyBearerToken => return err("failed to create request"),
-        }
-        provide { tools.MetadataGuardClient, http.Client.Redirects(http.RedirectConfig {}) } {
+        let content = loop (current_url: str = url.clone(), redirect_count: u64 = 0u64) {
+            let metadata_detail = metadata_refusal_detail(current_url)
+            if !metadata_detail.is_empty() {
+                return err("failed to fetch URL: Get \"$current_url\": $metadata_detail")
+            }
+            let options = http.RequestOptions {
+                headers: [
+                    ("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"),
+                    ("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
+                    ("Accept-Language", "en-US,en;q=0.5"),
+                ],
+                timeout: .Some(http.ClientTimeout { connect_ms: 30_000, headers_ms: 0, total_ms: 30_000, idle_ms: 0 }),
+                max_response_bytes: .Some(5_242_880u64),
+            }
+            let req0 = http.ClientRequest.get(current_url)
+            let req = try { req0.with_options(options)? } catch {
+                http.InvalidHeader.EmptyName => return err("failed to create request"),
+                http.InvalidHeader.BadNameByte { .. } => return err("failed to create request"),
+                http.InvalidHeader.BadValueByte { .. } => return err("failed to create request"),
+                http.InvalidHeader.EmptyBearerToken => return err("failed to create request"),
+            }
             let opened = http.Client.open(req)?
             let (status, headers, body) = http.OpenedResponse.into_parts(move opened)
+            let is_redirect = status == 301u16 || status == 302u16 || status == 303u16 || status == 307u16 || status == 308u16
+            let location = if is_redirect { headers.get("location") ?? "" } else { "" }
+            if is_redirect && !location.is_empty() {
+                http.Client.close_body_quiet(move body)
+                let next_redirect_count = redirect_count + 1u64
+                if next_redirect_count >= 10u64 {
+                    return err("failed to fetch URL: Get \"$location\": stopped after 10 redirects")
+                }
+                let base = try { http.parse_url(current_url)? } catch {
+                    http.BadUrl { .. } => return err("failed to fetch URL"),
+                }
+                let next = try { http.resolve_location(base, location)? } catch {
+                    http.FetchError.BadRedirect { why } => return err("failed to fetch URL: $why"),
+                    http.FetchError.BadUrl { .. }
+                    | http.FetchError.Insecure { .. }
+                    | http.FetchError.NoAddress { .. }
+                    | http.FetchError.BadAddress { .. }
+                    | http.FetchError.UnsupportedAddress { .. }
+                    | http.FetchError.PrivateAddress { .. }
+                    | http.FetchError.Timeout { .. }
+                    | http.FetchError.Cancelled { .. }
+                    | http.FetchError.Network { .. }
+                    | http.FetchError.Tls { .. }
+                    | http.FetchError.Reply { .. }
+                    | http.FetchError.TooLarge { .. }
+                    | http.FetchError.Short { .. } => return err("failed to fetch URL"),
+                }
+                continue(http.url_text(next), next_redirect_count)
+            }
             defer http.Client.close_body_quiet(move body)
             if status != 200 {
                 return err("request failed with status code: $status")
@@ -2058,15 +2042,16 @@ pub fn fetch_page_content(url: str) -> ToolResult needs { http.Client, std.sys.D
             let text = try { std.text.from_utf8_slice(bytes.view_of())? } catch {
                 std.Malformed { .. } => return err("response content is not valid UTF-8"),
             }
-            let content = if headers.get("content-type") is .Some(content_type) && content_type.contains("text/html") {
+            let converted = if headers.get("content-type") is .Some(content_type) && content_type.contains("text/html") {
                 html_text_simple(text)
             } else if headers.get("content-type") is .Some(content_type) && (content_type.contains("application/json") || content_type.contains("text/json")) {
                 format_json_preserving_lexemes(text)
             } else {
                 text.clone()
             }
-            ok(content)
+            break converted
         }
+        ok(content)
     } catch {
         http.ClientError.Request { url: failed_url, kind, .. } => match kind {
             http.RequestError.Connect { detail } => err("failed to fetch URL: Get \"$failed_url\": ${go_connect_error(failed_url, detail)}"),

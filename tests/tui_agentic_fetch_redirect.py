@@ -54,22 +54,30 @@ def run_side(side, binary, project, data, server_port, state, out_dir):
                 {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}},
             ]
         if payload.get("tools") and "web content analysis agent" in system:
-            if "webfetch-redirect-metadata" in tool_results:
+            def call(call_id, path):
+                args = {"url": f"http://127.0.0.1:{server_port}{path}"}
+                return [
+                    {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": call_id, "type": "function", "function": {"name": "web_fetch", "arguments": json.dumps(args, separators=(",", ":"))}}]}}]},
+                    {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
+                ]
+            if "webfetch-missing" in tool_results:
                 return [
                     {"choices": [{"delta": {"role": "assistant", "content": "analysis answer\n\n## Sources\n- http://example.test/page"}}]},
                     {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 2, "completion_tokens": 2}},
                 ]
+            if "webfetch-loop" in tool_results:
+                return call("webfetch-missing", "/missing-location")
+            if "webfetch-boundary10" in tool_results:
+                return call("webfetch-loop", "/loop")
+            if "webfetch-boundary9" in tool_results:
+                return call("webfetch-boundary10", "/h10-1")
+            if "webfetch-chain" in tool_results:
+                return call("webfetch-boundary9", "/h9-1")
+            if "webfetch-redirect-metadata" in tool_results:
+                return call("webfetch-chain", "/chain1")
             if "webfetch-redirect" in tool_results:
-                args = {"url": f"http://127.0.0.1:{server_port}/redirect-metadata"}
-                return [
-                    {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "webfetch-redirect-metadata", "type": "function", "function": {"name": "web_fetch", "arguments": json.dumps(args, separators=(",", ":"))}}]}}]},
-                    {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
-                ]
-            args = {"url": f"http://127.0.0.1:{server_port}/redirect"}
-            return [
-                {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "webfetch-redirect", "type": "function", "function": {"name": "web_fetch", "arguments": json.dumps(args, separators=(",", ":"))}}]}}]},
-                {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
-            ]
+                return call("webfetch-redirect-metadata", "/redirect-metadata")
+            return call("webfetch-redirect", "/redirect")
         if payload.get("tools"):
             args = {"url": f"http://127.0.0.1:{server_port}/page", "prompt": "analyze synthetic page"}
             return [
@@ -182,6 +190,45 @@ def main():
                 self.send_header("content-length", "0")
                 self.end_headers()
                 return
+            boundary = re.fullmatch(r"/h(9|10)-(\d+)", self.path)
+            if boundary:
+                total = int(boundary.group(1)); index = int(boundary.group(2))
+                if index <= total:
+                    self.send_response(302)
+                    self.send_header("location", f"/h{total}-{index + 1}")
+                    self.send_header("content-length", "0")
+                    self.end_headers()
+                    return
+                body = b"redirect target body"
+                self.send_response(200)
+                self.send_header("content-type", "text/plain")
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/chain1":
+                self.send_response(302)
+                self.send_header("location", f"http://127.0.0.1:{server.server_port}/chain2")
+                self.send_header("content-length", "0")
+                self.end_headers()
+                return
+            if self.path == "/chain2":
+                self.send_response(301)
+                self.send_header("location", "/target")
+                self.send_header("content-length", "0")
+                self.end_headers()
+                return
+            if self.path == "/loop":
+                self.send_response(302)
+                self.send_header("location", "/loop")
+                self.send_header("content-length", "0")
+                self.end_headers()
+                return
+            if self.path == "/missing-location":
+                self.send_response(302)
+                self.send_header("content-length", "0")
+                self.end_headers()
+                return
             if self.path == "/target":
                 body = b"redirect target body"
                 self.send_response(200)
@@ -240,7 +287,7 @@ def main():
     captures = {stage: compare_capture(out_dir, stage) for stage in ("permission", "final")}
     comparisons = {
         "permission_visible_both": up["permission_visible"] and bl["permission_visible"],
-        "redirect_sequence_exact": up["gets"] == ["/page", "/redirect", "/target", "/redirect-metadata"] and bl["gets"] == ["/page", "/redirect", "/target", "/redirect-metadata"],
+        "redirect_sequence_exact": up["gets"] == bl["gets"] and up["gets"][:5] == ["/page", "/redirect", "/target", "/redirect-metadata", "/chain1"],
         "payload_classes_present": all(up["class_names"].values()) and all(bl["class_names"].values()),
         "title_wire_exact": payload_equal["title"],
         "outer_initial_wire_exact": payload_equal["outer_initial"],
