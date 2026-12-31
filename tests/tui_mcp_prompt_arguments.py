@@ -79,8 +79,13 @@ def cropped_dialog_compare(out_dir, stage, needle="Commands"):
         right = border_line.find("╮", left + 1)
         if left < 0 or right < 0:
             return []
+        height = 22
+        for row_index, raw_line in enumerate(plain[top + 1:top + 22], start=1):
+            if len(raw_line) > left and raw_line[left] == "╰":
+                height = row_index + 1
+                break
         rows = []
-        for raw in lines[top:top + 22]:
+        for raw in lines[top:top + height]:
             cells = parse_cells(raw)
             row = []
             for col in range(left, right + 1):
