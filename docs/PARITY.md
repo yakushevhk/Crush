@@ -251,12 +251,14 @@ Current measured permission-dialog result:
 
 | Grid | Pending canonical cell+SGR | Final canonical cell+SGR | Raw pending mismatch | Raw final mismatch |
 | --- | --- | --- | --- | --- |
-| 60x20 | 0 rows / 0 cells | 0 rows / 0 cells | 10 rows / 41 cells | 10 rows / 46 cells |
-| 80x24 | 0 rows / 0 cells | 0 rows / 0 cells | 17 rows / 69 cells | 15 rows / 46 cells |
-| 120x30 | 0 rows / 0 cells | 0 rows / 0 cells | 19 rows / 90 cells | 20 rows / 77 cells |
-| 160x40 | 0 rows / 0 cells | 0 rows / 0 cells | 23 rows / 96 cells | 21 rows / 87 cells |
+| 60x20 | 0 rows / 0 cells | 0 rows / 0 cells | 11 rows / 42 cells | 10 rows / 64 cells |
+| 80x24 | 0 rows / 0 cells | 0 rows / 0 cells | 17 rows / 73 cells | 13 rows / 62 cells |
+| 120x30 | 0 rows / 0 cells | 0 rows / 0 cells | 19 rows / 94 cells | 20 rows / 70 cells |
+| 160x40 | 0 rows / 0 cells | 0 rows / 0 cells | 23 rows / 89 cells | 21 rows / 70 cells |
 
 The canonical comparison preserves every nonblank cell's character and SGR state plus blank-cell background/underline/strike/reverse. It normalizes random working/ready placeholder text, elapsed-second digits, and clock digits because the two processes independently randomize placeholders and are measured sequentially. Raw captures still differ primarily because Blood's terminal encoder treats foreground/bold/italic on plain blanks as visually irrelevant pen state and emits different SGR reset/run bytes; raw encoder parity remains open.
+
+Real xterm pixel captures were refreshed in `docs/visual-side-by-side/` with `tests/visual_side_by_side_xterm.py` using identical 6x13 xterm windows/font/DPI/environment against upstream `b97e2cce1646` and Blood binary SHA-256 `862fc9341a90fcfa4e4d04faeef865ce0b24a3ba9367f603f9154a1b73155807` (source commit `f70501680ee07e75d5c3511360ca87ffe196e448`). Pending masked pixel differences are 0% at 60x20/80x24, 0.0014% at 120x30, and 0.00079% at 160x40; final masked differences are 0% at 60x20/80x24 and the same tiny wide-layout residuals at 120x30/160x40. The explicit masks cover only process-random editor placeholder/logo variants and one timing-dependent elapsed-second digit. The residual is a one-pixel xterm horizontal-rule raster edge at the sidebar rules even though canonical cell+SGR is exact; it is an unresolved pixel/rasterization gap, not claimed as pixel parity. Full raw JSON is `docs/visual-side-by-side/side-by-side-xterm-report.json`.
 
 Dynamic resize lifecycle now has paired physical evidence in `tests/tui_dynamic_resize.py` and `docs/ux/tui-dynamic-resize-proof-2026-12-30.json`: one deterministic markdown turn starts at 80x24, resizes to 120x30 and then 60x20, and canonical tmux cell+SGR comparison is zero rows/zero cells at every stage. This proof also covers upstream-shaped compact-header detail truncation and custom-provider sidebar display when the configured model has no display name. It remains narrow evidence for that transcript path; raw encoder bytes, pixel rendering, mouse/scroll resize interaction, and other workflows remain open.
 

@@ -118,7 +118,7 @@ def key_parallel(windows, name):
         key(window, name)
 
 
-def pixel_diff(up_path, blood_path):
+def pixel_diff(up_path, blood_path, final=False):
     up = Image.open(up_path).convert("RGB")
     blood = Image.open(blood_path).convert("RGB")
     if up.size != blood.size:
@@ -143,6 +143,19 @@ def pixel_diff(up_path, blood_path):
             "y0": 0,
             "x1": width,
             "y1": min(height, 117),
+        })
+    if final:
+        terminal_rows = max(1, (height - 4) // 13)
+        elapsed_rows = {(80, 24): 13, (120, 30): 11, (160, 40): 11, (60, 20): 11}
+        elapsed_row = elapsed_rows.get((terminal_columns, terminal_rows), 11)
+        x0 = 2 + 33 * 6
+        y0 = 4 + elapsed_row * 13 - 1
+        masks.append({
+            "name": "timing-dependent elapsed-second digit in assistant metadata",
+            "x0": x0,
+            "y0": max(0, y0),
+            "x1": min(width, x0 + 18),
+            "y1": min(height, y0 + 15),
         })
     raw_count = 0
     masked_count = 0
@@ -278,7 +291,7 @@ def run_size(width, height, upstream, blood, out_dir, root, upstream_version, bl
             "provider_requests": PermissionHandler.request_count,
             "agent_requests": PermissionHandler.agent_count,
             "pending_pixel_diff": pixel_diff(raw_up, raw_blood),
-            "final_pixel_diff": pixel_diff(raw_up_final, raw_blood_final),
+            "final_pixel_diff": pixel_diff(raw_up_final, raw_blood_final, final=True),
             "windows": windows,
         }
     finally:
@@ -300,7 +313,7 @@ def main():
         raise SystemExit("DISPLAY is required for real xterm side-by-side proof")
     upstream_version = subprocess.run([str(upstream), "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout.strip().splitlines()[0]
     blood_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=pathlib.Path(__file__).parent.parent, stdout=subprocess.PIPE, text=True).stdout.strip()
-    dirty = subprocess.run(["git", "status", "--porcelain"], cwd=pathlib.Path(__file__).parent.parent, stdout=subprocess.PIPE, text=True).stdout.strip()
+    dirty = subprocess.run(["git", "status", "--porcelain", "--", "src", "package.blood"], cwd=pathlib.Path(__file__).parent.parent, stdout=subprocess.PIPE, text=True).stdout.strip()
     if dirty:
         blood_sha += "+working-tree"
     root = pathlib.Path("/tmp/crush-side-by-side-fixture")
@@ -316,6 +329,7 @@ def main():
         "upstream_version": upstream_version,
         "blood_git_sha": blood_sha,
         "results": results,
+        "pixel_scope": "raw pixel diffs compare real xterm raster output; masks exclude only documented process-random editor placeholder/logo-variant regions and the timing-dependent elapsed-second digit, while nonzero masked differences remain unresolved visual gaps rather than PASS criteria",
     }
     path = out_dir / "side-by-side-xterm-report.json"
     path.write_text(json.dumps(report, indent=2, sort_keys=True))
