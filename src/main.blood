@@ -788,6 +788,8 @@ pub struct RunOptions {
     pub compaction_instructions: str = "",
     pub compaction_preview: bool = false,
     pub hidden_user: bool = false,
+    pub attachment_wire_suffix: str = "",
+    pub attachment_names: Vec<str> = [],
 }
 
 priv fn run_elapsed_parts(started_ns: i64) -> (u64, str) needs { std.sys.Clock } {
@@ -911,7 +913,7 @@ pub fn run_cmd(options: RunOptions, move bridge: agent_events.AgentBridge) -> u8
     let prompt = if stdin_prompt.is_empty() { arg_prompt } else if arg_prompt.is_empty() { stdin_prompt } else { "$stdin_prompt
 
 $arg_prompt" }
-    if prompt.trim().is_empty() {
+    if prompt.trim().is_empty() && options.attachment_wire_suffix.is_empty() {
         if emit_run_failure(bridge, "run requires a prompt", started_ns) { return 1 }
         return usage_error("run requires a prompt")
     }
@@ -1033,7 +1035,21 @@ $arg_prompt" }
             session.save_meta(store, meta)?
         }
         let user_message = session.make_message(session_id, session.Role.User, prompt)?
-        if hidden_user { user_message.metadata_json = r#"{"crush_hidden_user_message":true}"# }
+        if hidden_user || options.attachment_names.len() > 0u64 {
+            let metadata = "{"
+            let parts = 0u64
+            if hidden_user {
+                metadata.push("\"crush_hidden_user_message\":true")
+                parts += 1u64
+            }
+            if options.attachment_names.len() > 0u64 {
+                if parts > 0u64 { metadata.push(",") }
+                metadata.push("\"crush_paste_attachments\":")
+                metadata.push(std.json.encode(options.attachment_names))
+            }
+            metadata.push("}")
+            user_message.metadata_json = metadata
+        }
         session.append_message(store, user_message)?
         session.sync_meta(store, session_id)?
     } catch {
@@ -1081,6 +1097,7 @@ $arg_prompt" }
             std.Malformed { .. } => run_warn(bridge, "crush: warning: generated a malformed session path"),
         }
         let effective_prompt = agent.expand_file_mentions(prompt, root)
+        effective_prompt.push(options.attachment_wire_suffix)
         let pre_tool_hooks = config.hook_event(cfg.hooks, "PreToolUse")
         let post_tool_hooks = config.hook_event(cfg.hooks, "PostToolUse")
         let post_tool_failure_hooks = config.hook_event(cfg.hooks, "PostToolUseFailure")
@@ -1105,7 +1122,7 @@ $arg_prompt" }
             small_selection = small_model_result.unwrap_or(small_selection)
         }
         small_selection.session_id = session_id.clone()
-        if !resumed {
+        if !resumed && !prompt.is_empty() {
             let generated = agent.generate_session_title(small_selection, prompt)
             if !generated.title.is_empty() {
                 meta.title = generated.title

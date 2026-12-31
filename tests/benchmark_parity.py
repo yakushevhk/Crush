@@ -555,7 +555,7 @@ def proc_stats(pid):
         return None
 
 
-def launch(binary, side, project, data, width, height, unique, global_data=None):
+def launch(binary, side, project, data, width, height, unique, global_data=None, extra_args=""):
     session = f"bench-{side}-{unique}-{os.getpid()}"
     pidfile = pathlib.Path(f"/tmp/{session}.pid")
     try:
@@ -568,6 +568,8 @@ def launch(binary, side, project, data, width, height, unique, global_data=None)
     else:
         env = "TERM=xterm-256color CRUSH_TUI=1"
         args = f"{shlex.quote(str(binary))} --cwd {shlex.quote(str(project))} --data-dir {shlex.quote(str(data))} --normal interactive"
+    if extra_args:
+        args += " " + extra_args
     if global_data is not None:
         pathlib.Path(global_data).mkdir(parents=True, exist_ok=True)
         env += f" CRUSH_GLOBAL_DATA={shlex.quote(str(global_data))}"

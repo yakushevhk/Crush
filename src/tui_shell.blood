@@ -30,6 +30,8 @@ pub struct TuiAgentJob {
     pub instructions: str = "",
     pub compaction_preview: bool = true,
     pub hidden_user: bool = false,
+    pub attachment_wire_suffix: str = "",
+    pub attachment_names: Vec<str> = [],
     pub mcp_prompt_request: bool = false,
     pub mcp_prompt_server: str = "",
     pub mcp_prompt_name: str = "",
@@ -71,6 +73,13 @@ priv struct EffectiveModelSelection {
     provider: str = "",
     model: str = "",
     title: str = "",
+}
+
+priv struct TuiAttachment {
+    file_path: str = "",
+    file_name: str = "",
+    mime_type: str = "",
+    text_content: str = "",
 }
 
 priv struct TuiShellState {
@@ -246,6 +255,7 @@ priv struct TuiShellState {
     completions_selected: u64 = 0,
     completion_items: Vec<str> = [],
     attachments: Vec<str> = [],
+    paste_attachments: Vec<TuiAttachment> = [],
     mode_menu_mouse_pressed: bool = false,
     project_default_mode: str = "",
     plan_handoff_open: bool = false,
@@ -539,7 +549,55 @@ priv fn inline_markup_style(theme: tui.Theme, kind: InlineMarkupKind) -> tui.Sty
     }
 }
 
-priv fn inline_plain_text(line: str) -> str {
+priv fn html_space_byte(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+priv fn valid_html_tag_end(line: str, start: u64) -> Option<u64> {
+    if start + 2u64 > line.len() || line.byte(start) != '<' { return .None }
+    let pos = start + 1u64
+    if pos < line.len() && line.byte(pos) == '/' { pos += 1u64 }
+    if pos >= line.len() || !((line.byte(pos) >= 'a' && line.byte(pos) <= 'z') || (line.byte(pos) >= 'A' && line.byte(pos) <= 'Z')) { return .None }
+    pos += 1u64
+    while pos < line.len() && (ascii_alnum_byte(line.byte(pos)) || line.byte(pos) == '-') { pos += 1u64 }
+    if pos >= line.len() { return .None }
+    if line.byte(pos) == '>' { return .Some(pos + 1u64) }
+    if line.byte(pos) == '/' && pos + 1u64 < line.len() && line.byte(pos + 1u64) == '>' { return .Some(pos + 2u64) }
+    if !html_space_byte(line.byte(pos)) { return .None }
+    let quote = 0u8
+    while pos < line.len() {
+        let b = line.byte(pos)
+        if quote != 0u8 {
+            if b == quote { quote = 0u8 }
+        } else if b == 34u8 || b == 39u8 {
+            quote = b
+        } else if b == '>' {
+            return .Some(pos + 1u64)
+        }
+        pos += 1u64
+    }
+    .None
+}
+
+priv fn strip_valid_html_tags(line: str) -> str {
+    let out = ""
+    let pos = 0u64
+    while pos < line.len() {
+        if line.byte(pos) == '<' && valid_html_tag_end(line, pos) is .Some(end) {
+            pos = end
+        } else {
+            let b = line.byte(pos)
+            let width = 1u64
+            if b >= 0xf0u8 { width = 4u64 } else if b >= 0xe0u8 { width = 3u64 } else if b >= 0xc0u8 { width = 2u64 }
+            let end = std.num.min(pos + width, line.len())
+            out.push(line[pos..end])
+            pos = end
+        }
+    }
+    out
+}
+
+priv fn inline_plain_text_input(line: str) -> str {
     let out = ""
     let pos: u64 = 0
     while pos < line.len() {
@@ -633,7 +691,7 @@ priv fn push_inline_segment_range(mut segments: Vec<InlineSegment>, line: str, s
     }
 }
 
-priv fn inline_markup_segments(line: str, theme: tui.Theme) -> Vec<InlineSegment> {
+priv fn inline_markup_segments_input(line: str, theme: tui.Theme) -> Vec<InlineSegment> {
     let segments: Vec<InlineSegment> = []
     let plain = tui.Style { foreground: ansi256(251u8) }
     let pos: u64 = 0
@@ -687,6 +745,14 @@ priv fn inline_markup_segments(line: str, theme: tui.Theme) -> Vec<InlineSegment
         }
     }
     segments
+}
+
+priv fn inline_markup_segments(line: str, theme: tui.Theme) -> Vec<InlineSegment> {
+    inline_markup_segments_input(strip_valid_html_tags(line), theme)
+}
+
+priv fn inline_plain_text(line: str) -> str {
+    inline_plain_text_input(strip_valid_html_tags(line))
 }
 
 priv fn emit_inline_segments<Msg>(mut v: tui.View<Msg>, segments: Vec<InlineSegment>) {
@@ -2410,6 +2476,120 @@ priv fn editor_content_wrap_width(state: TuiShellState, terminal_width: u16, ter
     1u64
 }
 
+priv fn attachment_basename(path: str) -> str {
+    let parts = path.split("/")
+    if parts.len() == 0u64 { return path.clone() }
+    parts[parts.len() - 1u64].clone()
+}
+
+priv fn large_paste_mime_type(content: str) -> str {
+    // Go http.DetectContentType classifies UTF-8 text without binary C0
+    // controls as text/plain; ordinary bracketed paste text follows this form.
+    let binary = false
+    let pos = 0u64
+    while pos < content.len() {
+        let b = content.byte(pos)
+        if b == 0u8 { binary = true; break }
+        pos += 1u64
+    }
+    if binary { "application/octet-stream" } else { "text/plain; charset=utf-8" }
+}
+
+priv fn paste_exceeded_upstream_threshold(content: str) -> bool {
+    let line_count = 0u64
+    let col_count = 0u64
+    for line in content.split("\n") {
+        line_count += 1u64
+        if line.len() > col_count { col_count = line.len() }
+        if line_count > 10u64 || col_count > 1000u64 { return true }
+    }
+    false
+}
+
+priv fn paste_attachment_index(state: TuiShellState) -> u64 {
+    let result = 0u64
+    for att in state.paste_attachments {
+        if !att.file_name.starts_with("paste_") || !att.file_name.ends_with(".txt") { continue }
+        let digits = att.file_name[6u64..att.file_name.len() - 4u64].clone()
+        if digits.is_empty() { continue }
+        let valid = true
+        let value = 0u64
+        for i in 0u64..digits.len() {
+            let b = digits.byte(i)
+            if b < 0x30u8 || b > 0x39u8 { valid = false; break }
+            value = value * 10u64 + (b - 0x30u8).to_u64()
+        }
+        if valid && value > result { result = value }
+    }
+    result + 1u64
+}
+
+priv fn make_large_paste_attachment(state: TuiShellState, content: str) -> TuiAttachment {
+    let name = "paste_${paste_attachment_index(state)}.txt"
+    TuiAttachment { file_path: name.clone(), file_name: name, mime_type: large_paste_mime_type(content), text_content: content.clone() }
+}
+
+priv fn attachment_is_text(att: TuiAttachment) -> bool {
+    att.mime_type.starts_with("text/")
+}
+
+priv fn text_attachments_wire_suffix(attachments: Vec<TuiAttachment>) -> str {
+    let out = ""
+    let added = false
+    for att in attachments {
+        if !attachment_is_text(att) { continue }
+        if !added {
+            out.push("\n<system_info>The files below have been attached by the user, consider them in your response</system_info>\n")
+            added = true
+        }
+        if !att.file_path.is_empty() {
+            out.push("<file path='${att.file_path}'>\n")
+        } else {
+            out.push("<file>\n")
+        }
+        out.push("\n")
+        out.push(att.text_content)
+        out.push("\n</file>\n")
+    }
+    out
+}
+
+priv fn prompt_with_text_attachments(prompt: str, attachments: Vec<TuiAttachment>) -> str {
+    let out = prompt.clone()
+    out.push(text_attachments_wire_suffix(attachments))
+    out
+}
+
+priv fn has_text_paste_attachment(state: TuiShellState) -> bool {
+    for att in state.paste_attachments {
+        if attachment_is_text(att) { return true }
+    }
+    false
+}
+
+priv fn render_attachment_chip<Msg>(mut v: tui.View<Msg>, att: TuiAttachment) {
+    let name = attachment_basename(att.file_name)
+    v.span(" ", tui.Style { background: ansi256(49u8) })
+    v.span("≡", tui.Style { foreground: ansi256(237u8), background: ansi256(49u8) })
+    v.span(" ", tui.Style { background: ansi256(49u8) })
+    v.span(" ", tui.Style { background: ansi256(102u8) })
+    v.span(name, tui.Style { foreground: ansi256(255u8), background: ansi256(102u8) })
+    v.span(" ", tui.Style { background: ansi256(102u8) })
+    v.span(" ", tui.Style { background: ansi256(237u8) })
+    v.span("✕", tui.Style { foreground: ansi256(251u8), background: ansi256(237u8) })
+    v.span(" ", tui.Style { background: ansi256(237u8) })
+    v.span(" ", tui.Style {})
+}
+
+priv fn render_transcript_attachment_chip<Msg>(mut v: tui.View<Msg>, name: str) {
+    v.span(" ", tui.Style { background: ansi256(49u8) })
+    v.span("≡", tui.Style { foreground: ansi256(237u8), background: ansi256(49u8) })
+    v.span(" ", tui.Style { background: ansi256(49u8) })
+    v.span(" ", tui.Style { background: ansi256(102u8) })
+    v.span(name, tui.Style { foreground: ansi256(255u8), background: ansi256(102u8) })
+    v.span(" ", tui.Style { background: ansi256(102u8) })
+}
+
 priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, mut state: TuiShellState, terminal_width: u16, terminal_height: u16) {
     let normal_mode = state.mode == "normal"
     let plan_mode = state.mode == "plan"
@@ -2418,11 +2598,14 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, mut state: TuiShellSta
     if state.plan_handoff_open {
         render_plan_handoff(mut v, state)
     } else {
-    if state.attachments.len() > 0u64 {
+    if state.attachments.len() > 0u64 || state.paste_attachments.len() > 0u64 {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-            v.span(" ≡  ", ansi_style(102u8))
-            v.span(state.attachments[0], ansi_style(251u8))
-            v.span("  ✕", ansi_style(102u8))
+            for mentioned in state.attachments {
+                render_attachment_chip(mut v, TuiAttachment { file_path: mentioned.clone(), file_name: mentioned.clone(), mime_type: "text/plain; charset=utf-8" })
+            }
+            for att in state.paste_attachments {
+                render_attachment_chip(mut v, att)
+            }
         }
     } else {
         v.text("")
@@ -3006,6 +3189,12 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             v.span(finished, ansi_style(59u8))
             v.span(" ", ansi_style(59u8))
             v.span(repeat_piece("─", dash_count), ansi_style(237u8))
+        }
+    } else if line.starts_with("┃ATTACH┃") {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("│", ansi_style(63u8))
+            v.span(" ", tui.Style {})
+            render_transcript_attachment_chip(mut v, line[12u64..line.len()])
         }
     } else if line.starts_with("┃USER┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -6080,7 +6269,7 @@ priv fn render_transcript_lines<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
         } else {
             render_transcript_markup_line(mut v, line, theme, terminal_width, wrap_width, state.animation_frame, state.animation_label, state.animation_elapsed, focus_line)
         }
-        if line.starts_with("┃USER┃") || line.starts_with("┃META┃") {
+        if line.starts_with("┃USER┃") || line.starts_with("┃ATTACH┃") || line.starts_with("┃META┃") {
             in_assistant = false
         } else if line.starts_with("┃PLAN") {
             in_assistant = true
@@ -6451,7 +6640,15 @@ priv fn tui_start_agent_prompt(mut state: TuiShellState, prompt: str, instructio
 
 priv fn tui_start_agent_prompt_ex(mut state: TuiShellState, prompt: str, instructions: str, compaction_preview: bool, hide_user: bool, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> bool needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
     if !hide_user {
-        tui_push_line(mut state, "┃USER┃$prompt")
+        let has_attachments = has_text_paste_attachment(state)
+        if !prompt.is_empty() || !has_attachments {
+            tui_push_line(mut state, "┃USER┃$prompt")
+        }
+        for att in state.paste_attachments {
+            if attachment_is_text(att) {
+                tui_push_line(mut state, "┃ATTACH┃${att.file_name}")
+            }
+        }
         tui_push_line(mut state, "")
     } else if prompt == "/compact" {
         tui_push_line(mut state, "")
@@ -6468,7 +6665,14 @@ priv fn tui_start_agent_prompt_ex(mut state: TuiShellState, prompt: str, instruc
     state.compaction_checkpoint_tokens = 0u64
     state.compaction_progress_last_ns = 0
     let inprocess = state.inprocess
-    let command = if prompt == "/compact" { tui_child_compact_command(state) } else { tui_child_command(state, prompt, hide_user) }
+    let attachment_wire_suffix = text_attachments_wire_suffix(state.paste_attachments)
+    let attachment_names: Vec<str> = []
+    for att in state.paste_attachments {
+        if attachment_is_text(att) { attachment_names.push(att.file_name.clone()) }
+    }
+    let provider_prompt = prompt.clone()
+    provider_prompt.push(attachment_wire_suffix)
+    let command = if prompt == "/compact" { tui_child_compact_command(state) } else { tui_child_command(state, provider_prompt, hide_user) }
     let fresh_session = state.session == "-"
     let requested_session = if fresh_session || state.session.is_empty() { "" } else { state.session.clone() }
     let continue_recent = state.session.is_empty()
@@ -6477,7 +6681,7 @@ priv fn tui_start_agent_prompt_ex(mut state: TuiShellState, prompt: str, instruc
     if !turn_model.model.is_empty() {
         tui_set_session_pin(mut state, state.session, turn_model.provider, turn_model.model)
     }
-    if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone(), meta: prompt != "/compact", inprocess, prompt: prompt.clone(), data_dir: state.data_dir.clone(), requested_session, continue_recent, model: tui_large_model_override(state), small_model: tui_small_model_override(state), mode: state.mode.clone(), instructions: instructions.clone(), compaction_preview, hidden_user: hide_user }) is .Ok {
+    if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone(), meta: prompt != "/compact", inprocess, prompt: prompt.clone(), data_dir: state.data_dir.clone(), requested_session, continue_recent, model: tui_large_model_override(state), small_model: tui_small_model_override(state), mode: state.mode.clone(), instructions: instructions.clone(), compaction_preview, hidden_user: hide_user, attachment_wire_suffix, attachment_names }) is .Ok {
         randomize_tui_placeholders(mut state)
         tui_sync_animation_clock(state, anim_sink)
         state.agent_busy = true
@@ -8309,6 +8513,15 @@ priv fn tui_transcript_lines(data_dir: str, id: str, custom_tools: Vec<config.Na
                     lines.push(if first { "┃USER┃$line" } else { line.clone() })
                     first = false
                 }
+                if (try std.json.Value.parse(msg.metadata_json)) is .Ok(metadata) {
+                    if (try metadata.get("crush_paste_attachments")) is .Ok(attachments) && attachments.is_array() {
+                        for i in 0u64..attachments.len() {
+                            if (attachments.at(i) ?? std.json.Value.Null).as_str() is .Some(name) {
+                                lines.push("┃ATTACH┃$name")
+                            }
+                        }
+                    }
+                }
                 lines.push("")
             } else if msg.role == session.Role.Assistant {
                 let metadata = std.json.decode<agent.AssistantMetadata>(msg.metadata_json) ?? agent.AssistantMetadata {}
@@ -8320,7 +8533,7 @@ priv fn tui_transcript_lines(data_dir: str, id: str, custom_tools: Vec<config.Na
                     if plan_ready_marker_present(msg.content) {
                         for line in plan_card_content_lines(msg.content) { lines.push(line.clone()) }
                     } else {
-                        for line in strip_plan_marker_lines(msg.content).lines() {
+                        for line in markdown_softbreak_lines(strip_plan_marker_lines(msg.content)) {
                             lines.push(line.clone())
                         }
                     }
@@ -8501,6 +8714,82 @@ priv fn strip_usage_sentinels(text: str) -> str {
     out
 }
 
+priv fn markdown_structural_line(line: str) -> bool {
+    let trimmed = line.trim_start()
+    if trimmed.is_empty() { return false }
+    if trimmed.starts_with("#") || trimmed.starts_with("```") || trimmed.starts_with(">") { return true }
+    if trimmed.starts_with("- ") || trimmed.starts_with("* ") || trimmed.starts_with("+ ") { return true }
+    if trimmed.len() > 2u64 && trimmed.byte(0) >= '0' && trimmed.byte(0) <= '9' {
+        let pos = 0u64
+        while pos < trimmed.len() && trimmed.byte(pos) >= '0' && trimmed.byte(pos) <= '9' { pos += 1u64 }
+        if pos + 1u64 < trimmed.len() && (trimmed.byte(pos) == '.' || trimmed.byte(pos) == ')') && trimmed.byte(pos + 1u64) == ' ' { return true }
+    }
+    false
+}
+
+priv fn markdown_softbreak_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let paragraph = ""
+    let in_code = false
+    for raw in text.split("\n") {
+        let line = strip_valid_html_tags(raw).trim_end()
+        if line.trim_start().starts_with("```") {
+            if !paragraph.is_empty() {
+                out.push(paragraph.clone())
+                paragraph = ""
+            }
+            out.push(line.clone())
+            in_code = !in_code
+            continue
+        }
+        if in_code {
+            out.push(line.clone())
+            continue
+        }
+        if line.trim().is_empty() {
+            if !paragraph.is_empty() {
+                out.push(paragraph.clone())
+                paragraph = ""
+            }
+            if out.len() == 0u64 || !out[out.len() - 1u64].is_empty() { out.push("") }
+            continue
+        }
+        if markdown_structural_line(line) {
+            if !paragraph.is_empty() {
+                out.push(paragraph.clone())
+                paragraph = ""
+            }
+            out.push(line.clone())
+            continue
+        }
+        if paragraph.is_empty() {
+            paragraph = line.trim().clone()
+        } else {
+            paragraph.push(" ")
+            paragraph.push(line.trim())
+        }
+        if raw.ends_with("  ") || raw.ends_with("\\") {
+            out.push(paragraph.clone())
+            paragraph = ""
+        }
+    }
+    if !paragraph.is_empty() { out.push(paragraph.clone()) }
+    while out.len() > 0u64 && out[out.len() - 1u64].is_empty() {
+        let _ = out.remove(out.len() - 1u64) ?? ""
+    }
+    out
+}
+
+priv fn rebuild_markdown_stream_lines(mut state: TuiShellState) {
+    while state.lines.len() > state.stream_start_index {
+        let _ = state.lines.remove(state.lines.len() - 1) ?? ""
+    }
+    state.lines.push("")
+    for line in markdown_softbreak_lines(state.stream_raw) {
+        state.lines.push(line.clone())
+    }
+}
+
 priv fn rebuild_plan_stream_lines(mut state: TuiShellState) {
     let content_start = state.stream_start_index
     while state.lines.len() > content_start {
@@ -8588,12 +8877,7 @@ priv fn append_stream_text(mut state: TuiShellState, text: str) {
         }
         return
     }
-    let parts = text.split("\n")
-    for i in 0u64..parts.len() {
-        if i > 0u64 { state.lines.push("") }
-        let last = state.lines.len() - 1
-        state.lines[last].push(parts[i])
-    }
+    rebuild_markdown_stream_lines(mut state)
     if had_animation {
         state.lines.push("")
         state.lines.push("┃ANIM┃")
@@ -8817,6 +9101,8 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
                         compaction_instructions: job.instructions.clone(),
                         compaction_preview: job.compaction_preview,
                         hidden_user: job.hidden_user,
+                        attachment_wire_suffix: job.attachment_wire_suffix.clone(),
+                        attachment_names: job.attachment_names.clone(),
                     }, move bridge)
                 }
                 loop {
@@ -9245,6 +9531,12 @@ priv fn paste_span_has_end_marker(rx: [u8], off: u64, len: u64) -> bool {
 priv fn tui_apply_paste_text(mut state: TuiShellState, raw: str) -> tui.Action {
     let dialog_input_open = state.commands_dialog_open || state.mcp_arguments_dialog_open || state.sessions_dialog_open || state.models_dialog_open || state.api_key_dialog_open || state.compact_dialog_open
     if !state.chat_focused && !dialog_input_open && !compact_inline_active(state) {
+        if paste_exceeded_upstream_threshold(raw) {
+            if raw.len() <= 5_242_880u64 {
+                state.paste_attachments.push(make_large_paste_attachment(state, raw))
+            }
+            return .Redraw
+        }
         let clean = editor_upstream_sanitize_paste(raw)
         if !clean.is_empty() {
             let before_paste = state.input.text()
@@ -10844,7 +11136,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
         }
         if action is .Submit {
             let prompt = state.input.text().trim()
-            if prompt.is_empty() {
+            if prompt.is_empty() && !has_text_paste_attachment(state) {
                 if state.mode == "plan" && state.plan_handoff_pending && !state.plan_handoff_open {
                     state.plan_handoff_open = true
                     state.plan_handoff_selected = 0u64
@@ -10944,7 +11236,8 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
             }
             if state.agent_enabled {
                 let _ = tui_abandon_pending_preview(mut state)
-                let _ = tui_start_agent_prompt(mut state, prompt, "", true, job_sink, anim_sink)
+                let sent = tui_start_agent_prompt(mut state, prompt, "", true, job_sink, anim_sink)
+                if sent { state.paste_attachments = [] }
             }
         }
         if action is .Cancel { return .Redraw }
@@ -11281,10 +11574,9 @@ test "streaming text appends partial lines and utf8 boundaries" {
     let state = TuiShellState { input: tui.TextInputState.single_line() }
     append_stream_text(mut state, "hel")
     append_stream_text(mut state, "lo\nnext")
-    assert state.lines.len() == 3
+    assert state.lines.len() == 2u64
     assert state.lines[0] == ""
-    assert state.lines[1] == "hello"
-    assert state.lines[2] == "next"
+    assert state.lines[1] == "hello next"
 
     let bytes = std.bytes.Bytes.new()
     bytes.push_byte(0xc3u8)
@@ -11318,6 +11610,72 @@ test "cancelled normal stream reconstructs rendered markdown shape" {
 test "inline markdown scanner tolerates unicode text" {
     assert inline_plain_text("• src/example.py") == "• src/example.py"
     assert inline_plain_text("ümlaut **bold** snow ☃") == "ümlaut bold snow ☃"
+}
+
+test "inline html stripping preserves invalid tags and unicode" {
+    assert strip_valid_html_tags("<file path='paste_1.txt'>") == ""
+    assert strip_valid_html_tags("a</file>b") == "ab"
+    assert strip_valid_html_tags("<system_info>x</system_info>") == "<system_info>x</system_info>"
+    assert strip_valid_html_tags("ümlaut <b>snow</b> ☃") == "ümlaut snow ☃"
+}
+
+test "markdown softbreak paragraphs join lines and collapse blank separators" {
+    let lines = markdown_softbreak_lines("one
+two
+
+<file path='paste_1.txt'>
+
+three
+four</file>
+")
+    assert lines.len() == 3u64
+    assert lines[0] == "one two"
+    assert lines[1] == ""
+    assert lines[2] == "three four"
+    let structured = markdown_softbreak_lines("# Head
+para
+text
+- item
+```
+code
+line
+```")
+    assert structured.len() == 7u64
+    assert structured[0] == "# Head"
+    assert structured[1] == "para text"
+    assert structured[2] == "- item"
+    assert structured[3] == "```"
+    assert structured[4] == "code"
+    assert structured[5] == "line"
+    assert structured[6] == "```"
+}
+
+test "large paste thresholds names and provider wire match upstream shapes" {
+    let ten = ""
+    for i in 1u64..11u64 { ten.push("x
+") }
+    assert !paste_exceeded_upstream_threshold(ten.trim_end())
+    let eleven = ""
+    for i in 1u64..12u64 { eleven.push("x
+") }
+    assert paste_exceeded_upstream_threshold(eleven.trim_end())
+    let cols1000 = ""
+    for _ in 0u64..1000u64 { cols1000.push("x") }
+    assert !paste_exceeded_upstream_threshold(cols1000)
+    cols1000.push("x")
+    assert paste_exceeded_upstream_threshold(cols1000)
+    let state = TuiShellState { input: tui.TextInputState.single_line(), paste_attachments: [TuiAttachment { file_name: "paste_1.txt" }, TuiAttachment { file_name: "paste_9.txt" }] }
+    assert paste_attachment_index(state) == 10u64
+    let att = TuiAttachment { file_path: "paste_1.txt", file_name: "paste_1.txt", mime_type: "text/plain; charset=utf-8", text_content: "one
+two" }
+    assert prompt_with_text_attachments("", [att]) == "
+<system_info>The files below have been attached by the user, consider them in your response</system_info>
+<file path='paste_1.txt'>
+
+one
+two
+</file>
+"
 }
 
 test "markdown intraword underscores stay literal" {
