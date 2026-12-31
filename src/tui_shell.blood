@@ -271,6 +271,8 @@ priv struct TuiShellState {
     paste_attachment_selected: u64 = 0,
     paste_attachment_hover: i64 = -1,
     paste_attachment_hover_remove: bool = false,
+    attachment_preview_open: bool = false,
+    attachment_preview_attachment: TuiAttachment = TuiAttachment {},
     mode_menu_mouse_pressed: bool = false,
     project_default_mode: str = "",
     plan_handoff_open: bool = false,
@@ -1829,6 +1831,56 @@ priv fn mode_menu_apply_default(mut state: TuiShellState, picked: u64) -> bool n
     saved
 }
 
+
+priv fn render_attachment_preview_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
+    if width < 42u16 || height < 6u16 { return }
+    let att = state.attachment_preview_attachment
+    let inner_width = 40u64
+    v.overlay("attachment-preview-dialog",
+        width: .fixed(42u16),
+        height: .Hug,
+        border: .Rounded,
+        border_color: ansi256(63u8),
+        backdrop: false,
+        trap_focus: true,
+    ) { mut v =>
+        let title = attachment_basename(att.file_name)
+        let size_text = humanize_attachment_size(if att.binary_content.len() > 0u64 { att.binary_content.len() } else { att.text_content.len() })
+        let info_width = ui.tokens.str_width_with(size_text, .Wcwidth) + 1u64
+        let title_width = ui.tokens.str_width_with(title, .Wcwidth)
+        let used_without_slashes = 1u64 + title_width + 1u64 + 1u64 + info_width + 2u64
+        let slash_count = if inner_width > used_without_slashes { inner_width - used_without_slashes } else { 0u64 }
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span(" ", ansi_style(255u8))
+            v.span(title, ansi_style(63u8))
+            v.span(" ", ansi_style(63u8))
+            for slash_index in 0u64..slash_count {
+                v.span("╱", ansi_style(preview_gradient_color(slash_index, slash_count)))
+            }
+            v.span(" ", tui.Style {})
+            let info = " "
+            info.push(size_text)
+            v.span(info, ansi_style(59u8))
+            v.span("  ", tui.Style {})
+        }
+        if att.mime_type.starts_with("image/") {
+            v.text("")
+            v.text("")
+        } else {
+            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                v.span(" ", ansi_style(255u8))
+                v.span("No preview for this file.", ansi_style(102u8))
+            }
+        }
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span(" ", ansi_style(255u8))
+            v.span("esc", ansi_style(102u8))
+            v.span(" ", tui.Style {})
+            v.span("exit", ansi_style(59u8))
+        }
+    }
+}
+
 priv fn render_mode_menu<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
     if width < 66u16 || height < 17u16 { return }
     let frame_width = 64u16
@@ -2615,6 +2667,7 @@ priv fn reset_paste_attachment_interaction(mut state: TuiShellState) {
     state.paste_attachment_selected = 0u64
     state.paste_attachment_hover = -1
     state.paste_attachment_hover_remove = false
+    state.attachment_preview_open = false
 }
 
 priv fn remove_paste_attachment_at(mut state: TuiShellState, index: u64) {
@@ -2846,6 +2899,41 @@ priv fn attachment_hit_test(state: TuiShellState, terminal_width: u16, rel_x: u6
     (-1, false)
 }
 
+
+priv fn open_attachment_preview(mut state: TuiShellState, index: u64) {
+    let chips = attachment_chip_list(state)
+    if index >= chips.len() { return }
+    state.attachment_preview_attachment = chips[index].clone()
+    state.attachment_preview_open = true
+    state.paste_attachment_hover = -1
+    state.paste_attachment_hover_remove = false
+}
+
+priv fn humanize_attachment_size(size: u64) -> str {
+    if size < 1024u64 {
+        let out = ""
+        out.push_u64(size)
+        out.push(" B")
+        return out
+    }
+    if size < 1024u64 * 1024u64 {
+        let out = ""
+        out.push_u64(size / 1024u64)
+        out.push(" KiB")
+        return out
+    }
+    let out = ""
+    out.push_u64(size / (1024u64 * 1024u64))
+    out.push(" MiB")
+    out
+}
+
+priv fn preview_gradient_color(index: u64, count: u64) -> u8 {
+    if count == 0u64 { return 63u8 }
+    let scaled = index * 20u64 / count
+    if scaled == 0u64 { 63u8 } else if scaled < 5u64 { 99u8 } else if scaled < 10u64 { 135u8 } else if scaled < 16u64 { 171u8 } else { 207u8 }
+}
+
 priv fn render_attachment_more<Msg>(mut v: tui.View<Msg>, count: u64, max_cells: u64) {
     v.span(truncate_display_cells_no_tail(attachment_more_text(count), max_cells), ansi_style(251u8))
 }
@@ -2940,7 +3028,7 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, mut state: TuiShellSta
     } else {
         v.text("")
     }
-    let editor_multiline = normal_mode && !state.chat_focused && !state.commands_dialog_open && !state.mcp_arguments_dialog_open && !state.sessions_dialog_open && !state.models_dialog_open && !state.api_key_dialog_open && !state.compact_dialog_open && !state.permission_pending
+    let editor_multiline = normal_mode && !state.chat_focused && !state.commands_dialog_open && !state.mcp_arguments_dialog_open && !state.sessions_dialog_open && !state.models_dialog_open && !state.api_key_dialog_open && !state.compact_dialog_open && !state.attachment_preview_open && !state.permission_pending
     let editor_hardware_cursor = editor_multiline && !state.paste_attachment_focused
     if editor_multiline {
         let content = if running {
@@ -6826,6 +6914,9 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
     if state.compact_dialog_open {
         render_compact_dialog(mut v, state, width, height)
     }
+    if state.attachment_preview_open {
+        render_attachment_preview_dialog(mut v, state, width, height)
+    }
     if state.mode_menu_open {
         render_mode_menu(mut v, state, width, height)
     }
@@ -10038,6 +10129,18 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
     }
     if ev is .Mouse { kind, button, col, row, mods, .. } {
         if !state.mouse_enabled { return .None }
+        if state.attachment_preview_open {
+            if kind == terminal.MOUSE_RELEASE && button == 0u8 && state.window_width >= 42u16 && state.window_height >= 6u16 {
+                let dialog_width = 42u32
+                let dialog_height = 6u32
+                let left = (state.window_width.to_u32() - dialog_width) / 2u32
+                let top = (state.window_height.to_u32() - dialog_height) / 2u32
+                let inside = col >= left && col < left + dialog_width && row >= top && row < top + dialog_height
+                if !inside { state.attachment_preview_open = false }
+                return .Redraw
+            }
+            return .None
+        }
         if state.mode_menu_open {
             if kind == terminal.MOUSE_MOVE {
                 if mode_menu_mode_at(col, row, state.window_width, state.window_height) is .Some(mode_index) {
@@ -10134,6 +10237,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                         remove_paste_attachment_at(mut state, hit.0.to_u64())
                         return .Redraw
                     }
+                    open_attachment_preview(mut state, hit.0.to_u64())
                     return .Redraw
                 }
             }
@@ -10230,6 +10334,12 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
         return .None
     }
     if ev is .Key { code, mods, kind, .. } {
+        if kind != terminal.KEY_RELEASE && state.attachment_preview_open {
+            if code == terminal.KEY_ESCAPE {
+                state.attachment_preview_open = false
+            }
+            return .Redraw
+        }
         if kind != terminal.KEY_RELEASE && code == 'm' && (mods & terminal.MOD_ALT) != 0 {
             if state.mode_menu_open {
                 state.mode_menu_open = false
@@ -11460,6 +11570,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                     return .Redraw
                 }
                 if (code == terminal.KEY_ENTER || code == ' ') && (mods & tui.engine.KEY_MOD_MASK) == 0 {
+                    open_attachment_preview(mut state, state.paste_attachment_selected)
                     return .Redraw
                 }
                 state.paste_attachment_focused = false
