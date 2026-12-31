@@ -1824,10 +1824,61 @@ priv fn cloud_metadata_target(url: str) -> str {
     ""
 }
 
+priv fn url_host_and_port(url: str) -> (str, str) {
+    let authority = url_authority(url)
+    let default_port = if url.starts_with("http://") { "80" } else { "443" }
+    if authority.starts_with("[") {
+        if (try authority.find("]")) is .Ok(close) {
+            let host = authority[1u64..close].clone()
+            let rest = authority[close + 1u64..authority.len()].clone()
+            let port = if rest.starts_with(":") && rest.len() > 1u64 { rest[1u64..rest.len()].clone() } else { default_port.clone() }
+            return (host, port)
+        }
+        return ("", default_port.clone())
+    }
+    if (try authority.rfind(":")) is .Ok(at) {
+        return (authority[0..at].clone(), authority[at + 1u64..authority.len()].clone())
+    }
+    (authority, default_port.clone())
+}
+
+priv fn decimal_ipv4_literal(host: str) -> bool {
+    if host.is_empty() { return false }
+    for i in 0u64..host.len() {
+        let b = host.byte(i)
+        if !(b >= '0' && b <= '9') && b != '.' { return false }
+    }
+    true
+}
+
+priv fn metadata_address_text(addr: str) -> bool {
+    addr == "169.254.169.254" || addr == "169.254.170.2" || addr == "169.254.170.23" || addr == "100.100.100.200" || addr == "fd00:ec2::254" || addr == "fd20:ce::254"
+}
+
+priv fn metadata_dial_parts(addr: str, port: str) -> str {
+    let dial_target = if addr.contains(":") { "[$addr]:$port" } else { "$addr:$port" }
+    "$dial_target|$addr"
+}
+
+/// Resolve a hostname for the metadata guard. Resolution failures are empty
+/// here because the real HTTP dial below reports the upstream-shaped DNS error.
+priv fn resolve_metadata_candidates(host: str) -> Vec<str> needs { std.sys.Dns } {
+    try {
+        std.sys.Dns.resolve(host)?
+    } catch {
+        std.sys.DnsError.InvalidHost { .. }
+        | std.sys.DnsError.NotFound { .. }
+        | std.sys.DnsError.TemporaryFailure { .. }
+        | std.sys.DnsError.ServerFailure { .. }
+        | std.sys.DnsError.OutOfMemory { .. }
+        | std.sys.DnsError.Platform { .. } => [],
+    }
+}
+
 /// Metadata-refusing HTTP client wrapper used inside redirect following. The
 /// direct fetch path has the same preflight; this layer makes sure redirect
 /// follow-up URLs cannot bypass it.
-pub layer tools.MetadataGuardClient: http.Client needs { http.Client } {
+pub layer tools.MetadataGuardClient: http.Client needs { http.Client, std.sys.Dns } {
     fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
         let metadata_target = cloud_metadata_target(req.url)
         if !metadata_target.is_empty() {
@@ -1841,6 +1892,26 @@ pub layer tools.MetadataGuardClient: http.Client needs { http.Client } {
                 method: req.method,
                 url: req.url.clone(),
                 kind: http.RequestError.Transport { detail: "dial tcp $metadata_dial: refusing to connect to cloud metadata address $metadata_host" },
+            }
+        }
+        let (host, port) = url_host_and_port(req.url)
+        if !host.is_empty() && !decimal_ipv4_literal(host) && !host.contains(":") {
+            let resolved = resolve_metadata_candidates(host)
+            for addr in resolved {
+                if metadata_address_text(addr) {
+                    let metadata_target = metadata_dial_parts(addr, port)
+                    let metadata_dial = metadata_target.clone()
+                    let metadata_host = metadata_target.clone()
+                    if (try metadata_target.rfind("|")) is .Ok(at) {
+                        metadata_dial = metadata_target[0..at].clone()
+                        metadata_host = metadata_target[at + 1u64..metadata_target.len()].clone()
+                    }
+                    fail http.ClientError.Request {
+                        method: req.method,
+                        url: req.url.clone(),
+                        kind: http.RequestError.Transport { detail: "dial tcp $metadata_dial: refusing to connect to cloud metadata address $metadata_host" },
+                    }
+                }
             }
         }
         http.Client.open(req)?
@@ -1918,7 +1989,7 @@ priv fn go_url_request_error(url: str) -> str {
 /// Fetch and convert one page using the upstream agentic-fetch browser-shaped
 /// request and simple content conversion. Returned tool errors use the same
 /// outer wording the agentic tool wraps in `Failed to fetch URL:`.
-pub fn fetch_page_content(url: str) -> ToolResult needs { http.Client } {
+pub fn fetch_page_content(url: str) -> ToolResult needs { http.Client, std.sys.Dns } {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return err("URL must start with http:// or https://")
     }
@@ -1935,6 +2006,22 @@ pub fn fetch_page_content(url: str) -> ToolResult needs { http.Client } {
             metadata_host = metadata_target[at + 1u64..metadata_target.len()].clone()
         }
         return err("failed to fetch URL: Get \"$url\": dial tcp $metadata_dial: refusing to connect to cloud metadata address $metadata_host")
+    }
+    let (fetch_host, fetch_port) = url_host_and_port(url)
+    if !fetch_host.is_empty() && !decimal_ipv4_literal(fetch_host) && !fetch_host.contains(":") {
+        let resolved = resolve_metadata_candidates(fetch_host)
+        for addr in resolved {
+            if metadata_address_text(addr) {
+                let resolved_target = metadata_dial_parts(addr, fetch_port)
+                let metadata_dial = resolved_target.clone()
+                let metadata_host = resolved_target.clone()
+                if (try resolved_target.rfind("|")) is .Ok(at) {
+                    metadata_dial = resolved_target[0..at].clone()
+                    metadata_host = resolved_target[at + 1u64..resolved_target.len()].clone()
+                }
+                return err("failed to fetch URL: Get \"$url\": dial tcp $metadata_dial: refusing to connect to cloud metadata address $metadata_host")
+            }
+        }
     }
     try {
         let options = http.RequestOptions {

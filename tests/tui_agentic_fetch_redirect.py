@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Paired agentic_fetch nested redirect-following proof."""
-import json, os, pathlib, re, shutil, subprocess, sys, threading, time
+import json, os, pathlib, re, shlex, shutil, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -40,8 +40,9 @@ def normalize_capture(text):
 
 
 def run_side(side, binary, project, data, server_port, state, out_dir):
+    hosts_file = state.get("hosts_file", "")
     state.clear()
-    state.update({"requests": 0, "errors": [], "payloads": [], "gets": []})
+    state.update({"requests": 0, "errors": [], "payloads": [], "gets": [], "hosts_file": hosts_file})
 
     def chunks(payload):
         messages = payload.get("messages", [])
@@ -99,10 +100,18 @@ def run_side(side, binary, project, data, server_port, state, out_dir):
     (project / "crush.json").write_text(json.dumps(config))
     session = f"crush-agentic-fetch-{side}-{os.getpid()}"
     try:
-        if side == "upstream":
-            shell = f"cd '{project}' && exec env TERM=xterm-256color CRUSH_DISABLE_METRICS=1 CRUSH_DISABLE_PROVIDER_AUTO_UPDATE=1 HTTPS_PROXY=http://127.0.0.1:1 NO_PROXY=127.0.0.1,localhost '{binary}' --cwd '{project}' --data-dir '{data}'"
-        else:
-            shell = f"cd '{project}' && exec env TERM=xterm-256color CRUSH_TUI=1 '{binary}' --cwd '{project}' --data-dir '{data}' --normal interactive"
+        wrapper = data / f"wrapped-{side}.sh"
+        env_prefix = "TERM=xterm-256color CRUSH_DISABLE_METRICS=1 CRUSH_DISABLE_PROVIDER_AUTO_UPDATE=1 HTTPS_PROXY=http://127.0.0.1:1 NO_PROXY=127.0.0.1,localhost" if side == "upstream" else "TERM=xterm-256color CRUSH_TUI=1"
+        args = f"--cwd {shlex.quote(str(project))} --data-dir {shlex.quote(str(data))}" + ("" if side == "upstream" else " --normal interactive")
+        wrapper.write_text("\n".join([
+            "#!/bin/sh",
+            f"mount --bind {shlex.quote(state['hosts_file'])} /etc/hosts || exit 1",
+            f"cd {shlex.quote(str(project))} || exit 1",
+            f"exec env {env_prefix} {shlex.quote(str(binary))} {args}",
+            "",
+        ]))
+        wrapper.chmod(0o755)
+        shell = f"unshare -Urm sh {shlex.quote(str(wrapper))}"
         runtime.tmux("new-session", "-d", "-s", session, "-x", "110", "-y", "30", shell + "; sleep 3600")
         time.sleep(2)
         runtime.tmux("send-keys", "-t", session, "go")
@@ -169,7 +178,7 @@ def main():
                 return
             if self.path == "/redirect-metadata":
                 self.send_response(302)
-                self.send_header("location", "http://169.254.169.254/latest/meta-data")
+                self.send_header("location", "http://metadata.test/latest/meta-data")
                 self.send_header("content-length", "0")
                 self.end_headers()
                 return
@@ -209,6 +218,9 @@ def main():
     project = fixture / "project"
     project.mkdir(parents=True)
     (project / "AGENTS.md").write_text("# Synthetic fixture\n")
+    hosts = fixture / "hosts"
+    hosts.write_text((pathlib.Path("/etc/hosts").read_text() + "\n169.254.169.254 metadata.test\n").replace("\n\n", "\n"))
+    state["hosts_file"] = str(hosts)
     results = {}
     try:
         for side, binary in (("upstream", upstream), ("blood", blood)):
@@ -244,8 +256,8 @@ def main():
     }
     report = {
         "date": "2026-12-31",
-        "purpose": "Prove upstream-shaped nested web_fetch redirect-followings inside synchronous agentic_fetch.",
-        "method": "Paired real tmux sessions at 110x30 share one deterministic loopback page/provider. The outer model calls agentic_fetch once; the web-analysis subagent is driven through a relative 302 redirect that must be followed to the final text page plus a second redirect to a literal cloud-metadata target that must be refused before any dial, then returns a fixed answer. Payloads are classified semantically and compared exactly after normalizing only the implementation-specific temporary crush-fetch directory path. Canonical cell+SGR comparison covers permission and final screens.",
+        "purpose": "Prove upstream-shaped nested web_fetch redirect following inside synchronous agentic_fetch.",
+        "method": "Paired real tmux sessions at 110x30 share one deterministic loopback page/provider. The outer model calls agentic_fetch once; the web-analysis subagent is driven through a relative 302 redirect that must be followed to the final text page plus a second redirect to a hostname resolving to a cloud-metadata target that must be refused before any dial, then returns a fixed answer. Payloads are classified semantically and compared exactly after normalizing only the implementation-specific temporary crush-fetch directory path. Canonical cell+SGR comparison covers permission and final screens.",
         "upstream_sha256": runtime.hashlib.sha256(upstream.read_bytes()).hexdigest(),
         "blood_sha256": runtime.hashlib.sha256(blood.read_bytes()).hexdigest(),
         "results": {side: {key: value for key, value in result.items() if key != "classes"} for side, result in results.items()},

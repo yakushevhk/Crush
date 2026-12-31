@@ -1962,7 +1962,7 @@ priv fn fetch_reader_phrase(has_view: bool, has_grep: bool) -> str {
 /// search-mode prompt shape; background moves, resume,
 /// and real DuckDuckGo search execution remain separate parity work.
 priv fn run_agentic_fetch_tool(input: RunInput, args: std.json.Value, parent_call_id: str, parent_bridge: view agent_events.AgentBridge) -> tools.ToolResult
-    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     let .Some(prompt) = tools.string_field(args, "prompt") else {
         return tools.ToolResult { content: "prompt is required", is_error: true }
@@ -2046,7 +2046,7 @@ Use the $readers $noun to analyze this file and extract the requested informatio
 
 /// Run a bounded synchronous subagent and return only its final answer to the parent.
 priv fn run_agent_tool(input: RunInput, args: std.json.Value) -> tools.ToolResult
-    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     if input.depth >= 1 {
         return tools.ToolResult { content: "subagents cannot delegate to nested subagents", is_error: true }
@@ -2160,7 +2160,7 @@ priv fn root_is_git_repo(root: str) -> bool needs { std.sys.Fs } {
 /// agent, one model, non-streaming requests, and a fixed step ceiling. It is
 /// nevertheless a real tool-use loop rather than a provider-only completion.
 pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move bridge: agent_events.AgentBridge) -> AgentOutcome
-    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     defer agent_events.AgentBridge.release(move bridge)
     let selection = input.selection

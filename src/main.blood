@@ -595,7 +595,7 @@ priv fn interactive_models_cmd(root: str) needs { std.sys.Env, std.sys.Fs, std.s
     }
 }
 
-priv fn interactive_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, http.Client } {
+priv fn interactive_cmd(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, http.Client, std.sys.Dns } {
     try {
         print_out("crush interactive (line-oriented bootstrap; full TUI pending)\ntype /exit or press EOF to quit\n")?
         let session_active = false
@@ -851,12 +851,12 @@ priv fn sticky_reply_model_override(cfg: config.CrushConfig, messages: Vec<sessi
     ""
 }
 
-priv fn run_cmd_with_empty_bridge(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, http.Client } {
+priv fn run_cmd_with_empty_bridge(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, http.Client, std.sys.Dns } {
     let bridge = agent_events.AgentBridge {}
     run_cmd(options, move bridge)
 }
 
-pub fn run_cmd(options: RunOptions, move bridge: agent_events.AgentBridge) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, http.Client } {
+pub fn run_cmd(options: RunOptions, move bridge: agent_events.AgentBridge) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, http.Client, std.sys.Dns } {
     defer agent_events.AgentBridge.release(move bridge)
     let started_ns = std.time.wall_ns()
     let words = options.words
@@ -2124,7 +2124,7 @@ priv fn plugin_cmd(args: Vec<str>, cwd: str, project_scope: bool, global_scope: 
     usage_error("unknown plugin command: $subcommand")
 }
 
-priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, http.Client } {
+priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, http.Client, std.sys.Dns } {
     let parsed = try { cli_parse.parse(args)? } catch {
         e => {
             print_err("crush: ${e.message}")
