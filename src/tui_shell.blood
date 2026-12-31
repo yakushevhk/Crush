@@ -1963,7 +1963,7 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
     } else if line.starts_with("┃TOOLERROR┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span("  ", tui.Style {})
-            v.span("×", ansi_style(204u8))
+            v.span("×", ansi_style(203u8))
             v.span(" ", tui.Style {})
             v.span("Bash", ansi_style(39u8))
             v.span(" ", tui.Style {})
@@ -1973,7 +1973,7 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             let warn_bg = tui.Style { foreground: ansi256(235u8), background: ansi256(209u8), bold: true }
             let warn_space = tui.Style { background: ansi256(209u8) }
-            v.span("   ", tui.Style {})
+            v.span("  ", tui.Style {})
             v.span(" ", warn_space)
             v.span("WARN", warn_bg)
             v.span(" ", warn_space)
@@ -1988,6 +1988,11 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             v.span("Bash", ansi_style(39u8))
             v.span(" ", tui.Style {})
             v.span(line[14u64..line.len()], ansi_style(255u8))
+        }
+    } else if line.starts_with("┃TOOLCMDERR┃") {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("    ", tui.Style {})
+            v.span(line[16u64..line.len()], ansi_style(251u8))
         }
     } else if line.starts_with("┃TOOLCMD┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -2009,9 +2014,8 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
         let elapsed = if parts.len() > 4u64 { parts[4].clone() } else { "0" }
         let finished = if parts.len() > 5u64 { parts[5].clone() } else { "00:00" }
         let prefix = "  ◇ $model via $provider in ${elapsed}s • $finished "
-        let content_width = if v.width() > 2u16 { v.width() - 2u16 } else { v.width() }
-        let dash_extra = if content_width > 80u16 { 0u64 } else { 2u64 }
-        let dash_count = if content_width.to_u64() > prefix.len() + 2u64 { content_width.to_u64() - prefix.len() + dash_extra } else { 0u64 }
+        let content_width = v.width()
+        let dash_count = if content_width.to_u64() > prefix.len() + 2u64 { content_width.to_u64() - prefix.len() } else { 0u64 }
         if terminal_width >= 120u16 { dash_count = terminal_width.to_u64() - 80u64 }
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span("  ", tui.Style {})
@@ -3516,6 +3520,13 @@ priv fn tool_output_sentinel_lines(content: str) -> Vec<str> {
     out
 }
 
+priv fn tool_result_sentinel_lines(content: str, is_error: bool) -> Vec<str> {
+    if is_error && content == "User denied permission" {
+        return ["┃TOOLWARN┃Permission denied."]
+    }
+    tool_output_sentinel_lines(content)
+}
+
 priv fn replace_tool_wait_lines(lines: Vec<str>, wait_line: u64, replacement: Vec<str>) -> Vec<str> {
     let out: Vec<str> = []
     for i in 0u64..lines.len() {
@@ -3533,6 +3544,15 @@ priv fn finish_active_tool_line(mut state: TuiShellState, marker: str, replaceme
     let current = state.lines[state.active_tool_marker_line].clone()
     if current.starts_with("┃TOOLBASH┃") {
         state.lines[state.active_tool_marker_line] = "$marker${current[14u64..current.len()]}"
+    }
+    if marker == "┃TOOLERROR┃" {
+        let scan = state.active_tool_marker_line + 1u64
+        while scan < state.lines.len() && scan < state.active_tool_wait_line {
+            if state.lines[scan].starts_with("┃TOOLCMD┃") {
+                state.lines[scan] = "┃TOOLCMDERR┃${state.lines[scan][13u64..state.lines[scan].len()]}"
+            }
+            scan += 1u64
+        }
     }
     state.lines = replace_tool_wait_lines(state.lines, state.active_tool_wait_line, replacement)
     state.active_tool_call_id = ""
@@ -3590,7 +3610,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
         },
         .ToolEnd { id, name, content, is_error } => {
             if state.active_tool_call_id == id {
-                finish_active_tool_line(mut state, if is_error { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" }, tool_output_sentinel_lines(content))
+                finish_active_tool_line(mut state, if is_error { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" }, tool_result_sentinel_lines(content, is_error))
             }
             .Redraw
         },
@@ -4113,19 +4133,22 @@ priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Mess
     let args = std.json.Value.parse(arguments_json) ?? std.json.Value.Null
     let description = tools.string_field(args, "description") ?? tool_name.clone()
     let command = tools.string_field(args, "command") ?? ""
-    let marker = if done { "┃TOOLDONE┃" } else { "┃TOOLBASH┃" }
-    lines.push("$marker$description")
-    lines.push("")
-    if !command.is_empty() {
-        lines.push("┃TOOLCMD┃$command")
-        lines.push("")
-    }
     let output = tui_tool_output_for(messages, tool_call_id)
     if find_substr_from(output, "\n\n<cwd>", 0u64) is .Some(cwd_at) {
         output = output[..cwd_at].clone()
     }
+    let denied = output == "User denied permission"
+    let marker = if done { if denied { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" } } else { "┃TOOLBASH┃" }
+    lines.push("$marker$description")
+    lines.push("")
+    if !command.is_empty() {
+        lines.push(if denied { "┃TOOLCMDERR┃$command" } else { "┃TOOLCMD┃$command" })
+        lines.push("")
+    }
     if done {
-        if output.trim().is_empty() {
+        if denied {
+            lines.push("┃TOOLWARN┃Permission denied.")
+        } else if output.trim().is_empty() {
             lines.push("┃TOOLOUT┃")
         } else {
             for output_line in output.trim_end().lines() {
@@ -4504,6 +4527,16 @@ priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys
     try {
         let store = tui_session_store(data_dir)
         let messages = session.load_messages(store, id)?
+        let last_assistant_index = messages.len()
+        let scan = messages.len()
+        while scan > 0u64 {
+            scan -= 1u64
+            if messages[scan].role == session.Role.Assistant {
+                last_assistant_index = scan
+                scan = 0u64
+            }
+        }
+        let message_index: u64 = 0
         for msg in messages {
             if msg.role == session.Role.User {
                 if msg.metadata_json.contains("crush_hidden_user_message") { continue }
@@ -4518,7 +4551,8 @@ priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys
                 for call in metadata.tool_calls {
                     tui_push_tool_card_lines(mut lines, messages, call.function.name, call.id, call.function.arguments, true)
                 }
-                if !msg.content.trim().is_empty() {
+                let has_assistant_content = !msg.content.trim().is_empty()
+                if has_assistant_content {
                     if plan_ready_marker_present(msg.content) {
                         for line in plan_card_content_lines(msg.content) { lines.push(line.clone()) }
                     } else {
@@ -4527,6 +4561,8 @@ priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys
                         }
                     }
                     lines.push("")
+                }
+                if has_assistant_content || message_index == last_assistant_index {
                     lines.push("┃META┃${if msg.model.is_empty() { "unknown" } else { msg.model.clone() }}┃${if msg.provider.is_empty() { "unknown" } else { msg.provider.clone() }}┃0┃${transcript_message_hhmm(msg.created_unix_ms)}")
                     lines.push("")
                 }
@@ -4548,6 +4584,7 @@ priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys
                 lines.push("┃META┃${if msg.model.is_empty() { "unknown" } else { msg.model.clone() }}┃${if msg.provider.is_empty() { "unknown" } else { msg.provider.clone() }}┃0┃${transcript_message_hhmm(msg.created_unix_ms)}")
                 lines.push("")
             }
+            message_index += 1u64
         }
     } catch {
         std.sys.IoError { .. } => lines.push("could not load session transcript"),

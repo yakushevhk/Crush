@@ -1,0 +1,120 @@
+{
+  "cases": {
+    "deny_blocks_execution": {
+      "blood": {
+        "completed": false,
+        "error_icon_visible": true,
+        "errors": [],
+        "first_labels": [
+          "Allow cat for Session"
+        ],
+        "first_prompt_visible": true,
+        "footer_visible": true,
+        "provider_requests": 2,
+        "second_labels": [],
+        "second_prompt_visible": false,
+        "success_icon_visible": false,
+        "tool_results": [],
+        "warning_visible": true
+      },
+      "comparisons": {
+        "denial_footer_exact": true,
+        "denial_icon_exact": true,
+        "denial_warning_exact": true,
+        "denied_card_canonical_cell_sgr_exact": true,
+        "first_label_exact": true,
+        "first_prompt_exact": true,
+        "no_command_output_exact": true,
+        "no_provider_continuation_exact": true,
+        "no_server_errors": true,
+        "tool_results_exact": true
+      },
+      "passed": true,
+      "upstream": {
+        "completed": false,
+        "denied_card_canonical": {
+          "cells": 0,
+          "details": [],
+          "rows": 0
+        },
+        "error_icon_visible": true,
+        "errors": [],
+        "first_labels": [
+          "Allow cat for Session"
+        ],
+        "first_prompt_visible": true,
+        "footer_visible": true,
+        "provider_requests": 2,
+        "second_labels": [],
+        "second_prompt_visible": false,
+        "success_icon_visible": false,
+        "tool_results": [],
+        "warning_visible": true
+      }
+    },
+    "once_reprompts_program": {
+      "blood": {
+        "completed": false,
+        "error_icon_visible": false,
+        "errors": [],
+        "first_labels": [
+          "Allow cat for Session"
+        ],
+        "first_prompt_visible": true,
+        "footer_visible": false,
+        "provider_requests": 3,
+        "second_labels": [
+          "Allow cat for Session"
+        ],
+        "second_prompt_visible": true,
+        "success_icon_visible": true,
+        "tool_results": [
+          {
+            "content": "one\n\n\n<cwd><PROJECT></cwd>",
+            "role": "tool",
+            "tool_call_id": "decisioncall_1"
+          }
+        ],
+        "warning_visible": false
+      },
+      "comparisons": {
+        "first_command_executed_exact": true,
+        "first_label_exact": true,
+        "first_prompt_exact": true,
+        "no_server_errors": true,
+        "second_label_exact": true,
+        "second_prompt_exact": true,
+        "tool_results_exact": true
+      },
+      "passed": true,
+      "upstream": {
+        "completed": false,
+        "error_icon_visible": false,
+        "errors": [],
+        "first_labels": [
+          "Allow cat for Session"
+        ],
+        "first_prompt_visible": true,
+        "footer_visible": false,
+        "provider_requests": 3,
+        "second_labels": [
+          "Allow cat for Session"
+        ],
+        "second_prompt_visible": true,
+        "success_icon_visible": true,
+        "tool_results": [
+          {
+            "content": "one\n\n\n<cwd><PROJECT></cwd>",
+            "role": "tool",
+            "tool_call_id": "decisioncall_1"
+          }
+        ],
+        "warning_visible": false
+      }
+    }
+  },
+  "date": "2026-12-30",
+  "method": "The mock provider emits cat one.txt, then cat two.txt after a successful first result in the once case. Allow once must execute the first command but prompt again for the second program invocation. Deny must prevent execution and end the turn without another provider continuation. The denied card is compared as canonical cell+SGR rows including the error icon, muted command, warning, spacing, and metadata separator; random elapsed/time digits are normalized. Tool-result payloads are compared exactly after normalizing only project/data/port values.",
+  "passed": true,
+  "purpose": "Prove fullscreen Allow-once and Deny backend semantics against exact upstream revision b97e2cce1646ced0bcce9429ddc1ac8035cd56e9."
+}

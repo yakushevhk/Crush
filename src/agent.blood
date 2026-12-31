@@ -1717,7 +1717,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                             if tools.interactive_permission_allowed(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, move custom_permission_bridge) {
                                 execute_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root, input.session_id, resolved_custom)
                             } else {
-                                tools.ToolResult { content: "permission denied in normal mode; approve interactively, configure skip_permission, allow ${call.function.name} or $action_allow_key, or use a PreToolUse allow hook", is_error: true }
+                                tools.ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
                             }
                         } else {
                             execute_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root, input.session_id, resolved_custom)
@@ -1765,6 +1765,10 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                 tool_name: call.function.name.clone(),
             })
             messages.push(provider.tool_message(call.id, result.content))
+            if result.stop_turn {
+                if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "TurnEnd", input.turn_end_hooks, assistant_text)) }
+                return success(assistant_text, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens, streamed_output)
+            }
         }
     }
     if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, "agent reached the maximum of 12 steps")) }

@@ -66,6 +66,7 @@ priv fn protected_path(path: str) -> bool {
 pub struct ToolResult {
     pub content: str,
     pub is_error: bool = false,
+    pub stop_turn: bool = false,
 }
 
 priv fn ok(content: str) -> ToolResult {
@@ -2040,7 +2041,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
         if denied {
             if interactive {
                 if !interactive_permission_allowed_with_danger(name, args, job_root, interactive, bash_dangerous, move bridge) {
-                    return err("permission denied in normal mode; approve interactively, rerun with --yolo, or configure permissions")
+                    return ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
                 }
             } else {
                 // `crush run` has no user who can answer a prompt; upstream
