@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Paired physical wire proof for standalone fetch output formats."""
+import gzip
 import hashlib
 import json
 import pathlib
@@ -59,6 +60,35 @@ class FetchHandler(filewire.FileToolHandler):
             body = b"slow"
             self.send_response(200)
             self.send_header("content-type", "text/plain")
+        elif self.path.startswith("/gzip"):
+            body = gzip.compress(b"gzip plain text\n")
+            self.send_response(200)
+            self.send_header("content-type", "text/plain; charset=utf-8")
+            self.send_header("content-encoding", "gzip")
+        elif self.path.startswith("/gzipbig"):
+            rnd = random.Random(377)
+            raw = bytes(33 + rnd.randrange(94) for _ in range(160000))
+            body = gzip.compress(raw)
+            self.send_response(200)
+            self.send_header("content-type", "text/plain; charset=utf-8")
+            self.send_header("content-encoding", "gzip")
+        elif self.path.startswith("/badgzip"):
+            body = b"notgzip"
+            self.send_response(200)
+            self.send_header("content-type", "text/plain")
+            self.send_header("content-encoding", "gzip")
+        elif self.path.startswith("/trungzip"):
+            body = gzip.compress(b"truncated gzip text")[:12]
+            self.send_response(200)
+            self.send_header("content-type", "text/plain")
+            self.send_header("content-encoding", "gzip")
+        elif self.path.startswith("/badcrc"):
+            body = bytearray(gzip.compress(b"bad crc text"))
+            body[-5] ^= 1
+            body = bytes(body)
+            self.send_response(200)
+            self.send_header("content-type", "text/plain")
+            self.send_header("content-encoding", "gzip")
         elif self.path.startswith("/invalid"):
             body = b"bad\xffutf8"
             self.send_response(200)
@@ -128,6 +158,11 @@ def main():
         {"name": "redirect_no_location", "args": {"url": url("/nolocation"), "format": "markdown"}},
         {"name": "malformed_port", "args": {"url": "http://127.0.0.1:bad/x", "format": "markdown"}},
         {"name": "malformed_escape", "args": {"url": url("/bad%zz"), "format": "markdown"}},
+        {"name": "gzip_plain", "args": {"url": url("/gzip"), "format": "markdown"}},
+        {"name": "gzip_bad_magic", "args": {"url": url("/badgzip"), "format": "markdown"}},
+        {"name": "gzip_truncated", "args": {"url": url("/trungzip"), "format": "markdown"}},
+        {"name": "gzip_bad_crc", "args": {"url": url("/badcrc"), "format": "markdown"}},
+        {"name": "gzip_big_cap", "args": {"url": url("/gzipbig"), "format": "markdown"}},
     ]
     results = {}
     try:

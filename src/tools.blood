@@ -1255,7 +1255,6 @@ pub fn fetch_url(url: str, format: str, timeout_seconds: u64) -> ToolResult need
             let options = http.RequestOptions {
                 headers: [("User-Agent", "crush/1.0")],
                 timeout: .Some(http.ClientTimeout { connect_ms: total_ms, headers_ms: 0, total_ms: remaining_ms.to_u64(), idle_ms: 0 }),
-                max_response_bytes: .Some(106_496u64),
             }
             let req0 = http.ClientRequest.get(current_url)
             let req = try { req0.with_options(options)? } catch {
@@ -1298,9 +1297,12 @@ pub fn fetch_url(url: str, format: str, timeout_seconds: u64) -> ToolResult need
             defer http.Client.close_body_quiet(move body)
             final_status = status
             final_headers = headers.clone()
+            let is_gzip = (headers.get("content-encoding") ?? "").contains("gzip")
+            let decoder = std.compress.gzip.Decoder.new()
+            let compressed_seen: u64 = 0
             while bytes.len() < 106_496u64 {
-                let remaining = 106_496u64 - bytes.len()
-                let chunk = try { http.Client.read_body(mut body, remaining)? } catch {
+                let read_amount = if is_gzip { 65_536u64 } else { 106_496u64 - bytes.len() }
+                let chunk = try { http.Client.read_body(mut body, read_amount)? } catch {
                     http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } => {
                         if timeout_seconds > 0u64 && timeout_seconds < 30u64 {
                             return err("Failed to read response body: context deadline exceeded")
@@ -1310,8 +1312,33 @@ pub fn fetch_url(url: str, format: str, timeout_seconds: u64) -> ToolResult need
                     failure => fail failure,
                 }
                 let http.ClientBodyChunk { data, done } = move chunk
-                if data.len() > 0u64 { bytes.push_bytes(data.view_of()) }
-                if done { break }
+                compressed_seen += data.len()
+                if is_gzip {
+                    let first_input = true
+                    while bytes.len() < 106_496u64 {
+                        let input: [u8] = if first_input { data.view_of() } else { b"" }
+                        let step_budget = 106_496u64 - bytes.len()
+                        let pair = try { decoder.push_bounded(input, step_budget, mut bytes)? } catch {
+                            e => return err("Failed to read response body: ${gzip_error_text(e, compressed_seen)}"),
+                        }
+                        first_input = false
+                        if pair.1 < step_budget { break }
+                    }
+                } else if data.len() > 0u64 {
+                    bytes.push_bytes(data.view_of())
+                }
+                if done {
+                    if is_gzip {
+                        while bytes.len() < 106_496u64 {
+                            let step_budget = 106_496u64 - bytes.len()
+                            let made = try { decoder.finish_bounded(step_budget, mut bytes)? } catch {
+                                e => return err("Failed to read response body: ${gzip_error_text(e, compressed_seen)}"),
+                            }
+                            if made < step_budget { break }
+                        }
+                    }
+                    break
+                }
             }
             break
         }
@@ -2334,6 +2361,18 @@ priv fn download_timeout_ms(timeout_seconds: u64) -> u64 {
     if context_ms < 30_000u64 { context_ms } else { 30_000u64 }
 }
 
+priv fn gzip_error_text(e: std.compress.gzip.Error, compressed_len: u64) -> str {
+    match e {
+        .BadMagic => {
+            if compressed_len < 10u64 { "unexpected EOF" } else { "gzip: invalid header" }
+        },
+        .Corrupt => "gzip: corrupt input",
+        .Truncated => "unexpected EOF",
+        .ChecksumMismatch => "gzip: invalid checksum",
+        .OutputTooLarge => "gzip: output too large",
+    }
+}
+
 /// Download an HTTP(S) URL into a project-relative file using a streaming
 /// no-follow final-component file write. Parent-component swap races remain a
 /// disclosed hardening gap.
@@ -2413,6 +2452,10 @@ pub fn download_file(url: str, root: str, path: str, timeout_seconds: u64) -> To
                 try { std.sys.Fs.truncate(fd, 0u64)? } catch {
                     std.sys.IoError { .. } => return err("Failed to write file"),
                 }
+                let is_gzip = (headers.get("content-encoding") ?? "").contains("gzip")
+                let decoder = std.compress.gzip.Decoder.new()
+                let decoded: Vec<u8> = []
+                let compressed_seen: u64 = 0
                 while true {
                     let chunk = try { http.Client.read_body(mut body, 65_536u64)? } catch {
                         http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } => {
@@ -2424,13 +2467,46 @@ pub fn download_file(url: str, root: str, path: str, timeout_seconds: u64) -> To
                         failure => fail failure,
                     }
                     let http.ClientBodyChunk { data, done } = move chunk
-                    if data.len() > 0u64 {
+                    compressed_seen += data.len()
+                    if is_gzip {
+                        let first_input = true
+                        while true {
+                            let input: [u8] = if first_input { data.view_of() } else { b"" }
+                            let pair = try { decoder.push_bounded(input, 65_536u64, mut decoded)? } catch {
+                                e => return err("Failed to write file: ${gzip_error_text(e, compressed_seen)}"),
+                            }
+                            first_input = false
+                            if decoded.len() > 0u64 {
+                                try { std.sys.Fs.write_all(fd, decoded.view_of())? } catch {
+                                    std.sys.IoError { .. } => return err("Failed to write file"),
+                                }
+                                written += decoded.len()
+                                decoded.truncate(0u64)
+                            }
+                            if pair.1 < 65_536u64 { break }
+                        }
+                    } else if data.len() > 0u64 {
                         try { std.sys.Fs.write_all(fd, data.view_of())? } catch {
                             std.sys.IoError { .. } => return err("Failed to write file"),
                         }
                         written += data.len()
                     }
                     if done { break }
+                }
+                if is_gzip {
+                    while true {
+                        let made = try { decoder.finish_bounded(65_536u64, mut decoded)? } catch {
+                            e => return err("Failed to write file: ${gzip_error_text(e, compressed_seen)}"),
+                        }
+                        if decoded.len() > 0u64 {
+                            try { std.sys.Fs.write_all(fd, decoded.view_of())? } catch {
+                                std.sys.IoError { .. } => return err("Failed to write file"),
+                            }
+                            written += decoded.len()
+                            decoded.truncate(0u64)
+                        }
+                        if made < 65_536u64 { break }
+                    }
                 }
             }
             break

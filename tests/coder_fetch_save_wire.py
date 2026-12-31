@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Paired physical wire/filesystem proof for fetch(file_path) downloads."""
+import gzip
 import hashlib
 import json
 import pathlib
@@ -35,6 +36,18 @@ class FetchSaveHandler(filewire.FileToolHandler):
             body = BIN_BODY
             self.send_response(200)
             self.send_header("content-type", "application/octet-stream")
+        elif self.path.startswith("/gzipbin"):
+            body = gzip.compress(BIN_BODY)
+            self.send_response(200)
+            self.send_header("content-type", "application/octet-stream")
+            self.send_header("content-encoding", "gzip")
+        elif self.path.startswith("/badcrcbin"):
+            body = bytearray(gzip.compress(BIN_BODY))
+            body[-5] ^= 1
+            body = bytes(body)
+            self.send_response(200)
+            self.send_header("content-type", "application/octet-stream")
+            self.send_header("content-encoding", "gzip")
         elif self.path.startswith("/redir"):
             self.send_response(302)
             self.send_header("location", "/bin")
@@ -119,6 +132,8 @@ def main():
     cases = [
         {"name": "binary_save", "args": {"url": url("/bin"), "file_path": "out.bin"}, "expect_file": BIN_BODY, "target": "out.bin"},
         {"name": "redirect_save", "args": {"url": url("/redir"), "file_path": "out.bin"}, "expect_file": BIN_BODY, "target": "out.bin"},
+        {"name": "gzip_binary_save", "args": {"url": url("/gzipbin"), "file_path": "out.bin"}, "expect_file": BIN_BODY, "target": "out.bin"},
+        {"name": "gzip_bad_crc_save", "args": {"url": url("/badcrcbin"), "file_path": "out.bin"}, "expect_file": BIN_BODY, "target": "out.bin"},
         {"name": "nested_save", "args": {"url": url("/bin"), "file_path": "nested/out.bin"}, "expect_file": BIN_BODY, "target": "nested/out.bin"},
         {"name": "overwrite_save", "args": {"url": url("/bin"), "file_path": "out.bin"}, "expect_file": BIN_BODY, "target": "out.bin", "preexisting": True},
         {"name": "inside_file_symlink", "args": {"url": url("/bin"), "file_path": "link.bin"}, "expect_file": BIN_BODY, "target": "real.bin", "setup": "inside_symlink"},
