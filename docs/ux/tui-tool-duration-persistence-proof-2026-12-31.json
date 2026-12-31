@@ -1,7 +1,12 @@
 {
-  "blood_sha256": "b6819c83c61e33149cd4b4822e9557f45684d312eafec7475238ea1a75f31ea6",
+  "blood_sha256": "69a14ecbfb8c27be04b4c62dcc519ae6244390295846f389d0e7c86ad9089866",
   "capture_canonical": {
     "first-final": {
+      "cells": 0,
+      "details": [],
+      "rows": 0
+    },
+    "permission": {
       "cells": 0,
       "details": [],
       "rows": 0
@@ -14,44 +19,45 @@
   },
   "comparisons": {
     "first_completed_exact": true,
-    "first_final_bash_header_cell_sgr_exact": true,
+    "first_final_cell_sgr_exact": true,
     "no_server_errors": true,
+    "permission_cell_sgr_exact": true,
     "permission_visible_both": true,
     "permission_wait_excluded_final": true,
     "permission_wait_excluded_restored": true,
-    "restored_bash_header_cell_sgr_exact": true,
+    "restored_cell_sgr_exact": true,
     "restored_completed_exact": true,
     "restored_duration_matches_live": true
   },
   "date": "2026-12-31",
-  "method": "Paired real tmux sessions at 110x30 use one deterministic provider and a bash call sleeping 2.2 seconds. Approval is deliberately delayed three seconds after the permission appears; a correct clock excludes that wait. The process is killed after completion, relaunched with --continue, and the restored transcript must retain the same duration. Only HH:MM and the measured took= second count are normalized because wall-clock second truncation can legitimately straddle a boundary in sequential paired runs. Canonical cell+SGR comparison is scoped to the completed Bash header rows; unrelated spinner wording and shell-output syntax highlighting breadth are not part of this proof.",
+  "method": "Paired real tmux sessions at 110x30 use one deterministic provider and a bash call sleeping 2.2 seconds. Approval is deliberately delayed three seconds after the permission appears; a correct clock excludes that wait. The process is killed after completion, relaunched with --continue, and the restored transcript must retain the same duration. Only HH:MM and the measured took= second count are normalized because wall-clock second truncation can legitimately straddle a boundary in sequential paired runs. Canonical cell+SGR comparison covers full permission, live-final, and restored screens, including shell command syntax colors and output body styling; only documented dynamic placeholders, HH:MM, the measured duration digit, and the side-specific project-path letter are normalized.",
   "passed": true,
   "purpose": "Prove upstream-shaped persistent bash tool durations across process restart and --continue transcript restoration.",
   "results": {
     "blood": {
       "errors": [],
       "final_durations": [
-        2
+        3
       ],
       "first_completed": true,
       "permission_seen": true,
       "provider_requests": 3,
       "restored_completed": true,
       "restored_durations": [
-        2
+        3
       ]
     },
     "upstream": {
       "errors": [],
       "final_durations": [
-        2
+        3
       ],
       "first_completed": true,
       "permission_seen": true,
       "provider_requests": 3,
       "restored_completed": true,
       "restored_durations": [
-        2
+        3
       ]
     }
   },

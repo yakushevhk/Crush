@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from cell_sgr_compare import compare_sgr_lines
+from visual_permission_parity import normalize_dynamic_placeholders
 
 
 def tmux(*args):
@@ -38,8 +39,10 @@ def durations(text):
 
 
 def normalize_capture(text):
+    text = normalize_dynamic_placeholders(text)
     text = re.sub(r"\b\d{2}:\d{2}\b", "<time>", text)
-    return re.sub(r"\(took=\d+s\)", "(took=<duration>)", text)
+    text = re.sub(r"\(took=\d+s\)", "(took=<duration>)", text)
+    return re.sub(r"~/t/c/./project", "~/t/c/<side>/project", text)
 
 
 def run_side(side, binary, root, out_dir):
@@ -160,13 +163,10 @@ def main():
     def in_expected(values):
         return bool(values) and all(2 <= value <= 3 for value in values)
     capture_equal = {}
-    for stage in ("first-final", "restored"):
-        rows = {}
-        for side in ("upstream", "blood"):
-            text = normalize_capture((out_dir / f"{side}-{stage}.sgr.txt").read_text(errors="replace"))
-            matches = [line for line in text.splitlines() if "Bash Wait briefly" in line]
-            rows[side] = matches[-1] if matches else ""
-        capture_equal[stage] = compare_sgr_lines([rows["upstream"]], [rows["blood"]], canonical=True, normalize_placeholders=True)
+    for stage in ("permission", "first-final", "restored"):
+        upstream_text = normalize_capture((out_dir / f"upstream-{stage}.sgr.txt").read_text(errors="replace"))
+        blood_text = normalize_capture((out_dir / f"blood-{stage}.sgr.txt").read_text(errors="replace"))
+        capture_equal[stage] = compare_sgr_lines(upstream_text.splitlines(), blood_text.splitlines(), canonical=True, normalize_placeholders=True)
     comparisons = {
         "permission_visible_both": up["permission_seen"] and bl["permission_seen"],
         "first_completed_exact": up["first_completed"] and bl["first_completed"],
@@ -174,14 +174,15 @@ def main():
         "permission_wait_excluded_final": in_expected(up["final_durations"]) and in_expected(bl["final_durations"]),
         "permission_wait_excluded_restored": in_expected(up["restored_durations"]) and in_expected(bl["restored_durations"]),
         "restored_duration_matches_live": up["restored_durations"][-1:] == up["final_durations"][-1:] and bl["restored_durations"][-1:] == bl["final_durations"][-1:],
-        "first_final_bash_header_cell_sgr_exact": capture_equal["first-final"]["rows"] == 0 and capture_equal["first-final"]["cells"] == 0,
-        "restored_bash_header_cell_sgr_exact": capture_equal["restored"]["rows"] == 0 and capture_equal["restored"]["cells"] == 0,
+        "permission_cell_sgr_exact": capture_equal["permission"]["rows"] == 0 and capture_equal["permission"]["cells"] == 0,
+        "first_final_cell_sgr_exact": capture_equal["first-final"]["rows"] == 0 and capture_equal["first-final"]["cells"] == 0,
+        "restored_cell_sgr_exact": capture_equal["restored"]["rows"] == 0 and capture_equal["restored"]["cells"] == 0,
         "no_server_errors": not up["errors"] and not bl["errors"],
     }
     report = {
         "date": "2026-12-31",
         "purpose": "Prove upstream-shaped persistent bash tool durations across process restart and --continue transcript restoration.",
-        "method": "Paired real tmux sessions at 110x30 use one deterministic provider and a bash call sleeping 2.2 seconds. Approval is deliberately delayed three seconds after the permission appears; a correct clock excludes that wait. The process is killed after completion, relaunched with --continue, and the restored transcript must retain the same duration. Only HH:MM and the measured took= second count are normalized because wall-clock second truncation can legitimately straddle a boundary in sequential paired runs. Canonical cell+SGR comparison is scoped to the completed Bash header rows; unrelated spinner wording and shell-output syntax highlighting breadth are not part of this proof.",
+        "method": "Paired real tmux sessions at 110x30 use one deterministic provider and a bash call sleeping 2.2 seconds. Approval is deliberately delayed three seconds after the permission appears; a correct clock excludes that wait. The process is killed after completion, relaunched with --continue, and the restored transcript must retain the same duration. Only HH:MM and the measured took= second count are normalized because wall-clock second truncation can legitimately straddle a boundary in sequential paired runs. Canonical cell+SGR comparison covers full permission, live-final, and restored screens, including shell command syntax colors and output body styling; only documented dynamic placeholders, HH:MM, the measured duration digit, and the side-specific project-path letter are normalized.",
         "upstream_sha256": __import__("hashlib").sha256(upstream.read_bytes()).hexdigest(),
         "blood_sha256": __import__("hashlib").sha256(blood.read_bytes()).hexdigest(),
         "results": {"upstream": up, "blood": bl},

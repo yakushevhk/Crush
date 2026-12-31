@@ -2213,10 +2213,15 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
     } else if line.starts_with("┃TOOLCMD┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             let command = line[13u64..line.len()]
-            let first_end = command.find(" ") ?? command.len()
+            let colors = shell_command_colors(command)
             v.span("    ", tui.Style {})
-            v.span(command[..first_end], ansi_style(86u8))
-            if first_end < command.len() { v.span(command[first_end..command.len()], ansi_style(251u8)) }
+            let pos = 0u64
+            while pos < command.len() {
+                let end = pos + 1
+                while end < command.len() && colors[end] == colors[pos] { end += 1 }
+                v.span(command[pos..end], ansi_style(colors[pos]))
+                pos = end
+            }
         }
     } else if line.starts_with("┃TOOLWAIT┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -2757,6 +2762,9 @@ priv fn shell_command_colors(text: str) -> Vec<u8> {
         while i < text.len() && text.byte(i) != ' ' && text.byte(i) != '\t' && !shell_separator_byte(text.byte(i)) { i += 1 }
         let end = i
         let word = text[start..end]
+        if word == "if" || word == "then" || word == "else" || word == "elif" || word == "fi" || word == "for" || word == "in" || word == "do" || word == "done" || word == "case" || word == "esac" || word == "while" || word == "until" || word == "function" || word == "select" || word == "time" || word == "coproc" {
+            for pos in start..end { if !quoted[pos] { colors[pos] = 39u8 } }
+        }
         if command_position && (word == "echo" || word == "printf") {
             for pos in start..end { if !quoted[pos] { colors[pos] = 86u8 } }
         }
@@ -9526,6 +9534,11 @@ test "permission shell command colors follow upstream bash syntax classes" {
     assert composed[16] == 192u8
     assert composed[19] == 210u8
     assert composed[22] == 192u8
+    let transcript = shell_command_colors("sleep 2.2; printf done")
+    assert transcript[0] == 251u8
+    assert transcript[9] == 192u8
+    assert transcript[11] == 86u8
+    assert transcript[18] == 39u8
 }
 
 test "permission danger warning wraps on display-width word boundaries" {
