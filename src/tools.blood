@@ -1825,9 +1825,13 @@ priv fn simple_shell_program(command: str) -> str {
     first.clone()
 }
 
+priv fn program_permission_key_danger(command: str, dangerous: bool) -> str {
+    let grant = crush.bash_grant_key(command, dangerous)
+    if grant == command { "" } else { "bash-program:$grant" }
+}
+
 pub fn program_permission_key(command: str) -> str {
-    let program = simple_shell_program(command)
-    if program.is_empty() { "" } else { "bash-program:$program" }
+    program_permission_key_danger(command, false)
 }
 
 priv fn permission_key(name: str, args: std.json.Value) -> str {
@@ -1899,11 +1903,11 @@ priv fn permission_parts(name: str, args: std.json.Value) -> (str, str) {
     (detail, string_field(args, "description") ?? "")
 }
 
-priv fn structured_permission_decision(name: str, args: std.json.Value, bridge: view agent_events.AgentBridge) -> str {
+priv fn structured_permission_decision(name: str, args: std.json.Value, session_program: str, bridge: view agent_events.AgentBridge) -> str {
     if bridge.events is .Some(sink) {
         if bridge.permission_decisions is .Some(receiver) {
             let (detail, description) = permission_parts(name, args)
-            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .PermissionRequest { tool: name.clone(), detail, description })
+            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .PermissionRequest { tool: name.clone(), detail, description, session_program: session_program.clone() })
             let received: Option<agent_events.PermissionDecision> = try { .Some(receiver.recv()?) } catch {
                 std.sync.ChannelClosed { .. } => .None,
             }
@@ -1948,25 +1952,35 @@ priv fn confirm_permission(name: str, args: std.json.Value) -> str needs { std.s
 /// Resolve one interactive permission prompt and persist exact session grants.
 /// Non-interactive calls and negative/EOF answers deny. This is the shared
 /// bootstrap prompt used by built-in and custom tools.
-pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root: str, interactive: bool, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Value, job_root: str, interactive: bool, bash_dangerous: bool, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     defer agent_events.AgentBridge.release(move bridge)
     let grant_key = permission_key(name, args)
     if permission_granted(job_root, grant_key) { return true }
     if name == "bash" {
         if string_field(args, "command") is .Some(command) {
-            let program_key = program_permission_key(command)
+            let program_key = program_permission_key_danger(command, bash_dangerous)
             if !program_key.is_empty() && permission_granted(job_root, program_key) { return true }
         }
     }
     if !interactive { return false }
-    let decision = structured_permission_decision(name, args, bridge)
+    let session_program = ""
+    if name == "bash" && string_field(args, "command") is .Some(command) {
+        let grant = crush.bash_grant_key(command, bash_dangerous)
+        if grant != command { session_program = grant.clone() }
+    }
+    let decision = structured_permission_decision(name, args, session_program, bridge)
     if decision.is_empty() { decision = confirm_permission(name, args) }
     if decision == "session" {
-        let _ = save_permission_grant(job_root, grant_key)
+        if name == "bash" && string_field(args, "command") is .Some(command) {
+            let program_key = program_permission_key_danger(command, bash_dangerous)
+            let _ = save_permission_grant(job_root, if program_key.is_empty() { grant_key.clone() } else { program_key })
+        } else {
+            let _ = save_permission_grant(job_root, grant_key)
+        }
         true
     } else if decision == "program" {
         if name == "bash" && string_field(args, "command") is .Some(command) {
-            let program_key = program_permission_key(command)
+            let program_key = program_permission_key_danger(command, bash_dangerous)
             if program_key.is_empty() { return false }
             let _ = save_permission_grant(job_root, program_key)
             return true
@@ -1977,16 +1991,22 @@ pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root:
     }
 }
 
+pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root: str, interactive: bool, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    interactive_permission_allowed_with_danger(name, args, job_root, interactive, false, move bridge)
+}
+
 /// Execute one built-in tool call by name with a JSON object argument.
 pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, blocked_commands: Vec<str>, safe_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>, move bridge: agent_events.AgentBridge) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, http.Client } {
     let cancel_file = bridge.cancel_file.clone()
     let saving_fetch = name == "fetch" && file_path_field(args).is_some()
     if (!read_only(name) || saving_fetch) && mode == "normal" {
         let denied = false
+        let bash_dangerous = false
         if name == "bash" {
             if string_field(args, "command") is .Some(command) {
                 let permission_blocked = crush.resolve_blocked_commands(allowed_commands, blocked_commands)
                 let permission_check = crush.analyze_block_command_with(command, permission_blocked)
+                bash_dangerous = permission_check.matched
                 denied = permission_check.matched || !safe_read_only_shell(command, root, safe_commands)
             }
         } else {
@@ -2003,7 +2023,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
         }
         if denied {
             if interactive {
-                if !interactive_permission_allowed(name, args, job_root, interactive, move bridge) {
+                if !interactive_permission_allowed_with_danger(name, args, job_root, interactive, bash_dangerous, move bridge) {
                     return err("permission denied in normal mode; approve interactively, rerun with --yolo, or configure permissions")
                 }
             } else {
@@ -2256,11 +2276,12 @@ test "session permission grants persist exact keys" {
 
 test "program permission keys are conservative and simple" {
     provide { std.sys.Host, std.sys.ProcSys } {
-        assert program_permission_key("python3 app.py") == "bash-program:python3"
-        assert program_permission_key("/usr/bin/python3 app.py") == "bash-program:/usr/bin/python3"
+        assert program_permission_key("git status") == "bash-program:git"
+        assert program_permission_key("timeout 5 cat a.txt") == "bash-program:cat"
+        assert program_permission_key("python3 app.py").is_empty()
+        assert program_permission_key("/usr/bin/git status").is_empty()
         assert program_permission_key("python3 app.py && rm x").is_empty()
         assert program_permission_key("sh -c 'echo hi'").is_empty()
-        assert simple_shell_program("cargo test") == "cargo"
     }
 }
 

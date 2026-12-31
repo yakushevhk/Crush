@@ -1,0 +1,349 @@
+{
+  "blood_binary": "/tmp/crush-blood-perm2",
+  "blood_sha256": "c6c853859e33a86212786907b018eb7a1fd3a1539a17f429a9bf5eeb8a83bb6c",
+  "cases": {
+    "composition_exact_reuses": {
+      "blood": {
+        "agent_requests": 3,
+        "autoapproved": true,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/permission-grants/blood-composition_exact_reuses.sgr.txt",
+        "errors": [],
+        "permission_visible": false,
+        "provider_requests": 4,
+        "session_button_labels": [
+          "Allow for Session"
+        ],
+        "tool_results": [
+          {
+            "content": "one\n<PROJECT>\n\n\n<cwd><PROJECT></cwd>",
+            "role": "tool",
+            "tool_call_id": "grantcall_1"
+          },
+          {
+            "content": "one\n<PROJECT>\n\n\n<cwd><PROJECT></cwd>",
+            "role": "tool",
+            "tool_call_id": "grantcall_2"
+          }
+        ]
+      },
+      "classification_exact": true,
+      "commands": [
+        "cat one.txt && pwd",
+        "cat one.txt && pwd"
+      ],
+      "expected_second_autoapproved": true,
+      "first_execution_exact": true,
+      "passed": true,
+      "session_button_label_exact": true,
+      "upstream": {
+        "agent_requests": 3,
+        "autoapproved": true,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/permission-grants/upstream-composition_exact_reuses.sgr.txt",
+        "errors": [],
+        "permission_visible": false,
+        "provider_requests": 4,
+        "session_button_labels": [
+          "Allow for Session"
+        ],
+        "tool_results": [
+          {
+            "content": "one\n<PROJECT>\n\n\n<cwd><PROJECT></cwd>",
+            "role": "tool",
+            "tool_call_id": "grantcall_1"
+          },
+          {
+            "content": "one\n<PROJECT>\n\n\n<cwd><PROJECT></cwd>",
+            "role": "tool",
+            "tool_call_id": "grantcall_2"
+          }
+        ]
+      }
+    },
+    "dangerous_stays_exact": {
+      "blood": {
+        "agent_requests": 2,
+        "autoapproved": false,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/permission-grants/blood-dangerous_stays_exact.sgr.txt",
+        "errors": [],
+        "permission_visible": true,
+        "provider_requests": 3,
+        "session_button_labels": [
+          "Allow for Session"
+        ],
+        "tool_results": [
+          {
+            "content": "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\"\n        \"http://www.w3.org/TR/html4/strict.dtd\">\n<html>\n    <head>\n        <meta http-equiv=\"Content-Type\" content=\"text/html;charset=utf-8\">\n        <title>Error response</title>\n    </head>\n    <body>\n        <h1>Error response</h1>\n        <p>Error code: 501</p>\n        <p>Message: Unsupported method ('GET').</p>\n        <p>Error code explanation: HTTPStatus.NOT_IMPLEMENTED - Server does not support this operation.</p>\n    </body>\n</html>\n\n\n<cwd><PROJECT></cwd>",
+            "role": "tool",
+            "tool_call_id": "grantcall_1"
+          }
+        ]
+      },
+      "classification_exact": true,
+      "commands": [
+        "curl -sS http://127.0.0.1:{port}/one",
+        "curl -sS http://127.0.0.1:{port}/two"
+      ],
+      "expected_second_autoapproved": false,
+      "first_execution_exact": true,
+      "passed": true,
+      "session_button_label_exact": true,
+      "upstream": {
+        "agent_requests": 2,
+        "autoapproved": false,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/permission-grants/upstream-dangerous_stays_exact.sgr.txt",
+        "errors": [],
+        "permission_visible": true,
+        "provider_requests": 3,
+        "session_button_labels": [
+          "Allow for Session"
+        ],
+        "tool_results": [
+          {
+            "content": "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\"\n        \"http://www.w3.org/TR/html4/strict.dtd\">\n<html>\n    <head>\n        <meta http-equiv=\"Content-Type\" content=\"text/html;charset=utf-8\">\n        <title>Error response</title>\n    </head>\n    <body>\n        <h1>Error response</h1>\n        <p>Error code: 501</p>\n        <p>Message: Unsupported method ('GET').</p>\n        <p>Error code explanation: HTTPStatus.NOT_IMPLEMENTED - Server does not support this operation.</p>\n    </body>\n</html>\n\n\n<cwd><PROJECT></cwd>",
+            "role": "tool",
+            "tool_call_id": "grantcall_1"
+          }
+        ]
+      }
+    },
+    "path_command_stays_exact": {
+      "blood": {
+        "agent_requests": 2,
+        "autoapproved": false,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/permission-grants/blood-path_command_stays_exact.sgr.txt",
+        "errors": [],
+        "permission_visible": true,
+        "provider_requests": 3,
+        "session_button_labels": [
+          "Allow for Session"
+        ],
+        "tool_results": [
+          {
+            "content": "one\n\n\n<cwd><PROJECT></cwd>",
+            "role": "tool",
+            "tool_call_id": "grantcall_1"
+          }
+        ]
+      },
+      "classification_exact": true,
+      "commands": [
+        "/bin/cat one.txt",
+        "/bin/cat two.txt"
+      ],
+      "expected_second_autoapproved": false,
+      "first_execution_exact": true,
+      "passed": true,
+      "session_button_label_exact": true,
+      "upstream": {
+        "agent_requests": 2,
+        "autoapproved": false,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/permission-grants/upstream-path_command_stays_exact.sgr.txt",
+        "errors": [],
+        "permission_visible": true,
+        "provider_requests": 3,
+        "session_button_labels": [
+          "Allow for Session"
+        ],
+        "tool_results": [
+          {
+            "content": "one\n\n\n<cwd><PROJECT></cwd>",
+            "role": "tool",
+            "tool_call_id": "grantcall_1"
+          }
+        ]
+      }
+    },
+    "runner_stays_exact": {
+      "blood": {
+        "agent_requests": 2,
+        "autoapproved": false,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/permission-grants/blood-runner_stays_exact.sgr.txt",
+        "errors": [],
+        "permission_visible": true,
+        "provider_requests": 3,
+        "session_button_labels": [
+          "Allow for Session"
+        ],
+        "tool_results": [
+          {
+            "content": "Python 3.10.12\n\n\n<cwd><PROJECT></cwd>",
+            "role": "tool",
+            "tool_call_id": "grantcall_1"
+          }
+        ]
+      },
+      "classification_exact": true,
+      "commands": [
+        "python3 --version",
+        "python3 -V"
+      ],
+      "expected_second_autoapproved": false,
+      "first_execution_exact": true,
+      "passed": true,
+      "session_button_label_exact": true,
+      "upstream": {
+        "agent_requests": 2,
+        "autoapproved": false,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/permission-grants/upstream-runner_stays_exact.sgr.txt",
+        "errors": [],
+        "permission_visible": true,
+        "provider_requests": 3,
+        "session_button_labels": [
+          "Allow for Session"
+        ],
+        "tool_results": [
+          {
+            "content": "Python 3.10.12\n\n\n<cwd><PROJECT></cwd>",
+            "role": "tool",
+            "tool_call_id": "grantcall_1"
+          }
+        ]
+      }
+    },
+    "simple_program_widens": {
+      "blood": {
+        "agent_requests": 3,
+        "autoapproved": true,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/permission-grants/blood-simple_program_widens.sgr.txt",
+        "errors": [],
+        "permission_visible": false,
+        "provider_requests": 4,
+        "session_button_labels": [
+          "Allow cat for Session"
+        ],
+        "tool_results": [
+          {
+            "content": "one\n\n\n<cwd><PROJECT></cwd>",
+            "role": "tool",
+            "tool_call_id": "grantcall_1"
+          },
+          {
+            "content": "two\n\n\n<cwd><PROJECT></cwd>",
+            "role": "tool",
+            "tool_call_id": "grantcall_2"
+          }
+        ]
+      },
+      "classification_exact": true,
+      "commands": [
+        "cat one.txt",
+        "cat two.txt"
+      ],
+      "expected_second_autoapproved": true,
+      "first_execution_exact": true,
+      "passed": true,
+      "session_button_label_exact": true,
+      "upstream": {
+        "agent_requests": 3,
+        "autoapproved": true,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/permission-grants/upstream-simple_program_widens.sgr.txt",
+        "errors": [],
+        "permission_visible": false,
+        "provider_requests": 4,
+        "session_button_labels": [
+          "Allow cat for Session"
+        ],
+        "tool_results": [
+          {
+            "content": "one\n\n\n<cwd><PROJECT></cwd>",
+            "role": "tool",
+            "tool_call_id": "grantcall_1"
+          },
+          {
+            "content": "two\n\n\n<cwd><PROJECT></cwd>",
+            "role": "tool",
+            "tool_call_id": "grantcall_2"
+          }
+        ]
+      }
+    },
+    "wrapper_program_widens": {
+      "blood": {
+        "agent_requests": 3,
+        "autoapproved": true,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/permission-grants/blood-wrapper_program_widens.sgr.txt",
+        "errors": [],
+        "permission_visible": false,
+        "provider_requests": 4,
+        "session_button_labels": [
+          "Allow cat for Session"
+        ],
+        "tool_results": [
+          {
+            "content": "one\n\n\n<cwd><PROJECT></cwd>",
+            "role": "tool",
+            "tool_call_id": "grantcall_1"
+          },
+          {
+            "content": "two\n\n\n<cwd><PROJECT></cwd>",
+            "role": "tool",
+            "tool_call_id": "grantcall_2"
+          }
+        ]
+      },
+      "classification_exact": true,
+      "commands": [
+        "timeout 5 cat one.txt",
+        "timeout 5 cat two.txt"
+      ],
+      "expected_second_autoapproved": true,
+      "first_execution_exact": true,
+      "passed": true,
+      "session_button_label_exact": true,
+      "upstream": {
+        "agent_requests": 3,
+        "autoapproved": true,
+        "capture": "/home/ubuntu/repos/Crush/docs/ux/permission-grants/upstream-wrapper_program_widens.sgr.txt",
+        "errors": [],
+        "permission_visible": false,
+        "provider_requests": 4,
+        "session_button_labels": [
+          "Allow cat for Session"
+        ],
+        "tool_results": [
+          {
+            "content": "one\n\n\n<cwd><PROJECT></cwd>",
+            "role": "tool",
+            "tool_call_id": "grantcall_1"
+          },
+          {
+            "content": "two\n\n\n<cwd><PROJECT></cwd>",
+            "role": "tool",
+            "tool_call_id": "grantcall_2"
+          }
+        ]
+      }
+    }
+  },
+  "passed": true,
+  "scope": "paired fullscreen normal-mode proof for bash session grant-key narrowing. The user moves to the session option and confirms it, matching the proven upstream key path. Tool-result payloads and the session-button label are compared exactly after normalizing only machine-specific project/data/port values. A second provider-selected bash call then proves whether the grant widened to the bare program or stayed exact. Scope covers simple bare programs, path-qualified commands, transparent wrappers, code runners, exact composition reuse, and dangerous commands; persistent cross-session storage, parallel permission queues, mouse, rich labels, cancellation, runtime shell blocking, and full shell grammar remain open.",
+  "structural": {
+    "composition_exact_reuses.classification_exact": true,
+    "composition_exact_reuses.first_execution_exact": true,
+    "composition_exact_reuses.passed": true,
+    "composition_exact_reuses.session_button_label_exact": true,
+    "dangerous_stays_exact.classification_exact": true,
+    "dangerous_stays_exact.first_execution_exact": true,
+    "dangerous_stays_exact.passed": true,
+    "dangerous_stays_exact.session_button_label_exact": true,
+    "path_command_stays_exact.classification_exact": true,
+    "path_command_stays_exact.first_execution_exact": true,
+    "path_command_stays_exact.passed": true,
+    "path_command_stays_exact.session_button_label_exact": true,
+    "runner_stays_exact.classification_exact": true,
+    "runner_stays_exact.first_execution_exact": true,
+    "runner_stays_exact.passed": true,
+    "runner_stays_exact.session_button_label_exact": true,
+    "simple_program_widens.classification_exact": true,
+    "simple_program_widens.first_execution_exact": true,
+    "simple_program_widens.passed": true,
+    "simple_program_widens.session_button_label_exact": true,
+    "wrapper_program_widens.classification_exact": true,
+    "wrapper_program_widens.first_execution_exact": true,
+    "wrapper_program_widens.passed": true,
+    "wrapper_program_widens.session_button_label_exact": true
+  },
+  "suite": "tui_permission_grants",
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+}

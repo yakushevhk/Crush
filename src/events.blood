@@ -17,7 +17,7 @@ pub enum AgentEvent {
     Usage { prompt_tokens: u64, completion_tokens: u64 },
     ToolStart { id: str, name: str, arguments_json: str },
     ToolEnd { id: str, name: str, content: str, is_error: bool },
-    PermissionRequest { tool: str, detail: str, description: str },
+    PermissionRequest { tool: str, detail: str, description: str, session_program: str },
     Done { text: str, failed: bool, cancelled: bool, elapsed_seconds: u64, finished_hhmm: str },
     CompactDone { text: str, failed: bool, cancelled: bool, elapsed_seconds: u64, finished_hhmm: str },
     Error { text: str },

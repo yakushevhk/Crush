@@ -1025,6 +1025,172 @@ priv fn lex_block_shell(command: str) -> BlockLex {
     BlockLex { tokens, inners, valid }
 }
 
+
+priv fn code_runners() -> Vec<str> {
+    [
+        "sh", "bash", "zsh", "dash", "ksh", "mksh", "csh", "tcsh", "fish",
+        "pwsh", "powershell", "cmd", "busybox",
+        "eval", "exec", "source", ".", "command", "builtin", "trap",
+        "python", "python2", "python3", "pypy", "pypy3", "node", "nodejs",
+        "deno", "bun", "ruby", "irb", "perl", "php", "lua", "luajit", "tclsh",
+        "osascript", "java", "jshell", "groovy", "scala", "kotlin", "r",
+        "rscript", "julia", "awk", "gawk", "mawk", "nawk", "sed", "jq",
+        "go", "cargo", "dotnet", "swift",
+        "npm", "npx", "pnpm", "pnpx", "yarn", "uv", "uvx", "pip", "pip3",
+        "pipx", "poetry", "bundle", "rake", "gradle", "gradlew", "mvn",
+        "make", "gmake", "just", "task", "ninja", "cmake",
+        "xargs", "find", "parallel", "watch", "time", "sudo", "doas", "su",
+        "ssh", "env", "nohup", "nice", "timeout", "strace", "ltrace", "gdb",
+        "script", "flock", "chroot", "nsenter", "unshare", "setsid",
+        "stdbuf", "systemd-run", "docker", "podman", "kubectl",
+    ]
+}
+
+priv fn trim_version_suffix(name: str) -> str {
+    let end = name.len()
+    while end > 0 {
+        let b = name.byte(end - 1)
+        if (b >= '0' && b <= '9') || b == '.' || b == '-' {
+            end -= 1
+        } else {
+            break
+        }
+    }
+    name[..end].clone()
+}
+
+priv fn runs_arbitrary_code(name: str) -> bool {
+    let lower = name.lower()
+    if code_runners().contains(lower) { return true }
+    let base = trim_version_suffix(lower)
+    !base.is_empty() && base != lower && code_runners().contains(base)
+}
+
+priv fn code_runner_flags(name: str) -> Vec<str> {
+    if name == "rsync" { return ["-e", "--rsh", "--rsync-path"] }
+    if name == "tar" { return ["-I", "-F", "--use-compress-program", "--to-command", "--checkpoint-action", "--info-script", "--new-volume-script"] }
+    if name == "fd" { return ["-x", "-X", "--exec", "--exec-batch"] }
+    if name == "rg" { return ["--pre"] }
+    if name == "sort" { return ["--compress-program"] }
+    if name == "scp" { return ["-S"] }
+    []
+}
+
+priv fn has_run_flag(args: Vec<str>, run: Vec<str>) -> bool {
+    for arg in args {
+        if is_flag_token(arg) && flag_denied(arg, run) { return true }
+    }
+    false
+}
+
+priv fn git_run_flags() -> Vec<str> {
+    ["--ext-diff", "--textconv", "--open-files-in-pager", "-O", "--output", "--output-indicator-new", "--upload-pack", "--receive-pack", "--exec", "--submodule", "--show-signature", "-x", "--extcmd"]
+}
+
+priv fn vec_contains(words: Vec<str>, needle: str) -> bool {
+    words.contains(needle)
+}
+
+priv fn runs_code_via_args(name: str, args: Vec<str>) -> bool {
+    if name != "git" { return has_run_flag(args, code_runner_flags(name)) }
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        if is_flag_token(arg) {
+            let fname = flag_name(arg)
+            if fname == "-c" || fname == "--config-env" || fname == "--exec-path" || fname == "-C" || fname == "--git-dir" || fname == "--work-tree" { return true }
+            if arg == "--namespace" || arg == "--super-prefix" || arg == "--attr-source" { i += 1 }
+            i += 1
+            continue
+        }
+        let rest = vec_tail(args, i + 1)
+        if arg == "config" || arg == "filter-branch" || arg == "difftool" || arg == "mergetool" { return true }
+        if arg == "bisect" && vec_contains(rest, "run") { return true }
+        if arg == "submodule" && vec_contains(rest, "foreach") { return true }
+        return has_run_flag(rest, git_run_flags())
+    }
+    false
+}
+
+/// Return what one upstream "allow for session" decision covers. A safe
+/// single bare-program call collapses to its normalized program name; complex,
+/// dynamic, dangerous, path-qualified, glob-risky, or code-running calls keep
+/// the exact command text so approval cannot widen beyond what was shown.
+pub fn bash_grant_key(command: str, dangerous: bool) -> str {
+    if dangerous { return command.clone() }
+    let lexed = lex_shell(command)
+    if !lexed.valid { return command.clone() }
+    let words: Vec<str> = []
+    let globs: Vec<u64> = []
+    for token in lexed.tokens {
+        if token.kind != TOK_WORD { return command.clone() }
+        words.push(token.text.clone())
+        globs.push(token.glob)
+    }
+    if words.len() == 0 { return command.clone() }
+    for word in words {
+        if is_assignment_word(word) { return command.clone() }
+    }
+    let resolved = resolve_wrappers(words)
+    if resolved.opaque || resolved.assigns || resolved.argv.len() == 0 { return command.clone() }
+    let wrapped = words.len() - resolved.argv.len()
+    let limit = if wrapped + 1 < globs.len() { wrapped + 1 } else { globs.len() }
+    for i in 0..limit {
+        if globs[i] != GLOB_NONE { return command.clone() }
+    }
+    let remaining_globs = if wrapped + 1 < globs.len() { glob_tail(globs, wrapped + 1) } else { [] }
+    let wrapper_prefix_len = words.len() - resolved.argv.len()
+    for i in 0..wrapper_prefix_len {
+        if words[i] == "--" { return command.clone() }
+    }
+    let argv = resolved.argv
+    let raw_name = argv[0].clone()
+    if raw_name.is_empty() || raw_name.contains("/") || raw_name.contains("\\") || raw_name.contains("=") || raw_name.starts_with("-") { return command.clone() }
+    let name = normalize_block_command(raw_name)
+    let args = vec_tail(argv, 1)
+    if runs_arbitrary_code(name) || runs_code_via_args(name, args) { return command.clone() }
+    let runner_flags = code_runner_flags(name)
+    if (runner_flags.len() > 0 || name == "git") && remaining_globs.contains(GLOB_FLAG) { return command.clone() }
+    if name == "git" && remaining_globs.len() > 0 {
+        let first_flag = args.len() > 0 && is_flag_token(args[0])
+        if remaining_globs[0] != GLOB_NONE || (first_flag && remaining_globs.contains(GLOB_OPERAND)) { return command.clone() }
+    }
+    name
+}
+
+test "bash grant key mirrors upstream narrowing cases" {
+    assert bash_grant_key("git commit -m 'yolo'", false) == "git"
+    assert bash_grant_key("git.exe status", false) == "git"
+    assert bash_grant_key("timeout 5 git status", false) == "git"
+    assert bash_grant_key("/usr/bin/git log", false) == "/usr/bin/git log"
+    assert bash_grant_key("./git status", false) == "./git status"
+    assert bash_grant_key("env FOO=1 git status", false) == "env FOO=1 git status"
+    assert bash_grant_key("bash build.sh", false) == "bash build.sh"
+    assert bash_grant_key("python3.12 -c 'x'", false) == "python3.12 -c 'x'"
+    assert bash_grant_key("npm test", false) == "npm test"
+    assert bash_grant_key("git -c core.pager='rm -rf x' log", false) == "git -c core.pager='rm -rf x' log"
+    assert bash_grant_key("git config alias.x '!rm -rf x'", false) == "git config alias.x '!rm -rf x'"
+    assert bash_grant_key("git bisect run make", false) == "git bisect run make"
+    assert bash_grant_key("rsync -avze 'sh -c x' a b", false) == "rsync -avze 'sh -c x' a b"
+    assert bash_grant_key("fd -x rm", false) == "fd -x rm"
+    assert bash_grant_key("nohup nohup nohup nohup nohup rm x", false) == "rm"
+    assert bash_grant_key("/usr/bin/nice git status", false) == "/usr/bin/nice git status"
+    assert bash_grant_key("timeout -- 5 git status", false) == "timeout -- 5 git status"
+    assert bash_grant_key("git log -c", false) == "git"
+    assert bash_grant_key("git bisect start", false) == "git"
+    assert bash_grant_key("rsync -avz a b", false) == "rsync"
+    assert bash_grant_key("tar -xzf a.tar", false) == "tar"
+    assert bash_grant_key("git status && rm -rf x", false) == "git status && rm -rf x"
+    assert bash_grant_key("git log | head", false) == "git log | head"
+    assert bash_grant_key("FOO=1 git log", false) == "FOO=1 git log"
+    assert bash_grant_key("git log > out", false) == "git log > out"
+    assert bash_grant_key("git $(whoami)", false) == "git $(whoami)"
+    assert bash_grant_key("sudo rm -rf /", true) == "sudo rm -rf /"
+    assert bash_grant_key("git add src/*.go", false) == "git"
+    assert bash_grant_key("rg foo *.go", false) == "rg foo *.go"
+    assert bash_grant_key("git add *.go", false) == "git add *.go"
+}
+
 pub fn default_blocked_commands() -> Vec<str> {
     [
         "alias", "aria2c", "axel", "chrome", "curl", "curlie", "firefox", "http-prompt", "httpie", "links", "lynx", "nc", "safari", "scp", "ssh", "telnet", "w3m", "wget", "xh",
