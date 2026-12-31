@@ -180,10 +180,43 @@ pub fn transcript_history(messages: Vec<session.Message>) -> Vec<provider.ChatMe
 }
 
 
+/// One user-provided prompt attachment. Text attachments are already expanded
+/// into the prompt wire; binary image/audio attachments become typed provider
+/// content parts after model-capability filtering.
 @derive(std.Eq, std.Show)
+pub struct PromptAttachment {
+    pub file_path: str = "",
+    pub file_name: str = "",
+    pub mime_type: str = "",
+    pub text_content: str = "",
+    pub binary_content: Vec<u8> = [],
+}
+
+
+priv fn multimodal_user_message(prompt: str, attachments: Vec<PromptAttachment>, selection: provider.Selection) -> provider.ChatMessage {
+    let parts: Vec<provider.ChatContentPart> = []
+    let binary_parts = 0u64
+    let has_binary_attachment = false
+    for att in attachments {
+        if att.binary_content.len() == 0u64 { continue }
+        has_binary_attachment = true
+        if att.mime_type.starts_with("image/") && selection.supports_vision {
+            let data_url = "data:${att.mime_type};base64,"
+            data_url.push(std.enc.base64_str(att.binary_content, std.enc.Base64.Standard))
+            parts.push(provider.ChatContentPart { type: "image_url", image_url: .Some(provider.ChatImageUrl { url: data_url.clone() }) })
+            binary_parts += 1u64
+        }
+    }
+    if !has_binary_attachment { return provider.user_message(prompt) }
+    let ordered: Vec<provider.ChatContentPart> = [provider.ChatContentPart { type: "text", text: prompt.clone() }]
+    for part in parts { ordered.push(part.clone()) }
+    provider.ChatMessage { role: "user", content: .None, content_parts: ordered }
+}
+
 pub struct RunInput {
     pub selection: provider.Selection,
     pub prompt: str = "",
+    pub attachments: Vec<PromptAttachment> = [],
     pub root: str = "",
     pub mode: str = "",
     pub reasoning_effort: str = "",
@@ -2476,7 +2509,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
     for message in initial_history {
         messages.push(message.clone())
     }
-    messages.push(provider.user_message(prompt))
+    messages.push(multimodal_user_message(prompt, input.attachments, selection))
     let steps: u64 = 0
     let tool_calls: u64 = 0
     let events: Vec<TranscriptEvent> = []

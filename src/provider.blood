@@ -20,6 +20,31 @@ pub struct ChatToolCall {
     pub function: ToolCallFunction = ToolCallFunction {},
 }
 
+@derive(std.Eq, std.Show, std.Json)
+pub struct ChatImageUrl {
+    pub url: str = "",
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct ChatInputAudio {
+    pub data: str = "",
+    pub format: str = "",
+}
+
+/// One typed OpenAI-compatible content part. Binary image/audio parts are
+/// carried internally through `content_parts` and rewritten onto the standard
+/// `content` array by `encode_chat_payload`.
+@derive(std.Eq, std.Show, std.Json)
+pub struct ChatContentPart {
+    pub type: str = "",
+    @std.Json(omit_empty: true)
+    pub text: str = "",
+    @std.Json(omit_empty: true)
+    pub image_url: Option<ChatImageUrl> = .None,
+    @std.Json(omit_empty: true)
+    pub input_audio: Option<ChatInputAudio> = .None,
+}
+
 /// One OpenAI-compatible request message. Optional and empty fields are omitted
 /// so user, assistant, and tool-result messages can share one representation.
 @derive(std.Eq, std.Show, std.Json)
@@ -27,6 +52,8 @@ pub struct ChatMessage {
     pub role: str = "",
     @std.Json(omit_empty: true)
     pub content: Option<str>,
+    @std.Json(omit_empty: true)
+    pub content_parts: Vec<ChatContentPart> = [],
     @std.Json(omit_empty: true)
     pub tool_calls: Vec<ChatToolCall> = [],
     @std.Json(omit_empty: true)
@@ -944,8 +971,59 @@ priv fn merge_extra_body(selection: Selection, payload: str) -> str fails { Prov
     std.json.encode(merged)
 }
 
+priv fn rewrite_message_content_parts(value: std.json.Value) -> std.json.Value {
+    if value is .Object { keys, values } {
+        let parts_value: Option<std.json.Value> = .None
+        for index in 0u64..keys.len() {
+            if keys[index] == "content_parts" && values[index] is .List { items } {
+                if items.len() > 0u64 { parts_value = .Some(values[index].clone()) }
+            }
+        }
+        if parts_value is .Some(parts) {
+            let out_keys = std.buf.new<str>()
+            let out_values = std.buf.new<std.json.Value>()
+            for index in 0u64..keys.len() {
+                if keys[index] == "content" || keys[index] == "content_parts" { continue }
+                out_keys.push(keys[index].clone())
+                out_values.push(values[index].clone())
+            }
+            out_keys.push("content")
+            out_values.push(parts.clone())
+            return .Object { keys: out_keys, values: out_values }
+        }
+    }
+    value.clone()
+}
+
+priv fn rewrite_messages_content_parts(value: std.json.Value) -> std.json.Value {
+    if value is .List { items } {
+        let out = std.buf.new<std.json.Value>()
+        for index in 0u64..items.len() { out.push(rewrite_message_content_parts(items[index].clone())) }
+        return .List { items: out }
+    }
+    value.clone()
+}
+
+priv fn rewrite_chat_content_parts(encoded: str) -> str fails { std.json.Bad } {
+    let value = std.json.decode_value_bytes(encoded, std.json.MAX_VALUE_DEPTH)?
+    if value is .Object { keys, values } {
+        let out_keys = std.buf.new<str>()
+        let out_values = std.buf.new<std.json.Value>()
+        for index in 0u64..keys.len() {
+            out_keys.push(keys[index].clone())
+            if keys[index] == "messages" {
+                out_values.push(rewrite_messages_content_parts(values[index].clone()))
+            } else {
+                out_values.push(values[index].clone())
+            }
+        }
+        return std.json.encode(std.json.Value.Object { keys: out_keys, values: out_values })
+    }
+    encoded.clone()
+}
+
 pub fn encode_chat_payload(selection: Selection, request: ChatRequest) -> str fails { ProviderError, std.json.Bad } {
-    merge_extra_body(selection, std.json.encode(request))?
+    merge_extra_body(selection, rewrite_chat_content_parts(std.json.encode(request))?)?
 }
 
 /// Execute one provider HTTP request with bounded upstream-style transient

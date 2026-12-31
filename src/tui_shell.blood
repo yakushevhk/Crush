@@ -32,6 +32,7 @@ pub struct TuiAgentJob {
     pub hidden_user: bool = false,
     pub attachment_wire_suffix: str = "",
     pub attachment_names: Vec<str> = [],
+    pub prompt_attachments: Vec<agent.PromptAttachment> = [],
     pub mcp_prompt_request: bool = false,
     pub mcp_prompt_server: str = "",
     pub mcp_prompt_name: str = "",
@@ -80,6 +81,7 @@ priv struct TuiAttachment {
     file_name: str = "",
     mime_type: str = "",
     text_content: str = "",
+    binary_content: Vec<u8> = [],
 }
 
 priv struct TuiShellState {
@@ -105,6 +107,8 @@ priv struct TuiShellState {
     small_provider: str = "",
     small_model_id: str = "",
     small_model_title: str = "",
+    supports_vision: bool = false,
+    supports_audio: bool = false,
     global_provider: str = "",
     global_model_id: str = "",
     global_model_title: str = "",
@@ -2495,6 +2499,120 @@ priv fn large_paste_mime_type(content: str) -> str {
     if binary { "application/octet-stream" } else { "text/plain; charset=utf-8" }
 }
 
+
+priv fn pasted_path_is_file(path: str) -> bool needs { std.sys.Fs } {
+    let stat = try { std.sys.Fs.stat(path)? } catch {
+        std.sys.IoError { .. } => return false,
+    }
+    !(stat.kind is std.sys.FileKind.Dir)
+}
+
+priv fn pasted_path_stat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    try {
+        .Some(std.sys.Fs.stat(path)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+}
+
+priv fn pasted_attempt_stat(text: str) -> bool needs { std.sys.Fs } {
+    for path in text.split("\n") {
+        if !pasted_path_is_file(path) { return false }
+    }
+    true
+}
+
+priv fn pasted_bytes_to_string(move bytes: std.bytes.Bytes) -> str {
+    std.bytes.Bytes.into_str_lossy(move bytes)
+}
+
+priv fn unix_parse_pasted_files(text: str) -> Vec<str> {
+    if text.trim().is_empty() { return [] }
+    let paths: Vec<str> = []
+    let current = std.bytes.Bytes.new()
+    let escaped = false
+    let i = 0u64
+    while i < text.len() {
+        let ch = text.byte(i)
+        if escaped {
+            current.push_byte(ch)
+            escaped = false
+        } else if ch == 0x5cu8 {
+            if i == text.len() - 1u64 {
+                current.push_byte(ch)
+            } else {
+                escaped = true
+            }
+        } else if ch == 0x20u8 {
+            if current.len() > 0u64 {
+                paths.push(pasted_bytes_to_string(move current))
+                current = std.bytes.Bytes.new()
+            }
+        } else {
+            current.push_byte(ch)
+        }
+        i += 1u64
+    }
+    if escaped { current.push_byte(0x5cu8) }
+    if current.len() > 0u64 { paths.push(pasted_bytes_to_string(move current)) }
+    paths
+}
+
+priv fn parse_pasted_files(raw: str) -> Vec<str> needs { std.sys.Fs } {
+    let text = raw.trim().replace("\x00", "")
+    if pasted_attempt_stat(text) { return text.split("\n") }
+    unix_parse_pasted_files(text)
+}
+
+priv fn is_pasted_image_path(path: str) -> bool {
+    let lower = path.lower()
+    lower.ends_with(".jpg") || lower.ends_with(".jpeg") || lower.ends_with(".png")
+}
+
+priv fn is_pasted_audio_path(path: str) -> bool {
+    let lower = path.lower()
+    lower.ends_with(".mp3") || lower.ends_with(".wav") || lower.ends_with(".m4a") || lower.ends_with(".aac") || lower.ends_with(".ogg") || lower.ends_with(".flac")
+}
+
+priv fn pasted_paths_all_valid(paths: Vec<str>) -> bool needs { std.sys.Fs } {
+    if paths.len() == 0u64 { return false }
+    for path in paths {
+        if pasted_path_stat(path) is .None { return false }
+        if !is_pasted_image_path(path) && !is_pasted_audio_path(path) { return false }
+    }
+    true
+}
+
+priv fn sniff_binary_mime(bytes: Vec<u8>) -> str {
+    if bytes.len() >= 8u64 && bytes[0] == 0x89u8 && bytes[1] == 0x50u8 && bytes[2] == 0x4eu8 && bytes[3] == 0x47u8 { return "image/png" }
+    if bytes.len() >= 3u64 && bytes[0] == 0xffu8 && bytes[1] == 0xd8u8 && bytes[2] == 0xffu8 { return "image/jpeg" }
+    if bytes.len() >= 12u64 && bytes[0] == 0x52u8 && bytes[1] == 0x49u8 && bytes[2] == 0x46u8 && bytes[3] == 0x46u8 && bytes[8] == 0x57u8 && bytes[9] == 0x41u8 && bytes[10] == 0x56u8 && bytes[11] == 0x45u8 { return "audio/x-wav" }
+    if bytes.len() >= 3u64 && bytes[0] == 0x49u8 && bytes[1] == 0x44u8 && bytes[2] == 0x33u8 { return "audio/mpeg" }
+    if bytes.len() >= 4u64 && bytes[0] == 0x4fu8 && bytes[1] == 0x67u8 && bytes[2] == 0x67u8 && bytes[3] == 0x53u8 { return "application/ogg" }
+    if bytes.len() >= 4u64 && bytes[0] == 0x66u8 && bytes[1] == 0x4cu8 && bytes[2] == 0x61u8 && bytes[3] == 0x43u8 { return "audio/flac" }
+    "application/octet-stream"
+}
+
+priv fn attachment_icon(mime_type: str, file_name: str) -> str {
+    if mime_type.starts_with("image/") || is_pasted_image_path(file_name) { "■" } else { "≡" }
+}
+
+priv fn make_file_paste_attachment(path: str) -> Option<TuiAttachment> needs { std.sys.Fs } {
+    if pasted_path_stat(path) is .Some(stat) {
+        if stat.kind is std.sys.FileKind.Dir { return .None }
+        if stat.len > 5_242_880u64 { return .None }
+    } else {
+        return .None
+    }
+    let bytes = try {
+        std.sys.Fs.read_regular_bounded(path, 5_242_881u64)?
+    } catch {
+        std.sys.IoError { .. } => return .None,
+    }
+    let data = std.bytes.Bytes.into_vec(move bytes)
+    .Some(TuiAttachment { file_path: path.clone(), file_name: attachment_basename(path), mime_type: sniff_binary_mime(data), binary_content: data.clone() })
+}
+
 priv fn paste_exceeded_upstream_threshold(content: str) -> bool {
     let line_count = 0u64
     let col_count = 0u64
@@ -2560,6 +2678,14 @@ priv fn prompt_with_text_attachments(prompt: str, attachments: Vec<TuiAttachment
     out
 }
 
+priv fn paste_prompt_attachments(attachments: Vec<TuiAttachment>) -> Vec<agent.PromptAttachment> {
+    let out: Vec<agent.PromptAttachment> = []
+    for att in attachments {
+        out.push(agent.PromptAttachment { file_path: att.file_path.clone(), file_name: att.file_name.clone(), mime_type: att.mime_type.clone(), text_content: att.text_content.clone(), binary_content: att.binary_content.clone() })
+    }
+    out
+}
+
 priv fn has_text_paste_attachment(state: TuiShellState) -> bool {
     for att in state.paste_attachments {
         if attachment_is_text(att) { return true }
@@ -2570,7 +2696,7 @@ priv fn has_text_paste_attachment(state: TuiShellState) -> bool {
 priv fn render_attachment_chip<Msg>(mut v: tui.View<Msg>, att: TuiAttachment) {
     let name = attachment_basename(att.file_name)
     v.span(" ", tui.Style { background: ansi256(49u8) })
-    v.span("≡", tui.Style { foreground: ansi256(237u8), background: ansi256(49u8) })
+    v.span(attachment_icon(att.mime_type, att.file_name), tui.Style { foreground: ansi256(237u8), background: ansi256(49u8) })
     v.span(" ", tui.Style { background: ansi256(49u8) })
     v.span(" ", tui.Style { background: ansi256(102u8) })
     v.span(name, tui.Style { foreground: ansi256(255u8), background: ansi256(102u8) })
@@ -2583,7 +2709,7 @@ priv fn render_attachment_chip<Msg>(mut v: tui.View<Msg>, att: TuiAttachment) {
 
 priv fn render_transcript_attachment_chip<Msg>(mut v: tui.View<Msg>, name: str) {
     v.span(" ", tui.Style { background: ansi256(49u8) })
-    v.span("≡", tui.Style { foreground: ansi256(237u8), background: ansi256(49u8) })
+    v.span(attachment_icon("", name), tui.Style { foreground: ansi256(237u8), background: ansi256(49u8) })
     v.span(" ", tui.Style { background: ansi256(49u8) })
     v.span(" ", tui.Style { background: ansi256(102u8) })
     v.span(name, tui.Style { foreground: ansi256(255u8), background: ansi256(102u8) })
@@ -3190,11 +3316,21 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             v.span(" ", ansi_style(59u8))
             v.span(repeat_piece("─", dash_count), ansi_style(237u8))
         }
+    } else if line.starts_with("┃USERBLANK┃") {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("│", ansi_style(63u8))
+        }
     } else if line.starts_with("┃ATTACH┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span("│", ansi_style(63u8))
             v.span(" ", tui.Style {})
-            render_transcript_attachment_chip(mut v, line[12u64..line.len()])
+            let first_chip = true
+            let attachment_chip_names = line[12u64..line.len()].clone()
+            for chip_name in attachment_chip_names.split("\u{1f}") {
+                if !first_chip { v.span(" ", tui.Style {}) }
+                render_transcript_attachment_chip(mut v, chip_name)
+                first_chip = false
+            }
         }
     } else if line.starts_with("┃USER┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -6644,11 +6780,15 @@ priv fn tui_start_agent_prompt_ex(mut state: TuiShellState, prompt: str, instruc
         if !prompt.is_empty() || !has_attachments {
             tui_push_line(mut state, "┃USER┃$prompt")
         }
-        for att in state.paste_attachments {
-            if attachment_is_text(att) {
-                tui_push_line(mut state, "┃ATTACH┃${att.file_name}")
-            }
+        if !prompt.is_empty() && state.paste_attachments.len() > 0u64 {
+            tui_push_line(mut state, "┃USERBLANK┃")
         }
+        let attachment_row_names = ""
+        for att in state.paste_attachments {
+            if !attachment_row_names.is_empty() { attachment_row_names.push("\u{1f}") }
+            attachment_row_names.push(att.file_name)
+        }
+        if !attachment_row_names.is_empty() { tui_push_line(mut state, "┃ATTACH┃$attachment_row_names") }
         tui_push_line(mut state, "")
     } else if prompt == "/compact" {
         tui_push_line(mut state, "")
@@ -6668,7 +6808,7 @@ priv fn tui_start_agent_prompt_ex(mut state: TuiShellState, prompt: str, instruc
     let attachment_wire_suffix = text_attachments_wire_suffix(state.paste_attachments)
     let attachment_names: Vec<str> = []
     for att in state.paste_attachments {
-        if attachment_is_text(att) { attachment_names.push(att.file_name.clone()) }
+        attachment_names.push(att.file_name.clone())
     }
     let provider_prompt = prompt.clone()
     provider_prompt.push(attachment_wire_suffix)
@@ -6681,7 +6821,7 @@ priv fn tui_start_agent_prompt_ex(mut state: TuiShellState, prompt: str, instruc
     if !turn_model.model.is_empty() {
         tui_set_session_pin(mut state, state.session, turn_model.provider, turn_model.model)
     }
-    if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone(), meta: prompt != "/compact", inprocess, prompt: prompt.clone(), data_dir: state.data_dir.clone(), requested_session, continue_recent, model: tui_large_model_override(state), small_model: tui_small_model_override(state), mode: state.mode.clone(), instructions: instructions.clone(), compaction_preview, hidden_user: hide_user, attachment_wire_suffix, attachment_names }) is .Ok {
+    if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone(), meta: prompt != "/compact", inprocess, prompt: prompt.clone(), data_dir: state.data_dir.clone(), requested_session, continue_recent, model: tui_large_model_override(state), small_model: tui_small_model_override(state), mode: state.mode.clone(), instructions: instructions.clone(), compaction_preview, hidden_user: hide_user, attachment_wire_suffix, attachment_names, prompt_attachments: paste_prompt_attachments(state.paste_attachments) }) is .Ok {
         randomize_tui_placeholders(mut state)
         tui_sync_animation_clock(state, anim_sink)
         state.agent_busy = true
@@ -8515,11 +8655,15 @@ priv fn tui_transcript_lines(data_dir: str, id: str, custom_tools: Vec<config.Na
                 }
                 if (try std.json.Value.parse(msg.metadata_json)) is .Ok(metadata) {
                     if (try metadata.get("crush_paste_attachments")) is .Ok(attachments) && attachments.is_array() {
+                        if attachments.len() > 0u64 && !msg.content.trim().is_empty() { lines.push("┃USERBLANK┃") }
+                        let attachment_row_names = ""
                         for i in 0u64..attachments.len() {
                             if (attachments.at(i) ?? std.json.Value.Null).as_str() is .Some(name) {
-                                lines.push("┃ATTACH┃$name")
+                                if !attachment_row_names.is_empty() { attachment_row_names.push("\u{1f}") }
+                                attachment_row_names.push(name)
                             }
                         }
+                        if !attachment_row_names.is_empty() { lines.push("┃ATTACH┃$attachment_row_names") }
                     }
                 }
                 lines.push("")
@@ -9103,6 +9247,7 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
                         hidden_user: job.hidden_user,
                         attachment_wire_suffix: job.attachment_wire_suffix.clone(),
                         attachment_names: job.attachment_names.clone(),
+                        prompt_attachments: job.prompt_attachments.clone(),
                     }, move bridge)
                 }
                 loop {
@@ -9528,12 +9673,45 @@ priv fn paste_span_has_end_marker(rx: [u8], off: u64, len: u64) -> bool {
     pos + 6u64 <= rx.len() && rx[pos] == 0x1Bu8 && rx[pos + 1u64] == 0x5Bu8 && rx[pos + 2u64] == 0x32u8 && rx[pos + 3u64] == 0x30u8 && rx[pos + 4u64] == 0x31u8 && rx[pos + 5u64] == 0x7Eu8
 }
 
-priv fn tui_apply_paste_text(mut state: TuiShellState, raw: str) -> tui.Action {
+priv fn tui_apply_paste_text(mut state: TuiShellState, raw: str) -> tui.Action needs { std.sys.Fs } {
     let dialog_input_open = state.commands_dialog_open || state.mcp_arguments_dialog_open || state.sessions_dialog_open || state.models_dialog_open || state.api_key_dialog_open || state.compact_dialog_open
     if !state.chat_focused && !dialog_input_open && !compact_inline_active(state) {
         if paste_exceeded_upstream_threshold(raw) {
             if raw.len() <= 5_242_880u64 {
                 state.paste_attachments.push(make_large_paste_attachment(state, raw))
+            }
+            return .Redraw
+        }
+        let pasted_paths = parse_pasted_files(raw)
+        if pasted_paths_all_valid(pasted_paths) {
+            let has_image = false
+            let has_audio = false
+            for path in pasted_paths {
+                if is_pasted_image_path(path) { has_image = true }
+                if is_pasted_audio_path(path) { has_audio = true }
+            }
+            if has_image && !state.supports_vision {
+                state.notice = "The current model does not support image attachments"
+                state.notice_warning = true
+                return .Redraw
+            }
+            if has_audio && !state.supports_audio {
+                state.notice = "The current model does not support audio attachments"
+                state.notice_warning = true
+                return .Redraw
+            }
+            let new_file_attachments: Vec<TuiAttachment> = []
+            for path in pasted_paths {
+                if make_file_paste_attachment(path) is .Some(att) {
+                    new_file_attachments.push(att)
+                }
+            }
+            while new_file_attachments.len() > 0u64 {
+                if (try new_file_attachments.pop()) is .Ok(att) {
+                    state.paste_attachments.push(att)
+                } else {
+                    break
+                }
             }
             return .Redraw
         }
@@ -11283,6 +11461,8 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let small_provider = ""
     let small_model_id = ""
     let configured_models: Vec<ModelPickerItem> = []
+    let initial_supports_vision = false
+    let initial_supports_audio = false
     let initial_custom_tools: Vec<config.NamedCustomTool> = []
     let initial_mcp_servers: Vec<config.NamedMcpServer> = []
     let initial_mcp_prompts: Vec<mcp_client.RemotePrompt> = []
@@ -11314,6 +11494,10 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
             if cfg.providers.lookup(provider_name) is .Some(provider_cfg) {
                 if provider_cfg.disable { continue }
                 for provider_model in provider_cfg.models {
+                    if provider_name == provider && provider_model.id == model_id {
+                        initial_supports_vision = provider_model.capabilities.vision
+                        initial_supports_audio = provider_model.capabilities.audio
+                    }
                     let title = if provider_model.name.is_empty() { provider_model.id.clone() } else { provider_model.name.clone() }
                     let configured_item = model_picker_item(provider_name, provider_model.id, title)
                     configured_item.sidebar_title = provider_model.name.clone()
@@ -11395,7 +11579,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let logo_step5 = logo_index
     let logo_step4 = try { std.rand.below(4)? } catch { std.os.Errno { .. } => 0u64 }
     let startup_mode = if options.mode == "normal" && initial_default_mode == "plan" { "plan" } else if options.mode == "normal" && !options.explicit_normal && (initial_default_mode == "yolo" || initial_default_mode == "sysadmin") { initial_default_mode.clone() } else { options.mode.clone() }
-    let state = TuiShellState { input: tui.TextInputState.multiline(), root: options.root, data_dir: options.data_dir, mode: startup_mode, agent_enabled: true, binary, session: options.session, model: options.model, provider: provider.clone(), model_id: model_id.clone(), small_provider, small_model_id, small_model_title, global_provider: provider.clone(), global_model_id: model_id.clone(), global_model_title: model_title.clone(), configured_models, recent_large_models, recent_small_models, custom_tools: initial_custom_tools, mcp_servers: initial_mcp_servers, mcp_prompts: initial_mcp_prompts, model_title, sidebar_model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), force_compact_mode: initial_force_compact_mode, transparent: initial_transparent, mouse_enabled: initial_mouse_enabled, api_key_config_path: config.global_data_config_path(), default_mode: initial_default_mode, project_default_mode: direct_project_default_mode(options.root), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") && !initial_transparent }
+    let state = TuiShellState { input: tui.TextInputState.multiline(), root: options.root, data_dir: options.data_dir, mode: startup_mode, agent_enabled: true, binary, session: options.session, model: options.model, provider: provider.clone(), model_id: model_id.clone(), small_provider, small_model_id, small_model_title, supports_vision: initial_supports_vision, supports_audio: initial_supports_audio, global_provider: provider.clone(), global_model_id: model_id.clone(), global_model_title: model_title.clone(), configured_models, recent_large_models, recent_small_models, custom_tools: initial_custom_tools, mcp_servers: initial_mcp_servers, mcp_prompts: initial_mcp_prompts, model_title, sidebar_model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), force_compact_mode: initial_force_compact_mode, transparent: initial_transparent, mouse_enabled: initial_mouse_enabled, api_key_config_path: config.global_data_config_path(), default_mode: initial_default_mode, project_default_mode: direct_project_default_mode(options.root), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") && !initial_transparent }
     randomize_tui_placeholders(mut state)
     if !state.session.is_empty() && state.session != "-" {
         state.lines = tui_transcript_lines(state.data_dir, state.session, state.custom_tools)
