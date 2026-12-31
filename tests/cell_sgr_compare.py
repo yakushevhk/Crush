@@ -54,8 +54,16 @@ def parse_cells(text):
                         style["reverse"] = False
                     elif code == 29:
                         style["strike"] = False
+                    elif 30 <= code <= 37:
+                        style["fg"] = code - 30
+                    elif 90 <= code <= 97:
+                        style["fg"] = code - 90 + 8
                     elif code == 39:
                         style["fg"] = None
+                    elif 40 <= code <= 47:
+                        style["bg"] = code - 40
+                    elif 100 <= code <= 107:
+                        style["bg"] = code - 100 + 8
                     elif code == 49:
                         style["bg"] = None
                     elif code == 38 and j + 2 < len(parts) and parts[j + 1] == 5:

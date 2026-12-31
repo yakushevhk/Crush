@@ -19,7 +19,7 @@ CASES = {
     },
     "custom_allow": {
         "tool": "demo_deploy",
-        "arguments": {"target": "staging", "count": 3, "note": "First line\nsecond line"},
+        "arguments": {"target": "staging", "count": 3, "note": "First \u001b[31mline\nsecond\u0001 line"},
         "config": {"custom_tools": {"demo_deploy": {
             "description": "Deploy the synthetic build.",
             "command": "printf deployed",
@@ -39,7 +39,7 @@ CASES = {
     },
     "custom_deny": {
         "tool": "demo_deploy",
-        "arguments": {"target": "staging", "count": 3, "note": "First line\nsecond line"},
+        "arguments": {"target": "staging", "count": 3, "note": "First \u001b[31mline\nsecond\u0001 line"},
         "config": {"custom_tools": {"demo_deploy": {
             "description": "Deploy the synthetic build.",
             "command": "printf deployed",
@@ -59,7 +59,7 @@ CASES = {
     },
     "custom_session": {
         "tool": "demo_deploy",
-        "arguments": {"target": "staging", "count": 3, "note": "First line\nsecond line"},
+        "arguments": {"target": "staging", "count": 3, "note": "First \u001b[31mline\nsecond\u0001 line"},
         "config": {"custom_tools": {"demo_deploy": {
             "description": "Deploy the synthetic build.",
             "command": "printf deployed",
@@ -229,7 +229,7 @@ def main():
     report = {
         "date": "2026-12-30",
         "purpose": "Prove approval, denial, session-grant execution lifecycles, and custom display-template rendering for MCP/custom tools after upstream-shaped permission dialogs.",
-        "method": "Paired real tmux sessions at 110x30 against the same project path. Each deterministic provider emits one fixed MCP/custom tool call; Enter accepts, session-grants, or denies the pending permission dialog depending on the case. Custom cases configure upstream display title/summary templates using plural, or, and truncate helpers plus multiline model input, so pending permission headlines and final transcript headers exercise template rendering. Decoded agent payloads are compared exactly and canonical cell+SGR comparison covers both pending and final screens. Only process-random placeholders, clock digits, and elapsed digits are normalized by the shared comparator.",
+        "method": "Paired real tmux sessions at 110x30 against the same project path. Each deterministic provider emits one fixed MCP/custom tool call; Enter accepts, session-grants, or denies the pending permission dialog depending on the case. Custom cases configure upstream display title/summary templates using plural, or, and truncate helpers plus multiline ANSI/control-bearing model input, so pending permission headlines exercise printable sanitization and final transcript headers exercise template rendering plus safe SGR color reflection. Decoded agent payloads are compared exactly and canonical cell+SGR comparison covers both pending and final screens. Only process-random placeholders, clock digits, and elapsed digits are normalized by the shared comparator.",
         "upstream_sha256": runtime.hashlib.sha256(upstream.read_bytes()).hexdigest(),
         "blood_sha256": runtime.hashlib.sha256(blood.read_bytes()).hexdigest(),
         "cases": cases,

@@ -1111,6 +1111,44 @@ priv fn queue_truncate_cells(text: str, max_cells: u64) -> str {
     out
 }
 
+priv fn ansi_csi_end(text: str, pos: u64) -> u64 {
+    if pos + 1u64 >= text.len() || text.byte(pos) != 27u8 || text.byte(pos + 1u64) != '[' { return 0u64 }
+    let end = pos + 2u64
+    while end < text.len() && text.byte(end) >= 0x30u8 && text.byte(end) <= 0x3fu8 { end += 1u64 }
+    while end < text.len() && text.byte(end) >= 0x20u8 && text.byte(end) <= 0x2fu8 { end += 1u64 }
+    if end < text.len() && text.byte(end) >= 0x40u8 && text.byte(end) <= 0x7eu8 { return end }
+    0u64
+}
+
+/// Truncate SGR-bearing text by terminal cells without counting recognized
+/// CSI control bytes. Other terminal-control families remain outside this
+/// measured subset.
+priv fn queue_truncate_terminal_ansi_cells(text: str, max_cells: u64) -> str {
+    if ui.tokens.str_width_with(tools.strip_ansi(text), .Wcwidth) <= max_cells { return text.clone() }
+    if max_cells <= 1u64 { return "…" }
+    let out = ""
+    let width: u64 = 0
+    let pos: u64 = 0
+    while pos < text.len() {
+        let csi_end = ansi_csi_end(text, pos)
+        if csi_end > pos {
+            out.push(text[pos..csi_end + 1u64].clone())
+            pos = csi_end + 1u64
+            continue
+        }
+        let decoded = std.text.decode_char_bounded(text, pos, text.len())
+        if decoded.len == 0u64 { break }
+        let piece = text[pos..pos + decoded.len].clone()
+        let piece_width = ui.tokens.str_width_with(piece, .Wcwidth)
+        if width + piece_width >= max_cells { break }
+        out.push(piece)
+        width += piece_width
+        pos += decoded.len
+    }
+    out.push("…")
+    out
+}
+
 priv fn compaction_in_progress(state: TuiShellState) -> bool {
     state.agent_busy && state.compaction_active
 }
@@ -5804,6 +5842,104 @@ priv fn tool_marker_parts(line: str, prefix: str) -> (str, str) {
     (rest, "")
 }
 
+priv fn ansi_csi_values(text: str) -> Vec<u64> {
+    let values: Vec<u64> = []
+    let value: u64 = 0
+    let have_digit = false
+    for index in 0u64..text.len() {
+        let byte = text.byte(index)
+        if byte >= '0' && byte <= '9' {
+            value = value * 10u64 + (byte - '0').to_u64()
+            have_digit = true
+        } else if byte == ';' {
+            values.push(if have_digit { value } else { 0u64 })
+            value = 0
+            have_digit = false
+        }
+    }
+    values.push(if have_digit { value } else { 0u64 })
+    values
+}
+
+priv fn ansi_color_index(code: u64) -> Option<u8> {
+    if code >= 30u64 && code <= 37u64 { return .Some((code - 30u64).to_u8()) }
+    if code >= 90u64 && code <= 97u64 { return .Some((code - 90u64 + 8u64).to_u8()) }
+    .None
+}
+
+/// Render ANSI SGR-bearing tool text as safe styled spans. Cursor movement and
+/// other terminal controls are still dropped, but color/attribute SGR embedded
+/// by upstream-compatible custom templates is reflected in the cells.
+priv fn push_terminal_ansi_spans<Msg>(mut v: tui.View<Msg>, text: str, base: tui.Style) {
+    let style = base
+    let start: u64 = 0
+    let pos: u64 = 0
+    while pos < text.len() {
+        if text.byte(pos) == 27u8 && pos + 1u64 < text.len() && text.byte(pos + 1u64) == '[' {
+            let end = ansi_csi_end(text, pos)
+            if end > pos {
+                if start < pos { v.span(text[start..pos].clone(), style) }
+                if text.byte(end) == 'm' {
+                    let codes = ansi_csi_values(text[pos + 2u64..end].clone())
+                    let index: u64 = 0
+                    while index < codes.len() {
+                        let code = codes[index]
+                        if code == 0u64 {
+                            style = tui.Style {}
+                        } else if code == 1u64 {
+                            style.bold = true
+                        } else if code == 3u64 {
+                            style.italic = true
+                        } else if code == 4u64 {
+                            style.underline = true
+                        } else if code == 7u64 {
+                            style.reverse = true
+                        } else if code == 9u64 {
+                            style.strike = true
+                        } else if code == 22u64 {
+                            style.bold = false
+                        } else if code == 23u64 {
+                            style.italic = false
+                        } else if code == 24u64 {
+                            style.underline = false
+                        } else if code == 27u64 {
+                            style.reverse = false
+                        } else if code == 29u64 {
+                            style.strike = false
+                        } else if code == 39u64 {
+                            style.foreground = ui.tokens.PackedColor.default()
+                        } else if code == 49u64 {
+                            style.background = ui.tokens.PackedColor.default()
+                        } else if ansi_color_index(code) is .Some(color) {
+                            style.foreground = ansi256(color)
+                        } else if code >= 40u64 && code <= 47u64 {
+                            style.background = ansi256((code - 40u64).to_u8())
+                        } else if code >= 100u64 && code <= 107u64 {
+                            style.background = ansi256((code - 100u64 + 8u64).to_u8())
+                        } else if code == 38u64 || code == 48u64 {
+                            let foreground = code == 38u64
+                            if index + 2u64 < codes.len() && codes[index + 1u64] == 5u64 {
+                                if foreground { style.foreground = ansi256(codes[index + 2u64].to_u8()) } else { style.background = ansi256(codes[index + 2u64].to_u8()) }
+                                index += 2u64
+                            } else if index + 4u64 < codes.len() && codes[index + 1u64] == 2u64 {
+                                let rgb = ui.tokens.PackedColor.rgb(codes[index + 2u64].to_u8(), codes[index + 3u64].to_u8(), codes[index + 4u64].to_u8())
+                                if foreground { style.foreground = rgb } else { style.background = rgb }
+                                index += 4u64
+                            }
+                        }
+                        index += 1u64
+                    }
+                }
+                pos = end + 1u64
+                start = pos
+                continue
+            }
+        }
+        pos += 1u64
+    }
+    if start < text.len() { v.span(text[start..text.len()].clone(), style) }
+}
+
 priv fn push_tool_header_line<Msg>(mut v: tui.View<Msg>, status: str, tool_name: str, param: str, wrap_width: u64) {
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         v.span("  ", tui.Style {})
@@ -5812,7 +5948,7 @@ priv fn push_tool_header_line<Msg>(mut v: tui.View<Msg>, status: str, tool_name:
         let custom_display = tool_name.starts_with("crush-custom-display:")
         let display_name = if custom_display { tool_name[21u64..tool_name.len()].clone() } else { tool_display_name(tool_name) }
         if custom_display || mcp_tool_display_name(tool_name).is_empty() {
-            v.span(display_name, ansi_style(39u8))
+            push_terminal_ansi_spans(mut v, display_name, ansi_style(39u8))
         } else {
             let rest = tool_name[5u64..tool_name.len()].clone()
             if (try rest.find("__")) is .Ok(separator) {
@@ -5830,9 +5966,14 @@ priv fn push_tool_header_line<Msg>(mut v: tui.View<Msg>, status: str, tool_name:
         if !param.is_empty() {
             v.span(" ", tui.Style {})
             let capped_width = if wrap_width > 2u64 { wrap_width - 2u64 } else { 1u64 }
-            let prefix_width = 3u64 + ui.tokens.str_width_with(display_name, .Wcwidth)
+            let display_width = if custom_display { ui.tokens.str_width_with(tools.strip_ansi(display_name), .Wcwidth) } else { ui.tokens.str_width_with(display_name, .Wcwidth) }
+            let prefix_width = 3u64 + display_width
             let param_width = if capped_width > prefix_width { capped_width - prefix_width } else { 0u64 }
-            v.span(queue_truncate_cells(param, param_width), ansi_style(59u8))
+            if custom_display {
+                push_terminal_ansi_spans(mut v, queue_truncate_terminal_ansi_cells(param, param_width), ansi_style(59u8))
+            } else {
+                v.span(queue_truncate_cells(param, param_width), ansi_style(59u8))
+            }
         }
     }
 }
@@ -9184,6 +9325,13 @@ test "json permission colors follow upstream chroma roles" {
 test "mcp tool display uses server arrow title shape" {
     assert mcp_tool_display_name("mcp__permsrv__payload") == "Permsrv → Payload"
     assert tool_display_name("demo_deploy") == "Demo Deploy"
+}
+
+test "terminal ANSI truncation ignores CSI control bytes" {
+    assert queue_truncate_terminal_ansi_cells("ab\u{1b}[31mcdef", 4u64) == "ab\u{1b}[31mc…"
+    assert queue_truncate_terminal_ansi_cells("ab\u{1b}[31mc", 10u64) == "ab\u{1b}[31mc"
+    let values = ansi_csi_values("38;5;204")
+    assert values.len() == 3u64 && values[0] == 38u64 && values[1] == 5u64 && values[2] == 204u64
 }
 
 test "custom display templates shape transcript tool headers" {
