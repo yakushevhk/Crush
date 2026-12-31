@@ -196,6 +196,7 @@ priv struct TuiShellState {
     models_type_small: bool = false,
     api_key_dialog_open: bool = false,
     api_key_input: str = "",
+    api_key_input_cursor: u64 = 0,
     api_key_state: u64 = 0,
     api_key_verify_ticks: u64 = 0,
     api_key_provider: str = "",
@@ -4566,22 +4567,34 @@ priv fn render_api_key_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, w
             v.span(repeat_piece("╱", slash_count), ansi_style(63u8))
         }
         v.text("")
-        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-            v.span(" ", tui.Style {})
-            if state.api_key_state == 1u64 {
-                v.span(api_key_spinner(state.animation_frame), ansi_style(49u8))
-                v.span(" ", tui.Style {})
-            } else if state.api_key_state == 2u64 {
-                v.span("✓ ", ansi_style(49u8))
-            } else if state.api_key_state == 3u64 {
-                v.span("E ", ansi_style(204u8))
-            } else {
-                v.span("> ", ansi_style(49u8))
-            }
+        if state.api_key_state == 0u64 || state.api_key_state == 3u64 {
+            let key_content = if state.api_key_input.is_empty() && state.api_key_state == 0u64 { "Paste your key..." } else { state.api_key_input }
+            let key_display = if state.api_key_state == 3u64 { " E ${key_content}" } else { " > ${key_content}" }
+            v.input_box("api-key-input", key_display, cursor_col: (3u64 + state.api_key_input_cursor).to_u32())
+            v.input_span(1u32, 1u32, ansi_style(if state.api_key_state == 3u64 { 204u8 } else { 86u8 }))
+            let key_cursor = if state.api_key_input.is_empty() { 0u64 } else { std.num.min(state.api_key_input_cursor, key_content.len()) }
             if state.api_key_input.is_empty() && state.api_key_state == 0u64 {
-                v.span("Paste your key...", ansi_style(59u8))
+                v.input_span(3u32, key_content.len().to_u32(), ansi_style(59u8))
+            } else if key_cursor < key_content.len() {
+                if key_cursor > 0u64 {
+                    v.input_span(3u32, key_cursor.to_u32(), ansi_style(255u8))
+                }
+                if key_cursor + 1u64 < key_content.len() {
+                    v.input_span((3u64 + key_cursor + 1u64).to_u32(), (key_content.len() - key_cursor - 1u64).to_u32(), ansi_style(255u8))
+                }
             } else {
-                v.span(state.api_key_input, ansi_style(251u8))
+                v.input_span(3u32, key_content.len().to_u32(), ansi_style(255u8))
+            }
+        } else {
+            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                v.span(" ", tui.Style {})
+                if state.api_key_state == 1u64 {
+                    v.span(api_key_spinner(state.animation_frame), ansi_style(49u8))
+                    v.span(" ", tui.Style {})
+                } else {
+                    v.span("✓ ", ansi_style(49u8))
+                }
+                v.span(state.api_key_input, ansi_style(255u8))
             }
         }
         v.text("")
@@ -8923,6 +8936,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             if code == terminal.KEY_ESCAPE {
                 state.api_key_dialog_open = false
                 state.api_key_input = ""
+                state.api_key_input_cursor = 0u64
                 state.api_key_state = 0u64
                 state.api_key_verify_ticks = 0u64
                 return .Redraw
@@ -8936,14 +8950,52 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 }
                 return .Redraw
             }
+            if state.api_key_state == 2u64 { return .Redraw }
+            if code == terminal.KEY_LEFT || (code == 'b' && (mods & terminal.MOD_CTRL) != 0) {
+                if state.api_key_input_cursor > 0u64 { state.api_key_input_cursor -= 1u64 }
+                return .Redraw
+            }
+            if code == terminal.KEY_RIGHT || (code == 'f' && (mods & terminal.MOD_CTRL) != 0) {
+                if state.api_key_input_cursor < state.api_key_input.len() { state.api_key_input_cursor += 1u64 }
+                return .Redraw
+            }
+            if code == terminal.KEY_HOME {
+                state.api_key_input_cursor = 0u64
+                return .Redraw
+            }
+            if code == terminal.KEY_END {
+                state.api_key_input_cursor = state.api_key_input.len()
+                return .Redraw
+            }
             if code == terminal.KEY_BACKSPACE {
-                if state.api_key_input.len() > 0u64 {
-                    state.api_key_input = state.api_key_input[..state.api_key_input.len() - 1u64].clone()
+                if state.api_key_input_cursor > 0u64 {
+                    let cursor = state.api_key_input_cursor
+                    let edited = ""
+                    edited.push(state.api_key_input[..cursor - 1u64])
+                    edited.push(state.api_key_input[cursor..])
+                    state.api_key_input = edited
+                    state.api_key_input_cursor = cursor - 1u64
+                }
+                return .Redraw
+            }
+            if code == terminal.KEY_DELETE {
+                if state.api_key_input_cursor < state.api_key_input.len() {
+                    let cursor = state.api_key_input_cursor
+                    let edited = ""
+                    edited.push(state.api_key_input[..cursor])
+                    edited.push(state.api_key_input[cursor + 1u64..])
+                    state.api_key_input = edited
                 }
                 return .Redraw
             }
             if code >= 32u32 && code < 127u32 && (mods & terminal.MOD_CTRL) == 0 {
-                state.api_key_input.push_char(std.text.Char(code))
+                let cursor = std.num.min(state.api_key_input_cursor, state.api_key_input.len())
+                let edited = ""
+                edited.push(state.api_key_input[..cursor])
+                edited.push_char(std.text.Char(code))
+                edited.push(state.api_key_input[cursor..])
+                state.api_key_input = edited
+                state.api_key_input_cursor = cursor + 1u64
                 return .Redraw
             }
             return .Redraw
@@ -8993,6 +9045,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                     state.models_scroll_offset = 0u64
                     state.api_key_dialog_open = true
                     state.api_key_input = ""
+                    state.api_key_input_cursor = 0u64
                     state.api_key_state = 0u64
                     state.api_key_verify_ticks = 0u64
                     state.api_key_provider = selected.provider.clone()
