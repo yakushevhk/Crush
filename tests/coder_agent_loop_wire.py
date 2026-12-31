@@ -69,7 +69,7 @@ class LoopHandler(bp.BenchHandler):
         self.wfile.write(body)
 
 
-def run_side(binary, side_root, port):
+def run_side(binary, side_root, port, configured_max=None):
     side_root.mkdir(parents=True)
     project = bp.make_project(side_root, port)
     cfg_path = project / "crush.json"
@@ -77,6 +77,8 @@ def run_side(binary, side_root, port):
     cfg["providers"]["local"]["models"] = [{"id": "synthetic-model"}, {"id": "large-model"}, {"id": "small-model"}]
     cfg["models"]["large"]["model"] = "large-model"
     cfg["models"]["small"] = {"provider": "local", "model": "small-model"}
+    if configured_max is not None:
+        cfg.setdefault("options", {})["max_subagent_steps"] = configured_max
     cfg_path.write_text(json.dumps(cfg))
     (project / "a.txt").write_text("fixture alpha\nfixture beta\n")
     data = side_root / "data"
@@ -117,11 +119,11 @@ def main():
     thread.start()
     cases = {}
     try:
-        for name, with_text in [("silent", False), ("last_words", True)]:
+        for name, with_text, configured_max in [("silent", False, None), ("last_words", True, None), ("zero_default", False, 0), ("negative_default", False, -5)]:
             LoopHandler.with_text = with_text
             LoopHandler.payloads = []
-            up_proc, up_payloads, up_project, up_data = run_side(upstream_bin, root / name / "up", server.server_port)
-            blood_proc, blood_payloads, blood_project, blood_data = run_side(blood_bin, root / name / "bl", server.server_port)
+            up_proc, up_payloads, up_project, up_data = run_side(upstream_bin, root / name / "up", server.server_port, configured_max)
+            blood_proc, blood_payloads, blood_project, blood_data = run_side(blood_bin, root / name / "bl", server.server_port, configured_max)
             up_agent = [payload for payload in up_payloads if payload.get("tools")]
             blood_agent = [payload for payload in blood_payloads if payload.get("tools")]
             up_norm = [filewire.normalize_json(payload, up_project, up_data) for payload in up_agent]
@@ -158,9 +160,9 @@ def main():
         "blood_sha256": sha256(blood_bin),
         "cases": cases,
         "structural": structural,
-        "scope": "physical paired noninteractive loopback proof at exact upstream SHA. The child repeats the same view call and receives the same result; upstream/Blood must stop after the ten-step repeated-call window rather than the 350-step subagent budget. The last_words case also proves the exact `Its last output before stopping` suffix. Complete decoded payloads are compared after only machine-specific project/data-path normalization.",
+        "scope": "physical paired noninteractive loopback proof at exact upstream SHA. The child repeats the same view call and receives the same result; zero and negative max_subagent_steps variants prove upstream default normalization through the same loop outcome. Upstream/Blood must stop after the ten-step repeated-call window rather than the 350-step subagent budget. The last_words case also proves the exact `Its last output before stopping` suffix. Complete decoded payloads are compared after only machine-specific project/data-path normalization.",
         "known_gaps": [
-            "loop signatures across parallel/multiple distinct tools/error/media outputs, refusal/truncation/cut-short/halted classifications, interactive continuation labels/backgrounding, cost/session rollup, and regular-agent loop surface behavior remain open",
+            "exact numeric 350-step ceiling, loop signatures across parallel/multiple distinct tools/error/media outputs, refusal/truncation/cut-short/halted classifications, interactive continuation labels/backgrounding, cost/session rollup, and regular-agent loop surface behavior remain open",
         ],
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "coder-agent-loop-wire-proof-2026-12-31.json"

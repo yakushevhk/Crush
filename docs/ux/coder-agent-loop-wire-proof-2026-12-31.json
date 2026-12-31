@@ -2,8 +2,8 @@
   "passed": true,
   "upstream_binary": "/tmp/crush-upstream-bin",
   "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
-  "blood_binary": "/tmp/crush-blood-wrap1",
-  "blood_sha256": "70ea6f9e00a0035286b2cc09ef721ac9a59f44fd4b68e46e4298b4cde4ba1d89",
+  "blood_binary": "/tmp/crush-blood-maxnorm1",
+  "blood_sha256": "bbd0fd3665aeca27ebe9f14f554918d4312406cf43b5704f962dfbd168f854f8",
   "cases": {
     "silent": {
       "returncodes_equal_zero": true,
@@ -80,6 +80,82 @@
         "subagent-final",
         "outer-final"
       ]
+    },
+    "zero_default": {
+      "returncodes_equal_zero": true,
+      "wire_shape_twelve_agent_requests": true,
+      "kinds_exact": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "loop_error_exact": true,
+      "passed": true,
+      "upstream_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "outer-final"
+      ],
+      "blood_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "outer-final"
+      ]
+    },
+    "negative_default": {
+      "returncodes_equal_zero": true,
+      "wire_shape_twelve_agent_requests": true,
+      "kinds_exact": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "loop_error_exact": true,
+      "passed": true,
+      "upstream_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "outer-final"
+      ],
+      "blood_kinds": [
+        "outer-initial",
+        "subagent-initial",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "subagent-final",
+        "outer-final"
+      ]
     }
   },
   "structural": {
@@ -96,10 +172,24 @@
     "last_words.all_agent_wires_exact": true,
     "last_words.stdout_exact": true,
     "last_words.stderr_empty": true,
-    "last_words.loop_error_exact": true
+    "last_words.loop_error_exact": true,
+    "zero_default.returncodes_equal_zero": true,
+    "zero_default.wire_shape_twelve_agent_requests": true,
+    "zero_default.kinds_exact": true,
+    "zero_default.all_agent_wires_exact": true,
+    "zero_default.stdout_exact": true,
+    "zero_default.stderr_empty": true,
+    "zero_default.loop_error_exact": true,
+    "negative_default.returncodes_equal_zero": true,
+    "negative_default.wire_shape_twelve_agent_requests": true,
+    "negative_default.kinds_exact": true,
+    "negative_default.all_agent_wires_exact": true,
+    "negative_default.stdout_exact": true,
+    "negative_default.stderr_empty": true,
+    "negative_default.loop_error_exact": true
   },
-  "scope": "physical paired noninteractive loopback proof at exact upstream SHA. The child repeats the same view call and receives the same result; upstream/Blood must stop after the ten-step repeated-call window rather than the 350-step subagent budget. The last_words case also proves the exact `Its last output before stopping` suffix. Complete decoded payloads are compared after only machine-specific project/data-path normalization.",
+  "scope": "physical paired noninteractive loopback proof at exact upstream SHA. The child repeats the same view call and receives the same result; zero and negative max_subagent_steps variants prove upstream default normalization through the same loop outcome. Upstream/Blood must stop after the ten-step repeated-call window rather than the 350-step subagent budget. The last_words case also proves the exact `Its last output before stopping` suffix. Complete decoded payloads are compared after only machine-specific project/data-path normalization.",
   "known_gaps": [
-    "loop signatures across parallel/multiple distinct tools/error/media outputs, refusal/truncation/cut-short/halted classifications, interactive continuation labels/backgrounding, cost/session rollup, and regular-agent loop surface behavior remain open"
+    "exact numeric 350-step ceiling, loop signatures across parallel/multiple distinct tools/error/media outputs, refusal/truncation/cut-short/halted classifications, interactive continuation labels/backgrounding, cost/session rollup, and regular-agent loop surface behavior remain open"
   ]
 }

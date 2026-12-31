@@ -226,7 +226,7 @@ pub struct OptionsConfig {
     pub auto_lsp: bool = true,
     pub debug: bool = false,
     pub max_background_jobs: u64 = 0,
-    pub max_subagent_steps: u64 = 0,
+    pub max_subagent_steps: i64 = 0,
     pub max_cost_usd: f64 = 0.0,
     pub compaction: CompactionConfig = CompactionConfig {},
     pub default_mode: str = "",

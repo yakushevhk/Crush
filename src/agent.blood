@@ -220,7 +220,7 @@ pub struct RunInput {
     pub prune_tool_results: bool = true,
     pub compaction_tail_tokens: u64 = 0,
     pub max_cost_usd: f64 = 0.0,
-    pub max_subagent_steps: u64 = 0,
+    pub max_subagent_steps: i64 = 0,
     pub starting_cost_usd: f64 = 0.0,
     pub system_prompt_override: str = "",
     pub force_todo_reminder: bool = false,
@@ -2488,7 +2488,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
     let refusal_retry_used = false
     let latest_assistant_text = ""
     let max_steps = if input.depth > 0u64 {
-        if input.max_subagent_steps > 0u64 { input.max_subagent_steps } else { 350u64 }
+        if input.max_subagent_steps > 0 { input.max_subagent_steps.to_u64() } else { 350u64 }
     } else {
         MAX_STEPS
     }
