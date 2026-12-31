@@ -2334,9 +2334,9 @@ priv fn download_timeout_ms(timeout_seconds: u64) -> u64 {
     if context_ms < 30_000u64 { context_ms } else { 30_000u64 }
 }
 
-/// Download an HTTP(S) URL into a project-relative file. The measured simple
-/// lifecycle matches upstream; true streaming writes and nofollow replacement
-/// hardening remain disclosed gaps because bytes are accumulated before save.
+/// Download an HTTP(S) URL into a project-relative file using a streaming
+/// no-follow final-component file write. Parent-component swap races remain a
+/// disclosed hardening gap.
 pub fn download_file(url: str, root: str, path: str, timeout_seconds: u64) -> ToolResult needs { http.Client, std.sys.Fs, std.sys.Clock } {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return err("URL must start with http:// or https://")
@@ -2355,7 +2355,7 @@ pub fn download_file(url: str, root: str, path: str, timeout_seconds: u64) -> To
     try {
         let final_status: u16 = 0
         let final_headers = http.ClientHeaders.new()
-        let bytes: Vec<u8> = []
+        let written: u64 = 0
         loop (current_url: str = url.clone(), redirect_count: u64 = 0u64) {
             let elapsed_ms = (std.time.wall_ns() - fetch_started_ns) / 1_000_000
             let remaining_ms = if elapsed_ms >= total_ms.to_i64() { 1i64 } else { total_ms.to_i64() - elapsed_ms }
@@ -2404,19 +2404,34 @@ pub fn download_file(url: str, root: str, path: str, timeout_seconds: u64) -> To
             defer http.Client.close_body_quiet(move body)
             final_status = status
             final_headers = headers.clone()
-            while true {
-                let chunk = try { http.Client.read_body(mut body, 65_536u64)? } catch {
-                    http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } => {
-                        if timeout_seconds > 0u64 && timeout_seconds < 30u64 {
-                            return err("Failed to write file: context deadline exceeded")
-                        }
-                        return err("Failed to write file: context deadline exceeded (Client.Timeout or context cancellation while reading body)")
-                    },
-                    failure => fail failure,
+            if status == 200u16 {
+                ensure_parent(full)?
+                let fd = try { std.sys.Fs.open(full, std.sys.OpenHow.ReadWriteCreateNoFollow)? } catch {
+                    std.sys.IoError { .. } => return err("Failed to create output file"),
                 }
-                let http.ClientBodyChunk { data, done } = move chunk
-                if data.len() > 0u64 { bytes.push_bytes(data.view_of()) }
-                if done { break }
+                defer std.sys.close_quiet(move fd)
+                try { std.sys.Fs.truncate(fd, 0u64)? } catch {
+                    std.sys.IoError { .. } => return err("Failed to write file"),
+                }
+                while true {
+                    let chunk = try { http.Client.read_body(mut body, 65_536u64)? } catch {
+                        http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } => {
+                            if timeout_seconds > 0u64 && timeout_seconds < 30u64 {
+                                return err("Failed to write file: context deadline exceeded")
+                            }
+                            return err("Failed to write file: context deadline exceeded (Client.Timeout or context cancellation while reading body)")
+                        },
+                        failure => fail failure,
+                    }
+                    let http.ClientBodyChunk { data, done } = move chunk
+                    if data.len() > 0u64 {
+                        try { std.sys.Fs.write_all(fd, data.view_of())? } catch {
+                            std.sys.IoError { .. } => return err("Failed to write file"),
+                        }
+                        written += data.len()
+                    }
+                    if done { break }
+                }
             }
             break
         }
@@ -2425,9 +2440,7 @@ pub fn download_file(url: str, root: str, path: str, timeout_seconds: u64) -> To
             if status_text.is_empty() { return err("Request failed with status code: $final_status") }
             return err("Request failed with status code: $final_status $status_text")
         }
-        ensure_parent(full)?
-        std.sys.Fs.write(full, bytes)?
-        let message = "Successfully downloaded ${bytes.len()} bytes to $shown_path"
+        let message = "Successfully downloaded ${written} bytes to $shown_path"
         if final_headers.get("content-type") is .Some(content_type) {
             message.push(" (Content-Type: $content_type)")
         }

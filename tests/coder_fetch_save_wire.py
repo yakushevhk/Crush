@@ -50,6 +50,19 @@ class FetchSaveHandler(filewire.FileToolHandler):
             body = b"slow"
             self.send_response(200)
             self.send_header("content-type", "application/octet-stream")
+        elif self.path.startswith("/slowbody"):
+            self.send_response(200)
+            self.send_header("content-type", "application/octet-stream")
+            self.send_header("content-length", "100")
+            self.end_headers()
+            self.wfile.write(b"partial")
+            self.wfile.flush()
+            time.sleep(2)
+            try:
+                self.wfile.write(b"x" * 93)
+            except OSError:
+                pass
+            return
         else:
             body = b"missing"
             self.send_response(404)
@@ -114,6 +127,7 @@ def main():
         {"name": "dotdot_save", "args": {"url": url("/bin"), "file_path": "../dotdot.bin"}, "expect_file": BIN_BODY, "target": "../dotdot.bin"},
         {"name": "status_500", "args": {"url": url("/status"), "file_path": "out.bin"}, "expect_file": None, "target": "out.bin"},
         {"name": "timeout_one", "args": {"url": url("/slowhead"), "file_path": "out.bin", "timeout": 1}, "expect_file": None, "target": "out.bin"},
+        {"name": "timeout_partial_body", "args": {"url": url("/slowbody"), "file_path": "out.bin", "timeout": 1}, "expect_file": b"partial", "target": "out.bin"},
         {"name": "malformed_port", "args": {"url": "http://127.0.0.1:bad/x", "file_path": "out.bin"}, "expect_file": None, "target": "out.bin"},
     ]
     results = {}
@@ -169,7 +183,7 @@ def main():
         "structural": structural,
         "scope": "physical paired loopback proof at exact upstream SHA. Each case emits one fetch call with file_path in --yolo noninteractive mode and compares complete decoded request sequences plus resulting filesystem state after normalizing only machine-specific side/project/data paths.",
         "known_gaps": [
-            "measured binary/redirect/symlink/dotdot/status/timeout/malformed cases only; true streaming writes, partial-file behavior after mid-body errors, symlink replacement races, smart/absolute path breadth, permission UI, proxy/TLS, and larger downloads remain open",
+            "measured binary/redirect/symlink/dotdot/status/header-timeout/partial-body-timeout/malformed cases only; true streaming writes, partial-file behavior after mid-body errors, symlink replacement races, smart/absolute path breadth, permission UI, proxy/TLS, and larger downloads remain open",
         ],
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "coder-fetch-save-wire-proof-2026-12-31.json"

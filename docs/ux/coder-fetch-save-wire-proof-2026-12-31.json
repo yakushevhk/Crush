@@ -3,7 +3,7 @@
   "upstream_binary": "/tmp/crush-upstream-bin",
   "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
   "blood_binary": "/tmp/crush-blood-fetch-save",
-  "blood_sha256": "cd57fd5f48990ff7cdbeeff454605039db6b3b817d4755b8bcfc2df673b226b1",
+  "blood_sha256": "4d1589e2b0231e339c061d77f95af333d9bb9311a5ae8d5885e1791f9c8b15b5",
   "cases": {
     "binary_save": {
       "returncodes_equal_zero": true,
@@ -224,17 +224,41 @@
       "tool_results_exact": true,
       "filesystem_exact": true,
       "upstream_tool_result": {
-        "content": "Failed to download from URL: Get \"http://127.0.0.1:38425/slowhead\": context deadline exceeded",
+        "content": "Failed to download from URL: Get \"http://127.0.0.1:38623/slowhead\": context deadline exceeded",
         "role": "tool",
         "tool_call_id": "filecall_0"
       },
       "blood_tool_result": {
-        "content": "Failed to download from URL: Get \"http://127.0.0.1:38425/slowhead\": context deadline exceeded",
+        "content": "Failed to download from URL: Get \"http://127.0.0.1:38623/slowhead\": context deadline exceeded",
         "role": "tool",
         "tool_call_id": "filecall_0"
       },
       "upstream_stderr": "",
       "blood_stderr": "",
+      "passed": true
+    },
+    "timeout_partial_body": {
+      "returncodes_equal_zero": true,
+      "payload_count_exact": true,
+      "all_requests_exact": true,
+      "tool_results_exact": true,
+      "filesystem_exact": true,
+      "upstream_tool_result": {
+        "content": "Failed to write file: context deadline exceeded",
+        "role": "tool",
+        "tool_call_id": "filecall_0"
+      },
+      "blood_tool_result": {
+        "content": "Failed to write file: context deadline exceeded",
+        "role": "tool",
+        "tool_call_id": "filecall_0"
+      },
+      "upstream_stderr": "",
+      "blood_stderr": "",
+      "file_lengths": {
+        "upstream_file_len": 7,
+        "blood_file_len": 7
+      },
       "passed": true
     },
     "malformed_port": {
@@ -319,6 +343,12 @@
     "timeout_one.tool_results_exact": true,
     "timeout_one.filesystem_exact": true,
     "timeout_one.passed": true,
+    "timeout_partial_body.returncodes_equal_zero": true,
+    "timeout_partial_body.payload_count_exact": true,
+    "timeout_partial_body.all_requests_exact": true,
+    "timeout_partial_body.tool_results_exact": true,
+    "timeout_partial_body.filesystem_exact": true,
+    "timeout_partial_body.passed": true,
     "malformed_port.returncodes_equal_zero": true,
     "malformed_port.payload_count_exact": true,
     "malformed_port.all_requests_exact": true,
@@ -328,6 +358,6 @@
   },
   "scope": "physical paired loopback proof at exact upstream SHA. Each case emits one fetch call with file_path in --yolo noninteractive mode and compares complete decoded request sequences plus resulting filesystem state after normalizing only machine-specific side/project/data paths.",
   "known_gaps": [
-    "measured binary/redirect/symlink/dotdot/status/timeout/malformed cases only; true streaming writes, partial-file behavior after mid-body errors, symlink replacement races, smart/absolute path breadth, permission UI, proxy/TLS, and larger downloads remain open"
+    "measured binary/redirect/symlink/dotdot/status/header-timeout/partial-body-timeout/malformed cases only; true streaming writes, partial-file behavior after mid-body errors, symlink replacement races, smart/absolute path breadth, permission UI, proxy/TLS, and larger downloads remain open"
   ]
 }
