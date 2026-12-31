@@ -4254,31 +4254,69 @@ priv fn render_mcp_arguments_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellSt
                             }
                         }
                     } else if row_kind == 1u64 {
-                        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-                            v.span(" ", tui.Style {})
-                            v.span(">", ansi_style(if focused { 86u8 } else { 102u8 }))
-                            v.span(" ", tui.Style {})
-                            let value = state.mcp_argument_values[index].clone()
-                            let visible_width = if value.is_empty() {
-                                v.span(argument.description, ansi_style(59u8))
-                                argument.description.len()
-                            } else {
-                                let text_style = ansi_style(if focused { 255u8 } else { 102u8 })
-                                let offset = std.num.min(state.mcp_argument_offsets[index], value.len())
-                                let right = std.num.min(std.num.max(state.mcp_argument_offset_rights[index], offset), value.len())
-                                let visible = value[offset..right].clone()
-                                let cursor = if state.mcp_argument_cursors[index] >= offset { state.mcp_argument_cursors[index] - offset } else { 0u64 }
-                                if cursor < visible.len() {
-                                    v.span(visible[..cursor].clone(), text_style)
-                                    v.span(visible[cursor..cursor + 1u64].clone(), tui.Style {})
-                                    v.span(visible[cursor + 1u64..].clone(), text_style)
-                                } else {
-                                    v.span(visible.clone(), text_style)
+                        let value = state.mcp_argument_values[index].clone()
+                        let offset = std.num.min(state.mcp_argument_offsets[index], value.len())
+                        let right = std.num.min(std.num.max(state.mcp_argument_offset_rights[index], offset), value.len())
+                        let visible = if value.is_empty() { argument.description } else { value[offset..right] }
+                        let cursor = if value.is_empty() { 0u64 } else if state.mcp_argument_cursors[index] >= offset { state.mcp_argument_cursors[index] - offset } else { 0u64 }
+                        if focused {
+                            let display = " > ${visible}"
+                            let current_width = visible.len() + 3u64
+                            if scrolling {
+                                let target_col = base_width + 1u64
+                                if target_col > current_width {
+                                    display.push(repeat_piece(" ", target_col - current_width))
                                 }
-                                visible.len()
+                                let thumb_size = std.num.max(1u64, (viewport_height * viewport_height) / std.num.max(1u64, total_field_rows))
+                                let track_space = if viewport_height > thumb_size { viewport_height - thumb_size } else { 0u64 }
+                                let max_scroll = if total_field_rows > viewport_height { total_field_rows - viewport_height } else { 0u64 }
+                                let thumb_pos = if scroll == 0u64 || max_scroll == 0u64 { 0u64 } else { std.num.min(track_space, (scroll * track_space) / max_scroll) }
+                                let thumb = viewport_row >= thumb_pos && viewport_row < thumb_pos + thumb_size
+                                display.push(if thumb { "┃" } else { "│" })
+                            }
+                            v.input_box("mcp-argument-input", display, cursor_col: std.num.min(state.mcp_argument_cursors[index] + 3u64, base_width).to_u32())
+                            v.input_span(1u32, 1u32, ansi_style(86u8))
+                            if value.is_empty() {
+                                v.input_span(3u32, visible.len().to_u32(), ansi_style(59u8))
+                            } else if cursor < visible.len() {
+                                if cursor > 0u64 {
+                                    v.input_span(3u32, cursor.to_u32(), ansi_style(255u8))
+                                }
+                                if cursor + 1u64 < visible.len() {
+                                    v.input_span((3u64 + cursor + 1u64).to_u32(), (visible.len() - cursor - 1u64).to_u32(), ansi_style(255u8))
+                                }
+                            } else {
+                                v.input_span(3u32, visible.len().to_u32(), ansi_style(255u8))
                             }
                             if scrolling {
-                                render_mcp_arguments_scrollbar(mut v, visible_width + 3u64, base_width, viewport_row, viewport_height, total_field_rows, scroll)
+                                let bar_offset = if display.len() >= 3u64 { display.len() - 3u64 } else { 0u64 }
+                                let thumb_size = std.num.max(1u64, (viewport_height * viewport_height) / std.num.max(1u64, total_field_rows))
+                                let track_space = if viewport_height > thumb_size { viewport_height - thumb_size } else { 0u64 }
+                                let max_scroll = if total_field_rows > viewport_height { total_field_rows - viewport_height } else { 0u64 }
+                                let thumb_pos = if scroll == 0u64 || max_scroll == 0u64 { 0u64 } else { std.num.min(track_space, (scroll * track_space) / max_scroll) }
+                                let thumb = viewport_row >= thumb_pos && viewport_row < thumb_pos + thumb_size
+                                v.input_span(bar_offset.to_u32(), 1u32, ansi_style(if thumb { 207u8 } else { 237u8 }))
+                            }
+                        } else {
+                            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                                v.span(" ", tui.Style {})
+                                v.span(">", ansi_style(102u8))
+                                v.span(" ", tui.Style {})
+                                let blurred_style = ansi_style(if value.is_empty() { 59u8 } else { 102u8 })
+                                if !value.is_empty() && cursor < visible.len() {
+                                    if cursor > 0u64 {
+                                        v.span(visible[..cursor].clone(), blurred_style)
+                                    }
+                                    v.span(visible[cursor..cursor + 1u64].clone(), tui.Style {})
+                                    if cursor + 1u64 < visible.len() {
+                                        v.span(visible[cursor + 1u64..].clone(), blurred_style)
+                                    }
+                                } else {
+                                    v.span(visible.clone(), blurred_style)
+                                }
+                                if scrolling {
+                                    render_mcp_arguments_scrollbar(mut v, visible.len() + 3u64, base_width, viewport_row, viewport_height, total_field_rows, scroll)
+                                }
                             }
                         }
                     } else {

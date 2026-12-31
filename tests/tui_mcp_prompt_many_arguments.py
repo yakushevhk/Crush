@@ -182,11 +182,21 @@ def run_side(side, binary, fixture_root, out_dir):
         runtime.tmux("new-session", "-d", "-s", session, "-x", "100", "-y", "30", shell + "; sleep 3600")
         time.sleep(3)
         runtime.tmux("send-keys", "-t", session, "/")
-        time.sleep(0.5)
-        system = runtime.capture(session, out_dir / f"{side}-system.sgr.txt")
+        system = ""
+        deadline = time.time() + 4
+        while time.time() < deadline:
+            time.sleep(0.25)
+            system = runtime.capture(session, out_dir / f"{side}-system.sgr.txt")
+            if "◉ System" in system and "○ MCP" in system:
+                break
         runtime.tmux("send-keys", "-t", session, "Tab")
-        time.sleep(0.5)
-        mcp = runtime.capture(session, out_dir / f"{side}-mcp.sgr.txt")
+        mcp = ""
+        deadline = time.time() + 3
+        while time.time() < deadline:
+            time.sleep(0.25)
+            mcp = runtime.capture(session, out_dir / f"{side}-mcp.sgr.txt")
+            if "○ System" in mcp and "◉ MCP" in mcp:
+                break
         log_path = project / "mcp-methods.log"
         pre_methods = []
         if log_path.exists():

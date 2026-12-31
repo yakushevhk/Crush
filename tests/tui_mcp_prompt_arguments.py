@@ -174,24 +174,41 @@ def run_side(side, binary, fixture_root, out_dir, width=100, height=30):
         runtime.tmux("new-session", "-d", "-s", session, "-x", str(width), "-y", str(height), shell + "; sleep 3600")
         time.sleep(3)
         runtime.tmux("send-keys", "-t", session, "/")
-        time.sleep(0.5)
-        system = runtime.capture(session, out_dir / f"{side}-system.sgr.txt")
+        system = ""
+        deadline = time.time() + 4
+        while time.time() < deadline:
+            time.sleep(0.25)
+            system = runtime.capture(session, out_dir / f"{side}-system.sgr.txt")
+            if "◉ System" in system and "○ MCP" in system:
+                break
         runtime.tmux("send-keys", "-t", session, "Tab")
-        time.sleep(0.5)
-        mcp = runtime.capture(session, out_dir / f"{side}-mcp.sgr.txt")
+        mcp = ""
+        deadline = time.time() + 3
+        while time.time() < deadline:
+            time.sleep(0.25)
+            mcp = runtime.capture(session, out_dir / f"{side}-mcp.sgr.txt")
+            if "○ System" in mcp and "◉ MCP" in mcp:
+                break
         log_path = project / "mcp-methods.log"
         pre_methods = []
         if log_path.exists():
             pre_methods = [json.loads(line) for line in log_path.read_text().splitlines() if line.strip()]
         runtime.tmux("send-keys", "-t", session, "Enter")
-        time.sleep(0.6)
-        runtime.capture(session, out_dir / f"{side}-arguments.sgr.txt")
+        arguments = ""
+        deadline = time.time() + 4
+        while time.time() < deadline:
+            time.sleep(0.25)
+            arguments = runtime.capture(session, out_dir / f"{side}-arguments.sgr.txt")
+            if "Review code" in arguments and "> file to review" in arguments:
+                break
+        cursor_states = {"arguments": runtime.cursor_state(session)}
         runtime.tmux("send-keys", "-t", session, "Enter")
         time.sleep(0.45)
         warning = runtime.capture(session, out_dir / f"{side}-warning.sgr.txt")
         runtime.tmux("send-keys", "-t", session, "src/main.py")
         time.sleep(0.35)
         runtime.capture(session, out_dir / f"{side}-typed.sgr.txt")
+        cursor_states["typed"] = runtime.cursor_state(session)
         runtime.tmux("send-keys", "-t", session, "Enter")
         deadline = time.time() + 8
         final = ""
@@ -217,6 +234,7 @@ def run_side(side, binary, fixture_root, out_dir, width=100, height=30):
             "pre_methods": pre_methods,
             "post_methods": post_methods,
             "errors": state["errors"],
+            "cursor_states": cursor_states,
         }
     finally:
         subprocess.run(["tmux", "kill-session", "-t", session], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -269,6 +287,7 @@ def main():
         "warning_notice_canonical_cell_sgr_exact": warning_cmp["rows"] == 0 and warning_cmp["cells"] == 0 and warning_cmp["same_row"],
         "warning_dialog_canonical_cell_sgr_exact": warning_dialog_cmp["rows"] == 0 and warning_dialog_cmp["cells"] == 0,
         "typed_canonical_cell_sgr_exact": typed_cmp["rows"] == 0 and typed_cmp["cells"] == 0,
+        "hardware_cursor_states_exact": up["cursor_states"] == bl["cursor_states"] and all(state.get("visible") for state in up["cursor_states"].values()),
         "upstream_prompt_wire_exact": all(up_wire.values()),
         "blood_prompt_wire_exact": all(bl_wire.values()),
         "system_canonical_cell_sgr_exact": system_cmp["rows"] == 0 and system_cmp["cells"] == 0,

@@ -35,6 +35,7 @@ def main():
                 "upstream_prompt_wire_exact": all(up_wire.values()),
                 "blood_prompt_wire_exact": all(bl_wire.values()),
                 "provider_wires_exact": up["payloads"] == bl["payloads"] and len(up["payloads"]) == 2,
+                "hardware_cursor_states_exact": up["cursor_states"] == bl["cursor_states"] and all(state.get("visible") for state in up["cursor_states"].values()),
                 "upstream_prompt_wire": up_wire,
                 "blood_prompt_wire": bl_wire,
             }

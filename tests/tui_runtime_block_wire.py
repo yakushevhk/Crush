@@ -29,6 +29,18 @@ def tmux(*args):
     subprocess.run(["tmux", *args], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def cursor_state(session):
+    raw = subprocess.check_output([
+        "tmux", "display-message", "-p", "-t", session,
+        "#{cursor_x},#{cursor_y},#{cursor_flag}",
+    ], text=True).strip()
+    try:
+        x, y, flag = raw.split(",")
+        return {"x": int(x), "y": int(y), "visible": flag == "1"}
+    except Exception:
+        return {"raw": raw, "visible": False}
+
+
 def capture(session, path):
     subprocess.run(["tmux", "capture-pane", "-p", "-e", "-t", session, "-S", "-200"], check=True, stdout=open(path, "w"), stderr=subprocess.DEVNULL)
     text = pathlib.Path(path).read_text(errors="replace")
