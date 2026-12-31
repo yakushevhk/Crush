@@ -2584,7 +2584,7 @@ priv fn pasted_paths_all_valid(paths: Vec<str>) -> bool needs { std.sys.Fs } {
 }
 
 priv fn sniff_binary_mime(bytes: Vec<u8>) -> str {
-    if bytes.len() >= 8u64 && bytes[0] == 0x89u8 && bytes[1] == 0x50u8 && bytes[2] == 0x4eu8 && bytes[3] == 0x47u8 { return "image/png" }
+    if bytes.len() >= 8u64 && bytes[0] == 0x89u8 && bytes[1] == 0x50u8 && bytes[2] == 0x4eu8 && bytes[3] == 0x47u8 && bytes[4] == 0x0du8 && bytes[5] == 0x0au8 && bytes[6] == 0x1au8 && bytes[7] == 0x0au8 { return "image/png" }
     if bytes.len() >= 3u64 && bytes[0] == 0xffu8 && bytes[1] == 0xd8u8 && bytes[2] == 0xffu8 { return "image/jpeg" }
     if bytes.len() >= 12u64 && bytes[0] == 0x52u8 && bytes[1] == 0x49u8 && bytes[2] == 0x46u8 && bytes[3] == 0x46u8 && bytes[8] == 0x57u8 && bytes[9] == 0x41u8 && bytes[10] == 0x56u8 && bytes[11] == 0x45u8 { return "audio/x-wav" }
     if bytes.len() >= 3u64 && bytes[0] == 0x49u8 && bytes[1] == 0x44u8 && bytes[2] == 0x33u8 { return "audio/mpeg" }
@@ -2594,7 +2594,7 @@ priv fn sniff_binary_mime(bytes: Vec<u8>) -> str {
 }
 
 priv fn attachment_icon(mime_type: str, file_name: str) -> str {
-    if mime_type.starts_with("image/") || is_pasted_image_path(file_name) { "■" } else { "≡" }
+    if mime_type.starts_with("image/") || (mime_type.is_empty() && is_pasted_image_path(file_name)) { "■" } else { "≡" }
 }
 
 priv fn make_file_paste_attachment(path: str) -> Option<TuiAttachment> needs { std.sys.Fs } {
@@ -6474,12 +6474,14 @@ priv fn render_notice_overlay<Msg>(mut v: tui.View<Msg>, state: TuiShellState, w
         offset_y: (height - 2u16).to_i16(),
     ) { mut v =>
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-            let text_width = ui.tokens.str_width_with(state.notice, .Wcwidth)
+            let notice_avail = if notice_width.to_u64() > 11u64 { notice_width.to_u64() - 11u64 } else { 0u64 }
+            let notice_text = truncate_display_cells(state.notice, notice_avail)
+            let text_width = ui.tokens.str_width_with(notice_text, .Wcwidth)
             v.span(" ", tui.Style { background: warning_bg })
             v.span("WARNING", tui.Style { foreground: ansi256(239u8), background: warning_bg, bold: true })
             v.span(" ", tui.Style { background: warning_bg })
             v.span(" ", tui.Style { background: message_bg })
-            v.span(state.notice, tui.Style { foreground: ansi256(239u8), background: message_bg })
+            v.span(notice_text, tui.Style { foreground: ansi256(239u8), background: message_bg })
             let used_width = text_width + 10u64
             if notice_width.to_u64() > used_width {
                 v.span(repeat_piece(" ", notice_width.to_u64() - used_width), tui.Style { background: message_bg })
@@ -9679,6 +9681,9 @@ priv fn tui_apply_paste_text(mut state: TuiShellState, raw: str) -> tui.Action n
         if paste_exceeded_upstream_threshold(raw) {
             if raw.len() <= 5_242_880u64 {
                 state.paste_attachments.push(make_large_paste_attachment(state, raw))
+            } else {
+                state.notice = "Paste is too big (>5mb)"
+                state.notice_warning = true
             }
             return .Redraw
         }
@@ -9702,6 +9707,18 @@ priv fn tui_apply_paste_text(mut state: TuiShellState, raw: str) -> tui.Action n
             }
             let new_file_attachments: Vec<TuiAttachment> = []
             for path in pasted_paths {
+                if pasted_path_stat(path) is .Some(stat) {
+                    if stat.kind is std.sys.FileKind.Dir {
+                        state.notice = "Cannot attach a directory"
+                        state.notice_warning = true
+                        continue
+                    }
+                    if stat.len > 5_242_880u64 {
+                        state.notice = "File is too big (>5mb)"
+                        state.notice_warning = true
+                        continue
+                    }
+                }
                 if make_file_paste_attachment(path) is .Some(att) {
                     new_file_attachments.push(att)
                 }
