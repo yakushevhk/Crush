@@ -2084,6 +2084,12 @@ priv fn run_agent_tool(input: RunInput, args: std.json.Value) -> tools.ToolResul
     let .Some(prompt) = tools.string_field(args, "prompt") else {
         return tools.ToolResult { content: "prompt is required", is_error: true }
     }
+    if prompt.is_empty() {
+        return tools.ToolResult { content: "prompt is required", is_error: true }
+    }
+    if prompt.trim().is_empty() {
+        return tools.ToolResult { content: "Failed to generate response: prompt is empty", is_error: true }
+    }
     let access = tools.string_field(args, "access") ?? "read"
     if access != "read" && access != "write" {
         return tools.ToolResult { content: "access must be \"read\" or \"write\"", is_error: true }
@@ -2132,7 +2138,7 @@ priv fn run_agent_tool(input: RunInput, args: std.json.Value) -> tools.ToolResul
     } else if outcome.failed {
         tools.ToolResult { content: "Failed to generate response: ${outcome.error}", is_error: true }
     } else if outcome.text.is_empty() {
-        tools.ToolResult { content: "subagent completed without text output" }
+        tools.ToolResult { content: "Subagent completed but produced no text output.", is_error: true }
     } else {
         tools.ToolResult { content: outcome.text.clone() }
     }

@@ -1,0 +1,134 @@
+{
+  "passed": true,
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "blood_binary": "/tmp/crush-blood-validfinal",
+  "blood_sha256": "a6ffea7c875481b5a9dd7bba2d65e9309181d62077149f584304487baedb87d0",
+  "cases": {
+    "omitted_access": {
+      "returncodes_equal_zero": true,
+      "wire_shape_exact": true,
+      "kinds_exact": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "passed": true,
+      "upstream_kinds": [
+        "outer-initial",
+        "subagent",
+        "outer-final"
+      ],
+      "blood_kinds": [
+        "outer-initial",
+        "subagent",
+        "outer-final"
+      ]
+    },
+    "whitespace_prompt": {
+      "returncodes_equal_zero": true,
+      "wire_shape_exact": true,
+      "kinds_exact": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "passed": true,
+      "upstream_kinds": [
+        "outer-initial",
+        "outer-final"
+      ],
+      "blood_kinds": [
+        "outer-initial",
+        "outer-final"
+      ]
+    },
+    "empty_prompt": {
+      "returncodes_equal_zero": true,
+      "wire_shape_exact": true,
+      "kinds_exact": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "passed": true,
+      "upstream_kinds": [
+        "outer-initial",
+        "outer-final"
+      ],
+      "blood_kinds": [
+        "outer-initial",
+        "outer-final"
+      ]
+    },
+    "invalid_access": {
+      "returncodes_equal_zero": true,
+      "wire_shape_exact": true,
+      "kinds_exact": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "passed": true,
+      "upstream_kinds": [
+        "outer-initial",
+        "outer-final"
+      ],
+      "blood_kinds": [
+        "outer-initial",
+        "outer-final"
+      ]
+    },
+    "no_output": {
+      "returncodes_equal_zero": true,
+      "wire_shape_exact": true,
+      "kinds_exact": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "passed": true,
+      "upstream_kinds": [
+        "outer-initial",
+        "subagent",
+        "outer-final"
+      ],
+      "blood_kinds": [
+        "outer-initial",
+        "subagent",
+        "outer-final"
+      ]
+    }
+  },
+  "structural": {
+    "omitted_access.returncodes_equal_zero": true,
+    "omitted_access.wire_shape_exact": true,
+    "omitted_access.kinds_exact": true,
+    "omitted_access.all_agent_wires_exact": true,
+    "omitted_access.stdout_exact": true,
+    "omitted_access.stderr_empty": true,
+    "whitespace_prompt.returncodes_equal_zero": true,
+    "whitespace_prompt.wire_shape_exact": true,
+    "whitespace_prompt.kinds_exact": true,
+    "whitespace_prompt.all_agent_wires_exact": true,
+    "whitespace_prompt.stdout_exact": true,
+    "whitespace_prompt.stderr_empty": true,
+    "empty_prompt.returncodes_equal_zero": true,
+    "empty_prompt.wire_shape_exact": true,
+    "empty_prompt.kinds_exact": true,
+    "empty_prompt.all_agent_wires_exact": true,
+    "empty_prompt.stdout_exact": true,
+    "empty_prompt.stderr_empty": true,
+    "invalid_access.returncodes_equal_zero": true,
+    "invalid_access.wire_shape_exact": true,
+    "invalid_access.kinds_exact": true,
+    "invalid_access.all_agent_wires_exact": true,
+    "invalid_access.stdout_exact": true,
+    "invalid_access.stderr_empty": true,
+    "no_output.returncodes_equal_zero": true,
+    "no_output.wire_shape_exact": true,
+    "no_output.kinds_exact": true,
+    "no_output.all_agent_wires_exact": true,
+    "no_output.stdout_exact": true,
+    "no_output.stderr_empty": true
+  },
+  "scope": "physical paired noninteractive loopback proof at exact upstream SHA. The deterministic parent emits omitted-access, whitespace-only, empty, invalid-access, and no-output agent flows; whitespace proves upstream's later `Failed to generate response: prompt is empty` boundary rather than a child request. Complete decoded provider payloads are compared after only machine-specific project/data-path normalization.",
+  "known_gaps": [
+    "malformed/non-string JSON values, plan-mode write refusal, label/model overrides, and interactive validation surfaces remain open"
+  ]
+}
