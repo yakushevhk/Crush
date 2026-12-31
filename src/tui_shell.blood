@@ -1922,6 +1922,108 @@ priv fn editor_byte_offset_for_row_col(rows: Vec<str>, target_row: u64, target_c
     offset
 }
 
+priv fn editor_scalar_at(text: str, at: u64) -> std.text.Char {
+    if at >= text.len() { return std.text.Char(0) }
+    std.text.decode_char_bounded(text, at, text.len()).c
+}
+
+priv fn editor_is_upstream_space(c: std.text.Char) -> bool {
+    std.text.is_whitespace(c)
+}
+
+priv fn editor_prev_grapheme(text: str, at: u64) -> u64 {
+    if at == 0u64 { return 0u64 }
+    std.text.prev_grapheme(text, std.num.min(at, text.len()))
+}
+
+priv fn editor_next_grapheme(text: str, at: u64) -> u64 {
+    if at >= text.len() { return text.len() }
+    std.text.next_grapheme(text, at)
+}
+
+/// Whitespace-only word-left target used by bubbles textarea. Newlines are
+/// whitespace, so word movement crosses logical rows.
+priv fn editor_word_left_target(text: str, caret: u64) -> u64 {
+    let p = std.num.min(caret, text.len())
+    if p == 0u64 { return 0u64 }
+    p = editor_prev_grapheme(text, p)
+    while true {
+        if p < text.len() && !editor_is_upstream_space(editor_scalar_at(text, p)) { break }
+        if p == 0u64 { return 0u64 }
+        let next = editor_prev_grapheme(text, p)
+        if next == p { return p }
+        p = next
+    }
+    while p > 0u64 {
+        let prev = editor_prev_grapheme(text, p)
+        if editor_is_upstream_space(editor_scalar_at(text, prev)) { break }
+        p = prev
+    }
+    p
+}
+
+/// Whitespace-only word-right target used by bubbles textarea.
+priv fn editor_word_right_target(text: str, caret: u64) -> u64 {
+    let p = std.num.min(caret, text.len())
+    while p < text.len() && editor_is_upstream_space(editor_scalar_at(text, p)) {
+        let next = editor_next_grapheme(text, p)
+        if next <= p { break }
+        p = next
+    }
+    while p < text.len() && !editor_is_upstream_space(editor_scalar_at(text, p)) {
+        let next = editor_next_grapheme(text, p)
+        if next <= p { break }
+        p = next
+    }
+    p
+}
+
+/// Returns the start of bubbles textarea's delete-word-left range. The final
+/// separator before the deleted word is preserved; whitespace immediately
+/// before the caret is part of the deletion.
+priv fn editor_delete_word_left_start(text: str, caret: u64) -> u64 {
+    let p = std.num.min(caret, text.len())
+    if p == 0u64 { return 0u64 }
+    p = editor_prev_grapheme(text, p)
+    while p > 0u64 && editor_is_upstream_space(editor_scalar_at(text, p)) {
+        p = editor_prev_grapheme(text, p)
+    }
+    while p > 0u64 && !editor_is_upstream_space(editor_scalar_at(text, p)) {
+        p = editor_prev_grapheme(text, p)
+    }
+    if p < text.len() && editor_is_upstream_space(editor_scalar_at(text, p)) {
+        p = editor_next_grapheme(text, p)
+    }
+    p
+}
+
+/// End of bubbles textarea's delete-word-right range.
+priv fn editor_delete_word_right_end(text: str, caret: u64) -> u64 {
+    editor_word_right_target(text, caret)
+}
+
+priv fn editor_ctrl_key_matches(code: u32, letter: u32) -> bool {
+    let want = tui.engine.lower_ascii(letter)
+    if tui.engine.lower_ascii(code) == want { return true }
+    if letter >= 'a' && letter <= 'z' && code == letter - 96 { return true }
+    false
+}
+
+priv fn editor_line_bounds_at(text: str, caret: u64) -> (u64, u64) {
+    let limit = std.num.min(caret, text.len())
+    let start: u64 = 0
+    let pos: u64 = 0
+    while pos < limit {
+        if text.byte(pos) == '\n' { start = pos + 1u64 }
+        pos += 1u64
+    }
+    let end = limit
+    while end < text.len() && text.byte(end) != '\n' {
+        end += 1u64
+    }
+    (start, end)
+}
+
 /// Computes bubbles textarea vertical movement over soft-wrapped visual rows.
 /// The returned goal is upstream's sticky lastCharOffset and is preserved only
 /// across consecutive vertical movements.
@@ -10269,6 +10371,97 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 return .Redraw
             }
         }
+        if kind != terminal.KEY_RELEASE && code == 'd' && (mods & terminal.MOD_ALT) != 0 && (mods & (terminal.MOD_CTRL | terminal.MOD_SHIFT)) == 0 {
+            let text = state.input.text()
+            let caret = std.num.min(state.input.caret(), text.len())
+            let (_line_start, line_end) = editor_line_bounds_at(text, caret)
+            if caret >= line_end {
+                if line_end < text.len() { let _ = state.input.replace_range(line_end, line_end + 1u64, "") }
+            } else {
+                let target = editor_delete_word_right_end(text, caret)
+                if target > caret { let _ = state.input.replace_range(caret, target, "") }
+            }
+            state.editor_visual_goal_active = false
+            state.editor_visual_goal = 0u64
+            return .Redraw
+        }
+        let editor_deletion_chord = (mods & terminal.MOD_CTRL) != 0 || ((code == terminal.KEY_BACKSPACE || code == terminal.KEY_DELETE) && (mods & terminal.MOD_ALT) != 0)
+        if kind != terminal.KEY_RELEASE && editor_deletion_chord && (mods & terminal.MOD_SHIFT) == 0 {
+            let text = state.input.text()
+            let caret = std.num.min(state.input.caret(), text.len())
+            let handled = true
+            let word_back = editor_ctrl_key_matches(code, 'w') || (code == terminal.KEY_BACKSPACE && (mods & (terminal.MOD_ALT | terminal.MOD_CTRL)) != 0)
+            let word_forward_delete = code == terminal.KEY_DELETE && (mods & (terminal.MOD_ALT | terminal.MOD_CTRL)) != 0
+            if word_back {
+                let (line_start, _line_end) = editor_line_bounds_at(text, caret)
+                if caret == line_start {
+                    if caret > 0u64 { let _ = state.input.replace_range(caret - 1u64, caret, "") }
+                } else {
+                    let target = editor_delete_word_left_start(text, caret)
+                    if target < caret { let _ = state.input.replace_range(target, caret, "") }
+                }
+            } else if word_forward_delete {
+                let (_line_start, line_end) = editor_line_bounds_at(text, caret)
+                if caret >= line_end {
+                    if line_end < text.len() { let _ = state.input.replace_range(line_end, line_end + 1u64, "") }
+                } else {
+                    let target = editor_delete_word_right_end(text, caret)
+                    if target > caret { let _ = state.input.replace_range(caret, target, "") }
+                }
+            } else if (mods & terminal.MOD_CTRL) != 0 && editor_ctrl_key_matches(code, 'h') {
+                let (line_start, _line_end) = editor_line_bounds_at(text, caret)
+                if caret == line_start {
+                    if caret > 0u64 { let _ = state.input.replace_range(caret - 1u64, caret, "") }
+                } else if caret > 0u64 {
+                    let target = editor_prev_grapheme(text, caret)
+                    if target < caret { let _ = state.input.replace_range(target, caret, "") }
+                }
+            } else if (mods & terminal.MOD_CTRL) != 0 && editor_ctrl_key_matches(code, 'd') {
+                let (_line_start, line_end) = editor_line_bounds_at(text, caret)
+                if caret >= line_end {
+                    if line_end < text.len() { let _ = state.input.replace_range(line_end, line_end + 1u64, "") }
+                } else {
+                    let target = editor_next_grapheme(text, caret)
+                    if target > caret { let _ = state.input.replace_range(caret, target, "") }
+                }
+            } else if (mods & terminal.MOD_CTRL) != 0 && editor_ctrl_key_matches(code, 'u') {
+                let (line_start, _line_end) = editor_line_bounds_at(text, caret)
+                if caret == line_start {
+                    if caret > 0u64 { let _ = state.input.replace_range(caret - 1u64, caret, "") }
+                } else if line_start < caret {
+                    let _ = state.input.replace_range(line_start, caret, "")
+                }
+            } else if (mods & terminal.MOD_CTRL) != 0 && editor_ctrl_key_matches(code, 'k') {
+                let (_line_start, line_end) = editor_line_bounds_at(text, caret)
+                if caret >= line_end {
+                    if line_end < text.len() { let _ = state.input.replace_range(line_end, line_end + 1u64, "") }
+                } else if caret < line_end {
+                    let _ = state.input.replace_range(caret, line_end, "")
+                }
+            } else {
+                handled = false
+            }
+            if handled {
+                state.editor_visual_goal_active = false
+                state.editor_visual_goal = 0u64
+                return .Redraw
+            }
+        }
+        if kind != terminal.KEY_RELEASE && (code == terminal.KEY_LEFT || code == terminal.KEY_RIGHT) {
+            let word_mods = terminal.MOD_ALT | terminal.MOD_CTRL
+            if (mods & word_mods) != 0 && (mods & (tui.engine.KEY_MOD_MASK & ~word_mods)) == 0 {
+                let text = state.input.text()
+                let target = if code == terminal.KEY_LEFT {
+                    editor_word_left_target(text, state.input.caret())
+                } else {
+                    editor_word_right_target(text, state.input.caret())
+                }
+                editor_move_input_caret(mut state.input, target)
+                state.editor_visual_goal_active = false
+                state.editor_visual_goal = 0u64
+                return .Redraw
+            }
+        }
         if kind != terminal.KEY_RELEASE && (mods & tui.engine.KEY_MOD_MASK) == 0 && (code == terminal.KEY_UP || code == terminal.KEY_DOWN) {
             let editor_text = state.input.text()
             let editor_lines = editor_text.split("\n")
@@ -11475,4 +11668,35 @@ test "editor paste sanitization matches upstream control lifecycle" {
     assert editor_upstream_sanitize_paste("a\rb") == "a\nb"
     assert editor_upstream_sanitize_paste("a\tb\u{1}c\u{1b}[31md") == "a    bcd"
     assert editor_upstream_sanitize_paste("a\u{fffd}b") == "ab"
+}
+
+test "editor paste preserves zwj scalars in document" {
+    let input = tui.TextInputState.multiline()
+    let _ = input.insert(editor_upstream_sanitize_paste("👩\u{200d}💻"))
+    assert input.text() == "👩\u{200d}💻"
+}
+
+test "editor upstream word targets are whitespace-only" {
+    assert editor_word_left_target("foo-bar baz", "foo-bar baz".len()) == 8u64
+    assert editor_word_left_target("alpha beta  gamma", "alpha beta  gamma".len()) == 12u64
+    assert editor_word_left_target("alpha beta  gamma", 12u64) == 6u64
+    assert editor_word_right_target("alpha beta", 0u64) == 5u64
+    assert editor_word_right_target("alpha beta  gamma", 5u64) == 10u64
+    assert editor_delete_word_left_start("alpha beta", 10u64) == 6u64
+    assert editor_delete_word_left_start("alpha beta   ", 13u64) == 6u64
+    assert editor_delete_word_right_end("alpha beta gamma", 0u64) == 5u64
+    assert editor_delete_word_right_end("alpha beta gamma", 5u64) == 10u64
+}
+
+test "editor ctrl h and ctrl d edit ranges" {
+    let input = tui.TextInputState.multiline()
+    let _ = input.insert("abc")
+    let caret = input.caret()
+    let _ = input.replace_range(editor_prev_grapheme(input.text(), caret), caret, "")
+    assert input.text() == "ab"
+    let joined = tui.TextInputState.multiline()
+    let _ = joined.insert("first\nsecond")
+    let at_second = "first\n".len()
+    let _ = joined.replace_range(at_second - 1u64, at_second, "")
+    assert joined.text() == "firstsecond"
 }
