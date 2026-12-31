@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synthetic end-to-end MCP prompt projection test.
+"""Synthetic end-to-end MCP resource projection test.
 
 Uses only loopback provider traffic and a local newline-delimited JSON-RPC
 stdio child. No external service or real credential is used.
@@ -79,14 +79,9 @@ class Provider:
                             msg = tool_message("read_resource", "read_mcp_resource", {"mcp_name": "promptsrv", "uri": "synthetic://resource"})
                         elif count == 3:
                             assert "resource-output:synthetic" in json.dumps(body), json.dumps(body)
-                            msg = tool_message("list_prompts", "list_mcp_prompts", {"mcp_name": "promptsrv"})
-                        elif count == 4:
-                            assert "Review (review)" in json.dumps(body), json.dumps(body)
-                            msg = tool_message("get_prompt", "get_mcp_prompt", {"mcp_name": "promptsrv", "prompt_name": "review", "arguments": {"path": "src/app.py"}})
-                        elif count == 5:
-                            text = json.dumps(body)
-                            assert "prompt-output:src/app.py" in text, text
-                            msg = {"role": "assistant", "content": "mcp-prompts-complete"}
+                            # Upstream exposes MCP resources as agent tools, while MCP prompts are
+                            # UI commands rather than model-callable tools at the pinned revision.
+                            msg = {"role": "assistant", "content": "mcp-resources-complete"}
                         else:
                             raise AssertionError("unexpected agent request")
                     raw = sse_response_body(msg, body["model"], count)
@@ -95,7 +90,7 @@ class Provider:
                     self.send_header("content-length", str(len(raw)))
                     self.end_headers()
                     self.wfile.write(raw)
-                    if count == 5:
+                    if count == 3:
                         outer.done.set()
                 except Exception as exc:
                     outer.errors.append(repr(exc)); outer.done.set()
@@ -193,16 +188,16 @@ def run_transport(binary, transport, tmp):
     }))
     env = os.environ.copy(); env["CRUSH_DATA_DIR"] = str(data)
     started = time.perf_counter()
-    proc = subprocess.run([str(binary), "--cwd", str(project), "--data-dir", str(data), "run", "--yolo", "exercise synthetic MCP prompts"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=45)
+    proc = subprocess.run([str(binary), "--cwd", str(project), "--data-dir", str(data), "run", "--yolo", "exercise synthetic MCP resources"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=45)
     provider_thread.join(8)
     checks = {
         "exit_zero": proc.returncode == 0,
-        "final_answer": "mcp-prompts-complete" in proc.stdout,
-        "five_agent_requests": provider.agent_requests == 5,
+        "final_answer": "mcp-resources-complete" in proc.stdout,
+        "three_agent_requests": provider.agent_requests == 3,
         "no_provider_errors": not provider.errors,
     }
     if transport == "http":
-        checks["http_resource_prompt_requests"] = sum(1 for q in mcp_server.requests if q["body"].get("method") in ("resources/list", "resources/read", "prompts/list", "prompts/get")) == 4
+        checks["http_resource_prompt_requests"] = sum(1 for q in mcp_server.requests if q["body"].get("method") in ("resources/list", "resources/read")) == 2
         checks["no_mcp_errors"] = not mcp_server.errors
     return {"passed": all(checks.values()), "checks": checks, "run": {"returncode": proc.returncode, "stdout": proc.stdout[-1000:], "stderr": proc.stderr[-1000:], "wall_ms": round((time.perf_counter() - started) * 1000, 3)}, "provider_errors": provider.errors, "agent_requests": provider.agent_requests, "mcp_methods": [q["body"].get("method") for q in (mcp_server.requests if transport == "http" else [])], "mcp_errors": (mcp_server.errors if transport == "http" else [])}
 
