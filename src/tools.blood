@@ -1668,12 +1668,63 @@ priv fn go_connect_error(url: str, detail: str) -> str {
     detail.clone()
 }
 
+priv fn hex_byte(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+/// Return the net/url request-construction error wording for the malformed
+/// shapes exercised by upstream fetch flows. Valid URLs return an empty string.
+priv fn go_url_request_error(url: str) -> str {
+    let authority_start = if url.starts_with("http://") { 7u64 } else if url.starts_with("https://") { 8u64 } else { 0u64 }
+    if authority_start > 0u64 {
+        let authority_end = authority_start
+        while authority_end < url.len() && url.byte(authority_end) != '/' && url.byte(authority_end) != '?' && url.byte(authority_end) != '#' { authority_end += 1u64 }
+        let host_start = authority_start
+        for i in authority_start..authority_end {
+            if url.byte(i) == '@' { host_start = i + 1u64 }
+        }
+        let host_end = host_start
+        if host_start < authority_end && url.byte(host_start) == '[' {
+            while host_end < authority_end && url.byte(host_end) != ']' { host_end += 1u64 }
+            if host_end < authority_end { host_end += 1u64 }
+        } else {
+            while host_end < authority_end && url.byte(host_end) != ':' { host_end += 1u64 }
+        }
+        if host_end < authority_end && url.byte(host_end) == ':' {
+            let port = url[host_end + 1u64..authority_end]
+            let invalid_port = false
+            if port.len() > 0u64 {
+                for i in 0u64..port.len() {
+                    if port.byte(i) < '0' || port.byte(i) > '9' { invalid_port = true }
+                }
+            }
+            if invalid_port {
+                return "parse \"$url\": invalid port \":$port\" after host"
+            }
+        }
+    }
+    for i in 0u64..url.len() {
+        if url.byte(i) == '%' {
+            if i + 2u64 >= url.len() || !hex_byte(url.byte(i + 1u64)) || !hex_byte(url.byte(i + 2u64)) {
+                let end = if i + 3u64 <= url.len() { i + 3u64 } else { url.len() }
+                let escape = url[i..end]
+                return "parse \"$url\": invalid URL escape \"$escape\""
+            }
+        }
+    }
+    ""
+}
+
 /// Fetch and convert one page using the upstream agentic-fetch browser-shaped
 /// request and simple content conversion. Returned tool errors use the same
 /// outer wording the agentic tool wraps in `Failed to fetch URL:`.
 pub fn fetch_page_content(url: str) -> ToolResult needs { http.Client } {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return err("URL must start with http:// or https://")
+    }
+    let malformed = go_url_request_error(url)
+    if !malformed.is_empty() {
+        return err("failed to create request: $malformed")
     }
     try {
         let options = http.RequestOptions {
