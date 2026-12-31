@@ -1078,7 +1078,89 @@ priv fn render_landing_logo_line<Msg>(mut v: tui.View<Msg>, left: str, right_fil
     }
 }
 
-priv fn render_upstream_landing<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16) {
+priv fn landing_editor_visual_rows(state: TuiShellState, terminal_width: u16, terminal_height: u16) -> u64 {
+    let running = state.agent_busy || state.permission_pending
+    let content = if running {
+        if compaction_in_progress(state) { "Hang on..." } else { state.working_placeholder.clone() }
+    } else if state.input.text().is_empty() {
+        state.ready_placeholder.clone()
+    } else {
+        state.input.text()
+    }
+    let wrap_width = editor_content_wrap_width(state, terminal_width, terminal_height)
+    let total: u64 = 0
+    for row in content.split("\n") {
+        total += editor_wrap_line(row, wrap_width).len()
+    }
+    std.num.min(std.num.max(total, 3u64), 15u64)
+}
+
+/// Returns `(drop_outer_padding, main_rows)` for the upstream landing layout.
+/// The constants mirror generateLayout: one help row, two outer vertical
+/// margins, a four-row logo header, and textarea height plus two margin rows.
+priv fn landing_layout_shape(state: TuiShellState, width: u16, height: u16) -> (bool, i64) {
+    let textarea_rows = landing_editor_visual_rows(state, width, height).to_i64()
+    let app_rows = height.to_i64() - 3i64
+    let main_rows = app_rows - 4i64 - textarea_rows - 2i64
+    if main_rows < 9i64 {
+        (true, main_rows + 1i64)
+    } else {
+        (false, main_rows)
+    }
+}
+
+priv fn landing_column_gap(text: str, width: u64) -> u64 {
+    let used = ui.tokens.str_width_with(text, .Wcwidth)
+    if width + 1u64 > used { width + 1u64 - used } else { 1u64 }
+}
+
+priv struct LandingSectionRow {
+    first: str,
+    second: str,
+    third_icon: str,
+    third: str,
+}
+
+priv fn render_landing_section_row<Msg>(mut v: tui.View<Msg>, row: LandingSectionRow, width: u64) {
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        let item_style = ansi_style(59u8)
+        v.span(" ", tui.Style {})
+        v.span(row.first, item_style)
+        v.span(repeat_piece(" ", landing_column_gap(row.first, width)), tui.Style {})
+        v.span(row.second, item_style)
+        v.span(repeat_piece(" ", landing_column_gap(row.second, width)), tui.Style {})
+        if !row.third_icon.is_empty() {
+            v.span(row.third_icon, ansi_style(42u8))
+            v.span(" ", tui.Style {})
+        }
+        v.span(row.third, if row.third_icon.is_empty() { ansi_style(59u8) } else { ansi_style(102u8) })
+    }
+}
+
+/// Renders the static measured skills column with upstream truncateRows
+/// behavior. LSP and MCP are empty in this deterministic fixture.
+priv fn render_landing_sections<Msg>(mut v: tui.View<Msg>, terminal_width: u16, max_items: u64) {
+    if max_items == 0u64 { return }
+    let inner_width = if terminal_width > 4u16 { terminal_width.to_u64() - 4u64 } else { terminal_width.to_u64() }
+    let section_width = std.num.min(30u64, if inner_width > 2u64 { (inner_width - 2u64) / 3u64 } else { inner_width })
+    render_landing_section_row(mut v, LandingSectionRow { first: "LSPs", second: "MCPs", third_icon: "", third: "Skills" }, section_width)
+    v.text("")
+    if max_items == 1u64 {
+        render_landing_section_row(mut v, LandingSectionRow { first: "None", second: "None", third_icon: "", third: "…and 3 more" }, section_width)
+    } else {
+        render_landing_section_row(mut v, LandingSectionRow { first: "None", second: "None", third_icon: "●", third: "crush-config" }, section_width)
+        if max_items == 2u64 {
+            render_landing_section_row(mut v, LandingSectionRow { first: "", second: "", third_icon: "", third: "…and 2 more" }, section_width)
+        } else {
+            render_landing_section_row(mut v, LandingSectionRow { first: "", second: "", third_icon: "●", third: "crush-hooks" }, section_width)
+            if max_items > 3u64 {
+                render_landing_section_row(mut v, LandingSectionRow { first: "", second: "", third_icon: "●", third: "jq" }, section_width)
+            }
+        }
+    }
+}
+
+priv fn render_upstream_landing<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
     let logo_width = if width > 4u16 { width.to_u64() - 4u64 } else { width.to_u64() }
     for line in upstream_logo_rows(state, logo_width) {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -1090,41 +1172,48 @@ priv fn render_upstream_landing<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
             v.span(line.right, ansi_style(63u8))
         }
     }
-    v.text("")
-    v.text_untrusted(" ${state.root}", foreground: ansi256(102u8))
-    v.text("")
-    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-        v.span(" ◇", ansi_style(59u8))
-        if !state.model_title.is_empty() { v.span(" ${state.model_title}", ansi_style(102u8)) }
-        v.span(if state.model_title.is_empty() { "  via " } else { " via " }, ansi_style(59u8))
-        v.span(if state.provider.is_empty() { "local" } else { state.provider }, ansi_style(102u8))
+    let (_drop_outer, main_rows) = landing_layout_shape(state, width, height)
+    if main_rows >= 9i64 {
+        v.text("")
+        v.text_untrusted(" ${state.root}", foreground: ansi256(102u8))
+        v.text("")
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span(" ◇", ansi_style(59u8))
+            if !state.model_title.is_empty() { v.span(" ${state.model_title}", ansi_style(102u8)) }
+            v.span(if state.model_title.is_empty() { "  via " } else { " via " }, ansi_style(59u8))
+            v.span(if state.provider.is_empty() { "local" } else { state.provider }, ansi_style(102u8))
+        }
+        v.text("")
+        let section_height = std.num.max(0i64, main_rows - 6i64)
+        let max_items = std.num.max(0i64, section_height - 2i64).to_u64()
+        render_landing_sections(mut v, width, max_items)
+        return
     }
-    v.text("")
-    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-        v.span(" LSPs", ansi_style(59u8))
-        v.span(repeat_piece(" ", 21u64), tui.Style {})
-        v.span("MCPs", ansi_style(59u8))
-        v.span(repeat_piece(" ", 21u64), tui.Style {})
-        v.span("Skills", ansi_style(59u8))
+
+    let budget = main_rows
+    if budget >= 1i64 {
+        v.text_untrusted(" ${state.root}", foreground: ansi256(102u8))
+        budget -= 1i64
     }
-    v.text("")
-    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-        v.span(" None", ansi_style(59u8))
-        v.span(repeat_piece(" ", 21u64), tui.Style {})
-        v.span("None", ansi_style(59u8))
-        v.span(repeat_piece(" ", 21u64), tui.Style {})
-        v.span("●", ansi_style(42u8))
-        v.span(" crush-config", ansi_style(102u8))
-    }
-    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-        v.span(repeat_piece(" ", 51u64), tui.Style {})
-        v.span("●", ansi_style(42u8))
-        v.span(" crush-hooks", ansi_style(102u8))
-    }
-    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-        v.span(repeat_piece(" ", 51u64), tui.Style {})
-        v.span("●", ansi_style(42u8))
-        v.span(" jq", ansi_style(102u8))
+    if budget >= 1i64 {
+        if budget > 1i64 {
+            v.text("")
+            budget -= 1i64
+        }
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span(" ◇", ansi_style(59u8))
+            if !state.model_title.is_empty() { v.span(" ${state.model_title}", ansi_style(102u8)) }
+            v.span(if state.model_title.is_empty() { "  via " } else { " via " }, ansi_style(59u8))
+            v.span(if state.provider.is_empty() { "local" } else { state.provider }, ansi_style(102u8))
+        }
+        budget -= 1i64
+        if budget >= 3i64 {
+            if budget > 3i64 {
+                v.text("")
+                budget -= 1i64
+            }
+            render_landing_sections(mut v, width, (budget - 2i64).to_u64())
+        }
     }
 }
 
@@ -5971,10 +6060,14 @@ priv fn compact_inline_active(state: TuiShellState) -> bool {
 
 priv fn render_chat_main<Msg>(mut v: tui.View<Msg>, mut state: TuiShellState, theme: tui.Theme, terminal_width: u16, terminal_height: u16) {
     let wrap_width = transcript_wrap_width(terminal_width, terminal_height, state.lines.len() > 0)
-    v.scroll("transcript", width: .Fill, height: .Fill, focusable: false, scrollbar: false, offset_y: transcript_render_offset(state, v.height(), terminal_width, wrap_width.to_u16())) { mut v =>
-        render_transcript_lines(mut v, state, theme, terminal_width, wrap_width)
+    if state.lines.len() == 0u64 {
+        v.spacer(.Fill, .Fill)
+    } else {
+        v.scroll("transcript", width: .Fill, height: .Fill, focusable: false, scrollbar: false, offset_y: transcript_render_offset(state, v.height(), terminal_width, wrap_width.to_u16())) { mut v =>
+            render_transcript_lines(mut v, state, theme, terminal_width, wrap_width)
+        }
     }
-    if !state.plan_handoff_open { v.text("") }
+    if !state.plan_handoff_open && state.lines.len() > 0u64 { v.text("") }
     if compaction_in_progress(state) {
         render_compaction_pill(mut v, state)
     } else {
@@ -5993,7 +6086,9 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
     state.window_width = width
     state.window_height = height
     let wide_chat = state.lines.len() > 0 && width >= 120u16 && height >= 30u16 && !state.force_compact_mode
-    v.col_keyed("root", width: .Fill, height: .Fill, gap: 0, padding: .all(1)) { mut v =>
+    let landing_shape = landing_layout_shape(state, width, height)
+    let root_top_padding = if state.lines.len() == 0 && landing_shape.0 { 0u8 } else { 1u8 }
+    v.col_keyed("root", width: .Fill, height: .Fill, gap: 0, padding: tui.Insets { top: root_top_padding, right: 1u8, bottom: 1u8, left: 1u8 }) { mut v =>
         if wide_chat {
             v.row(width: .Fill, height: .Fill) { mut v =>
                 v.col_keyed("main", width: .Fill, height: .Fill, gap: 0) { mut v =>
@@ -6005,7 +6100,7 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
             }
         } else {
             if state.lines.len() == 0 {
-                render_upstream_landing(mut v, state, width)
+                render_upstream_landing(mut v, state, width, height)
             } else {
                 render_upstream_header(mut v, state, width)
                 v.text("")
