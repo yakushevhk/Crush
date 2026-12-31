@@ -3715,19 +3715,117 @@ priv fn render_compact_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, w
     }
 }
 
-priv fn permission_diff_viewport_rows(state: TuiShellState, width: u16, height: u16) -> u64 {
+priv struct PermissionChromeLayout {
+    header_lines: u64 = 0,
+    blank_drops: u64 = 0,
+    gap_above: bool = true,
+    gap_below: bool = true,
+    help: bool = true,
+    help_gap: bool = true,
+    compact_buttons: bool = false,
+    chrome_height: u64 = 0,
+    viewport_rows: u64 = 1,
+}
+
+priv fn permission_chrome_height(header_lines: u64, buttons_height: u64, gap_above: bool, gap_below: bool, help: bool, help_gap: bool) -> u64 {
+    let lines = header_lines + 1u64 + buttons_height
+    if gap_above { lines += 1u64 }
+    if gap_below { lines += 1u64 }
+    if help {
+        lines += 1u64
+        if help_gap { lines += 1u64 }
+    }
+    if lines > 0u64 { lines - 1u64 } else { 0u64 }
+}
+
+priv fn permission_chrome_is_short(inner_height: u64, header_lines: u64, buttons_height: u64, gap_above: bool, gap_below: bool, help: bool, help_gap: bool, content_rows: u64) -> bool {
+    let chrome_height = permission_chrome_height(header_lines, buttons_height, gap_above, gap_below, help, help_gap)
+    if inner_height > chrome_height { inner_height - chrome_height < content_rows } else { true }
+}
+
+priv fn permission_button_metrics(state: TuiShellState, content_width: u64) -> (bool, bool) {
+    let program = state.permission_session_program
+    let session_label_len = if program.is_empty() { 17u64 } else { program.len() + 17u64 }
+    let total = 9u64 + 2u64 + session_label_len + 4u64 + 2u64 + 8u64
+    let compact_width = if total > 8u64 { total - 8u64 } else { total }
+    (total > content_width, compact_width <= content_width)
+}
+
+priv fn fit_permission_chrome(inner_height: u64, warning_lines: u64, buttons_stacked: bool, compact_fits: bool) -> PermissionChromeLayout {
+    let header_lines = if warning_lines == 0u64 { 4u64 } else { warning_lines + 5u64 }
+    let blank_drops = 0u64
+    let blank_capacity = if warning_lines == 0u64 { 1u64 } else { 2u64 }
+    let gap_above = true
+    let gap_below = true
+    let help = true
+    let help_gap = true
+    let buttons_height = if buttons_stacked { 3u64 } else { 1u64 }
+    let compact_buttons = false
+
+    if buttons_stacked && compact_fits {
+        let tight_short = permission_chrome_is_short(inner_height, header_lines, buttons_height, gap_above, gap_below, help, false, 3u64)
+        if tight_short {
+            compact_buttons = true
+            buttons_height = 1u64
+        }
+    }
+
+    // Diff content asks only for its three-line minimum. Because wantContent
+    // and minContent are both three, upstream removes the help gap whenever
+    // the default chrome leaves fewer than three rows.
+    if permission_chrome_is_short(inner_height, header_lines, buttons_height, gap_above, gap_below, help, help_gap, 3u64) {
+        help_gap = false
+    }
+    while permission_chrome_is_short(inner_height, header_lines, buttons_height, gap_above, gap_below, help, help_gap, 3u64) && blank_drops < blank_capacity {
+        blank_drops += 1u64
+        if header_lines > 0u64 { header_lines -= 1u64 }
+    }
+    if permission_chrome_is_short(inner_height, header_lines, buttons_height, gap_above, gap_below, help, help_gap, 3u64) {
+        gap_above = false
+    }
+    if permission_chrome_is_short(inner_height, header_lines, buttons_height, gap_above, gap_below, help, help_gap, 3u64) {
+        help = false
+    }
+    if permission_chrome_is_short(inner_height, header_lines, buttons_height, gap_above, gap_below, help, help_gap, 3u64) {
+        gap_below = false
+    }
+    if permission_chrome_is_short(inner_height, header_lines, buttons_height, gap_above, gap_below, help, help_gap, 3u64) {
+        let keep_signed = inner_height.to_i64() - buttons_height.to_i64() - 3i64
+        let keep = if keep_signed < 1i64 { 1u64 } else { keep_signed.to_u64() }
+        if header_lines > keep { header_lines = keep }
+    }
+
+    let chrome_height = permission_chrome_height(header_lines, buttons_height, gap_above, gap_below, help, help_gap)
+    let viewport_rows = if inner_height > chrome_height { inner_height - chrome_height } else { 1u64 }
+    PermissionChromeLayout {
+        header_lines,
+        blank_drops,
+        gap_above,
+        gap_below,
+        help,
+        help_gap,
+        compact_buttons,
+        chrome_height,
+        viewport_rows,
+    }
+}
+
+priv fn permission_diff_layout(state: TuiShellState, width: u16, height: u16) -> PermissionChromeLayout {
     let force = width <= 77u16 || height <= 20u16 || state.permission_fullscreen
     let dialog_width = if force { width } else {
         let ratio = ((width.to_u64() * 80u64) / 100u64).to_u16()
         if ratio > 180u16 { 180u16 } else { ratio }
     }
-    let content_width = dialog_width.to_u64() - 4u64
+    let dialog_height = if force { height } else { ((height.to_u64() * 80u64) / 100u64).to_u16() }
+    let content_width = if dialog_width.to_u64() > 4u64 { dialog_width.to_u64() - 4u64 } else { 0u64 }
     let warning_lines = if state.permission_danger.is_empty() { [] } else { wrap_simple_words("⚠ Potentially dangerous: ${state.permission_danger}", content_width) }
-    let warning_extra = if warning_lines.is_empty() { 0u64 } else { warning_lines.len() + 1u64 }
-    let dialog_height = if force { height.to_u64() } else { (height.to_u64() * 80u64) / 100u64 }
-    let inner_height = if dialog_height > 2u64 { dialog_height - 2u64 } else { 1u64 }
-    let chrome_height = 9u64 + warning_extra
-    if inner_height > chrome_height { inner_height - chrome_height } else { 1u64 }
+    let inner_height = if dialog_height.to_u64() > 2u64 { dialog_height.to_u64() - 2u64 } else { 1u64 }
+    let (buttons_stacked, compact_fits) = permission_button_metrics(state, content_width)
+    fit_permission_chrome(inner_height, warning_lines.len(), buttons_stacked, compact_fits)
+}
+
+priv fn permission_diff_viewport_rows(state: TuiShellState, width: u16, height: u16) -> u64 {
+    permission_diff_layout(state, width, height).viewport_rows
 }
 
 priv fn upstream_center_correction(total: u16, child: u16) -> u16 {
@@ -3773,26 +3871,48 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
         backdrop: false,
         trap_focus: true,
     ) { mut v =>
+        let chrome_layout = permission_diff_layout(state, width, height)
         push_permission_title(mut v, content_width)
-        v.text("")
-        if !state.permission_danger.is_empty() {
-            for warning_line in warning_lines {
-                v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-                    v.span(warning_line, ansi_style(227u8))
-                }
+        let header_pos = 1u64
+        if has_diff_view {
+            if chrome_layout.blank_drops == 0u64 && header_pos < chrome_layout.header_lines {
+                v.text("")
+                header_pos += 1u64
             }
+        } else {
             v.text("")
         }
-        push_permission_key_value(mut v, "Tool", if state.permission_tool.is_empty() { "bash" } else { state.permission_tool.clone() })
+        if !state.permission_danger.is_empty() {
+            for warning_line in warning_lines {
+                if !has_diff_view || header_pos < chrome_layout.header_lines {
+                    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                        v.span(warning_line, ansi_style(227u8))
+                    }
+                    if has_diff_view { header_pos += 1u64 }
+                }
+            }
+            if !has_diff_view || (chrome_layout.blank_drops < 2u64 && header_pos < chrome_layout.header_lines) {
+                v.text("")
+                if has_diff_view { header_pos += 1u64 }
+            }
+        }
+        if !has_diff_view || header_pos < chrome_layout.header_lines {
+            push_permission_key_value(mut v, "Tool", if state.permission_tool.is_empty() { "bash" } else { state.permission_tool.clone() })
+            if has_diff_view { header_pos += 1u64 }
+        }
         if has_diff_view {
-            push_permission_key_value(mut v, "File", diff_file_path)
+            if header_pos < chrome_layout.header_lines {
+                push_permission_key_value(mut v, "File", diff_file_path)
+            }
         } else {
             push_permission_key_value(mut v, "Path", ".")
             push_permission_key_value(mut v, "Desc", state.permission_description)
         }
-        v.text("")
+        if !has_diff_view || chrome_layout.gap_above {
+            v.text("")
+        }
         if has_diff_view {
-            let viewport_rows = permission_diff_viewport_rows(state, width, height)
+            let viewport_rows = chrome_layout.viewport_rows
             let rows = permission_diff_rows(diff_old_content, diff_new_content)
             let split_mode = if state.permission_split_override { state.permission_split_enabled } else { dialog_width >= 140u16 }
             if split_mode {
@@ -3800,7 +3920,7 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
             } else {
                 push_permission_diff(mut v, rows, if content_width > 0u64 { content_width - 1u64 } else { content_width }, viewport_rows, state.permission_diff_scroll, state.permission_diff_x_scroll)
             }
-            v.text("")
+            if chrome_layout.gap_below { v.text("") }
         } else {
             push_permission_panel_line(mut v, "", content_width, false)
             push_permission_panel_line(mut v, state.permission_detail, content_width, true)
@@ -3808,8 +3928,12 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
             v.text("")
         }
         push_permission_buttons(mut v, state, content_width, fullscreen)
-        v.text("")
-        push_permission_help(mut v, has_diff_view, content_width)
+        if !has_diff_view || chrome_layout.help_gap {
+            v.text("")
+        }
+        if !has_diff_view || chrome_layout.help {
+            push_permission_help(mut v, has_diff_view, content_width)
+        }
     }
 }
 
@@ -8305,6 +8429,53 @@ test "permission diff rows preserve final-newline add and remove changes" {
     assert removed[2].content == "beta"
     assert removed[3].kind == "insert"
     assert removed[3].content == "beta"
+}
+
+test "permission fit chrome drops chrome in upstream order" {
+    let normal = fit_permission_chrome(12u64, 0u64, false, true)
+    assert normal.viewport_rows == 3u64
+    assert normal.blank_drops == 0u64
+    assert normal.gap_above
+    assert normal.gap_below
+    assert normal.help
+    assert normal.help_gap
+
+    let no_help_gap = fit_permission_chrome(11u64, 0u64, false, true)
+    assert no_help_gap.viewport_rows == 3u64
+    assert !no_help_gap.help_gap
+    assert no_help_gap.blank_drops == 0u64
+
+    let no_title_blank = fit_permission_chrome(10u64, 0u64, false, true)
+    assert no_title_blank.viewport_rows == 3u64
+    assert no_title_blank.blank_drops == 1u64
+    assert no_title_blank.gap_above
+
+    let no_gap_above = fit_permission_chrome(9u64, 0u64, false, true)
+    assert no_gap_above.viewport_rows == 3u64
+    assert !no_gap_above.gap_above
+    assert no_gap_above.help
+
+    let no_help = fit_permission_chrome(8u64, 0u64, false, true)
+    assert no_help.viewport_rows == 3u64
+    assert !no_help.help
+    assert no_help.gap_below
+
+    let no_gap_below = fit_permission_chrome(7u64, 0u64, false, true)
+    assert no_gap_below.viewport_rows == 3u64
+    assert !no_gap_below.gap_below
+    assert no_gap_below.header_lines == 3u64
+
+    let no_file_line = fit_permission_chrome(6u64, 0u64, false, true)
+    assert no_file_line.viewport_rows == 3u64
+    assert no_file_line.header_lines == 2u64
+
+    let title_only = fit_permission_chrome(5u64, 0u64, false, true)
+    assert title_only.viewport_rows == 3u64
+    assert title_only.header_lines == 1u64
+
+    let two_row_viewport = fit_permission_chrome(4u64, 0u64, false, true)
+    assert two_row_viewport.viewport_rows == 2u64
+    assert two_row_viewport.header_lines == 1u64
 }
 
 test "permission help packs upstream bindings by available width" {
