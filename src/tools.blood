@@ -2307,6 +2307,27 @@ pub fn fetch_page_content(url: str) -> ToolResult needs { http.Client, std.sys.D
     }
 }
 
+priv fn resolved_save_target(root: str, path: str) -> str needs { std.sys.Fs } fails { std.Malformed } {
+    if path.is_empty() || path.starts_with("~") { fail Malformed { at: 0 } }
+    let candidate = std.path.normalize(if path.starts_with("/") { path.clone() } else { std.path.join(root, path) })
+    let resolved: Option<str> = try { std.sys.Fs.resolve(candidate)? }
+    if resolved is .Some(canonical) { canonical } else { candidate }
+}
+
+priv fn save_display_path(root: str, input_path: str, candidate: str, canonical: str) -> str needs { std.sys.Fs } {
+    let canonical_root_opt: Option<str> = try { std.sys.Fs.resolve(root)? }
+    if canonical_root_opt is .Some(canonical_root) {
+        let prefix = "$canonical_root/"
+        if canonical.starts_with(prefix) {
+            if input_path.starts_with("/") { return std.path.relative(root, candidate) }
+            let cleaned = if input_path.starts_with("./") { input_path[2u64..input_path.len()].clone() } else { input_path.clone() }
+            return cleaned
+        }
+        if canonical == candidate { return std.path.relative(root, candidate) }
+    }
+    canonical.clone()
+}
+
 priv fn download_timeout_ms(timeout_seconds: u64) -> u64 {
     if timeout_seconds == 0u64 { return 30_000u64 }
     let context_ms = if timeout_seconds > 600u64 { 600_000u64 } else { timeout_seconds * 1000u64 }
@@ -2324,9 +2345,11 @@ pub fn download_file(url: str, root: str, path: str, timeout_seconds: u64) -> To
     if !malformed.is_empty() {
         return err("Failed to create request: $malformed")
     }
-    let full = try { project_path(root, path)? } catch {
+    let candidate = std.path.normalize(if path.starts_with("/") { path.clone() } else { std.path.join(root, path) })
+    let full = try { resolved_save_target(root, path)? } catch {
         std.Malformed { .. } => return err("unsafe path: $path"),
     }
+    let shown_path = save_display_path(root, path, candidate, full)
     let total_ms = download_timeout_ms(timeout_seconds)
     let fetch_started_ns = std.time.wall_ns()
     try {
@@ -2404,7 +2427,7 @@ pub fn download_file(url: str, root: str, path: str, timeout_seconds: u64) -> To
         }
         ensure_parent(full)?
         std.sys.Fs.write(full, bytes)?
-        let message = "Successfully downloaded ${bytes.len()} bytes to $path"
+        let message = "Successfully downloaded ${bytes.len()} bytes to $shown_path"
         if final_headers.get("content-type") is .Some(content_type) {
             message.push(" (Content-Type: $content_type)")
         }

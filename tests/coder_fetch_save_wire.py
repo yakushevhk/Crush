@@ -22,6 +22,13 @@ def sha256(path):
     return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 
 
+def normalize_json_with_base(value, project, data):
+    text = json.dumps(value, sort_keys=True, separators=(",", ":"))
+    base = project.parent
+    text = text.replace(str(base), "<SIDE>").replace(str(project), "<PROJECT>").replace(str(data), "<DATA>")
+    return json.loads(text)
+
+
 class FetchSaveHandler(filewire.FileToolHandler):
     def do_GET(self):
         if self.path.startswith("/bin"):
@@ -52,13 +59,22 @@ class FetchSaveHandler(filewire.FileToolHandler):
         self.wfile.write(body)
 
 
-def run_side(binary, side_root, port, preexisting=False):
+def run_side(binary, side_root, port, preexisting=False, setup=""):
     import os
     base = side_root
     base.mkdir(parents=True)
     project = bp.make_project(base, port)
     if preexisting:
         (project / "out.bin").write_bytes(b"old")
+    if setup == "outside_symlink":
+        (base / "outside.bin").write_bytes(b"outside-old")
+        (project / "link.bin").symlink_to(base / "outside.bin")
+    elif setup == "inside_symlink":
+        (project / "real.bin").write_bytes(b"inside-old")
+        (project / "link.bin").symlink_to(project / "real.bin")
+    elif setup == "parent_symlink_outside":
+        (base / "outside-dir").mkdir()
+        (project / "linkdir").symlink_to(base / "outside-dir", target_is_directory=True)
     data = base / "data"
     data.mkdir()
     env = os.environ.copy()
@@ -92,6 +108,10 @@ def main():
         {"name": "redirect_save", "args": {"url": url("/redir"), "file_path": "out.bin"}, "expect_file": BIN_BODY, "target": "out.bin"},
         {"name": "nested_save", "args": {"url": url("/bin"), "file_path": "nested/out.bin"}, "expect_file": BIN_BODY, "target": "nested/out.bin"},
         {"name": "overwrite_save", "args": {"url": url("/bin"), "file_path": "out.bin"}, "expect_file": BIN_BODY, "target": "out.bin", "preexisting": True},
+        {"name": "inside_file_symlink", "args": {"url": url("/bin"), "file_path": "link.bin"}, "expect_file": BIN_BODY, "target": "real.bin", "setup": "inside_symlink"},
+        {"name": "outside_file_symlink", "args": {"url": url("/bin"), "file_path": "link.bin"}, "expect_file": BIN_BODY, "target": "../outside.bin", "setup": "outside_symlink"},
+        {"name": "outside_parent_symlink", "args": {"url": url("/bin"), "file_path": "linkdir/out.bin"}, "expect_file": BIN_BODY, "target": "../outside-dir/out.bin", "setup": "parent_symlink_outside"},
+        {"name": "dotdot_save", "args": {"url": url("/bin"), "file_path": "../dotdot.bin"}, "expect_file": BIN_BODY, "target": "../dotdot.bin"},
         {"name": "status_500", "args": {"url": url("/status"), "file_path": "out.bin"}, "expect_file": None, "target": "out.bin"},
         {"name": "timeout_one", "args": {"url": url("/slowhead"), "file_path": "out.bin", "timeout": 1}, "expect_file": None, "target": "out.bin"},
         {"name": "malformed_port", "args": {"url": "http://127.0.0.1:bad/x", "file_path": "out.bin"}, "expect_file": None, "target": "out.bin"},
@@ -102,10 +122,10 @@ def main():
             FetchSaveHandler.chat_payloads = []
             FetchSaveHandler.tool_chain = [("fetch", case["args"])]
             case_root = root / case["name"]
-            up_proc, up_payloads, up_project, up_data = run_side(upstream_bin, case_root / "up", server.server_port, bool(case.get("preexisting")))
-            blood_proc, blood_payloads, blood_project, blood_data = run_side(blood_bin, case_root / "bl", server.server_port, bool(case.get("preexisting")))
-            up_norm = [filewire.normalize_json(payload, up_project, up_data) for payload in up_payloads]
-            blood_norm = [filewire.normalize_json(payload, blood_project, blood_data) for payload in blood_payloads]
+            up_proc, up_payloads, up_project, up_data = run_side(upstream_bin, case_root / "up", server.server_port, bool(case.get("preexisting")), case.get("setup", ""))
+            blood_proc, blood_payloads, blood_project, blood_data = run_side(blood_bin, case_root / "bl", server.server_port, bool(case.get("preexisting")), case.get("setup", ""))
+            up_norm = [normalize_json_with_base(payload, up_project, up_data) for payload in up_payloads]
+            blood_norm = [normalize_json_with_base(payload, blood_project, blood_data) for payload in blood_payloads]
             up_tool = next((m for payload in up_norm[1:] for m in payload.get("messages", []) if m.get("role") == "tool"), {})
             blood_tool = next((m for payload in blood_norm[1:] for m in payload.get("messages", []) if m.get("role") == "tool"), {})
             up_file = up_project / case["target"]
@@ -113,7 +133,10 @@ def main():
             if case["expect_file"] is None:
                 files_exact = not up_file.exists() and not blood_file.exists()
             else:
-                files_exact = up_file.read_bytes() == case["expect_file"] and blood_file.read_bytes() == case["expect_file"]
+                up_bytes = up_file.read_bytes() if up_file.exists() else None
+                blood_bytes = blood_file.read_bytes() if blood_file.exists() else None
+                files_exact = up_bytes == case["expect_file"] and blood_bytes == case["expect_file"]
+                result_files = {"upstream_file_len": None if up_bytes is None else len(up_bytes), "blood_file_len": None if blood_bytes is None else len(blood_bytes)}
             result = {
                 "returncodes_equal_zero": up_proc.returncode == 0 and blood_proc.returncode == 0,
                 "payload_count_exact": len(up_payloads) == 2 and len(blood_payloads) == 2,
@@ -125,6 +148,8 @@ def main():
                 "upstream_stderr": up_proc.stderr[-1000:],
                 "blood_stderr": blood_proc.stderr[-1000:],
             }
+            if case["expect_file"] is not None:
+                result["file_lengths"] = result_files
             result["passed"] = all(value for key, value in result.items() if isinstance(value, bool))
             results[case["name"]] = result
     finally:
@@ -142,9 +167,9 @@ def main():
         "blood_sha256": sha256(blood_bin),
         "cases": results,
         "structural": structural,
-        "scope": "physical paired loopback proof at exact upstream SHA. Each case emits one fetch call with file_path in --yolo noninteractive mode and compares complete decoded request sequences plus resulting filesystem state after normalizing only machine-specific project/data paths.",
+        "scope": "physical paired loopback proof at exact upstream SHA. Each case emits one fetch call with file_path in --yolo noninteractive mode and compares complete decoded request sequences plus resulting filesystem state after normalizing only machine-specific side/project/data paths.",
         "known_gaps": [
-            "measured binary/redirect/status/timeout/malformed cases only; true streaming writes, partial-file behavior after mid-body errors, symlink replacement races, smart/absolute path breadth, permission UI, proxy/TLS, and larger downloads remain open",
+            "measured binary/redirect/symlink/dotdot/status/timeout/malformed cases only; true streaming writes, partial-file behavior after mid-body errors, symlink replacement races, smart/absolute path breadth, permission UI, proxy/TLS, and larger downloads remain open",
         ],
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "coder-fetch-save-wire-proof-2026-12-31.json"
