@@ -1762,10 +1762,36 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
         } else {
             state.input.text()
         }
-        let display = "  > ${content}"
-        v.input_box("main-editor-input", display, cursor_col: (4u64 + state.input.caret()).to_u32())
+        let rows = content.split("\n")
+        let row_count = if rows.len() > 3u64 { rows.len() } else { 3u64 }
+        let display = "  > "
+        let content_ranges: Vec<(u64, u64)> = []
+        let gutter_ranges: Vec<(u64, u64)> = []
+        if rows.len() > 0u64 && rows[0].len() > 0u64 {
+            content_ranges.push((display.len(), rows[0].len()))
+            display.push(rows[0])
+        }
+        for row_index in 1u64..row_count {
+            display.push("\n")
+            let gutter_start = display.len()
+            display.push(":::")
+            gutter_ranges.push((gutter_start, 3u64))
+            if row_index < rows.len() && rows[row_index].len() > 0u64 {
+                display.push(" ")
+                content_ranges.push((display.len(), rows[row_index].len()))
+                display.push(rows[row_index])
+            }
+        }
+        let input_for_cursor = state.input.clone()
+        let (cursor_x, cursor_y) = input_for_cursor.cursor_coords()
+        v.input_box("main-editor-input", display, tui.InputOptions { cursor_col: (4u64 + cursor_x).to_u32(), cursor_row: cursor_y.to_u32(), multiline: true })
         v.input_span(0u32, 4u32, tui.Style { foreground: ansi256(49u8), bold: true })
-        v.input_span(4u32, content.len().to_u32(), ansi_style(if !running && !state.input.text().is_empty() { 255u8 } else { 59u8 }))
+        for range in gutter_ranges {
+            v.input_span(range.0.to_u32(), range.1.to_u32(), ansi_style(42u8))
+        }
+        for range in content_ranges {
+            v.input_span(range.0.to_u32(), range.1.to_u32(), ansi_style(if !running && !state.input.text().is_empty() { 255u8 } else { 59u8 }))
+        }
     } else {
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         if plan_mode {
@@ -1797,11 +1823,13 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
         }
     }
     }
-    for row in 0u64..2u64 {
-        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-            v.span(":::", ansi_style(if normal_mode { 42u8 } else if plan_mode { 102u8 } else { 192u8 }))
-            v.span(" ", tui.Style {})
-            v.span(" ", ansi_style(255u8))
+    if !editor_hardware_cursor {
+        for row in 0u64..2u64 {
+            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                v.span(":::", ansi_style(if normal_mode { 42u8 } else if plan_mode { 102u8 } else { 192u8 }))
+                v.span(" ", tui.Style {})
+                v.span(" ", ansi_style(255u8))
+            }
         }
     }
     }
@@ -10132,7 +10160,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let logo_step5 = logo_index
     let logo_step4 = try { std.rand.below(4)? } catch { std.os.Errno { .. } => 0u64 }
     let startup_mode = if options.mode == "normal" && initial_default_mode == "plan" { "plan" } else if options.mode == "normal" && !options.explicit_normal && (initial_default_mode == "yolo" || initial_default_mode == "sysadmin") { initial_default_mode.clone() } else { options.mode.clone() }
-    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: startup_mode, agent_enabled: true, binary, session: options.session, model: options.model, provider: provider.clone(), model_id: model_id.clone(), small_provider, small_model_id, small_model_title, global_provider: provider.clone(), global_model_id: model_id.clone(), global_model_title: model_title.clone(), configured_models, recent_large_models, recent_small_models, custom_tools: initial_custom_tools, mcp_servers: initial_mcp_servers, mcp_prompts: initial_mcp_prompts, model_title, sidebar_model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), force_compact_mode: initial_force_compact_mode, transparent: initial_transparent, mouse_enabled: initial_mouse_enabled, api_key_config_path: config.global_data_config_path(), default_mode: initial_default_mode, project_default_mode: direct_project_default_mode(options.root), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") && !initial_transparent }
+    let state = TuiShellState { input: tui.TextInputState.multiline(), root: options.root, data_dir: options.data_dir, mode: startup_mode, agent_enabled: true, binary, session: options.session, model: options.model, provider: provider.clone(), model_id: model_id.clone(), small_provider, small_model_id, small_model_title, global_provider: provider.clone(), global_model_id: model_id.clone(), global_model_title: model_title.clone(), configured_models, recent_large_models, recent_small_models, custom_tools: initial_custom_tools, mcp_servers: initial_mcp_servers, mcp_prompts: initial_mcp_prompts, model_title, sidebar_model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), force_compact_mode: initial_force_compact_mode, transparent: initial_transparent, mouse_enabled: initial_mouse_enabled, api_key_config_path: config.global_data_config_path(), default_mode: initial_default_mode, project_default_mode: direct_project_default_mode(options.root), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") && !initial_transparent }
     randomize_tui_placeholders(mut state)
     if !state.session.is_empty() && state.session != "-" {
         state.lines = tui_transcript_lines(state.data_dir, state.session, state.custom_tools)
