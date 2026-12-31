@@ -1000,9 +1000,9 @@ priv fn opt_in_tool(name: str) -> bool {
     name == "lsp_call_hierarchy" || name == "lsp_definition" || name == "lsp_references" || name == "lsp_rename" || name == "lsp_replace_symbol" || name == "lsp_restart" || name == "lsp_symbols"
 }
 
-priv fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>, include_agent: bool, read_only: bool, plan_mode: bool, disabled_tools: Vec<str>, enabled_tools: Vec<str>, mcp_tools: Vec<mcp_client.RemoteTool>, interactive: bool, context_window: u64, allowed_commands: Vec<str>, blocked_commands: Vec<str>) -> Vec<provider.ChatTool> {
+priv fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>, include_agent: bool, read_only: bool, plan_mode: bool, disabled_tools: Vec<str>, enabled_tools: Vec<str>, mcp_tools: Vec<mcp_client.RemoteTool>, interactive: bool, context_window: u64, allowed_commands: Vec<str>, blocked_commands: Vec<str>, attribution_model: str) -> Vec<provider.ChatTool> {
     let specs: Vec<provider.ChatTool> = []
-    let upstream_specs = if interactive { upstream_tool_specs.interactive() } else { upstream_tool_specs.noninteractive() }
+    let upstream_specs = if interactive { upstream_tool_specs.interactive(attribution_model) } else { upstream_tool_specs.noninteractive(attribution_model) }
     let upstream_names: Vec<str> = []
     for builtin in upstream_specs {
         upstream_names.push(builtin.function.name.clone())
@@ -2218,7 +2218,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
         let request_specs = if input.agent_access == "fetch" {
             upstream_tool_specs.fetch_subagent(input.disabled_tools)
         } else {
-            agent_tool_specs(input.custom_tools, input.depth == 0, input.agent_access == "read", mode == "plan", input.disabled_tools, input.enabled_tools, input.mcp_tools, input.interactive, selection.context_window, input.allowed_commands, input.blocked_commands)
+            agent_tool_specs(input.custom_tools, input.depth == 0, input.agent_access == "read", mode == "plan", input.disabled_tools, input.enabled_tools, input.mcp_tools, input.interactive, selection.context_window, input.allowed_commands, input.blocked_commands, selection.model)
         }
         let request = provider.chat_request(selection.model, messages.clone(), request_specs)
         let effective_effort = if reasoning_effort.is_empty() { selection.reasoning_effort.clone() } else { reasoning_effort.clone() }
@@ -2677,7 +2677,7 @@ test "system prompt uses upstream compact coder shape" {
 }
 
 test "plan mode uses read-only tools and plan-specific prompt" {
-    let specs = agent_tool_specs([], true, false, true, [], [], [], true, 0u64, [], [])
+    let specs = agent_tool_specs([], true, false, true, [], [], [], true, 0u64, [], [], "synthetic-model")
     let names: Vec<str> = []
     for spec in specs { names.push(spec.function.name.clone()) }
     assert names.contains("agent_dispatch")
@@ -2690,7 +2690,7 @@ test "plan mode uses read-only tools and plan-specific prompt" {
     assert !names.contains("edit")
     assert !names.contains("job_output")
     assert !names.contains("lsp_definition")
-    let enabled_specs = agent_tool_specs([], true, false, true, [], ["lsp_definition"], [], true, 0u64, [], [])
+    let enabled_specs = agent_tool_specs([], true, false, true, [], ["lsp_definition"], [], true, 0u64, [], [], "synthetic-model")
     let enabled_names: Vec<str> = []
     for spec in enabled_specs { enabled_names.push(spec.function.name.clone()) }
     assert enabled_names.contains("lsp_definition")
@@ -2703,7 +2703,7 @@ test "plan mode uses read-only tools and plan-specific prompt" {
 }
 
 test "mcp meta tools are hidden without mcp servers" {
-    let specs = agent_tool_specs([], true, false, false, [], [], [], false, 0u64, [], [])
+    let specs = agent_tool_specs([], true, false, false, [], [], [], false, 0u64, [], [], "synthetic-model")
     let names: Vec<str> = []
     for spec in specs { names.push(spec.function.name.clone()) }
     assert names.contains("bash")
@@ -2823,7 +2823,7 @@ test "provider error detail extracts OpenAI-style error messages" {
 }
 
 test "bash tool description reflects effective configured dangerous command list" {
-    let specs = agent_tool_specs([], true, false, false, [], [], [], false, 0u64, ["curl"], ["example-danger"])
+    let specs = agent_tool_specs([], true, false, false, [], [], [], false, 0u64, ["curl"], ["example-danger"], "synthetic-model")
     let bash_description = ""
     for spec in specs {
         if spec.function.name == "bash" { bash_description = spec.function.description.clone() }

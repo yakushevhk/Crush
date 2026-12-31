@@ -19,9 +19,17 @@ priv fn spec(name: str, description: str, parameters: str) -> provider.ChatTool 
     }
 }
 
+priv fn apply_attribution_model(specs: Vec<provider.ChatTool>, model: str) -> Vec<provider.ChatTool> {
+    let owned = specs.clone()
+    for tool in mut owned {
+        tool.function.description = tool.function.description.replace("Crush:synthetic-model", "Crush:$model")
+    }
+    owned
+}
+
 /// Exact upstream default noninteractive coder tool wire schemas for the compact-prompt catalog.
-pub fn noninteractive() -> Vec<provider.ChatTool> {
-    [
+pub fn noninteractive(model: str) -> Vec<provider.ChatTool> {
+    apply_attribution_model([
         spec("agent", r#"Run a subagent in its own context and block until it returns one result. Use it to keep your context clean or to fan out independent work: several calls in one message run concurrently (up to 5).
 
 `access`: `read` (default) gets glob, grep, ls, view, bash, and LSP tools, and cannot edit. `write` adds editing tools for a self-contained change. In plan mode subagents are read-only and also lack bash. Give parallel write subagents non-overlapping scopes. Subagents cannot launch subagents.
@@ -112,12 +120,12 @@ EOF
         spec("view", r#"Read a file by path with line numbers; supports offset and line limit (default 200, max 200KB returned file content section); renders images (PNG, JPEG, GIF, WebP); use ls for directories.
 "#, r#"{"properties":{"file_path":{"type":"string"},"limit":{"type":"integer"},"offset":{"description":"0-based start line","type":"integer"}},"required":["file_path"],"type":"object"}"#),
         spec("write", r#"Create or overwrite a file with given content; auto-creates parent dirs. Cannot append. Read the file first to avoid conflicts. For surgical changes use edit."#, r#"{"properties":{"content":{"type":"string"},"file_path":{"type":"string"}},"required":["file_path","content"],"type":"object"}"#),
-    ]
+    ], model)
 }
 
 /// Exact upstream default interactive coder tool wire schemas for the compact-prompt catalog.
-pub fn interactive() -> Vec<provider.ChatTool> {
-    [
+pub fn interactive(model: str) -> Vec<provider.ChatTool> {
+    apply_attribution_model([
         spec("agent_dispatch", r#"Start a background subagent. It returns at once with the subagent's name (your `label` with a first name added, e.g. `betty-date-impl`). The result arrives later as a `<subagent-report>` under that name and wakes you with a new turn. Do other independent work, then end your turn. Do not poll or sleep.
 
 Use it to fan out work or offload heavy reading. For an answer you need before continuing, use `agent`, which blocks.
@@ -277,14 +285,16 @@ Each write and paste asks the user for permission, since a shell runs whatever y
         spec("view", r#"Read a file by path with line numbers; supports offset and line limit (default 200, max 200KB returned file content section); renders images (PNG, JPEG, GIF, WebP); use ls for directories.
 "#, r#"{"properties":{"file_path":{"type":"string"},"limit":{"type":"integer"},"offset":{"description":"0-based start line","type":"integer"}},"required":["file_path"],"type":"object"}"#),
         spec("write", r#"Create or overwrite a file with given content; auto-creates parent dirs. Cannot append. Read the file first to avoid conflicts. For surgical changes use edit."#, r#"{"properties":{"content":{"type":"string"},"file_path":{"type":"string"}},"required":["file_path","content"],"type":"object"}"#),
-    ]
+    ], model)
 }
 
 test "default upstream catalogs have expected mode shapes" {
-    assert noninteractive().len() == 16
-    assert interactive().len() == 21
-    assert interactive()[0].function.name == "agent_dispatch"
-    assert noninteractive()[0].function.name == "agent"
+    assert noninteractive("synthetic-model").len() == 16
+    assert interactive("synthetic-model").len() == 21
+    assert interactive("synthetic-model")[0].function.name == "agent_dispatch"
+    assert noninteractive("synthetic-model")[0].function.name == "agent"
+    assert interactive("configured-large")[5].function.description.contains("Assisted-by: Crush:configured-large")
+    assert noninteractive("configured-large")[2].function.description.contains("Assisted-by: Crush:configured-large")
 }
 
 /// Exact upstream agentic-fetch subagent tool wire catalog for the default
@@ -304,7 +314,7 @@ pub fn fetch_subagent(disabled_tools: Vec<str>) -> Vec<provider.ChatTool> {
     let wanted_names = ["glob", "grep", "view", "sourcegraph"]
     for wanted in wanted_names {
         if disabled_tools.contains(wanted) { continue }
-        for builtin in interactive() {
+        for builtin in interactive("synthetic-model") {
             if builtin.function.name == wanted {
                 specs.push(builtin.clone())
             }

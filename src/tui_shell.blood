@@ -51,6 +51,17 @@ priv struct SessionModelPin {
     model: str = "",
 }
 
+priv struct NestedToolTiming {
+    id: str = "",
+    started_ns: i64 = 0,
+}
+
+priv struct FinishedToolDuration {
+    name: str = "",
+    param: str = "",
+    label: str = "",
+}
+
 priv struct EffectiveModelSelection {
     provider: str = "",
     model: str = "",
@@ -139,6 +150,9 @@ priv struct TuiShellState {
     active_tool_wait_line: u64 = 0,
     active_tool_name: str = "",
     active_tool_arguments_json: str = "",
+    active_tool_started_ns: i64 = 0,
+    nested_tool_starts: Vec<NestedToolTiming> = [],
+    finished_tool_durations: Vec<FinishedToolDuration> = [],
     compact_dialog_open: bool = false,
     compact_dialog_preview: bool = true,
     compact_instructions: str = "",
@@ -5282,6 +5296,40 @@ priv fn replace_tool_wait_lines(lines: Vec<str>, wait_line: u64, replacement: Ve
     out
 }
 
+priv fn wall_truncated_elapsed_seconds(started_ns: i64) -> u64 needs { std.sys.Clock } {
+    let elapsed = (std.time.wall_ns() / 1_000_000_000) - (started_ns / 1_000_000_000)
+    if elapsed <= 0 { 0u64 } else { elapsed.to_u64() }
+}
+
+priv fn remember_finished_tool_duration(mut state: TuiShellState, name: str, param: str, label: str) {
+    for timing in mut state.finished_tool_durations {
+        if timing.name == name && timing.param == param {
+            timing.label = label.clone()
+            return
+        }
+    }
+    state.finished_tool_durations.push(FinishedToolDuration { name: name.clone(), param: param.clone(), label: label.clone() })
+}
+
+priv fn reapply_finished_tool_durations(lines: Vec<str>, timings: Vec<FinishedToolDuration>) -> Vec<str> {
+    if timings.len() == 0 { return lines.clone() }
+    let out: Vec<str> = []
+    for line in lines {
+        let replaced = line.clone()
+        if line.starts_with("┃TOOLFIN┃") || line.starts_with("┃TOOLERRHEAD┃") {
+            let prefix = if line.starts_with("┃TOOLFIN┃") { "┃TOOLFIN┃" } else { "┃TOOLERRHEAD┃" }
+            let (name, param) = tool_marker_parts(line, prefix)
+            for timing in timings {
+                if timing.name == name && timing.param == param && !param.contains("(took=") {
+                    replaced = "$prefix$name┃$param (took=${timing.label})"
+                }
+            }
+        }
+        out.push(replaced.clone())
+    }
+    out
+}
+
 priv fn finish_active_tool_line(mut state: TuiShellState, marker: str, replacement: Vec<str>) {
     if state.active_tool_marker_line >= state.lines.len() { return }
     let current = state.lines[state.active_tool_marker_line].clone()
@@ -5394,31 +5442,35 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             state.active_tool_call_id = id.clone()
             state.active_tool_name = name.clone()
             state.active_tool_arguments_json = arguments_json.clone()
+            state.active_tool_started_ns = std.time.wall_ns()
             state.active_tool_marker_line = marker_line
             state.active_tool_wait_line = tool_wait_line(state.lines, marker_line)
             .Redraw
         },
         .ToolEnd { id, name, content, is_error, metadata_json } => {
             if state.active_tool_call_id == id {
-                if name == "agentic_fetch" {
-                    let dbg: Vec<u8> = []
-                    dbg.push_bytes(std.bytes.of_str("finish wait=${state.active_tool_wait_line} marker=${state.active_tool_marker_line} len=${state.lines.len()}\n"))
-                    for line in state.lines {
-                        dbg.push_bytes(std.bytes.of_str("$line\n"))
+                if state.active_tool_started_ns > 0 {
+                    let elapsed_seconds = wall_truncated_elapsed_seconds(state.active_tool_started_ns)
+                    if elapsed_seconds >= 2u64 && state.active_tool_marker_line < state.lines.len() && state.lines[state.active_tool_marker_line].starts_with("┃TOOLPEND┃") {
+                        let parts = state.lines[state.active_tool_marker_line].split("┃")
+                        if parts.len() > 3u64 {
+                            let param = if parts.len() > 3u64 { parts[3].clone() } else { "" }
+                            let duration = format_go_duration_seconds(elapsed_seconds)
+                            remember_finished_tool_duration(mut state, parts[2].clone(), param.clone(), duration.clone())
+                            param.push(" (took=$duration)")
+                            state.lines[state.active_tool_marker_line] = "┃TOOLPEND┃${parts[2]}┃$param"
+                        }
                     }
-                    let _ = try { std.sys.Fs.write("/tmp/crush-tui-finish-debug.log", dbg)?; true } catch { std.sys.IoError { .. } => false }
                 }
                 finish_active_tool_line(mut state, if is_error { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" }, tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: name.clone(), arguments_json: state.active_tool_arguments_json.clone(), content: content.clone(), metadata_json: metadata_json.clone(), is_error }))
             }
             .Redraw
         },
         .NestedToolStart { parent_id, id, name, arguments_json } => {
-            let dbg: Vec<u8> = []
-            dbg.push_bytes(std.bytes.of_str("nested-ui parent=$parent_id active=${state.active_tool_call_id} name=${state.active_tool_name} wait=${state.active_tool_wait_line} lines=${state.lines.len()}\n"))
-            let _ = try { std.sys.Fs.write("/tmp/crush-tui-nested-debug.log", dbg)?; true } catch { std.sys.IoError { .. } => false }
             if parent_id == state.active_tool_call_id && (state.active_tool_name == "agentic_fetch" || state.active_tool_name == "agent") {
                 let args = std.json.Value.parse(arguments_json) ?? std.json.Value.Null
                 let nested_line = "┃AGENTNEST┃$id┃pending┃$name┃${nested_tool_param(name, args)}"
+                state.nested_tool_starts.push(NestedToolTiming { id: id.clone(), started_ns: std.time.wall_ns() })
                 let index = state.active_tool_wait_line
                 let insert_at = if index > 0u64 && state.lines[index - 1u64].is_empty() { index - 1u64 } else { index }
                 let updated: Vec<str> = []
@@ -5439,6 +5491,23 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                     if state.lines[i].starts_with("┃AGENTNEST┃$id┃") {
                         let parts = state.lines[i].split("┃")
                         let param = if parts.len() > 5u64 { parts[5].clone() } else { "" }
+                        let started_ns: i64 = 0
+                        let timing_index: u64 = 0
+                        while timing_index < state.nested_tool_starts.len() {
+                            if state.nested_tool_starts[timing_index].id == id {
+                                started_ns = state.nested_tool_starts[timing_index].started_ns
+                                let _ = state.nested_tool_starts.remove(timing_index) ?? NestedToolTiming {}
+                                break
+                            }
+                            timing_index += 1u64
+                        }
+                        if started_ns > 0 {
+                            let elapsed_seconds = wall_truncated_elapsed_seconds(started_ns)
+                            if elapsed_seconds >= 2u64 {
+                                let duration = format_go_duration_seconds(elapsed_seconds)
+                                param.push(" (took=$duration)")
+                            }
+                        }
                         let status = if is_error { "error" } else { "done" }
                         state.lines[i] = "┃AGENTNEST┃$id┃$status┃$name┃$param"
                     }
@@ -5489,7 +5558,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
             let rebuilt_transcript = false
             if !failed && !cancelled && tui_latest_session_meta(state.data_dir) is .Some(latest) {
-                state.lines = restore_nested_tool_rows(tui_transcript_lines(state.data_dir, latest.id, state.custom_tools), live_nested_rows)
+                state.lines = restore_nested_tool_rows(reapply_finished_tool_durations(tui_transcript_lines(state.data_dir, latest.id, state.custom_tools), state.finished_tool_durations), live_nested_rows)
                 rebuilt_transcript = true
                 state.session_title = latest.title.clone()
                 state.prompt_tokens = latest.prompt_tokens
@@ -6603,8 +6672,8 @@ priv fn format_go_duration_seconds(seconds: u64) -> str {
     let hours = seconds / 3600u64
     let minutes = (seconds % 3600u64) / 60u64
     let rest = seconds % 60u64
-    if hours > 0u64 { return "${hours}h${minutes}m${rest}s" }
-    if minutes > 0u64 { return "${minutes}m${rest}s" }
+    if hours > 0u64 { return "${hours}h ${minutes}m" }
+    if minutes > 0u64 { return "${minutes}m ${rest}s" }
     "${rest}s"
 }
 
@@ -7341,8 +7410,9 @@ priv fn randomize_tui_placeholders(mut state: TuiShellState) needs { std.sys.Ran
     state.ready_placeholder = ready[ri].clone()
 }
 
-priv fn tui_send_permission_answer(state: TuiShellState, move answer: str, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<agent_events.PermissionDecision>) -> bool {
+priv fn tui_send_permission_answer(mut state: TuiShellState, move answer: str, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<agent_events.PermissionDecision>) -> bool needs { std.sys.Clock } {
     if state.inprocess {
+        let approved = answer == "y" || answer == "a" || answer == "s" || answer == "p"
         let decision = if answer == "y" || answer == "a" {
             agent_events.PermissionDecision.Once
         } else if answer == "s" {
@@ -7351,6 +7421,9 @@ priv fn tui_send_permission_answer(state: TuiShellState, move answer: str, answe
             agent_events.PermissionDecision.SessionProgram
         } else {
             agent_events.PermissionDecision.Deny
+        }
+        if approved {
+            state.active_tool_started_ns = std.time.wall_ns()
         }
         std.sync.Sink.send<agent_events.PermissionDecision>(decision_sink, decision) is .Ok
     } else {
@@ -8292,7 +8365,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             }
             if navigate { return .Redraw }
             if !answer.is_empty() {
-                if tui_send_permission_answer(state, move answer, answer_sink, decision_sink) {
+                if tui_send_permission_answer(mut state, move answer, answer_sink, decision_sink) {
                     state.permission_pending = false
                     state.status = "running child agent"
                 } else {
@@ -8423,7 +8496,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                         state.status = "cancel request failed"
                     } else {
                         if state.permission_pending {
-                            let _ = tui_send_permission_answer(state, "n", answer_sink, decision_sink)
+                            let _ = tui_send_permission_answer(mut state, "n", answer_sink, decision_sink)
                             state.permission_pending = false
                         }
                         state.status = "cancelling child agent"
@@ -8508,7 +8581,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             }
             if state.permission_pending {
                 let answer = if prompt.is_empty() { "n" } else { prompt.clone() }
-                if tui_send_permission_answer(state, move answer, answer_sink, decision_sink) {
+                if tui_send_permission_answer(mut state, move answer, answer_sink, decision_sink) {
                     state.permission_pending = false
                     state.status = "running child agent"
                 } else {
@@ -9245,8 +9318,8 @@ test "assistant metadata duration follows nearest user wall-clock seconds" {
     assert transcript_turn_duration(messages.to_vec(), 1u64) == "2s"
     assert transcript_turn_duration(messages.to_vec(), 3u64) == "5s"
     assert format_go_duration_seconds(59u64) == "59s"
-    assert format_go_duration_seconds(60u64) == "1m0s"
-    assert format_go_duration_seconds(3661u64) == "1h1m1s"
+    assert format_go_duration_seconds(60u64) == "1m 0s"
+    assert format_go_duration_seconds(3661u64) == "1h 1m"
     assert format_live_duration_seconds(59u64) == "59s"
     assert format_live_duration_seconds(60u64) == "1m 0s"
     assert format_live_duration_seconds(3661u64) == "1h 1m"
