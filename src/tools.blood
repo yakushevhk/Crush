@@ -135,10 +135,10 @@ priv fn unsafe_path(path: str) -> bool {
 /// the canonical project root, so a repository symlink cannot redirect reads or
 /// writes outside the workspace. Missing leaf components remain creatable.
 pub fn project_path(root: str, path: str) -> str needs { std.sys.Fs } fails { std.Malformed } {
-    if unsafe_path(path) {
+    if path.is_empty() || path.starts_with("~") || (!path.starts_with("/") && unsafe_path(path)) {
         fail Malformed { at: 0 }
     }
-    let candidate = std.path.join(root, path)
+    let candidate = if path.starts_with("/") { path.clone() } else { std.path.join(root, path) }
     let maybe_root: Option<str> = try { std.sys.Fs.resolve(root)? }
     let maybe_candidate: Option<str> = try { std.sys.Fs.resolve(candidate)? }
     if maybe_root is .Some(canonical_root) && maybe_candidate is .Some(canonical_candidate) {
@@ -148,6 +148,15 @@ pub fn project_path(root: str, path: str) -> str needs { std.sys.Fs } fails { st
         }
     }
     fail Malformed { at: 0 }
+}
+
+/// Whether a model-supplied path remains inside the canonical project root.
+/// Upstream treats absolute in-project paths as ordinary working-directory
+/// paths rather than outside reads.
+pub fn path_inside_project(root: str, path: str) -> bool needs { std.sys.Fs } {
+    try { project_path(root, path)?; true } catch {
+        std.Malformed { .. } => false,
+    }
 }
 
 priv fn io_error_text(action: str, path: str) -> ToolResult {
@@ -2432,7 +2441,7 @@ pub fn interactive_custom_permission_allowed(name: str, args: std.json.Value, jo
 pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, blocked_commands: Vec<str>, safe_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>, move bridge: agent_events.AgentBridge) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, http.Client } {
     let cancel_file = bridge.cancel_file.clone()
     let saving_fetch = name == "fetch" && file_path_field(args).is_some()
-    let outside_read_tool = (name == "view" || name == "ls") && file_path_field(args) is .Some(read_path) && (read_path.starts_with("/") || read_path == ".." || read_path.starts_with("../"))
+    let outside_read_tool = (name == "view" || name == "ls") && file_path_field(args) is .Some(read_path) && (read_path.starts_with("/") || read_path == ".." || read_path.starts_with("../")) && !path_inside_project(root, read_path)
     if (!read_only(name) || saving_fetch || name == "fetch" || outside_read_tool) && mode == "normal" {
         let denied = false
         let bash_dangerous = false

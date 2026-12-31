@@ -1978,16 +1978,19 @@ Web page URL: $url
 ${page.content}
 </webpage_content>"
         } else {
-            let kept = tools.truncate_bytes_boundary(page.content, 50_000u64)
+            let spill_path = std.path.join(tmp_dir, "page-1.md")
+            let spill_bytes: Vec<u8> = []
+            spill_bytes.push_bytes(std.bytes.of_str(page.content))
+            let wrote = try { std.sys.Fs.write(spill_path, spill_bytes)?; true } catch { std.sys.IoError { .. } => false }
+            if !wrote {
+                let _ = try { std.sys.Fs.remove_tree(tmp_dir)?; true } catch { std.sys.IoError { .. } => false }
+                return tools.ToolResult { content: "Failed to write content to file", is_error: true }
+            }
             full_prompt = "$prompt
 
-Web page URL: $url
+The web page from $url has been saved to: $spill_path
 
-<webpage_content>
-$kept
-</webpage_content>
-
-The page was truncated to its first ${kept.len()} of ${page.content.len()} bytes."
+Use the view and grep tools to analyze this file and extract the requested information."
         }
     }
     let child = subagent_input(input, full_prompt, "fetch")
@@ -2381,7 +2384,7 @@ Use the view and grep tools to analyze this file." }
                         }
                     } else {
                         let tool_bridge = agent_events.AgentBridge.share(bridge)
-                        provide { std.sys.ProcSys } { tools.execute(call.function.name, effective_arguments, root, if (hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal" { "sysadmin" } else { mode }, allowed_commands, blocked_commands, safe_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, input.lsp_servers, move tool_bridge) }
+                        provide { std.sys.ProcSys } { tools.execute(call.function.name, effective_arguments, root, if input.agent_access == "fetch" || ((hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal") { "sysadmin" } else { mode }, allowed_commands, blocked_commands, safe_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, input.lsp_servers, move tool_bridge) }
                     }
                 } else {
                     tools.ToolResult { content: "PreToolUse hook denied the tool call: ${hook_outcome.deny_reason}", is_error: true }
