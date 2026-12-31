@@ -1958,7 +1958,8 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
         let number = if parts.len() > 2u64 { parts[2].clone() } else { "" }
         let text = if parts.len() > 3u64 { parts[3].clone() } else { "" }
         push_tool_code_row(mut v, number, text, terminal_width)
-    } else if line.starts_with("┃TOOLDIFF┃") {
+    } else if line.starts_with("┃TOOLDIFF┃") || line.starts_with("┃TOOLDIFFN┃") {
+        let narrow_write_width = line.starts_with("┃TOOLDIFFN┃")
         let parts = line.split("┃")
         let kind = if parts.len() > 2u64 { parts[2].clone() } else { "" }
         let before = if parts.len() > 3u64 { parts[3].clone() } else { "" }
@@ -1966,12 +1967,13 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
         let text = if parts.len() > 5u64 { parts[5].clone() } else { "" }
         let before_digits = if parts.len() > 6u64 { parse_decimal_u64_or(parts[6], 1u64) } else { 1u64 }
         let after_digits = if parts.len() > 7u64 { parse_decimal_u64_or(parts[7], 1u64) } else { 1u64 }
-        push_tool_diff_row(mut v, PermissionDiffRow { kind, before, after, content: text }, terminal_width, before_digits, after_digits)
-    } else if line.starts_with("┃TOOLTRUNC┃") {
+        push_tool_diff_row(mut v, PermissionDiffRow { kind, before, after, content: text }, terminal_width, before_digits, after_digits, if narrow_write_width { 2u64 } else { 0u64 })
+    } else if line.starts_with("┃TOOLTRUNC┃") || line.starts_with("┃TOOLTRUNCN┃") {
+        let narrow_write_width = line.starts_with("┃TOOLTRUNCN┃")
         let parts = line.split("┃")
         let kind = if parts.len() > 2u64 { parts[2].clone() } else { "" }
         let hidden = if parts.len() > 3u64 { parts[3].clone() } else { "0" }
-        push_tool_truncation_row(mut v, kind, hidden, terminal_width)
+        push_tool_truncation_row(mut v, kind, hidden, terminal_width, if narrow_write_width { 2u64 } else { 0u64 })
     } else if line.starts_with("┃TOOLOUT┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             let output = line[13u64..line.len()]
@@ -2360,6 +2362,115 @@ priv fn push_diff_output_row(mut rows: Vec<PermissionDiffRow>, op: DiffLineOp) {
     })
 }
 
+priv fn scan_decimal_u64(text: str, start: u64) -> (u64, u64) {
+    let value = 0u64
+    let pos = start
+    while pos < text.len() {
+        let ch = text.byte(pos)
+        if ch < '0' || ch > '9' { break }
+        value = value * 10u64 + (ch - '0').to_u64()
+        pos += 1u64
+    }
+    (value, pos)
+}
+
+priv fn find_byte_from(text: str, byte: u8, start: u64) -> u64 {
+    let pos = start
+    while pos < text.len() {
+        if text.byte(pos) == byte { return pos }
+        pos += 1u64
+    }
+    text.len()
+}
+
+priv fn parse_hunk_range(text: str, sign: u8) -> (u64, u64) {
+    let at = find_byte_from(text, sign, 0u64)
+    if at >= text.len() { return (1u64, 0u64) }
+    let (start, pos) = scan_decimal_u64(text, at + 1u64)
+    let count = 1u64
+    if pos < text.len() && text.byte(pos) == ',' {
+        let (parsed_count, _end) = scan_decimal_u64(text, pos + 1u64)
+        count = parsed_count
+    }
+    (start, count)
+}
+
+/// Reconstruct the lossy before/after contents used by upstream's generic
+/// unified-diff renderer. Write-tool errors intentionally go through that
+/// renderer rather than the patch-preserving edit renderer, so hunk context
+/// outside the patch is dropped before the displayed diff is regenerated.
+priv fn reconstruct_unified_diff_contents(patch: str) -> (str, str) {
+    let before = ""
+    let after = ""
+    let in_hunk = false
+    for raw in patch.split("\n") {
+        if raw.starts_with("@@") {
+            in_hunk = true
+            continue
+        }
+        if !in_hunk && (raw.starts_with("--- ") || raw.starts_with("+++ ") || raw.starts_with("diff --git ") || raw.starts_with("index ") || raw.starts_with("new file") || raw.starts_with("deleted file")) { continue }
+        if raw.is_empty() || raw.starts_with("\\") { continue }
+        let sign = raw.byte(0u64)
+        let content = raw[1u64..raw.len()].clone()
+        if sign == '-' {
+            before.push(content)
+            before.push("\n")
+            in_hunk = true
+        } else if sign == '+' {
+            after.push(content)
+            after.push("\n")
+            in_hunk = true
+        } else if sign == ' ' {
+            before.push(content)
+            before.push("\n")
+            after.push(content)
+            after.push("\n")
+            in_hunk = true
+        }
+    }
+    if before.ends_with("\n") { before = before[..before.len() - 1u64].clone() }
+    if after.ends_with("\n") { after = after[..after.len() - 1u64].clone() }
+    (before, after)
+}
+
+/// Parse the compact unified patch stored in current upstream tool metadata
+/// into the same row model used for before/after reconstruction. Legacy
+/// sessions without a patch still use the whole-content fallback below.
+priv fn permission_diff_rows_from_patch(patch: str) -> Vec<PermissionDiffRow> {
+    let rows: Vec<PermissionDiffRow> = []
+    let in_hunk = false
+    let before_line = 0u64
+    let after_line = 0u64
+    for raw in patch.split("\n") {
+        if raw.starts_with("@@ ") {
+            let (before_start, before_count) = parse_hunk_range(raw, '-')
+            let (after_start, after_count) = parse_hunk_range(raw, '+')
+            let display_before_start = if before_count == 0u64 { before_start + 1u64 } else { before_start }
+            let display_after_start = if after_count == 0u64 { after_start + 1u64 } else { after_start }
+            rows.push(PermissionDiffRow { kind: "hunk", content: "@@ -$display_before_start,$before_count +$display_after_start,$after_count @@" })
+            before_line = before_start
+            after_line = after_start
+            in_hunk = true
+            continue
+        }
+        if !in_hunk || raw.is_empty() || raw.starts_with("\\") { continue }
+        let sign = raw.byte(0u64)
+        let content = raw[1u64..raw.len()].clone()
+        if sign == ' ' {
+            rows.push(PermissionDiffRow { kind: "equal", before: "$before_line", after: "$after_line", content })
+            before_line += 1u64
+            after_line += 1u64
+        } else if sign == '-' {
+            rows.push(PermissionDiffRow { kind: "delete", before: "$before_line", content })
+            before_line += 1u64
+        } else if sign == '+' {
+            rows.push(PermissionDiffRow { kind: "insert", after: "$after_line", content })
+            after_line += 1u64
+        }
+    }
+    rows
+}
+
 /// Build upstream-shaped unified diff rows. Hunks contain three lines of
 /// context and merge neighboring changes when the unchanged gap is at most
 /// six lines, matching go-udiff's DefaultContextLines behavior.
@@ -2694,8 +2805,9 @@ priv fn parse_decimal_u64_or(text: str, fallback: u64) -> u64 {
     value
 }
 
-priv fn push_tool_truncation_row<Msg>(mut v: tui.View<Msg>, kind: str, hidden: str, terminal_width: u16) {
-    let block_width = transcript_code_block_width(terminal_width)
+priv fn push_tool_truncation_row<Msg>(mut v: tui.View<Msg>, kind: str, hidden: str, terminal_width: u16, width_adjust: u64) {
+    let base_block_width = transcript_code_block_width(terminal_width)
+    let block_width = if base_block_width > width_adjust { base_block_width - width_adjust } else { base_block_width }
     let bg = if kind == "diff" { 236u8 } else { 235u8 }
     let message = "… ($hidden lines hidden) [click or space to expand]"
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -2707,12 +2819,13 @@ priv fn push_tool_truncation_row<Msg>(mut v: tui.View<Msg>, kind: str, hidden: s
     }
 }
 
-priv fn push_tool_diff_row<Msg>(mut v: tui.View<Msg>, row: PermissionDiffRow, terminal_width: u16, before_digits: u64, after_digits: u64) {
+priv fn push_tool_diff_row<Msg>(mut v: tui.View<Msg>, row: PermissionDiffRow, terminal_width: u16, before_digits: u64, after_digits: u64, width_adjust: u64) {
     let kind = row.kind.clone()
     let before = row.before.clone()
     let after = row.after.clone()
     let content = row.content.clone()
-    let diff_width = transcript_code_block_width(terminal_width)
+    let base_diff_width = transcript_code_block_width(terminal_width)
+    let diff_width = if base_diff_width > width_adjust { base_diff_width - width_adjust } else { base_diff_width }
     let number_fg = if kind == "equal" { 102i64 } else if kind == "insert" { 65i64 } else if kind == "delete" { 131i64 } else { 251i64 }
     let number_bg = if kind == "equal" || kind == "delete" { 235u8 } else { 236u8 }
     let code_bg = if kind == "equal" { 235u8 } else { 236u8 }
@@ -4266,7 +4379,7 @@ priv fn push_tool_code_sentinels(mut out: Vec<str>, lines: Vec<str>) {
     }
 }
 
-priv fn push_tool_diff_sentinels(mut out: Vec<str>, rows: Vec<PermissionDiffRow>) {
+priv fn push_tool_diff_sentinels(mut out: Vec<str>, rows: Vec<PermissionDiffRow>, write_capped_width: bool) {
     let max_lines = if rows.len() > 11u64 { 10u64 } else { rows.len() }
     let before_digits = 1u64
     let after_digits = 1u64
@@ -4276,11 +4389,13 @@ priv fn push_tool_diff_sentinels(mut out: Vec<str>, rows: Vec<PermissionDiffRow>
     }
     for i in 0u64..max_lines {
         let row = rows[i]
-        out.push("┃TOOLDIFF┃${row.kind}┃${row.before}┃${row.after}┃${row.content}┃$before_digits┃$after_digits")
+        let prefix = if write_capped_width { "┃TOOLDIFFN┃" } else { "┃TOOLDIFF┃" }
+        out.push("$prefix${row.kind}┃${row.before}┃${row.after}┃${row.content}┃$before_digits┃$after_digits")
     }
     if rows.len() > 11u64 {
         let hidden = rows.len() - 10u64
-        out.push("┃TOOLTRUNC┃diff┃$hidden")
+        let trunc_prefix = if write_capped_width { "┃TOOLTRUNCN┃" } else { "┃TOOLTRUNC┃" }
+        out.push("${trunc_prefix}diff┃$hidden")
     }
 }
 
@@ -4300,7 +4415,22 @@ priv fn tool_result_sentinel_lines_for(input: ToolResultRenderInput) -> Vec<str>
     let content = input.content.clone()
     let metadata_json = input.metadata_json.clone()
     let is_error = input.is_error
-    if is_error { return tool_result_sentinel_lines(content, is_error) }
+    if is_error {
+        let patch = metadata_text(metadata_json, "diff")
+        if (tool_name == "write" || tool_name == "edit") && !patch.is_empty() {
+            let out: Vec<str> = []
+            for line in tool_result_sentinel_lines(content, is_error) { out.push(line.clone()) }
+            out.push("")
+            if tool_name == "write" {
+                let (reconstructed_before, reconstructed_after) = reconstruct_unified_diff_contents(patch)
+                push_tool_diff_sentinels(mut out, permission_diff_rows(reconstructed_before, reconstructed_after), true)
+            } else {
+                push_tool_diff_sentinels(mut out, permission_diff_rows_from_patch(patch), false)
+            }
+            return out
+        }
+        return tool_result_sentinel_lines(content, is_error)
+    }
     let out: Vec<str> = []
     if tool_name == "view" {
         push_tool_code_sentinels(mut out, view_result_content_lines(content))
@@ -4311,10 +4441,15 @@ priv fn tool_result_sentinel_lines_for(input: ToolResultRenderInput) -> Vec<str>
         return out
     }
     if tool_name == "edit" {
+        let patch = metadata_text(metadata_json, "diff")
         let old_content = metadata_text(metadata_json, "old_content")
         let new_content = metadata_text(metadata_json, "new_content")
+        if !patch.is_empty() {
+            push_tool_diff_sentinels(mut out, permission_diff_rows_from_patch(patch), false)
+            return out
+        }
         if !old_content.is_empty() || !new_content.is_empty() {
-            push_tool_diff_sentinels(mut out, permission_diff_rows(old_content, new_content))
+            push_tool_diff_sentinels(mut out, permission_diff_rows(old_content, new_content), false)
             return out
         }
     }
@@ -5020,12 +5155,8 @@ priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Mess
         lines.push("")
     }
     if done {
-        if denied {
-            lines.push("┃TOOLWARN┃Permission denied.")
-        } else {
-            for output_line in tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: tool_name.clone(), arguments_json: arguments_json.clone(), content: output.clone(), metadata_json: tui_tool_metadata_for(messages, tool_call_id), is_error: denied }) {
-                lines.push(output_line.clone())
-            }
+        for output_line in tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: tool_name.clone(), arguments_json: arguments_json.clone(), content: output.clone(), metadata_json: tui_tool_metadata_for(messages, tool_call_id), is_error: denied }) {
+            lines.push(output_line.clone())
         }
     } else {
         lines.push("┃TOOLWAIT┃Requesting permission...")
@@ -8059,4 +8190,13 @@ test "permission danger warning wraps on display-width word boundaries" {
     assert rows.len() == 2u64
     assert rows[0] == "⚠ Potentially dangerous: process substitution in redirect"
     assert rows[1] == "position"
+}
+
+test "denied write result renders compact patch below permission warning" {
+    let metadata = "{\"diff\":\"--- a/new.txt\\n+++ b/new.txt\\n@@ -0,0 +1,2 @@\\n+alpha\\n+gamma\\n\",\"additions\":2,\"removals\":0,\"outcome\":\"denied\"}"
+    let rows = tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: "write", content: "User denied permission", metadata_json: metadata, is_error: true })
+    assert rows.len() == 5u64
+    assert rows[0] == "┃TOOLWARN┃Permission denied."
+    assert rows[2].starts_with("┃TOOLDIFFN┃hunk┃")
+    assert rows[3].starts_with("┃TOOLDIFFN┃insert┃")
 }

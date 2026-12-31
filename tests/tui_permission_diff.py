@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Paired physical proof for write/edit permission diff dialogs."""
-import json, os, pathlib, re, shutil, subprocess, sys, threading, time, hashlib
+import json, os, pathlib, re, shutil, sqlite3, subprocess, sys, threading, time, hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -39,11 +39,13 @@ def response_chunks(payload, case):
     tool_ids = {str(m.get("tool_call_id", "")) for m in payload.get("messages", []) if m.get("role") == "tool"}
     if "diffwrite" in tool_ids or "diffedit" in tool_ids:
         return final_chunks()
-    if case in ("edit_existing", "multi_hunk", "batch_hunks"):
+    if case in ("edit_existing", "edit_deny", "multi_hunk", "batch_hunks", "write_overwrite_deny"):
         if "diffview" not in tool_ids:
             return tool_chunks("diffview", "view", {"file_path": "file.txt"})
-        if case in ("multi_hunk", "batch_hunks"):
+        if case in ("multi_hunk", "batch_hunks", "write_overwrite_deny"):
             context="\n".join(f"c{i}" for i in range(1,9))
+            if case == "write_overwrite_deny":
+                return tool_chunks("diffwrite", "write", {"file_path": "file.txt", "content": "alpha\nONE\n"+context+"\nEIGHT\nomega\n"})
             if case == "batch_hunks":
                 return tool_chunks("diffedit", "edit", {"file_path": "file.txt", "edits": [{"old_string": "one", "new_string": "ONE"}, {"old_string": "eight", "new_string": "EIGHT"}]})
             return tool_chunks("diffedit", "edit", {"file_path": "file.txt", "old_string": "one\n"+context+"\neight", "new_string": "ONE\n"+context+"\nEIGHT"})
@@ -113,12 +115,55 @@ def stage_compare(out_dir, side_a, side_b, case, stage):
     b_raw=(out_dir/f"{side_b}-{case}-{stage}.sgr.txt").read_text(errors="replace").splitlines()
     return compare_sgr_lines(a_raw,b_raw,canonical=True,normalize_placeholders=True)
 
+def file_tool_metadata(side, data_dir):
+    """Current compact write/edit metadata in completion order, decoded plus raw JSON."""
+    out=[]
+    if side=="upstream":
+        db=data_dir/"crush.db"
+        if not db.exists(): return out
+        con=sqlite3.connect(db)
+        try:
+            for (parts_json,) in con.execute("select parts from messages order by created_at,rowid"):
+                try: parts=json.loads(parts_json)
+                except Exception: continue
+                for part in parts:
+                    data=part.get("data",{}) if isinstance(part,dict) else {}
+                    if part.get("type")=="tool_result" and data.get("name") in ("write","edit"):
+                        raw=data.get("metadata") or "{}"
+                        try: meta=json.loads(raw)
+                        except Exception: meta={"_malformed":raw}
+                        out.append({"name":data.get("name"),"metadata":meta,"metadata_raw":raw})
+        finally: con.close()
+        return out
+    sessions=data_dir/"sessions"
+    if sessions.exists():
+        for messages in sorted(sessions.glob("*/messages.jsonl")):
+            for line in messages.read_text(errors="replace").splitlines():
+                try: message=json.loads(line)
+                except Exception: continue
+                if message.get("role")=="tool" and message.get("tool_name") in ("write","edit"):
+                    raw=message.get("metadata_json") or "{}"
+                    try: meta=json.loads(raw)
+                    except Exception: meta={"_malformed":raw}
+                    out.append({"name":message.get("tool_name"),"metadata":meta,"metadata_raw":raw})
+    return out
+
+def settled_file_tool_metadata(side, data_dir, timeout=2.5):
+    deadline=time.time()+timeout
+    latest=[]
+    while time.time()<deadline:
+        latest=file_tool_metadata(side,data_dir)
+        if latest and all("diff" in item.get("metadata",{}) for item in latest):
+            return latest
+        time.sleep(0.08)
+    return latest
+
 def run_case(side, binary, case, fixture_root, out_dir, cols, rows):
     root=fixture_root/side/case
     project=root/"project"; data=root/"data"
     project.mkdir(parents=True); data.mkdir(parents=True)
     (project/"AGENTS.md").write_text("# Synthetic fixture\n")
-    if case in ("multi_hunk", "batch_hunks"):
+    if case in ("multi_hunk", "batch_hunks", "write_overwrite_deny"):
         context="\n".join(f"c{i}" for i in range(1,9))
         (project/"file.txt").write_text("alpha\none\n"+context+"\neight\nomega\n")
     else:
@@ -185,16 +230,29 @@ def run_case(side, binary, case, fixture_root, out_dir, cols, rows):
         approved=False
         final=""
         if "Permission Required" in prompt:
-            tmux("send-keys","-t",session,"a")
-            approved=True
-            deadline=time.time()+7
-            while time.time()<deadline:
-                time.sleep(0.2)
+            deny=case.endswith("_deny")
+            if case == "write_overwrite_deny":
+                # Mutate the file behind the pending dialog. Upstream computes
+                # write diff metadata before requesting permission, so denial
+                # must keep the pre-prompt snapshot rather than rereading this.
+                (project/"file.txt").write_text("externally\nchanged\n")
+            tmux("send-keys","-t",session,"d" if deny else "a")
+            approved=not deny
+            if deny:
+                time.sleep(1.8)
                 final=capture(session,out_dir/f"{side}-{case}-final.sgr.txt")
-                if "diff-complete" in final: break
-        target=project/("new.txt" if case in ("write_new","long_write") else "file.txt")
+            else:
+                deadline=time.time()+7
+                while time.time()<deadline:
+                    time.sleep(0.2)
+                    final=capture(session,out_dir/f"{side}-{case}-final.sgr.txt")
+                    if "diff-complete" in final:
+                        time.sleep(0.45)
+                        final=capture(session,out_dir/f"{side}-{case}-final.sgr.txt")
+                        break
+        target=project/("new.txt" if case in ("write_new","write_deny","long_write") else "file.txt")
         file_content=target.read_text() if target.exists() else None
-        return {"prompt_visible":"Permission Required" in prompt,"approved":approved,"final_visible":"diff-complete" in final,"requests":state["requests"],"errors":state["errors"],"file_content":file_content,"payloads":state["payloads"],"project":str(project),"plain":normalize_lines(prompt.splitlines())}
+        return {"prompt_visible":"Permission Required" in prompt,"approved":approved,"final_visible":"diff-complete" in final,"requests":state["requests"],"errors":state["errors"],"file_content":file_content,"file_tool_metadata":settled_file_tool_metadata(side,data),"payloads":state["payloads"],"project":str(project),"plain":normalize_lines(prompt.splitlines())}
     finally:
         subprocess.run(["tmux","kill-session","-t",session],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         server.shutdown(); server.server_close(); thread.join(3)
@@ -234,7 +292,7 @@ def main():
     fixture_root=pathlib.Path("/tmp/crush-permission-diff-fixture"); shutil.rmtree(fixture_root,ignore_errors=True); fixture_root.mkdir(parents=True)
     cases={}
     try:
-        for case in ["write_new","edit_existing","multi_hunk","batch_hunks","long_write"]:
+        for case in ["write_new","write_deny","write_overwrite_deny","edit_existing","edit_deny","multi_hunk","batch_hunks","long_write"]:
             up=run_case("upstream",upstream,case,fixture_root,out_dir,80,24)
             bl=run_case("blood",blood,case,fixture_root,out_dir,80,24)
             canonical=cropped_dialog_compare(out_dir,"upstream","blood",case)
@@ -248,6 +306,10 @@ def main():
             if case in ("multi_hunk", "batch_hunks"):
                 context="\n".join(f"c{i}" for i in range(1,9))
                 expected_content="alpha\nONE\n"+context+"\nEIGHT\nomega\n"
+            elif case == "write_deny":
+                expected_content=None
+            elif case in ("edit_deny", "write_overwrite_deny"):
+                expected_content="alpha\nbeta\n" if case == "edit_deny" else "externally\nchanged\n"
             elif case == "long_write":
                 expected_content="1234567890123456789012345678901234567890123456789012345678901234567890\nsecond\n"
             else:
@@ -257,9 +319,10 @@ def main():
                 "canonical_cell_sgr_exact": canonical["rows"]==0 and canonical["cells"]==0,
                 "final_transcript_cell_sgr_exact": final_transcript["rows"]==0 and final_transcript["cells"]==0,
                 "no_server_errors": not up["errors"] and not bl["errors"],
-                "approval_completes": up["approved"] and bl["approved"] and up["final_visible"] and bl["final_visible"],
+                "approval_completes": (not up["approved"] and not bl["approved"] and bool(up["final_visible"] or up["requests"]) and bool(bl["final_visible"] or bl["requests"])) if case.endswith("_deny") else (up["approved"] and bl["approved"] and up["final_visible"] and bl["final_visible"]),
                 "filesystem_effect_exact": up["file_content"]==expected_content and bl["file_content"]==expected_content,
                 "provider_wire_exact": wire_diff_summary(up,bl)["equal"],
+                "file_tool_metadata_exact": up["file_tool_metadata"]==bl["file_tool_metadata"],
             }
             if case == "write_new":
                 comparisons["fullscreen_cell_sgr_exact"] = fullscreen_toggle["rows"]==0 and fullscreen_toggle["cells"]==0
@@ -273,7 +336,7 @@ def main():
             cases[case]={"upstream":{k:v for k,v in up.items() if k not in hidden},"blood":{k:v for k,v in bl.items() if k not in hidden},"canonical":canonical,"fullscreen_toggle":fullscreen_toggle,"split_mode":split_mode,"scroll1":scroll1,"bottom":bottom,"hscroll":hscroll,"final_transcript":final_transcript,"full_screen_informational":fullscreen,"wire_diff":wire_diff_summary(up,bl),"comparisons":comparisons,"passed":all(comparisons.values())}
     finally:
         shutil.rmtree(fixture_root,ignore_errors=True)
-    report={"date":"2026-12-30","purpose":"Prove upstream-shaped write/edit permission diff dialogs, approval execution, filesystem effects, and provider wires against exact upstream revision "+UPSTREAM_SHA+".","method":"Paired real tmux captures at 80x24 with deterministic mock providers; concurrent title-request arrival order is normalized while the agent/tool sequence remains ordered. The measured acceptance gate is canonical cell+SGR equality inside the cropped 80x24 permission-dialog rectangle at initial/fullscreen/split plus vertical/horizontal-scrolled positions where exercised, plus rows 4..14 of the completed transcript. Full-screen comparison is retained only as informational evidence because the paired fixture paths necessarily differ and other transcript workflows remain partial.","upstream_sha256":sha256(upstream),"blood_sha256":sha256(blood),"cases":cases,"passed":all(c["passed"] for c in cases.values())}
+    report={"date":"2026-12-30","purpose":"Prove upstream-shaped write/edit permission diff dialogs, compact success/denied metadata bytes, transcript cards, approval/denial execution, filesystem effects, and provider wires against exact upstream revision "+UPSTREAM_SHA+".","method":"Paired real tmux captures at 80x24 with deterministic mock providers; concurrent title-request arrival order is normalized while the agent/tool sequence remains ordered. The measured acceptance gate is canonical cell+SGR equality inside the cropped 80x24 permission-dialog rectangle at initial/fullscreen/split plus vertical/horizontal-scrolled positions where exercised, plus rows 4..14 of the completed transcript and raw write/edit metadata JSON bytes. Full-screen comparison is retained only as informational evidence because the paired fixture paths necessarily differ and other transcript workflows remain partial.","upstream_sha256":sha256(upstream),"blood_sha256":sha256(blood),"cases":cases,"passed":all(c["passed"] for c in cases.values())}
     artifact=pathlib.Path("docs/ux/tui-permission-diff-proof-2026-12-30.json"); artifact.write_text(json.dumps(report,indent=2,sort_keys=True)+"\n")
     print(json.dumps({"passed":report["passed"],"failed":[f"{n}.{k}" for n,c in cases.items() for k,v in c["comparisons"].items() if not v],"case_passed":{n:c["passed"] for n,c in cases.items()}}))
     return 0 if report["passed"] else 1

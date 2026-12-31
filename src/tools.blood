@@ -252,6 +252,36 @@ priv fn ensure_parent(path: str) needs { std.sys.Fs } fails { std.sys.IoError, N
     }
 }
 
+priv fn json_u64(number: u64) -> std.json.Value {
+    std.json.Value.Number { value: std.json.Number { text: "$number" } }
+}
+
+priv fn diff_metadata_label(root: str, path: str) -> str {
+    let label = path.clone()
+    if !root.is_empty() && label.starts_with(root) {
+        label = label[root.len()..label.len()].clone()
+    }
+    if label.starts_with("/") { label = label[1u64..label.len()].clone() }
+    label
+}
+
+priv fn write_diff_metadata_json(root: str, path: str, old_content: str, new_content: str) -> str {
+    let (patch, additions, removals) = crush.generate_unified_diff(old_content, new_content, diff_metadata_label(root, path))
+    let pairs: Vec<(str, std.json.Value)> = []
+    pairs.push(("diff", std.json.Value.Str { value: patch.clone() }))
+    pairs.push(("additions", json_u64(additions)))
+    pairs.push(("removals", json_u64(removals)))
+    std.json.encode(permission_json_object(pairs))
+}
+
+priv fn edit_diff_metadata_json(root: str, path: str, old_content: str, new_content: str, edits_applied: u64) -> str {
+    let (patch, additions, removals) = crush.generate_unified_diff(old_content, new_content, diff_metadata_label(root, path))
+    let pairs: Vec<(str, std.json.Value)> = [("additions", json_u64(additions)), ("removals", json_u64(removals))]
+    if !patch.is_empty() { pairs.push(("diff", std.json.Value.Str { value: patch.clone() })) }
+    if edits_applied > 0u64 { pairs.push(("edits_applied", json_u64(edits_applied))) }
+    std.json.encode(permission_json_object(pairs))
+}
+
 /// Create or replace a UTF-8 file inside the project.
 pub fn write_file(root: str, path: str, content: str) -> ToolResult needs { std.sys.Fs } {
     let full = try { project_path(root, path)? } catch {
@@ -273,10 +303,7 @@ pub fn write_file(root: str, path: str, content: str) -> ToolResult needs { std.
         ensure_parent(full)?
         std.sys.write_text(full, content)?
         let result = ok("<result>\nFile successfully written: $full\n</result>")
-        result.metadata_json = std.json.encode(permission_json_object([
-            ("old_content", std.json.Value.Str { value: old_content }),
-            ("new_content", std.json.Value.Str { value: content.clone() }),
-        ]))
+        result.metadata_json = write_diff_metadata_json(root, path, old_content, content)
         result
     } catch {
         std.sys.IoError { .. } => io_error_text("write", path),
@@ -585,10 +612,7 @@ pub fn edit_file(input: EditInput) -> ToolResult needs { std.sys.Fs } {
                 let message = if new.is_empty() { "Content deleted from file: $full" } else { "Content replaced in file: $full" }
                 if corrected { message.push("\n"); message.push(whitespace_corrected_note()) }
                 let result = ok("<result>\n$message\n</result>\n")
-                result.metadata_json = std.json.encode(permission_json_object([
-                    ("old_content", std.json.Value.Str { value: text.clone() }),
-                    ("new_content", std.json.Value.Str { value: updated }),
-                ]))
+                result.metadata_json = edit_diff_metadata_json(root, path, text, updated, 0u64)
                 result
             },
             .Err(message) => err("$message in $path"),
@@ -638,10 +662,7 @@ pub fn create_file_with_edits(root: str, path: str, edits: std.json.Value) -> To
     }
     let result = write_created_file(full, path, content, edits.len())
     if !result.is_error {
-        result.metadata_json = std.json.encode(permission_json_object([
-            ("old_content", std.json.Value.Str { value: "" }),
-            ("new_content", std.json.Value.Str { value: content.clone() }),
-        ]))
+        result.metadata_json = edit_diff_metadata_json(root, path, "", content, if edits.len() > 1u64 { edits.len() } else { 0u64 })
     }
     result
 }
@@ -652,7 +673,9 @@ pub fn create_file_edit(root: str, path: str, content: str) -> ToolResult needs 
         std.Malformed { .. } => return err("unsafe path: $path"),
     }
     if (try { std.sys.Fs.exists(full)? } catch { std.sys.IoError { .. } => false }) { return err("file already exists: $path") }
-    write_created_file(full, path, content, 1)
+    let result = write_created_file(full, path, content, 1)
+    if !result.is_error { result.metadata_json = edit_diff_metadata_json(root, path, "", content, 0u64) }
+    result
 }
 /// Apply a batch of exact edits atomically: either every edit validates and
 /// the file is written once, or no bytes are changed.
@@ -687,10 +710,7 @@ pub fn multiedit_file(root: str, path: str, edits: std.json.Value) -> ToolResult
         let message = "Applied ${edits.len()} edits to file: $full"
         if corrected_any { message.push("\n"); message.push(whitespace_corrected_note()) }
         let result = ok("<result>\n$message\n</result>\n")
-        result.metadata_json = std.json.encode(permission_json_object([
-            ("old_content", std.json.Value.Str { value: old_content }),
-            ("new_content", std.json.Value.Str { value: text.clone() }),
-        ]))
+        result.metadata_json = edit_diff_metadata_json(root, path, old_content, text, if edits.len() > 1u64 { edits.len() } else { 0u64 })
         result
     } catch {
         std.sys.IoError { .. } => io_error_text("edit", path),
@@ -2115,6 +2135,52 @@ priv fn permission_params_json(name: str, args: std.json.Value, root: str) -> st
     std.json.encode(args)
 }
 
+/// Denied metadata passes through upstream's metadata-merge helper, which
+/// unmarshals the typed struct into a Go map and marshals it again. That
+/// makes the persisted key order lexicographic and adds outcome=denied.
+priv fn write_denied_diff_metadata_json(root: str, path: str, old_content: str, new_content: str) -> str {
+    let (patch, additions, removals) = crush.generate_unified_diff(old_content, new_content, diff_metadata_label(root, path))
+    std.json.encode(permission_json_object([
+        ("additions", json_u64(additions)),
+        ("diff", std.json.Value.Str { value: patch.clone() }),
+        ("outcome", std.json.Value.Str { value: "denied" }),
+        ("removals", json_u64(removals)),
+    ]))
+}
+
+priv fn edit_denied_diff_metadata_json(root: str, path: str, old_content: str, new_content: str, edits_applied: u64) -> str {
+    let (patch, additions, removals) = crush.generate_unified_diff(old_content, new_content, diff_metadata_label(root, path))
+    let pairs: Vec<(str, std.json.Value)> = [("additions", json_u64(additions))]
+    if !patch.is_empty() { pairs.push(("diff", std.json.Value.Str { value: patch.clone() })) }
+    if edits_applied > 0u64 { pairs.push(("edits_applied", json_u64(edits_applied))) }
+    pairs.push(("outcome", std.json.Value.Str { value: "denied" }))
+    pairs.push(("removals", json_u64(removals)))
+    std.json.encode(permission_json_object(pairs))
+}
+
+/// Build upstream's stop-turn denial while preserving the compact diff
+/// metadata the tool would have produced. Upstream computes write/edit diffs
+/// before asking permission, so denied file mutations still render the change
+/// below the error card.
+priv fn denied_file_tool_result(name: str, args: std.json.Value, root: str, permission_snapshot_json: str) -> ToolResult needs { std.sys.Fs } {
+    let result = ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
+    if name != "write" && name != "edit" { return result }
+    let snapshot_json = if permission_snapshot_json.is_empty() { permission_params_json(name, args, root) } else { permission_snapshot_json.clone() }
+    if (try std.json.Value.parse(snapshot_json)) is .Ok(params) {
+        let .Some(path) = string_field(params, "file_path") else { return result }
+        let .Some(old_content) = string_field(params, "old_content") else { return result }
+        let .Some(new_content) = string_field(params, "new_content") else { return result }
+        if name == "write" {
+            result.metadata_json = write_denied_diff_metadata_json(root, path, old_content, new_content)
+        } else {
+            let batch = args.get("edits") ?? std.json.Value.Null
+            let applied = if batch.is_array() && batch.len() > 1u64 { batch.len() } else { 0u64 }
+            result.metadata_json = edit_denied_diff_metadata_json(root, path, old_content, new_content, applied)
+        }
+    }
+    result
+}
+
 priv fn structured_permission_decision(name: str, args: std.json.Value, session_program: str, danger: str, arguments_json: str, bridge: view agent_events.AgentBridge) -> str {
     if bridge.events is .Some(sink) {
         if bridge.permission_decisions is .Some(receiver) {
@@ -2164,7 +2230,7 @@ priv fn confirm_permission(name: str, args: std.json.Value) -> str needs { std.s
 /// Resolve one interactive permission prompt and persist exact session grants.
 /// Non-interactive calls and negative/EOF answers deny. This is the shared
 /// bootstrap prompt used by built-in and custom tools.
-priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Value, root: str, job_root: str, interactive: bool, bash_dangerous: bool, danger_reason: str, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Value, root: str, job_root: str, interactive: bool, bash_dangerous: bool, danger_reason: str, permission_snapshot_json: str, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     defer agent_events.AgentBridge.release(move bridge)
     let grant_key = permission_key(name, args)
     if permission_granted(job_root, grant_key) { return true }
@@ -2180,7 +2246,8 @@ priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Val
         let grant = crush.bash_grant_key(command, bash_dangerous)
         if grant != command { session_program = grant.clone() }
     }
-    let decision = structured_permission_decision(name, args, session_program, danger_reason, permission_params_json(name, args, root), bridge)
+    let decision_params = if permission_snapshot_json.is_empty() { permission_params_json(name, args, root) } else { permission_snapshot_json.clone() }
+    let decision = structured_permission_decision(name, args, session_program, danger_reason, decision_params, bridge)
     if decision.is_empty() { decision = confirm_permission(name, args) }
     if decision == "session" {
         if name == "bash" && string_field(args, "command") is .Some(command) {
@@ -2204,7 +2271,7 @@ priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Val
 }
 
 pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root: str, interactive: bool, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
-    interactive_permission_allowed_with_danger(name, args, "", job_root, interactive, false, "", move bridge)
+    interactive_permission_allowed_with_danger(name, args, "", job_root, interactive, false, "", "", move bridge)
 }
 
 /// Execute one built-in tool call by name with a JSON object argument.
@@ -2237,8 +2304,9 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
         }
         if denied {
             if interactive {
-                if !interactive_permission_allowed_with_danger(name, args, root, job_root, interactive, bash_dangerous, danger_reason, move bridge) {
-                    return ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
+                let permission_snapshot_json = if name == "write" || name == "edit" { permission_params_json(name, args, root) } else { "" }
+                if !interactive_permission_allowed_with_danger(name, args, root, job_root, interactive, bash_dangerous, danger_reason, permission_snapshot_json.clone(), move bridge) {
+                    return denied_file_tool_result(name, args, root, permission_snapshot_json)
                 }
             } else {
                 // `crush run` has no user who can answer a prompt; upstream
@@ -2627,6 +2695,35 @@ test "write and edit success output use upstream result framing" {
         let batch = std.json.Value.parse(r#"[{"old_string":"gamma","new_string":"delta"},{"old_string":"alpha","new_string":"omega"}]"#)?
         let batched = multiedit_file(root, "out.txt", batch)
         assert batched.content == "<result>\nApplied 2 edits to file: $full\n</result>\n"
+    }
+}
+
+test "write and edit metadata use upstream compact unified diffs" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let root = "/tmp/crush-compact-diff-metadata-test"
+        let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
+        std.sys.Fs.make_dir_all(root)?
+
+        let written = write_file(root, "new.txt", "alpha\ngamma\n")
+        assert written.metadata_json == "{\"diff\":\"--- a/new.txt\\n+++ b/new.txt\\n@@ -0,0 +1,2 @@\\n+alpha\\n+gamma\\n\",\"additions\":2,\"removals\":0}"
+
+        std.sys.write_text(std.path.join(root, "file.txt"), "alpha\nbeta\n")?
+        let edited = edit_file(EditInput { root: root.clone(), path: "file.txt", old_string: "beta", new_string: "gamma" })
+        assert edited.metadata_json == "{\"additions\":1,\"removals\":1,\"diff\":\"--- a/file.txt\\n+++ b/file.txt\\n@@ -1,2 +1,2 @@\\n alpha\\n-beta\\n+gamma\\n\"}"
+
+        let context = "c1\nc2\nc3\nc4\nc5\nc6\nc7\nc8\n"
+        std.sys.write_text(std.path.join(root, "batch.txt"), "alpha\none\n${context}eight\nomega\n")?
+        let batch = std.json.Value.parse(r#"[{"old_string":"one","new_string":"ONE"},{"old_string":"eight","new_string":"EIGHT"}]"#)?
+        let batched = multiedit_file(root, "batch.txt", batch)
+        assert batched.metadata_json == "{\"additions\":2,\"removals\":2,\"diff\":\"--- a/batch.txt\\n+++ b/batch.txt\\n@@ -1,5 +1,5 @@\\n alpha\\n-one\\n+ONE\\n c1\\n c2\\n c3\\n@@ -8,5 +8,5 @@\\n c6\\n c7\\n c8\\n-eight\\n+EIGHT\\n omega\\n\",\"edits_applied\":2}"
+
+        let empty = write_file(root, "empty.txt", "")
+        assert empty.metadata_json == "{\"diff\":\"\",\"additions\":0,\"removals\":0}"
+
+        let write_denied = write_denied_diff_metadata_json(root, "new.txt", "", "alpha\ngamma\n")
+        assert write_denied == "{\"additions\":2,\"diff\":\"--- a/new.txt\\n+++ b/new.txt\\n@@ -0,0 +1,2 @@\\n+alpha\\n+gamma\\n\",\"outcome\":\"denied\",\"removals\":0}"
+        let edit_denied = edit_denied_diff_metadata_json(root, "file.txt", "alpha\nbeta\n", "alpha\ngamma\n", 0u64)
+        assert edit_denied == "{\"additions\":1,\"diff\":\"--- a/file.txt\\n+++ b/file.txt\\n@@ -1,2 +1,2 @@\\n alpha\\n-beta\\n+gamma\\n\",\"outcome\":\"denied\",\"removals\":1}"
     }
 }
 
