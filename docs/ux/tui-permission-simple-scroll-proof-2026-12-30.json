@@ -1,0 +1,61 @@
+{
+  "blood_sha256": "e23d93925f2efb9e67a9b559ff59e3bc6b8f4250c65e9eeb208eb5cddf195df6",
+  "command_line_count": 18,
+  "comparisons": {
+    "down1_cell_sgr_exact": true,
+    "down2_cell_sgr_exact": true,
+    "initial_cell_sgr_exact": true,
+    "initial_visible_exact": true,
+    "keydown_cell_sgr_exact": true,
+    "no_server_errors": true,
+    "provider_request_count_exact": true,
+    "stages_visible_exact": true,
+    "up1_cell_sgr_exact": true
+  },
+  "date": "2026-12-30",
+  "method": "Paired real tmux sessions at 110x30. The mock provider emits one bash request whose command has eighteen logical lines long enough to exercise word wrapping and scrollbar-driven narrower rewrapping. Captures compare the exact dialog rectangle as canonical cell+SGR state at initial, after one wheel-down (three rows), after a second wheel-down (six rows), after one wheel-up (back to three rows), and after keyboard J (one additional row). The dialog is left pending and the session is killed, so denial/execution behavior is outside this layout proof.",
+  "passed": true,
+  "purpose": "Prove simple non-diff permission panel shrink-to-fit layout, scrollbar geometry, mouse wheel scrolling, and keyboard scrolling against exact upstream revision b97e2cce1646ced0bcce9429ddc1ac8035cd56e9.",
+  "results": {
+    "blood": {
+      "errors": [],
+      "initial_visible": true,
+      "provider_requests": 2,
+      "stages_visible": true
+    },
+    "upstream": {
+      "errors": [],
+      "initial_visible": true,
+      "provider_requests": 2,
+      "stages_visible": true
+    }
+  },
+  "stages": {
+    "down1": {
+      "cells": 0,
+      "details": [],
+      "rows": 0
+    },
+    "down2": {
+      "cells": 0,
+      "details": [],
+      "rows": 0
+    },
+    "initial": {
+      "cells": 0,
+      "details": [],
+      "rows": 0
+    },
+    "keydown": {
+      "cells": 0,
+      "details": [],
+      "rows": 0
+    },
+    "up1": {
+      "cells": 0,
+      "details": [],
+      "rows": 0
+    }
+  },
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+}

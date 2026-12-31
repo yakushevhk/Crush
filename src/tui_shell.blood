@@ -111,6 +111,8 @@ priv struct TuiShellState {
     permission_selected: u64 = 0,
     permission_diff_scroll: u64 = 0,
     permission_diff_x_scroll: u64 = 0,
+    permission_simple_scroll: u64 = 0,
+    permission_simple_x_scroll: u64 = 0,
     permission_diff_width_cached: bool = false,
     permission_fullscreen: bool = false,
     permission_split_override: bool = false,
@@ -2247,6 +2249,137 @@ priv fn wrap_simple_words(text: str, width: u64) -> Vec<str> {
     rows
 }
 
+priv fn wrap_permission_panel_text(text: str, width: u64) -> Vec<str> {
+    let rows: Vec<str> = []
+    if width == 0u64 {
+        rows.push("")
+        return rows
+    }
+    for logical in text.split("\n") {
+        if logical.is_empty() {
+            rows.push("")
+            continue
+        }
+        for wrapped in wrap_simple_words(logical, width) {
+            rows.push(wrapped.clone())
+        }
+    }
+    rows
+}
+
+priv fn permission_simple_panel_rows(text: str, width: u64) -> Vec<str> {
+    let rows: Vec<str> = [""]
+    let inner_width = if width > 4u64 { width - 4u64 } else { width }
+    for wrapped in wrap_permission_panel_text(text, inner_width) {
+        rows.push(wrapped.clone())
+    }
+    rows.push("")
+    rows
+}
+
+priv struct PermissionSimpleLayout {
+    chrome: PermissionChromeLayout,
+    natural_rows: u64 = 0,
+    available_rows: u64 = 1,
+    needs_scrollbar: bool = false,
+    viewport_width: u64 = 0,
+    outer_height: u16 = 0,
+    content_width: u64 = 0,
+    max_height: u16 = 0,
+}
+
+priv fn fit_permission_chrome_general(inner_height: u64, warning_lines: u64, base_header_lines: u64, buttons_stacked: bool, compact_fits: bool, want_content: u64, min_content: u64) -> PermissionChromeLayout {
+    let header_lines = if warning_lines == 0u64 { base_header_lines } else { warning_lines + base_header_lines + 1u64 }
+    let blank_drops = 0u64
+    let blank_capacity = if warning_lines == 0u64 { 1u64 } else { 2u64 }
+    let gap_above = true
+    let gap_below = true
+    let help = true
+    let help_gap = true
+    let buttons_height = if buttons_stacked { 3u64 } else { 1u64 }
+    let compact_buttons = false
+
+    if buttons_stacked && compact_fits {
+        let tight_short = permission_chrome_is_short(inner_height, header_lines, buttons_height, gap_above, gap_below, help, false, want_content)
+        if tight_short {
+            compact_buttons = true
+            buttons_height = 1u64
+        }
+    }
+
+    let short_want = permission_chrome_is_short(inner_height, header_lines, buttons_height, gap_above, gap_below, help, help_gap, want_content)
+    let tight_short_want = permission_chrome_is_short(inner_height, header_lines, buttons_height, gap_above, gap_below, help, false, want_content)
+    let short_min = permission_chrome_is_short(inner_height, header_lines, buttons_height, gap_above, gap_below, help, help_gap, min_content)
+    if short_want && (!tight_short_want || short_min) {
+        help_gap = false
+    }
+    while permission_chrome_is_short(inner_height, header_lines, buttons_height, gap_above, gap_below, help, help_gap, min_content) && blank_drops < blank_capacity {
+        blank_drops += 1u64
+        if header_lines > 0u64 { header_lines -= 1u64 }
+    }
+    if permission_chrome_is_short(inner_height, header_lines, buttons_height, gap_above, gap_below, help, help_gap, min_content) {
+        gap_above = false
+    }
+    if permission_chrome_is_short(inner_height, header_lines, buttons_height, gap_above, gap_below, help, help_gap, min_content) {
+        help = false
+    }
+    if permission_chrome_is_short(inner_height, header_lines, buttons_height, gap_above, gap_below, help, help_gap, min_content) {
+        gap_below = false
+    }
+    if permission_chrome_is_short(inner_height, header_lines, buttons_height, gap_above, gap_below, help, help_gap, min_content) {
+        let keep_signed = inner_height.to_i64() - buttons_height.to_i64() - min_content.to_i64()
+        let keep = if keep_signed < 1i64 { 1u64 } else { keep_signed.to_u64() }
+        if header_lines > keep { header_lines = keep }
+    }
+
+    let chrome_height = permission_chrome_height(header_lines, buttons_height, gap_above, gap_below, help, help_gap)
+    let viewport_rows = if inner_height > chrome_height { inner_height - chrome_height } else { 1u64 }
+    PermissionChromeLayout {
+        header_lines,
+        blank_drops,
+        gap_above,
+        gap_below,
+        help,
+        help_gap,
+        compact_buttons,
+        chrome_height,
+        viewport_rows,
+    }
+}
+
+priv fn permission_simple_layout(state: TuiShellState, width: u16, height: u16) -> PermissionSimpleLayout {
+    let force = width <= 77u16 || height <= 20u16
+    let dialog_width = if force { width } else {
+        let ratio = ((width.to_u64() * 60u64) / 100u64).to_u16()
+        if ratio > 100u16 { 100u16 } else { ratio }
+    }
+    let max_height = if force { height } else { ((height.to_u64() * 80u64) / 100u64).to_u16() }
+    let content_width = if dialog_width.to_u64() > 4u64 { dialog_width.to_u64() - 4u64 } else { 0u64 }
+    let full_rows = permission_simple_panel_rows(state.permission_detail, content_width)
+    let natural_rows = full_rows.len()
+    let min_content = if natural_rows < 3u64 { natural_rows } else { 3u64 }
+    let warning_lines = if state.permission_danger.is_empty() { [] } else { wrap_simple_words("⚠ Potentially dangerous: ${state.permission_danger}", content_width) }
+    let inner_height = if max_height.to_u64() > 2u64 { max_height.to_u64() - 2u64 } else { 1u64 }
+    let (buttons_stacked, compact_fits) = permission_button_metrics(state, content_width)
+    let chrome = fit_permission_chrome_general(inner_height, warning_lines.len(), 5u64, buttons_stacked, compact_fits, natural_rows, min_content)
+    let room = if inner_height > chrome.chrome_height { inner_height - chrome.chrome_height } else { 1u64 }
+    let wanted_rows = if natural_rows < 3u64 { 3u64 } else { natural_rows }
+    let available_rows = if wanted_rows < room { wanted_rows } else { room }
+    let needs_scrollbar = natural_rows > available_rows
+    let viewport_width = if needs_scrollbar && content_width > 0u64 { content_width - 1u64 } else { content_width }
+    let outer_height_u64 = chrome.chrome_height + available_rows + 2u64
+    PermissionSimpleLayout {
+        chrome,
+        natural_rows,
+        available_rows,
+        needs_scrollbar,
+        viewport_width,
+        outer_height: if outer_height_u64 > 65535u64 { 65535u16 } else { outer_height_u64.to_u16() },
+        content_width,
+        max_height,
+    }
+}
+
 priv fn push_permission_key_value<Msg>(mut v: tui.View<Msg>, key: str, value: str) {
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         v.span(key, ansi_style(102u8))
@@ -2897,6 +3030,31 @@ priv fn push_permission_panel_line<Msg>(mut v: tui.View<Msg>, text: str, content
     }
 }
 
+priv fn push_permission_panel_scroll_line<Msg>(mut v: tui.View<Msg>, text: str, content_width: u64, command: bool, scrollbar: str) {
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        if command && !text.is_empty() {
+            v.span("  ", tui.Style { foreground: ansi256(255u8), background: ansi256(237u8) })
+            let colors = shell_command_colors(text)
+            let pos = 0u64
+            while pos < text.len() {
+                let end = pos + 1
+                while end < text.len() && colors[end] == colors[pos] { end += 1 }
+                v.span(text[pos..end], tui.Style { foreground: ansi256(colors[pos]), background: ansi256(237u8) })
+                pos = end
+            }
+            let visible = text.len() + 2u64
+            if content_width > visible { v.span(repeat_piece(" ", content_width - visible), tui.Style { background: ansi256(237u8) }) }
+        } else {
+            v.span(repeat_piece(" ", content_width), tui.Style { background: ansi256(237u8) })
+        }
+        if scrollbar == "thumb" {
+            v.span("┃", ansi_style(207u8))
+        } else if scrollbar == "track" {
+            v.span("│", ansi_style(237u8))
+        }
+    }
+}
+
 priv fn push_permission_button_padded<Msg>(mut v: tui.View<Msg>, label: str, underline_at: u64, selected: bool, negative: bool, padding: u64) {
     let bg = if selected { if negative { 203u8 } else { 207u8 } } else { 237u8 }
     let fg = if selected { 231u8 } else { 255u8 }
@@ -3011,14 +3169,16 @@ priv fn pack_permission_help_order(bindings: Vec<PermissionHelpBinding>, width: 
     (pieces, esc_kept)
 }
 
-priv fn pack_permission_help(diff_view: bool, width: u64) -> Vec<PermissionHelpPiece> {
+priv fn pack_permission_help(diff_view: bool, can_scroll: bool, width: u64) -> Vec<PermissionHelpPiece> {
     let bindings: Vec<PermissionHelpBinding> = [
         PermissionHelpBinding { key: "←/→", description: "choose" },
         PermissionHelpBinding { key: "enter", description: "confirm" },
         PermissionHelpBinding { key: "esc", description: "deny" },
     ]
-    if diff_view {
+    if can_scroll {
         bindings.push(PermissionHelpBinding { key: "shift+←↓↑→", description: "scroll" })
+    }
+    if diff_view {
         bindings.push(PermissionHelpBinding { key: "t", description: "toggle diff view" })
         bindings.push(PermissionHelpBinding { key: "f", description: "toggle fullscreen" })
     }
@@ -3037,9 +3197,9 @@ priv fn pack_permission_help(diff_view: bool, width: u64) -> Vec<PermissionHelpP
     reordered_pieces
 }
 
-priv fn push_permission_help<Msg>(mut v: tui.View<Msg>, diff_view: bool, content_width: u64) {
+priv fn push_permission_help<Msg>(mut v: tui.View<Msg>, diff_view: bool, can_scroll: bool, content_width: u64) {
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-        let pieces = pack_permission_help(diff_view, content_width)
+        let pieces = pack_permission_help(diff_view, can_scroll, content_width)
         for i in 0u64..pieces.len() {
             let piece = pieces[i].clone()
             if piece.ellipsis {
@@ -3892,13 +4052,13 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
     if !state.permission_danger.is_empty() {
         warning_lines = wrap_simple_words("⚠ Potentially dangerous: ${state.permission_danger}", content_width)
     }
-    let warning_extra = if warning_lines.is_empty() { 0u16 } else { warning_lines.len().to_u16() + 1u16 }
+    let simple_layout = permission_simple_layout(state.clone(), width, height)
     let dialog_height = if has_diff_view {
         if fullscreen { height } else { ((height.to_u64() * 80u64) / 100u64).to_u16() }
     } else {
-        15u16 + warning_extra
+        simple_layout.outer_height
     }
-    let overlay_height = if has_diff_view { tui.Sizing.fixed(dialog_height) } else { tui.Sizing.Hug }
+    let overlay_height = tui.Sizing.fixed(dialog_height)
     v.overlay(if fullscreen { "permission-dialog-fullscreen" } else { "permission-dialog" },
         width: .fixed(dialog_width),
         height: overlay_height,
@@ -3910,44 +4070,45 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
         backdrop: false,
         trap_focus: true,
     ) { mut v =>
-        let chrome_layout = permission_diff_layout(state, width, height)
+        let chrome_layout = if has_diff_view { permission_diff_layout(state.clone(), width, height) } else { simple_layout.chrome }
         push_permission_title(mut v, content_width)
         let header_pos = 1u64
-        if has_diff_view {
-            if chrome_layout.blank_drops == 0u64 && header_pos < chrome_layout.header_lines {
-                v.text("")
-                header_pos += 1u64
-            }
-        } else {
+        if chrome_layout.blank_drops == 0u64 && header_pos < chrome_layout.header_lines {
             v.text("")
+            header_pos += 1u64
         }
         if !state.permission_danger.is_empty() {
             for warning_line in warning_lines {
-                if !has_diff_view || header_pos < chrome_layout.header_lines {
+                if header_pos < chrome_layout.header_lines {
                     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
                         v.span(warning_line, ansi_style(227u8))
                     }
-                    if has_diff_view { header_pos += 1u64 }
+                    header_pos += 1u64
                 }
             }
-            if !has_diff_view || (chrome_layout.blank_drops < 2u64 && header_pos < chrome_layout.header_lines) {
+            if chrome_layout.blank_drops < 2u64 && header_pos < chrome_layout.header_lines {
                 v.text("")
-                if has_diff_view { header_pos += 1u64 }
+                header_pos += 1u64
             }
         }
-        if !has_diff_view || header_pos < chrome_layout.header_lines {
+        if header_pos < chrome_layout.header_lines {
             push_permission_key_value(mut v, "Tool", if state.permission_tool.is_empty() { "bash" } else { state.permission_tool.clone() })
-            if has_diff_view { header_pos += 1u64 }
+            header_pos += 1u64
         }
         if has_diff_view {
             if header_pos < chrome_layout.header_lines {
                 push_permission_key_value(mut v, "File", diff_file_path)
             }
         } else {
-            push_permission_key_value(mut v, "Path", ".")
-            push_permission_key_value(mut v, "Desc", state.permission_description)
+            if header_pos < chrome_layout.header_lines {
+                push_permission_key_value(mut v, "Path", ".")
+                header_pos += 1u64
+            }
+            if header_pos < chrome_layout.header_lines {
+                push_permission_key_value(mut v, "Desc", state.permission_description)
+            }
         }
-        if !has_diff_view || chrome_layout.gap_above {
+        if chrome_layout.gap_above {
             v.text("")
         }
         if has_diff_view {
@@ -3961,17 +4122,31 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
             }
             if chrome_layout.gap_below { v.text("") }
         } else {
-            push_permission_panel_line(mut v, "", content_width, false)
-            push_permission_panel_line(mut v, state.permission_detail, content_width, true)
-            push_permission_panel_line(mut v, "", content_width, false)
+            let panel_rows = permission_simple_panel_rows(state.permission_detail, simple_layout.viewport_width)
+            let max_scroll = if panel_rows.len() > simple_layout.available_rows { panel_rows.len() - simple_layout.available_rows } else { 0u64 }
+            let scroll_offset = if state.permission_simple_scroll > max_scroll { max_scroll } else { state.permission_simple_scroll }
+            let thumb_size = if simple_layout.needs_scrollbar {
+                let proportional = simple_layout.available_rows * simple_layout.available_rows / panel_rows.len()
+                if proportional == 0u64 { 1u64 } else { proportional }
+            } else { 0u64 }
+            let thumb_travel = if simple_layout.available_rows > thumb_size { simple_layout.available_rows - thumb_size } else { 0u64 }
+            let thumb_start = if max_scroll > 0u64 && thumb_travel > 0u64 { scroll_offset * thumb_travel / max_scroll } else { 0u64 }
+            let shown = 0u64
+            while shown < simple_layout.available_rows {
+                let row_index = scroll_offset + shown
+                let text = if row_index < panel_rows.len() { panel_rows[row_index].clone() } else { "" }
+                let scrollbar = if !simple_layout.needs_scrollbar { "" } else if shown >= thumb_start && shown < thumb_start + thumb_size { "thumb" } else { "track" }
+                push_permission_panel_scroll_line(mut v, text, simple_layout.viewport_width, true, scrollbar)
+                shown += 1u64
+            }
+            if chrome_layout.gap_below { v.text("") }
+        }
+        push_permission_buttons(mut v, state, content_width, fullscreen, chrome_layout.compact_buttons)
+        if chrome_layout.help_gap {
             v.text("")
         }
-        push_permission_buttons(mut v, state, content_width, fullscreen, has_diff_view && chrome_layout.compact_buttons)
-        if !has_diff_view || chrome_layout.help_gap {
-            v.text("")
-        }
-        if !has_diff_view || chrome_layout.help {
-            push_permission_help(mut v, has_diff_view, content_width)
+        if chrome_layout.help {
+            push_permission_help(mut v, has_diff_view, has_diff_view || simple_layout.needs_scrollbar, content_width)
         }
     }
 }
@@ -4816,6 +4991,8 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             state.permission_arguments_json = arguments_json.clone()
             state.permission_diff_scroll = 0u64
             state.permission_diff_x_scroll = 0u64
+            state.permission_simple_scroll = 0u64
+            state.permission_simple_x_scroll = 0u64
             state.permission_diff_width_cached = false
             state.permission_fullscreen = false
             state.permission_split_override = false
@@ -6734,6 +6911,29 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                     }
                     return .Redraw
                 }
+            } else {
+                if kind == terminal.MOUSE_SCROLL_LEFT || kind == terminal.MOUSE_SCROLL_RIGHT || kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
+                    let horizontal = kind == terminal.MOUSE_SCROLL_LEFT || kind == terminal.MOUSE_SCROLL_RIGHT || ((mods & terminal.MOD_SHIFT) != 0 && (kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN))
+                    if horizontal {
+                        let left = kind == terminal.MOUSE_SCROLL_LEFT || ((mods & terminal.MOD_SHIFT) != 0 && kind == terminal.MOUSE_SCROLL_UP)
+                        if left {
+                            if state.permission_simple_x_scroll >= 6u64 { state.permission_simple_x_scroll -= 6u64 } else { state.permission_simple_x_scroll = 0u64 }
+                        } else {
+                            state.permission_simple_x_scroll += 6u64
+                        }
+                        return .Redraw
+                    }
+                    let layout = permission_simple_layout(state.clone(), state.window_width, state.window_height)
+                    let row_count = permission_simple_panel_rows(state.permission_detail, layout.viewport_width).len()
+                    let max_scroll = if row_count > layout.available_rows { row_count - layout.available_rows } else { 0u64 }
+                    if kind == terminal.MOUSE_SCROLL_UP {
+                        if state.permission_simple_scroll >= 3u64 { state.permission_simple_scroll -= 3u64 } else { state.permission_simple_scroll = 0u64 }
+                    } else if state.permission_simple_scroll < max_scroll {
+                        state.permission_simple_scroll += 3u64
+                        if state.permission_simple_scroll > max_scroll { state.permission_simple_scroll = max_scroll }
+                    }
+                    return .Redraw
+                }
             }
             return .None
         }
@@ -7315,14 +7515,26 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
         if kind != terminal.KEY_RELEASE && state.permission_pending {
             let answer = ""
             let navigate = false
+            let (permission_diff_file_path, _permission_diff_old, _permission_diff_new) = permission_diff_parts(state.permission_arguments_json)
+            let permission_has_diff_view = (state.permission_tool == "write" || state.permission_tool == "edit" || state.permission_tool == "replace_symbol") && !permission_diff_file_path.is_empty()
             if ((mods & terminal.MOD_SHIFT) != 0 && code == terminal.KEY_RIGHT) || ((mods & terminal.MOD_SHIFT) == 0 && code == 'L') {
-                state.permission_diff_x_scroll += 5u64
-                state.permission_diff_width_cached = true
+                if permission_has_diff_view {
+                    state.permission_diff_x_scroll += 5u64
+                    state.permission_diff_width_cached = true
+                } else {
+                    state.permission_simple_x_scroll += 6u64
+                }
                 return .Redraw
             }
             if ((mods & terminal.MOD_SHIFT) != 0 && code == terminal.KEY_LEFT) || ((mods & terminal.MOD_SHIFT) == 0 && code == 'H') {
-                if state.permission_diff_x_scroll >= 5u64 { state.permission_diff_x_scroll -= 5u64 } else { state.permission_diff_x_scroll = 0u64 }
-                state.permission_diff_width_cached = true
+                if permission_has_diff_view {
+                    if state.permission_diff_x_scroll >= 5u64 { state.permission_diff_x_scroll -= 5u64 } else { state.permission_diff_x_scroll = 0u64 }
+                    state.permission_diff_width_cached = true
+                } else if state.permission_simple_x_scroll >= 6u64 {
+                    state.permission_simple_x_scroll -= 6u64
+                } else {
+                    state.permission_simple_x_scroll = 0u64
+                }
                 return .Redraw
             }
             if (mods & terminal.MOD_SHIFT) == 0 && code == 'f' {
@@ -7352,14 +7564,25 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                 return .Redraw
             }
             if ((mods & terminal.MOD_SHIFT) != 0 && (code == terminal.KEY_UP || code == terminal.KEY_DOWN)) || ((mods & terminal.MOD_SHIFT) == 0 && (code == 'K' || code == 'J')) {
-                let (_, diff_old_content, diff_new_content) = permission_diff_parts(state.permission_arguments_json)
-                let row_count = permission_diff_rows(diff_old_content, diff_new_content).len()
-                let viewport_rows = permission_diff_viewport_rows(state, state.window_width, state.window_height)
-                let max_scroll = if row_count > viewport_rows { row_count - viewport_rows } else { 0u64 }
-                if code == terminal.KEY_UP || code == 'K' {
-                    if state.permission_diff_scroll > 0u64 { state.permission_diff_scroll -= 1u64 }
-                } else if state.permission_diff_scroll < max_scroll {
-                    state.permission_diff_scroll += 1u64
+                if permission_has_diff_view {
+                    let (_, diff_old_content, diff_new_content) = permission_diff_parts(state.permission_arguments_json)
+                    let row_count = permission_diff_rows(diff_old_content, diff_new_content).len()
+                    let viewport_rows = permission_diff_viewport_rows(state, state.window_width, state.window_height)
+                    let max_scroll = if row_count > viewport_rows { row_count - viewport_rows } else { 0u64 }
+                    if code == terminal.KEY_UP || code == 'K' {
+                        if state.permission_diff_scroll > 0u64 { state.permission_diff_scroll -= 1u64 }
+                    } else if state.permission_diff_scroll < max_scroll {
+                        state.permission_diff_scroll += 1u64
+                    }
+                } else {
+                    let layout = permission_simple_layout(state.clone(), state.window_width, state.window_height)
+                    let row_count = permission_simple_panel_rows(state.permission_detail, layout.viewport_width).len()
+                    let max_scroll = if row_count > layout.available_rows { row_count - layout.available_rows } else { 0u64 }
+                    if code == terminal.KEY_UP || code == 'K' {
+                        if state.permission_simple_scroll > 0u64 { state.permission_simple_scroll -= 1u64 }
+                    } else if state.permission_simple_scroll < max_scroll {
+                        state.permission_simple_scroll += 1u64
+                    }
                 }
                 return .Redraw
             }
@@ -8559,18 +8782,18 @@ test "permission fit chrome drops chrome in upstream order" {
 }
 
 test "permission help packs upstream bindings by available width" {
-    let narrow = pack_permission_help(true, 60u64)
+    let narrow = pack_permission_help(true, true, 60u64)
     assert narrow.len() == 5u64
     assert narrow[0].key == "←/→"
     assert narrow[1].key == "enter"
     assert narrow[2].key == "esc"
     assert narrow[3].key == "shift+←↓↑→"
     assert narrow[4].ellipsis
-    let tighter = pack_permission_help(true, 58u64)
+    let tighter = pack_permission_help(true, true, 58u64)
     assert tighter.len() == 4u64
     assert tighter[2].key == "esc"
     assert tighter[3].ellipsis
-    let wide = pack_permission_help(true, 136u64)
+    let wide = pack_permission_help(true, true, 136u64)
     assert wide.len() == 6u64
     assert wide[4].key == "t"
     assert wide[5].key == "f"
