@@ -37,6 +37,8 @@ CASES = {
     "fetch_save": {"tool": "fetch", "arguments": {"url": "https://example.com/file.txt", "file_path": "nested/out.txt", "timeout": 45}},
     "view_outside": {"tool": "view", "arguments": {"file_path": "/tmp/crush-permission-content-outside/secret.txt", "offset": 2, "limit": 7}},
     "ls_outside": {"tool": "ls", "arguments": {"path": "/tmp/crush-permission-content-outside", "ignore": ["*.log", "cache*"], "depth": 2}},
+    "agentic_fetch_url": {"tool": "agentic_fetch", "arguments": {"url": "https://example.com/reference?page=7", "prompt": "Extract the synthetic migration steps."}},
+    "agentic_fetch_search": {"tool": "agentic_fetch", "arguments": {"prompt": "Find the synthetic Blood release notes."}},
     "mcp_json": {
         "tool": "mcp__permsrv__payload",
         "arguments": {"query": "release", "limit": 2, "options": {"include_body": True, "tags": ["alpha", "beta"]}},
@@ -204,7 +206,7 @@ def main():
     report = {
         "date": "2026-12-30",
         "purpose": "Prove non-bash permission dialog headers, content panels, and session-button labels against exact upstream revision " + UPSTREAM_SHA + ".",
-        "method": "Paired real tmux sessions at 110x30 with deterministic mock providers. Cases cover fetch URL content and site-qualified session label, fetch-with-file_path rendered as the retired download permission shape, outside-file view metadata, outside-directory ls metadata including ignore patterns, and shell-backed custom tools using upstream default permission summary/details, including an action-specific invocation. Dialogs remain pending and sessions are killed; execution/network behavior is outside this visual/content proof.",
+        "method": "Paired real tmux sessions at 110x30 with deterministic mock providers. Cases cover fetch URL content and site-qualified session label, fetch-with-file_path rendered as the retired download permission shape, outside-file view metadata, outside-directory ls metadata including ignore patterns, agentic-fetch URL/search prompt content, and shell-backed custom tools using upstream default permission summary/details, including an action-specific invocation. Dialogs remain pending and sessions are killed; execution/network behavior is outside this visual/content proof.",
         "upstream_sha256": runtime.hashlib.sha256(pathlib.Path(upstream).read_bytes()).hexdigest(),
         "blood_sha256": runtime.hashlib.sha256(pathlib.Path(blood).read_bytes()).hexdigest(),
         "cases": cases,

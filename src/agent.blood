@@ -1779,7 +1779,20 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                         run_agent_tool(input, effective_arguments)
                     } else if input.agent_access == "read" && !read_subagent_builtin(call.function.name) {
                         tools.ToolResult { content: "tool ${call.function.name} is unavailable to a read-only subagent", is_error: true }
-                    } else if call.function.name == "agent_dispatch" || call.function.name == "agent_send" || call.function.name == "agent_status" || call.function.name == "agent_stop" || call.function.name == "agentic_fetch" || call.function.name == "sourcegraph" || call.function.name == "terminal" {
+                    } else if call.function.name == "agentic_fetch" {
+                        if input.interactive && mode == "normal" && !hook_outcome.allow && !allowed_tools.contains(call.function.name) {
+                            let fetch_permission_bridge = agent_events.AgentBridge.share(bridge)
+                            let fetch_url = tools.string_field(effective_arguments, "url") ?? ""
+                            let fetch_permission_description = if fetch_url.is_empty() { "Search the web and analyze results" } else { "Fetch and analyze content from URL: $fetch_url" }
+                            if tools.interactive_custom_permission_allowed(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, fetch_permission_description, executed_arguments_json, move fetch_permission_bridge) {
+                                tools.ToolResult { content: "tool agentic_fetch is exposed for upstream wire compatibility but its execution lifecycle is not implemented in the Blood port yet", is_error: true }
+                            } else {
+                                tools.ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
+                            }
+                        } else {
+                            tools.ToolResult { content: "tool agentic_fetch is exposed for upstream wire compatibility but its execution lifecycle is not implemented in the Blood port yet", is_error: true }
+                        }
+                    } else if call.function.name == "agent_dispatch" || call.function.name == "agent_send" || call.function.name == "agent_status" || call.function.name == "agent_stop" || call.function.name == "sourcegraph" || call.function.name == "terminal" {
                         tools.ToolResult { content: "tool ${call.function.name} is exposed for upstream wire compatibility but its execution lifecycle is not implemented in the Blood port yet", is_error: true }
                     } else if call.function.name == "question" {
                         question_result(input, effective_arguments)
