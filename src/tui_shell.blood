@@ -1926,6 +1926,46 @@ priv fn clear_animation_line(mut state: TuiShellState) {
     state.animation_label = ""
 }
 
+priv fn agent_markdown_box_width(terminal_width: u16) -> u64 {
+    let available = terminal_width.to_u64()
+    if available <= 10u64 { return 1u64 }
+    let width = available - 10u64
+    if width > 100u64 { 100u64 } else { width }
+}
+
+priv fn push_agent_markdown_row<Msg>(mut v: tui.View<Msg>, kind: str, text: str, terminal_width: u16) {
+    let box_width = agent_markdown_box_width(terminal_width)
+    let shown = truncate_display_cells(text, box_width)
+    let used = ui.tokens.str_width_with(shown, .Wcwidth)
+    if kind == "bullet" { used += 2u64 }
+    let base = tui.Style { foreground: ansi256(102u8), background: ansi256(236u8), bold: kind == "heading" }
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span("    ", tui.Style {})
+        if kind == "bullet" && shown.starts_with("http") {
+            v.span("• ", base)
+            v.span(shown, tui.Style { foreground: ansi256(102u8), background: ansi256(236u8), underline: true })
+        } else if kind == "blank" {
+            ()
+        } else {
+            v.span(shown, base)
+        }
+        if box_width > used { v.span(repeat_piece(" ", box_width - used), tui.Style { background: ansi256(236u8) }) }
+    }
+}
+
+priv fn push_agent_prompt_row<Msg>(mut v: tui.View<Msg>, prompt: str, wrap_width: u64) {
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span("    ", tui.Style {})
+        let tag_bg = tui.Style { background: ansi256(49u8) }
+        v.span(" ", tag_bg)
+        v.span("Prompt", tui.Style { foreground: ansi256(237u8), background: ansi256(49u8), bold: true })
+        v.span(" ", tag_bg)
+        v.span(" ", tui.Style {})
+        let available = if wrap_width > 16u64 { wrap_width - 16u64 } else { 1u64 }
+        v.span(queue_truncate_cells(prompt, available), ansi_style(102u8))
+    }
+}
+
 priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme, terminal_width: u16, wrap_width: u64, animation_frame: u64, animation_label: str, animation_elapsed: str, focus_line: bool) {
     if line.is_empty() {
         if focus_line {
@@ -2013,6 +2053,15 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
         let kind = if parts.len() > 2u64 { parts[2].clone() } else { "" }
         let hidden = if parts.len() > 3u64 { parts[3].clone() } else { "0" }
         push_tool_truncation_row(mut v, kind, hidden, terminal_width, if narrow_write_width { 2u64 } else { 0u64 })
+    } else if line.starts_with("┃AGENTPROMPT┃") {
+        push_agent_prompt_row(mut v, line["┃AGENTPROMPT┃".len()..line.len()].clone(), wrap_width)
+    } else if line.starts_with("┃AGENTWAIT┃") {
+        render_animation_line(mut v, animation_frame, animation_label, animation_elapsed)
+    } else if line.starts_with("┃AGENTMD┃") {
+        let parts = line.split("┃")
+        let kind = if parts.len() > 2u64 { parts[2].clone() } else { "text" }
+        let text = if parts.len() > 3u64 { parts[3].clone() } else { "" }
+        push_agent_markdown_row(mut v, kind, text, terminal_width)
     } else if line.starts_with("┃TOOLOUT┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             let output = line[13u64..line.len()]
@@ -5140,6 +5189,21 @@ priv fn tool_result_sentinel_lines_for(input: ToolResultRenderInput) -> Vec<str>
             return out
         }
     }
+    if tool_name == "agentic_fetch" {
+        for raw in content.trim().split("\n") {
+            if raw.trim().is_empty() {
+                out.push("┃AGENTMD┃blank┃")
+            } else if raw.starts_with("## ") {
+                out.push("┃AGENTMD┃heading┃$raw")
+                out.push("┃AGENTMD┃blank┃")
+            } else if raw.starts_with("- ") {
+                out.push("┃AGENTMD┃bullet┃${raw[2u64..raw.len()]}")
+            } else {
+                out.push("┃AGENTMD┃text┃$raw")
+            }
+        }
+        return out
+    }
     tool_result_sentinel_lines(content, is_error)
 }
 
@@ -5823,6 +5887,7 @@ priv fn tool_display_name(tool_name: str) -> str {
 }
 
 priv fn tool_header_param(tool_name: str, args: std.json.Value) -> str {
+    if tool_name == "agentic_fetch" { return tools.string_field(args, "url") ?? "" }
     if tool_name == "view" || tool_name == "write" || tool_name == "edit" || tool_name == "replace_symbol" {
         return tools.string_field(args, "file_path") ?? ""
     }
@@ -6006,6 +6071,11 @@ priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Mess
         lines.push("$marker$header_name┃$param")
     }
     lines.push("")
+    if tool_name == "agentic_fetch" {
+        let prompt_text = (tools.string_field(args, "prompt") ?? "").replace("\n", " ")
+        lines.push("┃AGENTPROMPT┃$prompt_text")
+        lines.push("")
+    }
     if !command.is_empty() {
         lines.push(if denied { "┃TOOLCMDERR┃$command" } else { "┃TOOLCMD┃$command" })
         lines.push("")
@@ -6014,6 +6084,8 @@ priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Mess
         for output_line in tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: tool_name.clone(), arguments_json: arguments_json.clone(), content: output.clone(), metadata_json: tui_tool_metadata_for(messages, tool_call_id), is_error: denied }) {
             lines.push(output_line.clone())
         }
+    } else if tool_name == "agentic_fetch" {
+        lines.push("┃AGENTWAIT┃")
     } else {
         lines.push("┃TOOLWAIT┃Requesting permission...")
     }

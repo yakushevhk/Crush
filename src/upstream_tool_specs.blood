@@ -286,3 +286,22 @@ test "default upstream catalogs have expected mode shapes" {
     assert interactive()[0].function.name == "agent_dispatch"
     assert noninteractive()[0].function.name == "agent"
 }
+
+/// Exact upstream agentic-fetch subagent tool wire catalog for the default
+/// read tool set. web_fetch and web_search lead; allowed read tools follow in
+/// upstream construction order.
+pub fn fetch_subagent() -> Vec<provider.ChatTool> {
+    let specs: Vec<provider.ChatTool> = [
+        spec("web_fetch", "Fetch a web URL and return content as markdown; for use inside subagents. Large pages (>50KB) are saved to a temp file for view and grep. For GitHub content when an exact repo, issue, or PR link is provided, use `gh` CLI in bash instead.\n", r#"{"properties":{"url":{"type":"string"}},"required":["url"],"type":"object"}"#),
+        spec("web_search", "Search the web via DuckDuckGo; returns titles, URLs, and snippets. Follow up with web_fetch to get full page content. For GitHub searches when an exact repo name, issue, or link is provided, use `gh search` in bash instead.\n", r#"{"properties":{"max_results":{"description":"Maximum number of results to return (default: 10, max: 20)","type":"integer"},"query":{"description":"The search query to find information on the web","type":"string"}},"required":["query"],"type":"object"}"#),
+    ]
+    let wanted_names = ["glob", "grep", "view", "sourcegraph"]
+    for wanted in wanted_names {
+        for builtin in interactive() {
+            if builtin.function.name == wanted {
+                specs.push(builtin.clone())
+            }
+        }
+    }
+    specs
+}

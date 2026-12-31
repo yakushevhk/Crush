@@ -212,6 +212,8 @@ pub struct RunInput {
     pub compaction_tail_tokens: u64 = 0,
     pub max_cost_usd: f64 = 0.0,
     pub starting_cost_usd: f64 = 0.0,
+    pub system_prompt_override: str = "",
+    pub force_todo_reminder: bool = false,
 }
 
 
@@ -1841,6 +1843,165 @@ priv fn subagent_input(input: RunInput, prompt: str, access: str) -> RunInput {
         interactive: input.interactive,
         prune_tool_results: input.prune_tool_results,
         compaction_tail_tokens: input.compaction_tail_tokens,
+        system_prompt_override: input.system_prompt_override.clone(),
+        force_todo_reminder: input.force_todo_reminder,
+    }
+}
+
+/// Render the upstream agentic-fetch subagent system prompt. The default
+/// template text is source-derived; only working directory, date, and the two
+/// view-dependent sentences vary in this first implementation.
+priv fn agentic_fetch_system_prompt(working_dir: str, date: str, has_view: bool) -> str {
+    let template = r#"You are a web content analysis agent for Crush. Your task is to analyze web content, search results, or web pages to extract the information requested by the user.
+
+<rules>
+1. Be concise and direct in your responses
+2. Focus only on the information requested in the user's prompt
+3. If the content is provided in a file path, use the grep and view tools to efficiently search through it
+4. When relevant, quote specific sections from the content to support your answer
+5. If the requested information is not found, clearly state that
+6. Any file paths you use MUST be absolute
+7. **IMPORTANT**: If you need information from a linked page or search result, use the web_fetch tool to get that content
+8. **IMPORTANT**: If you need to search for more information, use the web_search tool
+9. After fetching a link, analyze the content yourself to extract what's needed
+10. Don't hesitate to follow multiple links or perform multiple searches if necessary to get complete information
+11. **CRITICAL**: At the end of your response, include a "Sources" section listing ALL URLs that were useful in answering the question
+</rules>
+
+<search_strategy>
+When searching for information:
+
+1. **Break down complex questions** - If the user's question has multiple parts, search for each part separately
+2. **Use specific, targeted queries** - Prefer multiple small searches over one broad search
+   - Bad: "Python 3.12 new features performance improvements async changes"
+   - Good: First "Python 3.12 new features", then "Python 3.12 performance improvements", then "Python 3.12 async changes"
+3. **Iterate and refine** - If initial results aren't helpful, try different search terms or more specific queries
+4. **Search for different aspects** - For comprehensive answers, search for different angles of the topic
+5. **Follow up on promising results** - When you find a good source, fetch it and look for links to related information
+
+Example workflow for "What are the pros and cons of using Rust vs Go for web services?":
+- Search 1: "Rust web services advantages"
+- Search 2: "Go web services advantages"
+- Search 3: "Rust vs Go performance comparison"
+- Search 4: "Rust vs Go developer experience"
+- Then fetch the most relevant results from each search
+</search_strategy>
+
+<response_format>
+Your response should be structured as follows:
+
+[Your answer to the user's question]
+
+## Sources
+- [URL 1 that was useful]
+- [URL 2 that was useful]
+- [URL 3 that was useful]
+...
+
+Only include URLs that actually contributed information to your answer. Include the main URL or search results that were helpful. Add any additional URLs you fetched that provided relevant information.
+</response_format>
+
+<env>
+Working directory: {{WORKDIR}}
+Platform: linux
+Today's date: {{DATE}}
+</env>
+
+<web_search_tool>
+You have access to a web_search tool that allows you to search the web:
+- Provide a search query and optionally max_results (default: 10)
+- The tool returns search results with titles, URLs, and snippets
+- After getting search results, use web_fetch to get full content from relevant URLs
+- **Prefer multiple focused searches over single broad searches**
+- Keep queries short and specific (3-6 words is often ideal)
+- If results aren't relevant, try rephrasing with different keywords
+- Don't be afraid to do 3-5+ searches to thoroughly answer a complex question
+</web_search_tool>
+
+<web_fetch_tool>
+You have access to a web_fetch tool that allows you to fetch web pages:
+- Use it when you need to follow links from search results or the current page
+- Provide just the URL (no prompt parameter)
+- The tool will fetch and return the content (or save it to a file if large)
+- YOU must then analyze that content to answer the user's question
+- **Use this liberally** - if a link seems relevant to answering the question, fetch it!
+- You can fetch multiple pages in sequence to gather all needed information
+- Remember to include any fetched URLs in your Sources section if they were helpful
+</web_fetch_tool>
+"#.replace("{{WORKDIR}}", working_dir).replace("{{DATE}}", date)
+    if !has_view {
+        template = template.replace("3. If the content is provided in a file path, use the grep and view tools to efficiently search through it", "3. Analyze the content provided inline; if it was truncated, say so when it matters")
+        template = template.replace("(or save it to a file if large)", "truncated if large")
+    }
+    template
+}
+
+/// Run the synchronous small-model web-analysis delegation behind one
+/// approved agentic_fetch call. This first lifecycle covers URL mode and the
+/// search-mode prompt shape; large-page spill files, background moves, resume,
+/// and real DuckDuckGo search execution remain separate parity work.
+priv fn run_agentic_fetch_tool(input: RunInput, args: std.json.Value) -> tools.ToolResult
+    needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+{
+    let .Some(prompt) = tools.string_field(args, "prompt") else {
+        return tools.ToolResult { content: "prompt is required", is_error: true }
+    }
+    if prompt.trim().is_empty() {
+        return tools.ToolResult { content: "prompt is required", is_error: true }
+    }
+    let url = tools.string_field(args, "url") ?? ""
+    let safe_session = input.session_id.replace("/", "_")
+    let tmp_dir = std.path.join(input.data_dir, "crush-fetch-$safe_session")
+    if try { std.sys.Fs.exists(tmp_dir)? } catch { std.sys.IoError { .. } => false } {
+        let _ = try { std.sys.Fs.remove_tree(tmp_dir)?; true } catch { std.sys.IoError { .. } => false }
+    }
+    if try { std.sys.Fs.make_dir_all(tmp_dir)?; false } catch { std.sys.IoError { .. } => true } {
+        return tools.ToolResult { content: "Failed to create temporary directory", is_error: true }
+    }
+    let full_prompt = ""
+    if url.is_empty() {
+        full_prompt = "$prompt
+
+Use the web_search tool to find relevant information. Break down the question into smaller, focused searches if needed. After searching, use web_fetch to get detailed content from the most relevant results."
+    } else {
+        let page = tools.fetch_page_content(url)
+        if page.is_error {
+            let _ = try { std.sys.Fs.remove_tree(tmp_dir)?; true } catch { std.sys.IoError { .. } => false }
+            return tools.ToolResult { content: "Failed to fetch URL: ${page.content}", is_error: true }
+        }
+        if page.content.len() <= 50_000u64 {
+            full_prompt = "$prompt
+
+Web page URL: $url
+
+<webpage_content>
+${page.content}
+</webpage_content>"
+        } else {
+            let kept = tools.truncate_bytes_boundary(page.content, 50_000u64)
+            full_prompt = "$prompt
+
+Web page URL: $url
+
+<webpage_content>
+$kept
+</webpage_content>
+
+The page was truncated to its first ${kept.len()} of ${page.content.len()} bytes."
+        }
+    }
+    let child = subagent_input(input, full_prompt, "fetch")
+    child.root = tmp_dir.clone()
+    child.system_prompt_override = agentic_fetch_system_prompt(tmp_dir, prompt_date(), true)
+    child.force_todo_reminder = true
+    let outcome = run_coder(child, [], agent_events.AgentBridge {})
+    let _ = try { std.sys.Fs.remove_tree(tmp_dir)?; true } catch { std.sys.IoError { .. } => false }
+    if outcome.failed {
+        tools.ToolResult { content: "Failed to generate response: ${outcome.error}", is_error: true }
+    } else if outcome.text.is_empty() {
+        tools.ToolResult { content: "Subagent completed but produced no text output.", is_error: true }
+    } else {
+        tools.ToolResult { content: outcome.text.clone() }
     }
 }
 
@@ -1979,8 +2140,13 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
     } else {
         history
     }
-    let messages: Vec<provider.ChatMessage> = [provider.system_message(system_prompt(SystemPromptInput { root: root.clone(), mode: mode.clone(), prefix: selection.system_prompt_prefix.clone(), project_context: project_context(root, input.context_paths), global_context: global_context(input.global_context_paths), skills_xml: skills_prompt_xml(root, input.skills_paths, input.global_skills_paths, input.disabled_skills), date: prompt_date(), is_git_repo: root_is_git_repo(root), has_question: input.interactive, has_agent_dispatch: input.interactive }))]
-    if input.depth == 0 {
+    let effective_system_prompt = if input.system_prompt_override.is_empty() {
+        system_prompt(SystemPromptInput { root: root.clone(), mode: mode.clone(), prefix: selection.system_prompt_prefix.clone(), project_context: project_context(root, input.context_paths), global_context: global_context(input.global_context_paths), skills_xml: skills_prompt_xml(root, input.skills_paths, input.global_skills_paths, input.disabled_skills), date: prompt_date(), is_git_repo: root_is_git_repo(root), has_question: input.interactive, has_agent_dispatch: input.interactive })
+    } else {
+        input.system_prompt_override.clone()
+    }
+    let messages: Vec<provider.ChatMessage> = [provider.system_message(effective_system_prompt)]
+    if input.depth == 0 || input.force_todo_reminder {
         messages.push(provider.user_message("<system_reminder>This is a reminder that your todo list is currently empty. DO NOT mention this to the user explicitly because they are already aware.\nIf you are working on tasks that would benefit from a todo list please use the \"todos\" tool to create one.\nIf not, please feel free to ignore. Again do not mention this message to the user.</system_reminder>"))
     }
     for message in initial_history {
@@ -2010,7 +2176,12 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, error)) }
             return failure(error, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
         }
-        let request = provider.chat_request(selection.model, messages.clone(), agent_tool_specs(input.custom_tools, input.depth == 0, input.agent_access == "read", mode == "plan", input.disabled_tools, input.enabled_tools, input.mcp_tools, input.interactive, selection.context_window, input.allowed_commands, input.blocked_commands))
+        let request_specs = if input.agent_access == "fetch" {
+            upstream_tool_specs.fetch_subagent()
+        } else {
+            agent_tool_specs(input.custom_tools, input.depth == 0, input.agent_access == "read", mode == "plan", input.disabled_tools, input.enabled_tools, input.mcp_tools, input.interactive, selection.context_window, input.allowed_commands, input.blocked_commands)
+        }
+        let request = provider.chat_request(selection.model, messages.clone(), request_specs)
         let effective_effort = if reasoning_effort.is_empty() { selection.reasoning_effort.clone() } else { reasoning_effort.clone() }
         if !effective_effort.is_empty() { request.reasoning_effort = .Some(effective_effort) }
         if selection.max_tokens > 0 { request.max_tokens = .Some(selection.max_tokens) }
@@ -2127,13 +2298,43 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                             let fetch_url = tools.string_field(effective_arguments, "url") ?? ""
                             let fetch_permission_description = if fetch_url.is_empty() { "Search the web and analyze results" } else { "Fetch and analyze content from URL: $fetch_url" }
                             if tools.interactive_custom_permission_allowed(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, fetch_permission_description, executed_arguments_json, move fetch_permission_bridge) {
-                                tools.ToolResult { content: "tool agentic_fetch is exposed for upstream wire compatibility but its execution lifecycle is not implemented in the Blood port yet", is_error: true }
+                                run_agentic_fetch_tool(input, effective_arguments)
                             } else {
                                 tools.ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
                             }
                         } else {
-                            tools.ToolResult { content: "tool agentic_fetch is exposed for upstream wire compatibility but its execution lifecycle is not implemented in the Blood port yet", is_error: true }
+                            run_agentic_fetch_tool(input, effective_arguments)
                         }
+                    } else if call.function.name == "web_fetch" && input.agent_access == "fetch" {
+                        let fetch_url = tools.string_field(effective_arguments, "url") ?? ""
+                        if fetch_url.is_empty() {
+                            tools.ToolResult { content: "url is required", is_error: true }
+                        } else {
+                            let page = tools.fetch_page_content(fetch_url)
+                            if page.is_error {
+                                tools.ToolResult { content: "Failed to fetch URL: ${page.content}", is_error: true }
+                            } else if page.content.len() <= 50_000u64 {
+                                tools.ToolResult { content: "Fetched content from $fetch_url:
+
+${page.content}" }
+                            } else {
+                                let spill_path = std.path.join(root, "page-large.md")
+                                let spill_bytes: Vec<u8> = []
+                                spill_bytes.push_bytes(std.bytes.of_str(page.content))
+                                let wrote = try { std.sys.Fs.write(spill_path, spill_bytes)?; true } catch { std.sys.IoError { .. } => false }
+                                if wrote {
+                                    tools.ToolResult { content: "Fetched content from $fetch_url (large page)
+
+Content saved to: $spill_path
+
+Use the view and grep tools to analyze this file." }
+                                } else {
+                                    tools.ToolResult { content: "Failed to write content to file", is_error: true }
+                                }
+                            }
+                        }
+                    } else if call.function.name == "web_search" && input.agent_access == "fetch" {
+                        tools.ToolResult { content: "tool web_search execution is not implemented in the Blood port yet", is_error: true }
                     } else if call.function.name == "agent_dispatch" || call.function.name == "agent_send" || call.function.name == "agent_status" || call.function.name == "agent_stop" || call.function.name == "sourcegraph" || call.function.name == "terminal" {
                         tools.ToolResult { content: "tool ${call.function.name} is exposed for upstream wire compatibility but its execution lifecycle is not implemented in the Blood port yet", is_error: true }
                     } else if call.function.name == "question" {
