@@ -1160,56 +1160,254 @@ pub fn fetch_url(url: str, format: str) -> ToolResult needs { http.Client } {
 /// and collapses whitespace. This is not yet upstream's full html-to-markdown
 /// converter, but it is exact for simple text-only pages and improves the
 /// real delegation path without exposing raw markup to the subagent.
-pub fn html_text_simple(html: str) -> str {
-    let out = ""
-    let pos: u64 = 0
-    let in_tag = false
-    let skipping = false
-    let whitespace = false
+priv struct HtmlTag {
+    end: u64 = 0,
+    closing: bool = false,
+    name: str = "",
+    inside: str = "",
+    comment: bool = false,
+}
+
+priv fn html_parse_tag(html: str, start: u64) -> HtmlTag {
+    let pos = start + 1u64
+    let quote: u8 = 0
+    let end = html.len()
     while pos < html.len() {
         let b = html.byte(pos)
-        if in_tag {
-            if b == '>' { in_tag = false }
-            pos += 1u64
-            continue
-        }
-        if b == '<' {
-            let rest = html[pos..html.len()].lower()
-            if rest.starts_with("<script") || rest.starts_with("<style") || rest.starts_with("<nav") || rest.starts_with("<header") || rest.starts_with("<footer") || rest.starts_with("<aside") || rest.starts_with("<noscript") || rest.starts_with("<iframe") || rest.starts_with("<svg") {
-                skipping = true
-            } else if rest.starts_with("</script") || rest.starts_with("</style") || rest.starts_with("</nav") || rest.starts_with("</header") || rest.starts_with("</footer") || rest.starts_with("</aside") || rest.starts_with("</noscript") || rest.starts_with("</iframe") || rest.starts_with("</svg") {
-                skipping = false
-            }
-            in_tag = true
-            pos += 1u64
-            continue
-        }
-        if !skipping {
-            if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
-                whitespace = true
-            } else {
-                if whitespace && !out.is_empty() { out.push(" ") }
-                whitespace = false
-                if b == '&' {
-                    if html[pos..html.len()].starts_with("&amp;") { out.push("&"); pos += 5u64; continue }
-                    if html[pos..html.len()].starts_with("&lt;") { out.push("<"); pos += 4u64; continue }
-                    if html[pos..html.len()].starts_with("&gt;") { out.push(">"); pos += 4u64; continue }
-                    if html[pos..html.len()].starts_with("&quot;") { out.push("\""); pos += 6u64; continue }
-                    if html[pos..html.len()].starts_with("&#39;") { out.push("'"); pos += 5u64; continue }
-                }
-                if b < 128 { out.push_byte(b) } else {
-                    let decoded = std.text.decode_char_bounded(html, pos, html.len())
-                    if decoded.len > 0u64 {
-                        out.push(html[pos..pos + decoded.len].clone())
-                        pos += decoded.len
-                        continue
-                    }
-                }
-            }
+        if quote != 0u8 {
+            if b == quote { quote = 0u8 }
+        } else if b == '"' || b == '\'' {
+            quote = b
+        } else if b == '>' {
+            end = pos
+            break
         }
         pos += 1u64
     }
-    out.trim().clone()
+    if end == html.len() { return HtmlTag { end: html.len(), comment: true } }
+    let inside = html[start + 1u64..end].clone()
+    let trimmed = inside.trim().clone()
+    if trimmed.starts_with("!") {
+        return HtmlTag { end: end + 1u64, closing: false, name: "", inside, comment: true }
+    }
+    let closing = trimmed.starts_with("/")
+    let name_start = if closing { 1u64 } else { 0u64 }
+    let name_end = name_start
+    while name_end < trimmed.len() {
+        let b = trimmed.byte(name_end)
+        let alpha = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+        if !alpha { break }
+        name_end += 1u64
+    }
+    HtmlTag { end: end + 1u64, closing, name: trimmed[name_start..name_end].lower(), inside, comment: false }
+}
+
+priv fn html_attr(inside: str, wanted: str) -> str {
+    let lower = inside.lower()
+    let found = if (try lower.find(wanted)) is .Ok(at) { at } else { return "" }
+    let pos = found + wanted.len()
+    while pos < inside.len() && (inside.byte(pos) == ' ' || inside.byte(pos) == '\t' || inside.byte(pos) == '\n' || inside.byte(pos) == '\r') { pos += 1u64 }
+    if pos >= inside.len() || inside.byte(pos) != '=' { return "" }
+    pos += 1u64
+    while pos < inside.len() && (inside.byte(pos) == ' ' || inside.byte(pos) == '\t' || inside.byte(pos) == '\n' || inside.byte(pos) == '\r') { pos += 1u64 }
+    if pos >= inside.len() { return "" }
+    if inside.byte(pos) == '"' || inside.byte(pos) == '\'' {
+        let quote = inside.byte(pos)
+        pos += 1u64
+        let end = pos
+        while end < inside.len() && inside.byte(end) != quote { end += 1u64 }
+        return inside[pos..end].clone()
+    }
+    let end = pos
+    while end < inside.len() && inside.byte(end) != ' ' && inside.byte(end) != '\t' && inside.byte(end) != '\n' && inside.byte(end) != '\r' && inside.byte(end) != '/' { end += 1u64 }
+    inside[pos..end].clone()
+}
+
+priv fn html_trim_spaces(mut out: str) {
+    while out.len() > 0u64 && (out.byte(out.len() - 1u64) == ' ' || out.byte(out.len() - 1u64) == '\t' || out.byte(out.len() - 1u64) == '\r') {
+        out = out[0..out.len() - 1u64].clone()
+    }
+}
+
+priv fn html_newlines(mut out: str, count: u64) {
+    html_trim_spaces(mut out)
+    if out.is_empty() { return }
+    let existing: u64 = 0
+    while existing < out.len() && existing < count && out.byte(out.len() - 1u64 - existing) == '\n' {
+        existing += 1u64
+    }
+    while existing < count {
+        out.push("\n")
+        existing += 1u64
+    }
+}
+
+priv fn html_inline_space(mut out: str, mut pending_space: bool) {
+    if pending_space && !out.is_empty() {
+        let last = out.byte(out.len() - 1u64)
+        if last != ' ' && last != '\n' && last != '\t' { out.push(" ") }
+    }
+    pending_space = false
+}
+
+priv fn html_entity_or_char(html: str, pos: u64) -> (str, u64) {
+    let rest = html[pos..html.len()]
+    if rest.starts_with("&amp;") { return ("&", 5u64) }
+    if rest.starts_with("&lt;") { return ("<", 4u64) }
+    if rest.starts_with("&gt;") { return (">", 4u64) }
+    if rest.starts_with("&quot;") { return ("\"", 6u64) }
+    if rest.starts_with("&#39;") { return ("'", 5u64) }
+    if rest.starts_with("&apos;") { return ("'", 6u64) }
+    if rest.starts_with("&nbsp;") { return (" ", 6u64) }
+    let b = html.byte(pos)
+    if b < 128u8 { return (html[pos..pos + 1u64].clone(), 1u64) }
+    let decoded = std.text.decode_char_bounded(html, pos, html.len())
+    if decoded.len > 0u64 { return (html[pos..pos + decoded.len].clone(), decoded.len) }
+    ("", 1u64)
+}
+
+/// Convert the common HTML document elements used by web pages into the same
+/// markdown-oriented shape as upstream. This intentionally keeps title text,
+/// strips noisy elements, preserves preformatted code, and ignores table
+/// markup while retaining cell text.
+pub fn html_text_simple(html: str) -> str {
+    let out = ""
+    let pos: u64 = 0
+    let skipping = false
+    let pending_space = false
+    let in_pre = false
+    let ordered_items: Vec<u64> = []
+    let unordered_depth: u64 = 0
+    let link_href = ""
+    while pos < html.len() {
+        if html.byte(pos) == '<' {
+            let tag = html_parse_tag(html, pos)
+            pos = tag.end
+            if tag.comment { continue }
+            let noisy = tag.name == "script" || tag.name == "style" || tag.name == "nav" || tag.name == "header" || tag.name == "footer" || tag.name == "aside" || tag.name == "noscript" || tag.name == "iframe" || tag.name == "svg"
+            if noisy {
+                skipping = !tag.closing
+                continue
+            }
+            if skipping { continue }
+            let inline = tag.name == "strong" || tag.name == "b" || tag.name == "em" || tag.name == "i" || tag.name == "code" || tag.name == "a"
+            if inline { html_inline_space(mut out, mut pending_space) }
+            if tag.name == "strong" || tag.name == "b" {
+                out.push("**")
+            } else if tag.name == "em" || tag.name == "i" {
+                out.push("_")
+            } else if tag.name == "code" {
+                if !in_pre { out.push("`") }
+            } else if tag.name == "a" {
+                if tag.closing {
+                    out.push("](")
+                    out.push(link_href)
+                    out.push(")")
+                    link_href = ""
+                } else {
+                    if out.len() > 1u64 && out.byte(out.len() - 1u64) == 10u8 && out.byte(out.len() - 2u64) == 10u8 { out.push(" ") }
+                    out.push("[")
+                    link_href = html_attr(tag.inside, "href")
+                }
+            } else if tag.name == "h1" || tag.name == "h2" || tag.name == "h3" || tag.name == "h4" || tag.name == "h5" || tag.name == "h6" {
+                pending_space = false
+                if tag.closing {
+                    html_newlines(mut out, 2u64)
+                } else {
+                    html_newlines(mut out, 2u64)
+                    let level = if tag.name.len() > 1u64 && tag.name.byte(1) >= '1' && tag.name.byte(1) <= '6' { (tag.name.byte(1) - '0').to_u64() } else { 1u64 }
+                    for _i in 0u64..level { out.push("#") }
+                    out.push(" ")
+                }
+            } else if tag.name == "p" {
+                pending_space = false
+                let directly_in_quote = out.len() > 1u64 && out.byte(out.len() - 1u64) == ' ' && out.byte(out.len() - 2u64) == '>'
+                if tag.closing || !directly_in_quote { html_newlines(mut out, 2u64) }
+            } else if tag.name == "br" {
+                pending_space = false
+                html_newlines(mut out, 1u64)
+            } else if tag.name == "ul" {
+                pending_space = false
+                if tag.closing {
+                    if unordered_depth > 0u64 { unordered_depth -= 1u64 }
+                    html_newlines(mut out, 2u64)
+                } else {
+                    unordered_depth += 1u64
+                    html_newlines(mut out, 2u64)
+                }
+            } else if tag.name == "ol" {
+                pending_space = false
+                if tag.closing {
+                    let _removed = try { ordered_items.pop()? } catch { std.NotFound { .. } => 0u64 }
+                    html_newlines(mut out, 2u64)
+                } else {
+                    ordered_items.push(0u64)
+                    html_newlines(mut out, 2u64)
+                }
+            } else if tag.name == "li" {
+                pending_space = false
+                if !tag.closing {
+                    html_newlines(mut out, 1u64)
+                    if ordered_items.len() > 0u64 {
+                        let last = ordered_items.len() - 1u64
+                        ordered_items[last] += 1u64
+                        out.push("${ordered_items[last]}. ")
+                    } else {
+                        out.push("- ")
+                    }
+                }
+            } else if tag.name == "blockquote" {
+                pending_space = false
+                if tag.closing {
+                    html_newlines(mut out, 2u64)
+                } else {
+                    html_newlines(mut out, 2u64)
+                    out.push("> ")
+                }
+            } else if tag.name == "pre" {
+                pending_space = false
+                if tag.closing {
+                    in_pre = false
+                    html_newlines(mut out, 1u64)
+                    out.push("```")
+                    html_newlines(mut out, 2u64)
+                } else {
+                    html_newlines(mut out, 2u64)
+                    out.push("```")
+                    out.push("\n")
+                    in_pre = true
+                }
+            } else if tag.name == "hr" {
+                pending_space = false
+                html_newlines(mut out, 2u64)
+                out.push("* * *")
+                html_newlines(mut out, 2u64)
+            } else if tag.name == "html" || tag.name == "head" || tag.name == "body" || tag.name == "title" {
+                if tag.name == "title" && tag.closing { html_newlines(mut out, 2u64) }
+            }
+            continue
+        }
+        if skipping {
+            pos += 1u64
+            continue
+        }
+        let b = html.byte(pos)
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
+            if in_pre {
+                if b == '\n' { out.push("\n") } else if b == '\r' { } else { out.push_byte(b) }
+            } else {
+                pending_space = true
+            }
+            pos += 1u64
+            continue
+        }
+        html_inline_space(mut out, mut pending_space)
+        let decoded = html_entity_or_char(html, pos)
+        out.push(decoded.0)
+        pos += decoded.1
+    }
+    let result = out.trim().clone()
+    result
 }
 
 
@@ -3331,6 +3529,12 @@ test "json formatter preserves lexemes key order duplicates and escapes" {
     assert formatted.contains(r#""s": "é""#)
     assert format_json_preserving_lexemes(r#"{"id":}"#) == r#"{"id":}"#
     assert format_json_preserving_lexemes("  [true,null,\"text\",1]  ") == "[\n  true,\n  null,\n  \"text\",\n  1\n]"
+}
+
+test "html conversion renders common markdown elements" {
+    let html = "<html><head><title>T</title><style>x</style><script>y</script></head><body><h1>Heading</h1><h2>Sub</h2><p>Hello <strong>bold</strong> <em>em</em> <code>x+y</code></p><ul><li>one</li><li>two</li></ul><ol><li>first</li></ol><a href=\"https://example.test\">Example</a><blockquote><p>quote</p></blockquote><pre><code>line1\nline2</code></pre><hr><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table></body></html>"
+    let expected = "T\n\n# Heading\n\n## Sub\n\nHello **bold** _em_ `x+y`\n\n- one\n- two\n\n1. first\n\n [Example](https://example.test)\n\n> quote\n\n```\nline1\nline2\n```\n\n* * *\n\nAB12"
+    assert html_text_simple(html) == expected
 }
 
 test "ansi stripping removes csi and osc sequences" {
