@@ -260,6 +260,9 @@ priv struct TuiShellState {
     completion_items: Vec<str> = [],
     attachments: Vec<str> = [],
     paste_attachments: Vec<TuiAttachment> = [],
+    paste_attachment_delete_mode: bool = false,
+    paste_attachment_focused: bool = false,
+    paste_attachment_selected: u64 = 0,
     mode_menu_mouse_pressed: bool = false,
     project_default_mode: str = "",
     plan_handoff_open: bool = false,
@@ -2593,6 +2596,34 @@ priv fn sniff_binary_mime(bytes: Vec<u8>) -> str {
     "application/octet-stream"
 }
 
+
+priv fn paste_attachment_total_count(state: TuiShellState) -> u64 {
+    state.attachments.len() + state.paste_attachments.len()
+}
+
+priv fn reset_paste_attachment_interaction(mut state: TuiShellState) {
+    state.paste_attachment_delete_mode = false
+    state.paste_attachment_focused = false
+    state.paste_attachment_selected = 0u64
+}
+
+priv fn remove_paste_attachment_at(mut state: TuiShellState, index: u64) {
+    if index < state.attachments.len() {
+        let _ = state.attachments.remove(index) ?? ""
+    } else {
+        let paste_index = index - state.attachments.len()
+        if paste_index < state.paste_attachments.len() {
+            let _ = state.paste_attachments.remove(paste_index) ?? TuiAttachment {}
+        }
+    }
+    let count = paste_attachment_total_count(state)
+    if count == 0u64 {
+        reset_paste_attachment_interaction(mut state)
+    } else if state.paste_attachment_selected >= count {
+        state.paste_attachment_selected = count - 1u64
+    }
+}
+
 priv fn attachment_icon(mime_type: str, file_name: str) -> str {
     if mime_type.starts_with("image/") || (mime_type.is_empty() && is_pasted_image_path(file_name)) { "■" } else { "≡" }
 }
@@ -2693,17 +2724,27 @@ priv fn has_text_paste_attachment(state: TuiShellState) -> bool {
     false
 }
 
-priv fn render_attachment_chip<Msg>(mut v: tui.View<Msg>, att: TuiAttachment) {
+priv fn render_attachment_chip<Msg>(mut v: tui.View<Msg>, att: TuiAttachment, index: u64, deleting: bool, focused: bool) {
     let name = attachment_basename(att.file_name)
-    v.span(" ", tui.Style { background: ansi256(49u8) })
-    v.span(attachment_icon(att.mime_type, att.file_name), tui.Style { foreground: ansi256(237u8), background: ansi256(49u8) })
-    v.span(" ", tui.Style { background: ansi256(49u8) })
-    v.span(" ", tui.Style { background: ansi256(102u8) })
-    v.span(name, tui.Style { foreground: ansi256(255u8), background: ansi256(102u8) })
-    v.span(" ", tui.Style { background: ansi256(102u8) })
-    v.span(" ", tui.Style { background: ansi256(237u8) })
-    v.span("✕", tui.Style { foreground: ansi256(251u8), background: ansi256(237u8) })
-    v.span(" ", tui.Style { background: ansi256(237u8) })
+    let icon_bg = if focused { 72u8 } else { 49u8 }
+    let name_bg = if focused { 240u8 } else { 102u8 }
+    v.span(" ", tui.Style { background: ansi256(icon_bg) })
+    v.span(attachment_icon(att.mime_type, att.file_name), tui.Style { foreground: ansi256(237u8), background: ansi256(icon_bg) })
+    v.span(" ", tui.Style { background: ansi256(icon_bg) })
+    v.span(" ", tui.Style { background: ansi256(name_bg) })
+    v.span(name, tui.Style { foreground: ansi256(255u8), background: ansi256(name_bg) })
+    v.span(" ", tui.Style { background: ansi256(name_bg) })
+    if deleting {
+        let digit = ""
+        digit.push_u64(index)
+        v.span(" ", tui.Style { background: ansi256(204u8) })
+        v.span(digit, tui.Style { foreground: ansi256(255u8), background: ansi256(204u8), bold: true })
+        v.span(" ", tui.Style { background: ansi256(204u8) })
+    } else {
+        v.span(" ", tui.Style { background: ansi256(237u8) })
+        v.span("✕", tui.Style { foreground: ansi256(251u8), background: ansi256(237u8) })
+        v.span(" ", tui.Style { background: ansi256(237u8) })
+    }
     v.span(" ", tui.Style {})
 }
 
@@ -2726,18 +2767,22 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, mut state: TuiShellSta
     } else {
     if state.attachments.len() > 0u64 || state.paste_attachments.len() > 0u64 {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            let chip_index = 0u64
             for mentioned in state.attachments {
-                render_attachment_chip(mut v, TuiAttachment { file_path: mentioned.clone(), file_name: mentioned.clone(), mime_type: "text/plain; charset=utf-8" })
+                render_attachment_chip(mut v, TuiAttachment { file_path: mentioned.clone(), file_name: mentioned.clone(), mime_type: "text/plain; charset=utf-8" }, chip_index, state.paste_attachment_delete_mode, state.paste_attachment_focused && state.paste_attachment_selected == chip_index)
+                chip_index += 1u64
             }
             for att in state.paste_attachments {
-                render_attachment_chip(mut v, att)
+                render_attachment_chip(mut v, att, chip_index, state.paste_attachment_delete_mode, state.paste_attachment_focused && state.paste_attachment_selected == chip_index)
+                chip_index += 1u64
             }
         }
     } else {
         v.text("")
     }
-    let editor_hardware_cursor = normal_mode && !state.chat_focused && !state.commands_dialog_open && !state.mcp_arguments_dialog_open && !state.sessions_dialog_open && !state.models_dialog_open && !state.api_key_dialog_open && !state.compact_dialog_open && !state.permission_pending
-    if editor_hardware_cursor {
+    let editor_multiline = normal_mode && !state.chat_focused && !state.commands_dialog_open && !state.mcp_arguments_dialog_open && !state.sessions_dialog_open && !state.models_dialog_open && !state.api_key_dialog_open && !state.compact_dialog_open && !state.permission_pending
+    let editor_hardware_cursor = editor_multiline && !state.paste_attachment_focused
+    if editor_multiline {
         let content = if running {
             if compaction_in_progress(state) { "Hang on..." } else { state.working_placeholder.clone() }
         } else if state.input.text().is_empty() {
@@ -2807,15 +2852,26 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, mut state: TuiShellSta
             emitted_rows += 1u64
         }
         let viewport_cursor_row = if cursor_visual_row >= state.editor_scroll_offset { cursor_visual_row - state.editor_scroll_offset } else { 0u64 }
-        v.input_box("main-editor-input", display, tui.InputOptions { cursor_col: (4u64 + cursor_visual_col).to_u32(), cursor_row: viewport_cursor_row.to_u32(), multiline: true })
-        for range in first_prompt_ranges {
-            v.input_span(range.0.to_u32(), range.1.to_u32(), tui.Style { foreground: ansi256(49u8), bold: true })
-        }
-        for range in gutter_ranges {
-            v.input_span(range.0.to_u32(), range.1.to_u32(), ansi_style(42u8))
-        }
-        for range in content_ranges {
-            v.input_span(range.0.to_u32(), range.1.to_u32(), ansi_style(if !running && !state.input.text().is_empty() { 255u8 } else { 59u8 }))
+        if editor_hardware_cursor {
+            v.input_box("main-editor-input", display, tui.InputOptions { cursor_col: (4u64 + cursor_visual_col).to_u32(), cursor_row: viewport_cursor_row.to_u32(), multiline: true })
+            for range in first_prompt_ranges {
+                v.input_span(range.0.to_u32(), range.1.to_u32(), tui.Style { foreground: ansi256(49u8), bold: true })
+            }
+            for range in gutter_ranges {
+                v.input_span(range.0.to_u32(), range.1.to_u32(), ansi_style(42u8))
+            }
+            for range in content_ranges {
+                v.input_span(range.0.to_u32(), range.1.to_u32(), ansi_style(if !running && !state.input.text().is_empty() { 255u8 } else { 59u8 }))
+            }
+        } else {
+            for editor_line in display.split("\n") {
+                v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                    v.span("::: ", ansi_style(102u8))
+                    if editor_line.len() > 4u64 {
+                        v.span(editor_line[4u64..editor_line.len()].clone(), ansi_style(if !running && !state.input.text().is_empty() { 255u8 } else { 59u8 }))
+                    }
+                }
+            }
         }
     } else {
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -2848,7 +2904,7 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, mut state: TuiShellSta
         }
     }
     }
-    if !editor_hardware_cursor {
+    if !editor_multiline {
         for row in 0u64..2u64 {
             v.rich(tui.TextOptions { width: .Fill }) { mut v =>
                 v.span(":::", ansi_style(if normal_mode { 42u8 } else if plan_mode { 102u8 } else { 192u8 }))
@@ -7842,6 +7898,7 @@ priv fn tui_new_session(mut state: TuiShellState) needs { std.sys.Fs, std.sys.Cl
     let _ = tui_abandon_pending_preview(mut state)
     state.queued_prompts = []
     state.queue_expanded = false
+    reset_paste_attachment_interaction(mut state)
     state.session = "-"
     state.lines = []
     state.stream_open = false
@@ -11175,6 +11232,57 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 return .Redraw
             }
         }
+        if kind != terminal.KEY_RELEASE {
+            let attachment_count = paste_attachment_total_count(state)
+            if state.paste_attachment_delete_mode {
+                if code == terminal.KEY_ESCAPE && (mods & tui.engine.KEY_MOD_MASK) == 0 {
+                    state.paste_attachment_delete_mode = false
+                } else if code == 'r' && (mods & tui.engine.KEY_MOD_MASK) == 0 {
+                    state.attachments = []
+                    state.paste_attachments = []
+                    reset_paste_attachment_interaction(mut state)
+                } else {
+                    state.paste_attachment_delete_mode = false
+                    if code >= '0' && code <= '9' && (mods & tui.engine.KEY_MOD_MASK) == 0 {
+                        remove_paste_attachment_at(mut state, (code - '0').to_u64())
+                    }
+                }
+                return .Redraw
+            }
+            if state.paste_attachment_focused {
+                if (code == 'a' && (mods & terminal.MOD_ALT) != 0 && (mods & (terminal.MOD_CTRL | terminal.MOD_SHIFT)) == 0) || (code == terminal.KEY_ESCAPE && (mods & tui.engine.KEY_MOD_MASK) == 0) {
+                    state.paste_attachment_focused = false
+                    return .Redraw
+                }
+                if code == terminal.KEY_LEFT && (mods & tui.engine.KEY_MOD_MASK) == 0 {
+                    if state.paste_attachment_selected > 0u64 { state.paste_attachment_selected -= 1u64 }
+                    return .Redraw
+                }
+                if code == terminal.KEY_RIGHT && (mods & tui.engine.KEY_MOD_MASK) == 0 {
+                    if state.paste_attachment_selected + 1u64 < attachment_count { state.paste_attachment_selected += 1u64 }
+                    return .Redraw
+                }
+                if (code == terminal.KEY_BACKSPACE || code == terminal.KEY_DELETE) && (mods & tui.engine.KEY_MOD_MASK) == 0 {
+                    remove_paste_attachment_at(mut state, state.paste_attachment_selected)
+                    return .Redraw
+                }
+                if (code == terminal.KEY_ENTER || code == ' ') && (mods & tui.engine.KEY_MOD_MASK) == 0 {
+                    return .Redraw
+                }
+                state.paste_attachment_focused = false
+            }
+            if code == 'a' && (mods & terminal.MOD_ALT) != 0 && (mods & (terminal.MOD_CTRL | terminal.MOD_SHIFT)) == 0 {
+                if attachment_count > 0u64 {
+                    state.paste_attachment_focused = true
+                    state.paste_attachment_selected = 0u64
+                    return .Redraw
+                }
+            }
+            if code == 'r' && (mods & terminal.MOD_CTRL) != 0 && (mods & (terminal.MOD_ALT | terminal.MOD_SHIFT)) == 0 {
+                if attachment_count > 0u64 { state.paste_attachment_delete_mode = true }
+                return .Redraw
+            }
+        }
         if kind != terminal.KEY_RELEASE && code == 'd' && (mods & terminal.MOD_ALT) != 0 && (mods & (terminal.MOD_CTRL | terminal.MOD_SHIFT)) == 0 {
             let text = state.input.text()
             let caret = std.num.min(state.input.caret(), text.len())
@@ -11432,7 +11540,10 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
             if state.agent_enabled {
                 let _ = tui_abandon_pending_preview(mut state)
                 let sent = tui_start_agent_prompt(mut state, prompt, "", true, job_sink, anim_sink)
-                if sent { state.paste_attachments = [] }
+                if sent {
+                    state.paste_attachments = []
+                    reset_paste_attachment_interaction(mut state)
+                }
             }
         }
         if action is .Cancel { return .Redraw }
