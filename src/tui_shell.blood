@@ -3249,7 +3249,8 @@ priv fn push_tool_code_row<Msg>(mut v: tui.View<Msg>, number: str, text: str, te
         v.span("  ", diff_style(-1i64, 235u8))
         let code_capacity = if block_width > digits + 4u64 { block_width - digits - 4u64 } else { 0u64 }
         let clipped_text = truncate_display_cells(text, code_capacity)
-        v.span(clipped_text, diff_style(251i64, 235u8))
+        let code_fg = if clipped_text.trim().starts_with("```") { 137i64 } else { 251i64 }
+        v.span(clipped_text, diff_style(code_fg, 235u8))
         let used = digits + 4u64 + simple_display_width(clipped_text)
         if block_width > used { v.span(repeat_piece(" ", block_width - used), diff_style(-1i64, 235u8)) }
     }
@@ -5285,6 +5286,10 @@ priv fn tool_result_sentinel_lines_for(input: ToolResultRenderInput) -> Vec<str>
             return out
         }
     }
+    if tool_name == "fetch" {
+        push_tool_code_sentinels(mut out, content.split("\n"))
+        return out
+    }
     if tool_name == "agentic_fetch" {
         for raw in content.trim().split("\n") {
             if raw.trim().is_empty() {
@@ -6141,7 +6146,36 @@ priv fn tool_display_name(tool_name: str) -> str {
 }
 
 priv fn tool_header_param(tool_name: str, args: std.json.Value) -> str {
-    if tool_name == "agentic_fetch" || tool_name == "web_fetch" || tool_name == "fetch" { return tools.string_field(args, "url") ?? "" }
+    if tool_name == "fetch" {
+        let main = tools.string_field(args, "url") ?? ""
+        let pairs: Vec<str> = []
+        if tools.string_field(args, "format") is .Some(format) && !format.is_empty() {
+            pairs.push("format")
+            pairs.push(format)
+        }
+        if tools.u64_field(args, "timeout") is .Some(timeout) && timeout != 0u64 {
+            pairs.push("timeout")
+            let timeout_text = ""
+            timeout_text.push_u64(timeout)
+            timeout_text.push("s")
+            pairs.push(timeout_text)
+        }
+        if pairs.len() >= 2u64 {
+            let suffix = " ("
+            let index = 0u64
+            while index + 1u64 < pairs.len() {
+                if index > 0u64 { suffix.push(", ") }
+                suffix.push(pairs[index])
+                suffix.push("=")
+                suffix.push(pairs[index + 1u64])
+                index += 2u64
+            }
+            suffix.push(")")
+            main.push(suffix)
+        }
+        return main
+    }
+    if tool_name == "agentic_fetch" || tool_name == "web_fetch" { return tools.string_field(args, "url") ?? "" }
     if tool_name == "view" || tool_name == "write" || tool_name == "edit" || tool_name == "replace_symbol" {
         return tools.string_field(args, "file_path") ?? ""
     }
