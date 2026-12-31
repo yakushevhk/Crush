@@ -2442,6 +2442,11 @@ priv fn root_is_git_repo(root: str) -> bool needs { std.sys.Fs } {
 pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move bridge: agent_events.AgentBridge) -> AgentOutcome
     needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
+    let existing_websearch_throttle = move bridge.websearch_throttle
+    bridge.websearch_throttle = match move existing_websearch_throttle {
+        .Some(throttle) => .Some(move throttle),
+        .None => .Some(std.sync.Shared.new_mutex<agent_events.WebSearchThrottle>(agent_events.WebSearchThrottle {})),
+    }
     defer agent_events.AgentBridge.release(move bridge)
     let selection = input.selection
     let prompt = input.prompt
@@ -2705,7 +2710,11 @@ Use the $nested_readers $nested_noun to analyze this file." }
                     } else if call.function.name == "web_search" && input.agent_access == "fetch" {
                         let query = tools.string_field(effective_arguments, "query") ?? ""
                         let max_results = tools.u64_field(effective_arguments, "max_results") ?? 0u64
-                        tools.web_search(query, max_results)
+                        if bridge.websearch_throttle is .Some(throttle) {
+                            tools.web_search(query, max_results, throttle)
+                        } else {
+                            tools.ToolResult { content: "web search throttle is unavailable", is_error: true }
+                        }
                     } else if call.function.name == "sourcegraph" {
                         tools.sourcegraph_search(tools.string_field(effective_arguments, "query") ?? "", tools.u64_field(effective_arguments, "count") ?? 0u64, tools.u64_field(effective_arguments, "context_window") ?? 0u64, tools.u64_field(effective_arguments, "timeout") ?? 0u64)
                     } else if call.function.name == "agent_dispatch" || call.function.name == "agent_send" || call.function.name == "agent_status" || call.function.name == "agent_stop" || call.function.name == "terminal" {

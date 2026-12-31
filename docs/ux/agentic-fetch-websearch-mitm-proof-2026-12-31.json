@@ -9,56 +9,74 @@
     "subagent-results-4",
     "subagent-results-5",
     "subagent-results-6",
+    "outer-final",
+    "subagent-results-0",
+    "subagent-results-1",
     "outer-final"
   ],
   "blood_search_hits": [
     {
-      "accept_language": "en-CA,en;q=0.9,en-US;q=0.8",
-      "dnt": "1",
+      "accept_language": "en-US,en;q=0.9",
+      "dnt": null,
       "query": "python release facts",
       "raw_path": "/lite/?q=python+release+facts",
+      "time": 125195.144396314,
+      "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15"
+    },
+    {
+      "accept_language": "en-GB,en;q=0.9,en-US;q=0.8",
+      "dnt": "1",
+      "query": "unicode \u03b2 plus + slash/",
+      "raw_path": "/lite/?q=unicode+%CE%B2+plus+%2B+slash%2F",
+      "time": 125196.046043071,
+      "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0"
+    },
+    {
+      "accept_language": "en-US,en;q=0.9",
+      "dnt": "1",
+      "query": "rate limit probe",
+      "raw_path": "/lite/?q=rate+limit+probe",
+      "time": 125197.578845904,
+      "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+    },
+    {
+      "accept_language": "en-US,en;q=0.9,es;q=0.8",
+      "dnt": "1",
+      "query": "anomaly body probe",
+      "raw_path": "/lite/?q=anomaly+body+probe",
+      "time": 125198.402364699,
       "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0"
     },
     {
       "accept_language": "en-US,en;q=0.9",
       "dnt": null,
-      "query": "unicode \u03b2 plus + slash/",
-      "raw_path": "/lite/?q=unicode+%CE%B2+plus+%2B+slash%2F",
-      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0"
-    },
-    {
-      "accept_language": "en-US,en;q=0.5",
-      "dnt": "1",
-      "query": "rate limit probe",
-      "raw_path": "/lite/?q=rate+limit+probe",
+      "query": "empty results probe",
+      "raw_path": "/lite/?q=empty+results+probe",
+      "time": 125200.30635534,
       "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15"
     },
     {
-      "accept_language": "en-US,en;q=0.5",
+      "accept_language": "en-US,en;q=0.9",
       "dnt": null,
-      "query": "anomaly body probe",
-      "raw_path": "/lite/?q=anomaly+body+probe",
-      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36"
+      "query": "server error probe",
+      "raw_path": "/lite/?q=server+error+probe",
+      "time": 125201.660086154,
+      "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     },
     {
       "accept_language": "en-CA,en;q=0.9,en-US;q=0.8",
-      "dnt": null,
-      "query": "empty results probe",
-      "raw_path": "/lite/?q=empty+results+probe",
-      "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0"
-    },
-    {
-      "accept_language": "en-GB,en;q=0.9,en-US;q=0.8",
       "dnt": "1",
-      "query": "server error probe",
-      "raw_path": "/lite/?q=server+error+probe",
-      "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15"
+      "query": "cross agent probe",
+      "raw_path": "/lite/?q=cross+agent+probe",
+      "time": 125203.006717662,
+      "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0"
     }
   ],
-  "blood_sha256": "33dafd11c580a5a2212126f3fb549af28ee7924903155deb5e3fb6476e656d9d",
+  "blood_sha256": "22780d4b944474ece5484905b2ad394b2d0fa082ae267d0bf7df10d3d077da6c",
   "comparisons": {
     "provider_kinds_exact": true,
     "provider_wire_exact": true,
+    "public_hit_shape_valid": true,
     "random_headers_present": true,
     "rate_limit_and_error_texts_exact": true,
     "raw_query_encoding_exact": true,
@@ -66,13 +84,15 @@
     "returncodes_equal_zero": true,
     "search_hit_count_exact": true,
     "search_queries_exact": true,
+    "search_throttle_gap_count_exact": true,
+    "search_throttle_gap_floor": true,
     "stderr_empty": true,
     "stdout_exact": true,
     "temporary_directories_removed": true,
     "title_wire_exact": true
   },
   "date": "2026-12-31",
-  "method": "An isolated user+mount+network namespace maps lite.duckduckgo.com to loopback, replaces only that namespace's CA bundle with a synthetic test CA, and serves a TLS DuckDuckGo Lite fixture on 127.0.0.1:443. The deterministic provider drives six searches covering result parsing, max_results 3 truncation, input 25 clamping to 20 results, Unicode/space/slash query escaping, DuckDuckGo redirect decoding, 202 anomaly/rate-limit error, HTTP-200 anomaly-marker rate-limit error, empty results, HTTP-500 error wording, formatted tool results, child completion, outer continuation, and cleanup. Decoded provider wires and search query wire paths are compared exactly; the concurrent independent title request is classified separately because its observed ordering against the first agent request is nondeterministic in both implementations. Random User-Agent/Accept-Language values are checked for presence and browser shape but not equality because upstream deliberately randomizes them.",
+  "method": "An isolated user+mount+network namespace maps lite.duckduckgo.com to loopback, replaces only that namespace's CA bundle with a synthetic test CA, and serves a TLS DuckDuckGo Lite fixture on 127.0.0.1:443. The deterministic provider drives six searches in one fetch subagent plus a seventh search in a second independent fetch subagent, covering result parsing, max_results 3 truncation, input 25 clamping to 20 results, Unicode/space/slash query escaping, DuckDuckGo redirect decoding, 202 anomaly/rate-limit error, HTTP-200 anomaly-marker rate-limit error, empty results, HTTP-500 error wording, formatted tool results, child completion, outer continuation, cross-subagent process throttle state, and cleanup. Decoded provider wires and search query wire paths are compared exactly; the concurrent independent title request is classified separately because its observed ordering against the first agent request is nondeterministic in both implementations. Random User-Agent/Accept-Language values are checked for presence and browser shape but not equality because upstream deliberately randomizes them. Wall-clock hit times are not compared exactly because the randomized 0.5-2 second upstream throttle is intentionally nondeterministic; the proof requires all six subsequent hit-to-hit gaps in both implementations to be at least 0.45 seconds.",
   "ordering_note": "The independent title-generation request is concurrent with the first agent request in both implementations, so its position in the observed request list is nondeterministic. Exact comparisons sort it into a separate title class and compare the tool-using agent sequence in order.",
   "passed": true,
   "purpose": "Prove real web_search execution inside synchronous agentic_fetch search mode against the exact upstream binary without external network access.",
@@ -81,7 +101,8 @@
       "Failed to search: DuckDuckGo is rate-limiting this machine. Do not retry or rephrase; wait a few minutes or fetch known URLs directly",
       "Failed to search: DuckDuckGo is rate-limiting this machine. Do not retry or rephrase; wait a few minutes or fetch known URLs directly",
       "No results found. Try rephrasing your search.",
-      "Failed to search: search failed with status code: 500"
+      "Failed to search: search failed with status code: 500",
+      "Found 3 search results:\n\n1. Python & Release\n   URL: https://example.com/post\n   Summary: A nested snippet\u00a0one.\n\n2. Second title\n   URL: https://direct.example/two\n   Summary: Second snippet.\n\n3. Third title\n   URL: https://third.example/three\n   Summary: Third snippet.\n\n"
     ],
     "blood_found_counts": [
       3,
@@ -89,13 +110,15 @@
       null,
       null,
       null,
-      null
+      null,
+      3
     ],
     "upstream_error_or_empty_outputs": [
       "Failed to search: DuckDuckGo is rate-limiting this machine. Do not retry or rephrase; wait a few minutes or fetch known URLs directly",
       "Failed to search: DuckDuckGo is rate-limiting this machine. Do not retry or rephrase; wait a few minutes or fetch known URLs directly",
       "No results found. Try rephrasing your search.",
-      "Failed to search: search failed with status code: 500"
+      "Failed to search: search failed with status code: 500",
+      "Found 3 search results:\n\n1. Python & Release\n   URL: https://example.com/post\n   Summary: A nested snippet\u00a0one.\n\n2. Second title\n   URL: https://direct.example/two\n   Summary: Second snippet.\n\n3. Third title\n   URL: https://third.example/three\n   Summary: Third snippet.\n\n"
     ],
     "upstream_found_counts": [
       3,
@@ -103,7 +126,26 @@
       null,
       null,
       null,
-      null
+      null,
+      3
+    ]
+  },
+  "search_throttle_gap_seconds": {
+    "blood": [
+      0.9016467569890665,
+      1.5328028330113739,
+      0.8235187949903775,
+      1.9039906410034746,
+      1.3537308140075766,
+      1.3466315080004279
+    ],
+    "upstream": [
+      1.8199375519907335,
+      1.8846501990046818,
+      1.5908146970032249,
+      1.9007360440009506,
+      1.615042661986081,
+      0.9769643280014861
     ]
   },
   "stderr": {
@@ -124,50 +166,67 @@
     "subagent-results-4",
     "subagent-results-5",
     "subagent-results-6",
+    "outer-final",
+    "subagent-results-0",
+    "subagent-results-1",
     "outer-final"
   ],
   "upstream_search_hits": [
     {
-      "accept_language": "en-CA,en;q=0.9,en-US;q=0.8",
-      "dnt": null,
+      "accept_language": "en-US,en;q=0.9",
+      "dnt": "1",
       "query": "python release facts",
       "raw_path": "/lite/?q=python+release+facts",
-      "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0"
+      "time": 125185.292640975,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:132.0) Gecko/20100101 Firefox/132.0"
     },
     {
-      "accept_language": "en-US,en;q=0.9",
-      "dnt": null,
+      "accept_language": "en-US,en;q=0.5",
+      "dnt": "1",
       "query": "unicode \u03b2 plus + slash/",
       "raw_path": "/lite/?q=unicode+%CE%B2+plus+%2B+slash%2F",
-      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
+      "time": 125187.112578527,
+      "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15"
     },
     {
-      "accept_language": "en-US,en;q=0.9",
+      "accept_language": "en-US,en;q=0.9,es;q=0.8",
       "dnt": "1",
       "query": "rate limit probe",
       "raw_path": "/lite/?q=rate+limit+probe",
-      "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0"
+      "time": 125188.997228726,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
     },
     {
-      "accept_language": "en-CA,en;q=0.9,en-US;q=0.8",
+      "accept_language": "en-GB,en;q=0.9,en-US;q=0.8",
       "dnt": "1",
       "query": "anomaly body probe",
       "raw_path": "/lite/?q=anomaly+body+probe",
-      "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+      "time": 125190.588043423,
+      "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0"
+    },
+    {
+      "accept_language": "en-GB,en;q=0.9,en-US;q=0.8",
+      "dnt": "1",
+      "query": "empty results probe",
+      "raw_path": "/lite/?q=empty+results+probe",
+      "time": 125192.488779467,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:132.0) Gecko/20100101 Firefox/132.0"
     },
     {
       "accept_language": "en-GB,en;q=0.9,en-US;q=0.8",
       "dnt": null,
-      "query": "empty results probe",
-      "raw_path": "/lite/?q=empty+results+probe",
-      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36"
+      "query": "server error probe",
+      "raw_path": "/lite/?q=server+error+probe",
+      "time": 125194.103822129,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
     },
     {
       "accept_language": "en-US,en;q=0.9",
-      "dnt": "1",
-      "query": "server error probe",
-      "raw_path": "/lite/?q=server+error+probe",
-      "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15"
+      "dnt": null,
+      "query": "cross agent probe",
+      "raw_path": "/lite/?q=cross+agent+probe",
+      "time": 125195.080786457,
+      "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     }
   ],
   "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"

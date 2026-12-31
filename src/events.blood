@@ -26,6 +26,13 @@ pub enum AgentEvent {
     Warning { text: str },
 }
 
+/// Process-local DuckDuckGo search throttle state. Upstream keeps this
+/// timestamp behind one process-wide mutex; interactive Crush shares this
+/// object across jobs through the agent bridge.
+pub struct WebSearchThrottle {
+    pub last_unix_ms: i64 = 0i64,
+}
+
 /// Linear runtime bridges owned by one in-process agent turn. The fullscreen
 /// shell keeps its own sender/receiver handles; these moved handles are the
 /// agent-side endpoints and are released exactly once when the turn ends.
@@ -33,6 +40,7 @@ pub struct AgentBridge {
     pub events: Option<std.sync.Sink<AgentEvent>> = .None,
     pub permission_decisions: Option<std.sync.Receiver<PermissionDecision>> = .None,
     pub cancel_file: str = "",
+    pub websearch_throttle: Option<std.sync.Shared<std.sync.Mutex<WebSearchThrottle>>> = .None,
 }
 
 
@@ -44,19 +52,24 @@ pub fn AgentBridge.share(bridge: view AgentBridge) -> AgentBridge {
         events: if bridge.events is .Some(sink) { .Some(sink.share()) } else { .None },
         permission_decisions: if bridge.permission_decisions is .Some(receiver) { .Some(receiver.share()) } else { .None },
         cancel_file: bridge.cancel_file.clone(),
+        websearch_throttle: if bridge.websearch_throttle is .Some(throttle) { .Some(throttle.share()) } else { .None },
     }
 }
 
 /// Consume the agent-side bridge endpoints without closing the UI-side
 /// channel handles they were shared from.
 pub fn AgentBridge.release(move bridge: AgentBridge) {
-    let AgentBridge { events, permission_decisions, .. } = move bridge
+    let AgentBridge { events, permission_decisions, websearch_throttle, .. } = move bridge
     match move events {
         .Some(sink) => std.sync.Sink.release<agent_events.AgentEvent>(move sink),
         .None => {},
     }
     match move permission_decisions {
         .Some(receiver) => std.sync.Receiver.release<agent_events.PermissionDecision>(move receiver),
+        .None => {},
+    }
+    match move websearch_throttle {
+        .Some(throttle) => std.sync.Shared.release_mutex<agent_events.WebSearchThrottle>(move throttle),
         .None => {},
     }
 }

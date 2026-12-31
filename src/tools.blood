@@ -2895,11 +2895,24 @@ priv fn web_search_rate_limit_text() -> str {
 }
 
 /// Execute the upstream-shaped DuckDuckGo Lite search tool against upstream's
-/// fixed production endpoint. Process-wide randomized inter-search throttling
-/// remains an explicitly open lifecycle difference.
-pub fn web_search(query: str, max_results_input: u64) -> ToolResult needs { http.Client, std.sys.Random } {
+/// fixed production endpoint. The shared mutex cursor mirrors upstream's
+/// process-wide randomized inter-search throttle; the lock remains held while
+/// sleeping, so concurrent searches serialize behind the same timestamp.
+pub fn web_search(query: str, max_results_input: u64, throttle: view std.sync.Shared<std.sync.Mutex<agent_events.WebSearchThrottle>>) -> ToolResult needs { http.Client, std.sys.Random, std.sys.Clock } {
     if query.is_empty() { return err("query is required") }
     let max_results = if max_results_input == 0u64 { 10u64 } else { std.num.min(max_results_input, 20u64) }
+    std.sync.Shared.with_mutex<agent_events.WebSearchThrottle, ()>(throttle) { mut state =>
+        let jitter_ms = try { std.rand.below(std.rand.Bound(1_500u64))? } catch { std.os.Errno { .. } => 0u64 }
+        if state.last_unix_ms != 0i64 {
+            let minimum_gap_ms = (500u64 + jitter_ms).to_i64()
+            let now_ms = std.time.wall_ns() / 1_000_000i64
+            let elapsed_ms = now_ms - state.last_unix_ms
+            if elapsed_ms < minimum_gap_ms {
+                std.sys.Clock.sleep(std.time.millis(minimum_gap_ms - elapsed_ms))
+            }
+        }
+        state.last_unix_ms = std.time.wall_ns() / 1_000_000i64
+    }
     let search_url = "https://lite.duckduckgo.com/lite/?q=${go_query_escape(query)}"
     let user_agents = [
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Paired DuckDuckGo web_search lifecycle proof inside an isolated synthetic TLS/DNS namespace."""
-import hashlib, json, os, pathlib, re, shutil, ssl, subprocess, sys, tempfile, threading, urllib.parse
+import hashlib, json, os, pathlib, re, shutil, ssl, subprocess, sys, tempfile, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -45,7 +45,7 @@ class SearchHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urllib.parse.urlsplit(self.path)
         query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True).get("q", [""])[0]
-        type(self).hits.append({"raw_path": self.path, "query": query, "user_agent": self.headers.get("User-Agent", ""), "accept_language": self.headers.get("Accept-Language", ""), "dnt": self.headers.get("DNT")})
+        type(self).hits.append({"raw_path": self.path, "query": query, "user_agent": self.headers.get("User-Agent", ""), "accept_language": self.headers.get("Accept-Language", ""), "dnt": self.headers.get("DNT"), "time": time.monotonic()})
         if query == "rate limit probe":
             body = b'<html><body><div id="anomaly-modal">Unfortunately, bots use DuckDuckGo too</div><script src="/anomaly.js"></script></body></html>'
             status = 202
@@ -59,6 +59,8 @@ class SearchHandler(BaseHTTPRequestHandler):
             body = b"<html><body><table></table></body></html>"; status = 200
         elif query == "server error probe":
             body = b"<html><body>server broken</body></html>"; status = 500
+        elif query == "cross agent probe":
+            body = RESULTS_PAGE.encode(); status = 200
         else:
             body = b"<html><body>unexpected</body></html>"; status = 500
         self.send_response(status)
@@ -79,6 +81,7 @@ class ProviderHandler(BaseHTTPRequestHandler):
         system = str(messages[0].get("content", "")) if messages else ""
         tool_results = [m for m in messages if m.get("role") == "tool"]
         is_subagent = "web content analysis agent" in system
+        is_cross_subagent = is_subagent and "cross-agent process throttle" in json.dumps(messages)
         def tool_call(call_id, name, args):
             encoded = json.dumps(args, separators=(",", ":"))
             body = "".join([
@@ -95,6 +98,10 @@ class ProviderHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
         if not payload.get("tools"):
             content = "synthetic-title"
+        elif is_cross_subagent and len(tool_results) == 0:
+            tool_call("cross_search_1", "web_search", {"query": "cross agent probe", "max_results": 3}); return
+        elif is_cross_subagent:
+            content = "cross-websearch-answer"
         elif is_subagent and len(tool_results) == 0:
             tool_call("search_1", "web_search", {"query": "python release facts", "max_results": 3}); return
         elif is_subagent and len(tool_results) == 1:
@@ -109,6 +116,8 @@ class ProviderHandler(BaseHTTPRequestHandler):
             tool_call("search_6", "web_search", {"query": "server error probe"}); return
         elif is_subagent:
             content = "websearch-answer"
+        elif tool_results and len(tool_results) == 1:
+            tool_call("agentic_2", "agentic_fetch", {"prompt": "cross-agent process throttle probe"}); return
         elif tool_results:
             content = "outer-complete"
         else:
@@ -136,15 +145,19 @@ def normalize_payload(payload, project, data):
 
 
 def search_tool_outputs(payloads):
-    final = None
+    seen = {}
     for payload in payloads:
         messages = payload.get("messages", [])
         system = str(messages[0].get("content", "")) if messages else ""
-        if "web content analysis agent" in system:
-            final = payload
-    if final is None:
-        return []
-    return [str(message.get("content", "")) for message in final.get("messages", []) if message.get("role") == "tool"]
+        if "web content analysis agent" not in system:
+            continue
+        for message in messages:
+            if message.get("role") != "tool":
+                continue
+            call_id = str(message.get("tool_call_id", ""))
+            if (call_id.startswith("search_") or call_id.startswith("cross_search_")) and call_id not in seen:
+                seen[call_id] = str(message.get("content", ""))
+    return list(seen.values())
 
 
 def found_count(text):
@@ -210,28 +223,37 @@ def inner():
     bl_title = [payload for payload, normalized in zip(bl_payloads, bl_norm_all) if not payload.get("tools")]
     up_norm = [normalized for payload, normalized in zip(up_payloads, up_norm_all) if payload.get("tools")]
     bl_norm = [normalized for payload, normalized in zip(bl_payloads, bl_norm_all) if payload.get("tools")]
-    expected_queries = ["python release facts", "unicode β plus + slash/", "rate limit probe", "anomaly body probe", "empty results probe", "server error probe"]
+    expected_queries = ["python release facts", "unicode β plus + slash/", "rate limit probe", "anomaly body probe", "empty results probe", "server error probe", "cross agent probe"]
     up_outputs = search_tool_outputs(up_payloads)
     bl_outputs = search_tool_outputs(bl_payloads)
+    def public_hit(hit):
+        return {key: value for key, value in hit.items() if key != "time"}
+    def gaps(hits):
+        return [hits[index + 1]["time"] - hits[index]["time"] for index in range(len(hits) - 1)]
+    up_gaps = gaps(up_hits)
+    bl_gaps = gaps(bl_hits)
     comparisons = {
         "returncodes_equal_zero": up_proc.returncode == 0 and bl_proc.returncode == 0,
         "stdout_exact": up_proc.stdout == bl_proc.stdout,
         "stderr_empty": not up_proc.stderr and not bl_proc.stderr,
         "provider_wire_exact": up_norm == bl_norm,
         "title_wire_exact": len(up_title) == len(bl_title) == 1 and up_title[0] == bl_title[0],
-        "result_cardinalities_exact": len(up_outputs) == len(bl_outputs) == 6 and [found_count(text) for text in up_outputs[:2]] == [3, 20] and [found_count(text) for text in bl_outputs[:2]] == [3, 20],
-        "rate_limit_and_error_texts_exact": len(up_outputs) == len(bl_outputs) == 6 and up_outputs[2:] == bl_outputs[2:] and up_outputs[2].startswith("Failed to search: DuckDuckGo is rate-limiting this machine.") and up_outputs[3].startswith("Failed to search: DuckDuckGo is rate-limiting this machine.") and up_outputs[4] == "No results found. Try rephrasing your search." and up_outputs[5] == "Failed to search: search failed with status code: 500",
+        "result_cardinalities_exact": len(up_outputs) == len(bl_outputs) == 7 and [found_count(text) for text in up_outputs[:2]] == [3, 20] and [found_count(text) for text in bl_outputs[:2]] == [3, 20] and [found_count(text) for text in up_outputs[6:]] == [3] and [found_count(text) for text in bl_outputs[6:]] == [3],
+        "rate_limit_and_error_texts_exact": len(up_outputs) == len(bl_outputs) == 7 and up_outputs == bl_outputs and up_outputs[2].startswith("Failed to search: DuckDuckGo is rate-limiting this machine.") and up_outputs[3].startswith("Failed to search: DuckDuckGo is rate-limiting this machine.") and up_outputs[4] == "No results found. Try rephrasing your search." and up_outputs[5] == "Failed to search: search failed with status code: 500",
         "provider_kinds_exact": [kind(p) for p in up_payloads if p.get("tools")] == [kind(p) for p in bl_payloads if p.get("tools")],
-        "search_hit_count_exact": len(up_hits) == len(bl_hits) == 6,
+        "search_hit_count_exact": len(up_hits) == len(bl_hits) == 7,
         "search_queries_exact": [hit["query"] for hit in up_hits] == [hit["query"] for hit in bl_hits] == expected_queries,
         "raw_query_encoding_exact": [hit["raw_path"] for hit in up_hits] == [hit["raw_path"] for hit in bl_hits],
+        "public_hit_shape_valid": all(set(public_hit(hit)) == {"raw_path", "query", "user_agent", "accept_language", "dnt"} and hit["dnt"] in (None, "0", "1") for hit in up_hits + bl_hits),
+        "search_throttle_gap_count_exact": len(up_gaps) == len(bl_gaps) == 6,
+        "search_throttle_gap_floor": all(gap >= 0.45 for gap in up_gaps + bl_gaps),
         "random_headers_present": all(hit["user_agent"].startswith("Mozilla/5.0") and hit["accept_language"].startswith("en-") for hit in up_hits + bl_hits),
         "temporary_directories_removed": not list(up_data.glob("crush-fetch-*")) and not list(bl_data.glob("crush-fetch-*")),
     }
     report = {
         "date": "2026-12-31",
         "purpose": "Prove real web_search execution inside synchronous agentic_fetch search mode against the exact upstream binary without external network access.",
-        "method": "An isolated user+mount+network namespace maps lite.duckduckgo.com to loopback, replaces only that namespace's CA bundle with a synthetic test CA, and serves a TLS DuckDuckGo Lite fixture on 127.0.0.1:443. The deterministic provider drives six searches covering result parsing, max_results 3 truncation, input 25 clamping to 20 results, Unicode/space/slash query escaping, DuckDuckGo redirect decoding, 202 anomaly/rate-limit error, HTTP-200 anomaly-marker rate-limit error, empty results, HTTP-500 error wording, formatted tool results, child completion, outer continuation, and cleanup. Decoded provider wires and search query wire paths are compared exactly; the concurrent independent title request is classified separately because its observed ordering against the first agent request is nondeterministic in both implementations. Random User-Agent/Accept-Language values are checked for presence and browser shape but not equality because upstream deliberately randomizes them.",
+        "method": "An isolated user+mount+network namespace maps lite.duckduckgo.com to loopback, replaces only that namespace's CA bundle with a synthetic test CA, and serves a TLS DuckDuckGo Lite fixture on 127.0.0.1:443. The deterministic provider drives six searches in one fetch subagent plus a seventh search in a second independent fetch subagent, covering result parsing, max_results 3 truncation, input 25 clamping to 20 results, Unicode/space/slash query escaping, DuckDuckGo redirect decoding, 202 anomaly/rate-limit error, HTTP-200 anomaly-marker rate-limit error, empty results, HTTP-500 error wording, formatted tool results, child completion, outer continuation, cross-subagent process throttle state, and cleanup. Decoded provider wires and search query wire paths are compared exactly; the concurrent independent title request is classified separately because its observed ordering against the first agent request is nondeterministic in both implementations. Random User-Agent/Accept-Language values are checked for presence and browser shape but not equality because upstream deliberately randomizes them. Wall-clock hit times are not compared exactly because the randomized 0.5-2 second upstream throttle is intentionally nondeterministic; the proof requires all six subsequent hit-to-hit gaps in both implementations to be at least 0.45 seconds.",
         "upstream_sha256": sha256(upstream),
         "blood_sha256": sha256(blood),
         "comparisons": comparisons,
@@ -246,6 +268,7 @@ def inner():
         "ordering_note": "The independent title-generation request is concurrent with the first agent request in both implementations, so its position in the observed request list is nondeterministic. Exact comparisons sort it into a separate title class and compare the tool-using agent sequence in order.",
         "upstream_search_hits": up_hits,
         "blood_search_hits": bl_hits,
+        "search_throttle_gap_seconds": {"upstream": up_gaps, "blood": bl_gaps},
         "stdout": {"upstream": up_proc.stdout, "blood": bl_proc.stdout},
         "stderr": {"upstream": up_proc.stderr, "blood": bl_proc.stderr},
         "passed": all(comparisons.values()),

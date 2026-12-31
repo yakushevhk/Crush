@@ -7455,6 +7455,8 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
     defer std.sync.Sink.release<agent_events.AgentEvent>(move event_sink)
     let decision_receiver = decisions.with_receiver(|r: std.sync.Receiver<agent_events.PermissionDecision>| -> std.sync.Receiver<agent_events.PermissionDecision> { r.share() })
     defer std.sync.Receiver.release<agent_events.PermissionDecision>(move decision_receiver)
+    let websearch_throttle = std.sync.Shared.new_mutex<agent_events.WebSearchThrottle>(agent_events.WebSearchThrottle {})
+    defer std.sync.Shared.release_mutex<agent_events.WebSearchThrottle>(move websearch_throttle)
     loop {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
         if job.inprocess {
@@ -7467,6 +7469,7 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
                         events: .Some(event_sink.share()),
                         permission_decisions: .Some(decision_receiver.share()),
                         cancel_file: job.cancel_file.clone(),
+                        websearch_throttle: .Some(websearch_throttle.share()),
                     }
                     run_cmd(RunOptions {
                         words: [job.prompt.clone()],
