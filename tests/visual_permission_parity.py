@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -139,6 +140,18 @@ def run_side(side, binary, project, root, out_dir, width, height):
         server.shutdown(); server.server_close(); thread.join(3)
 
 
+
+
+def final_turn_duration_seconds(text):
+    text = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", text)
+    match = re.search(r" in ((?:(\d+)h)?(?:(\d+)m)?(\d+)s) •", text)
+    if not match:
+        return None
+    hours = int(match.group(2) or 0)
+    minutes = int(match.group(3) or 0)
+    seconds = int(match.group(4))
+    return hours * 3600 + minutes * 60 + seconds
+
 def normalize_dynamic_placeholders(text):
     for value in ("Working!", "Working...", "Brrrrr...", "Prrrrrrrr...", "Processing...", "Thinking..."):
         text = text.replace("> " + value, "> <working>")
@@ -190,6 +203,9 @@ def main():
         canonical_prompt = compare_sgr_lines(upstream_permission_cmp.splitlines(), blood_permission_cmp.splitlines(), canonical=True, normalize_placeholders=True)
         raw_final = compare_sgr_lines(upstream_final_cmp.splitlines(), blood_final_cmp.splitlines(), canonical=False)
         canonical_final = compare_sgr_lines(upstream_final_cmp.splitlines(), blood_final_cmp.splitlines(), canonical=True, normalize_placeholders=True)
+        upstream_turn_duration = final_turn_duration_seconds(artifacts["upstream_final"])
+        blood_turn_duration = final_turn_duration_seconds(artifacts["blood_final"])
+        duration_delta = None if upstream_turn_duration is None or blood_turn_duration is None else abs(upstream_turn_duration - blood_turn_duration)
         report = {
             "suite": "visual_permission_parity_cell_sgr",
             "width": width,
@@ -200,6 +216,9 @@ def main():
             "blood_provider_requests": blood_run["state"]["requests"],
             "upstream_agent_requests": upstream_run["state"]["agent"],
             "blood_agent_requests": blood_run["state"]["agent"],
+            "upstream_final_turn_duration_seconds": upstream_turn_duration,
+            "blood_final_turn_duration_seconds": blood_turn_duration,
+            "final_turn_duration_delta_seconds": duration_delta,
             "permission_raw_mismatch_rows": raw_prompt["rows"],
             "permission_raw_mismatch_cells": raw_prompt["cells"],
             "permission_canonical_mismatch_rows": canonical_prompt["rows"],
@@ -224,8 +243,10 @@ def main():
                 and canonical_final["rows"] == 0 and canonical_final["cells"] == 0
                 and upstream_run["state"]["agent"] == blood_run["state"]["agent"] == 2
                 and upstream_run["state"]["requests"] == blood_run["state"]["requests"] == 3
+                and upstream_turn_duration is not None and blood_turn_duration is not None
+                and upstream_turn_duration >= 2 and blood_turn_duration >= 2 and duration_delta <= 1
             ),
-            "scope": "paired deterministic permission workflow capture including Right/Left selection states and Enter confirmation of the selected session approval; PASS means visually significant cell+SGR grids and provider interaction counts match; random ready/working placeholder variants and elapsed-second digits are normalized because upstream and Blood run sequentially and independently choose them; visually irrelevant foreground/bold/italic pen state on blank cells is excluded by the canonical comparator",
+            "scope": "paired deterministic permission workflow capture including Right/Left selection states and Enter confirmation of the selected session approval; PASS means visually significant cell+SGR grids and provider interaction counts match; random ready/working placeholder variants and elapsed-second digits are normalized in the cell comparator because upstream and Blood run sequentially and can cross a one-second boundary; the extracted final wall-clock turn durations are still required to be at least two seconds and within one second of each other; visually irrelevant foreground/bold/italic pen state on blank cells is excluded by the canonical comparator",
         }
         (out_dir / f"visual-permission-parity-{width}x{height}.json").write_text(json.dumps(report, indent=2, sort_keys=True))
         print(json.dumps(report, indent=2, sort_keys=True))

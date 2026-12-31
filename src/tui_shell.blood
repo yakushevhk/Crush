@@ -168,6 +168,8 @@ priv struct TuiShellState {
     models_items: Vec<ModelPickerItem> = [],
     animation_active: bool = false,
     animation_frame: u64 = 0,
+    turn_started_ns: i64 = 0,
+    animation_elapsed: str = "0s",
     animation_label: str = "",
     compaction_messages: u64 = 0,
     compaction_active: bool = false,
@@ -1864,7 +1866,7 @@ priv fn wrap_path_note_text(text: str, width: u64) -> Vec<str> {
     out
 }
 
-priv fn render_animation_line<Msg>(mut v: tui.View<Msg>, frame: u64, label: str) {
+priv fn render_animation_line<Msg>(mut v: tui.View<Msg>, frame: u64, label: str, elapsed: str) {
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         v.span("  ", tui.Style {})
         for index in 0u64..15u64 {
@@ -1875,7 +1877,7 @@ priv fn render_animation_line<Msg>(mut v: tui.View<Msg>, frame: u64, label: str)
             v.span(label, ansi_style(102u8))
         }
         v.span(" ", tui.Style {})
-        v.span("${frame / 20u64}s", ansi_style(59u8))
+        v.span(elapsed, ansi_style(59u8))
     }
 }
 
@@ -1890,7 +1892,7 @@ priv fn clear_animation_line(mut state: TuiShellState) {
     state.animation_label = ""
 }
 
-priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme, terminal_width: u16, wrap_width: u64, animation_frame: u64, animation_label: str, focus_line: bool) {
+priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme, terminal_width: u16, wrap_width: u64, animation_frame: u64, animation_label: str, animation_elapsed: str, focus_line: bool) {
     if line.is_empty() {
         if focus_line {
             v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -1900,7 +1902,7 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             v.text("")
         }
     } else if line.starts_with("┃ANIM┃") {
-        render_animation_line(mut v, animation_frame, animation_label)
+        render_animation_line(mut v, animation_frame, animation_label, animation_elapsed)
     } else if line.starts_with("┃PLAN") {
         render_plan_card_line(mut v, line, wrap_width, focus_line)
     } else if line.starts_with("┃COMPACTSCI┃") {
@@ -2068,7 +2070,7 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             v.span(" via ", ansi_style(59u8))
             v.span(provider, ansi_style(59u8))
             v.span(" in ", ansi_style(59u8))
-            v.span("${elapsed}s", ansi_style(59u8))
+            v.span(elapsed, ansi_style(59u8))
             v.span(" • ", ansi_style(59u8))
             v.span(finished, ansi_style(59u8))
             v.span(" ", ansi_style(59u8))
@@ -4415,7 +4417,7 @@ priv fn render_transcript_lines<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
             }
             render_code_line(mut v, line, theme, mut lexer, mut spans)
         } else {
-            render_transcript_markup_line(mut v, line, theme, terminal_width, wrap_width, state.animation_frame, state.animation_label, focus_line)
+            render_transcript_markup_line(mut v, line, theme, terminal_width, wrap_width, state.animation_frame, state.animation_label, state.animation_elapsed, focus_line)
         }
         if line.starts_with("┃USER┃") || line.starts_with("┃META┃") {
             in_assistant = false
@@ -4749,7 +4751,7 @@ priv fn plan_handoff_choice_at(col: u32, row: u32, width: u16, height: u16) -> O
     .None
 }
 
-priv fn tui_confirm_plan_handoff(mut state: TuiShellState, confirm: u64, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> bool needs { std.sys.Fs, std.sys.Random } {
+priv fn tui_confirm_plan_handoff(mut state: TuiShellState, confirm: u64, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> bool needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
     state.plan_handoff_open = false
     state.plan_handoff_pending = false
     state.chat_focused = false
@@ -4773,11 +4775,11 @@ priv fn tui_session_message_count(data_dir: str, session_id: str) -> u64 needs {
     }
 }
 
-priv fn tui_start_agent_prompt(mut state: TuiShellState, prompt: str, instructions: str, compaction_preview: bool, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> bool needs { std.sys.Fs, std.sys.Random } {
+priv fn tui_start_agent_prompt(mut state: TuiShellState, prompt: str, instructions: str, compaction_preview: bool, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> bool needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
     tui_start_agent_prompt_ex(mut state, prompt, instructions, compaction_preview, false, job_sink, anim_sink)
 }
 
-priv fn tui_start_agent_prompt_ex(mut state: TuiShellState, prompt: str, instructions: str, compaction_preview: bool, hide_user: bool, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> bool needs { std.sys.Fs, std.sys.Random } {
+priv fn tui_start_agent_prompt_ex(mut state: TuiShellState, prompt: str, instructions: str, compaction_preview: bool, hide_user: bool, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> bool needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
     if !hide_user {
         tui_push_line(mut state, "┃USER┃$prompt")
         tui_push_line(mut state, "")
@@ -4787,6 +4789,8 @@ priv fn tui_start_agent_prompt_ex(mut state: TuiShellState, prompt: str, instruc
     tui_push_line(mut state, "┃ANIM┃")
     state.animation_active = true
     state.animation_frame = 0u64
+    state.turn_started_ns = std.time.wall_ns()
+    state.animation_elapsed = "0s"
     state.animation_label = if prompt == "/compact" { "Summarizing" } else { "" }
     state.compaction_messages = if prompt == "/compact" { tui_session_message_count(state.data_dir, state.session) } else { 0u64 }
     state.compaction_active = prompt == "/compact"
@@ -5050,6 +5054,9 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
             if state.animation_active || state.api_key_state == 1u64 {
                 state.animation_frame += 1u64
+                if state.animation_active {
+                    state.animation_elapsed = live_elapsed_since(state.turn_started_ns, std.time.wall_ns())
+                }
             }
             if state.api_key_state == 1u64 {
                 state.api_key_verify_ticks += 1u64
@@ -5228,7 +5235,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 let model = if state.model_title.is_empty() { if state.model_id.is_empty() { "unknown" } else { state.model_id.clone() } } else { state.model_title.clone() }
                 let provider = if state.provider.is_empty() { "unknown" } else { state.provider.clone() }
                 tui_push_line(mut state, "")
-                tui_push_line(mut state, "┃META┃$model┃$provider┃$elapsed_seconds┃$finished_hhmm")
+                tui_push_line(mut state, "┃META┃$model┃$provider┃${format_go_duration_seconds(elapsed_seconds)}┃$finished_hhmm")
             }
             state.stream_open = false
             state.stream_raw = ""
@@ -6078,6 +6085,48 @@ priv fn transcript_message_hhmm(unix_ms: i64) -> str {
     if rfc.len() >= 16u64 { rfc[11u64..16u64].clone() } else { "00:00" }
 }
 
+priv fn format_go_duration_seconds(seconds: u64) -> str {
+    let hours = seconds / 3600u64
+    let minutes = (seconds % 3600u64) / 60u64
+    let rest = seconds % 60u64
+    if hours > 0u64 { return "${hours}h${minutes}m${rest}s" }
+    if minutes > 0u64 { return "${minutes}m${rest}s" }
+    "${rest}s"
+}
+
+priv fn format_live_duration_seconds(seconds: u64) -> str {
+    let hours = seconds / 3600u64
+    let minutes = (seconds % 3600u64) / 60u64
+    let rest = seconds % 60u64
+    if hours > 0u64 { return "${hours}h ${minutes}m" }
+    if minutes > 0u64 { return "${minutes}m ${rest}s" }
+    "${rest}s"
+}
+
+priv fn transcript_turn_duration(messages: Vec<session.Message>, assistant_index: u64) -> str {
+    if assistant_index >= messages.len() { return "0s" }
+    let assistant = messages[assistant_index]
+    let scan = assistant_index
+    while scan > 0u64 {
+        scan -= 1u64
+        if messages[scan].role == session.Role.User {
+            let user = messages[scan]
+            let finished = assistant.created_unix_ms / 1000i64
+            let started = user.created_unix_ms / 1000i64
+            if finished >= started {
+                return format_go_duration_seconds((finished - started).to_u64())
+            }
+            return "0s"
+        }
+    }
+    "0s"
+}
+
+priv fn live_elapsed_since(started_ns: i64, now_ns: i64) -> str {
+    if started_ns <= 0 || now_ns < started_ns { return "0s" }
+    format_live_duration_seconds(((now_ns / 1_000_000_000i64) - (started_ns / 1_000_000_000i64)).to_u64())
+}
+
 priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys.Fs } {
     let lines: Vec<str> = []
     try {
@@ -6119,7 +6168,8 @@ priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys
                     lines.push("")
                 }
                 if has_assistant_content || metadata.turn_end || message_index == last_assistant_index {
-                    lines.push("┃META┃${if msg.model.is_empty() { "unknown" } else { msg.model.clone() }}┃${if msg.provider.is_empty() { "unknown" } else { msg.provider.clone() }}┃0┃${transcript_message_hhmm(msg.created_unix_ms)}")
+                    let duration = transcript_turn_duration(messages, message_index)
+                    lines.push("┃META┃${if msg.model.is_empty() { "unknown" } else { msg.model.clone() }}┃${if msg.provider.is_empty() { "unknown" } else { msg.provider.clone() }}┃$duration┃${transcript_message_hhmm(msg.created_unix_ms)}")
                     lines.push("")
                 }
             } else if msg.role == session.Role.System && msg.content.contains("checkpoint") {
@@ -6137,7 +6187,7 @@ priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys
                     for note_line in note.lines() { lines.push("┃COMPACTNOTE┃$note_line") }
                 }
                 lines.push("")
-                lines.push("┃META┃${if msg.model.is_empty() { "unknown" } else { msg.model.clone() }}┃${if msg.provider.is_empty() { "unknown" } else { msg.provider.clone() }}┃0┃${transcript_message_hhmm(msg.created_unix_ms)}")
+                lines.push("┃META┃${if msg.model.is_empty() { "unknown" } else { msg.model.clone() }}┃${if msg.provider.is_empty() { "unknown" } else { msg.provider.clone() }}┃0s┃${transcript_message_hhmm(msg.created_unix_ms)}")
                 lines.push("")
             }
             message_index += 1u64
@@ -8456,7 +8506,7 @@ test "fullscreen session slash commands list switch and restore transcript" {
         assert transcript[1] == ""
         assert transcript[2] == "reply"
         assert transcript[3] == ""
-        assert transcript[4].starts_with("┃META┃unknown┃unknown┃0┃")
+        assert transcript[4].starts_with("┃META┃unknown┃unknown┃0s┃")
 
         let jobs = std.sync.Channel.new<TuiAgentJob>(1)
         defer std.sync.Channel.release(jobs)
@@ -8484,7 +8534,7 @@ test "fullscreen session slash commands list switch and restore transcript" {
         assert state.lines[1] == ""
         assert state.lines[2] == "reply"
         assert state.lines[3] == ""
-        assert state.lines[4].starts_with("┃META┃unknown┃unknown┃0┃")
+        assert state.lines[4].starts_with("┃META┃unknown┃unknown┃0s┃")
         assert state.lines[5].contains("switched to session")
     }
 }
@@ -8663,6 +8713,24 @@ test "compaction pill uses upstream braille order and active state" {
     assert compaction_in_progress(compacting)
 }
 
+test "assistant metadata duration follows nearest user wall-clock seconds" {
+    let messages = [
+        session.Message { role: session.Role.User, content: "prompt", created_unix_ms: 10_999i64 },
+        session.Message { role: session.Role.Assistant, content: "working", created_unix_ms: 12_001i64 },
+        session.Message { role: session.Role.User, content: "next", created_unix_ms: 20_999i64 },
+        session.Message { role: session.Role.Assistant, content: "done", created_unix_ms: 25_001i64 },
+    ]
+    assert transcript_turn_duration(messages.to_vec(), 1u64) == "2s"
+    assert transcript_turn_duration(messages.to_vec(), 3u64) == "5s"
+    assert format_go_duration_seconds(59u64) == "59s"
+    assert format_go_duration_seconds(60u64) == "1m0s"
+    assert format_go_duration_seconds(3661u64) == "1h1m1s"
+    assert format_live_duration_seconds(59u64) == "59s"
+    assert format_live_duration_seconds(60u64) == "1m 0s"
+    assert format_live_duration_seconds(3661u64) == "1h 1m"
+    assert live_elapsed_since(1_900_000_000i64, 3_000_000_000i64) == "2s"
+}
+
 test "assistant animation has deterministic birth dots scramble and elapsed suffix shape" {
     assert animation_char(0u64, 0u64) == "."
     assert animation_char(0u64, 25u64) != "."
@@ -8798,7 +8866,7 @@ test "narrow transcript follow accounts for markdown quote spacing" {
             "- item *italic*",
             "> quote ~~old~~",
             "",
-            "┃META┃synthetic-model┃local┃0┃20:20",
+            "┃META┃synthetic-model┃local┃0s┃20:20",
         ],
     }
     assert transcript_visual_line_rows("reply to **hello** with `code` and [link](https://example.com)", 54u64) == 2u64
