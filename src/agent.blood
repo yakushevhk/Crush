@@ -997,11 +997,159 @@ priv fn upstream_dynamic_object_schema(schema: std.json.Value) -> std.json.Value
     if (try std.json.Value.parse(text)) is .Ok(value) { value } else { std.json.Value.Null }
 }
 
-/// Match Fantasy's pre-execution schema gate: only presence of keys listed in
-/// the selected tool schema's required array is validated; types are not.
-priv fn missing_required_tool_parameter(specs: Vec<provider.ChatTool>, name: str, args: std.json.Value) -> str {
+priv fn tool_alias_target(name: str) -> str {
+    if name == "read" || name == "read_file" { return "view" }
+    if name == "search" { return "grep" }
+    if name == "todo" || name == "todo_write" || name == "todowrite" { return "todos" }
+    if name == "ask_user" { return "question" }
+    if name == "job_list" { return "job_output" }
+    if name == "crush_logs" { return "crush_info" }
+    if name == "edits" || name == "multiedit" || name == "multi_edit" { return "edit" }
+    if name == "download" { return "fetch" }
+    ""
+}
+
+/// Resolve the case/whitespace/markup/alias repair upstream applies before a
+/// tool call is recorded in the assistant message.
+priv fn resolve_repaired_tool_name(name: str, specs: Vec<provider.ChatTool>) -> str {
+    let candidate = name.clone()
+    if (try candidate.find("<|")) is .Ok(markup) && markup > 0u64 {
+        candidate = candidate[..markup].clone()
+    }
+    let lowered = std.text.ascii_lower_str(candidate.trim().clone())
     for tool in specs {
+        if std.text.ascii_lower_str(tool.function.name.clone()) == lowered { return tool.function.name.clone() }
+    }
+    let alias = tool_alias_target(lowered)
+    if !alias.is_empty() {
+        for tool in specs {
+            if std.text.ascii_lower_str(tool.function.name.clone()) == alias { return tool.function.name.clone() }
+        }
+    }
+    name.clone()
+}
+
+/// Small measured subset of jsonrepair for truncated streamed object input.
+/// Valid input is deliberately returned byte-for-byte unchanged because repair
+/// is skipped when validation already succeeds.
+priv fn repair_tool_arguments_json(input: str) -> str {
+    if (try std.json.Value.parse(input)) is .Ok(_) { return input.clone() }
+    let trimmed = input.trim().clone()
+    if trimmed.is_empty() { return "{}" }
+    if !trimmed.starts_with("{") { return input.clone() }
+    let out = trimmed.clone()
+    let in_string = false
+    let escaped = false
+    let object_depth = 0u64
+    let array_depth = 0u64
+    for ch in trimmed.chars() {
+        if escaped {
+            escaped = false
+            continue
+        }
+        if ch == '\\' && in_string {
+            escaped = true
+            continue
+        }
+        if ch == '"' {
+            in_string = !in_string
+            continue
+        }
+        if !in_string {
+            if ch == '{' { object_depth += 1u64 }
+            if ch == '}' && object_depth > 0u64 { object_depth -= 1u64 }
+            if ch == '[' { array_depth += 1u64 }
+            if ch == ']' && array_depth > 0u64 { array_depth -= 1u64 }
+        }
+    }
+    if in_string { out.push("\"") }
+    if out.ends_with(":") {
+        out.push(" \"\"")
+    }
+    while array_depth > 0u64 {
+        out.push("]")
+        array_depth -= 1u64
+    }
+    while object_depth > 0u64 {
+        out.push("}")
+        object_depth -= 1u64
+    }
+    if (try std.json.Value.parse(out)) is .Ok(_) { out } else { input.clone() }
+}
+
+/// jsonrepair marshals repaired valid JSON with spaces after object/list
+/// separators. Keep this byte-level shape because it is what providers see in
+/// the repaired assistant tool call.
+priv fn jsonrepair_format_value(value: std.json.Value) -> str {
+    let compact = std.json.encode(value)
+    let out = ""
+    let in_string = false
+    let escaped = false
+    for ch in compact.chars() {
+        if escaped {
+            out.push_char(std.text.Char(ch))
+            escaped = false
+            continue
+        }
+        if ch == '\\' && in_string {
+            out.push_char(std.text.Char(ch))
+            escaped = true
+            continue
+        }
+        if ch == '"' {
+            in_string = !in_string
+            out.push_char(std.text.Char(ch))
+            continue
+        }
+        if !in_string && ch == ':' {
+            out.push(": ")
+        } else if !in_string && ch == ',' {
+            out.push(", ")
+        } else {
+            out.push_char(std.text.Char(ch))
+        }
+    }
+    out
+}
+
+priv fn repair_message_tool_calls(mut message: provider.ChatChoiceMessage, specs: Vec<provider.ChatTool>) {
+    for index in 0u64..message.tool_calls.len() {
+        let original_name = message.tool_calls[index].function.name.clone()
+        let original_arguments = if message.tool_calls[index].function.arguments.is_empty() { "{}" } else { message.tool_calls[index].function.arguments.clone() }
+        message.tool_calls[index].function.arguments = original_arguments.clone()
+        let original_valid = if (try std.json.Value.parse(original_arguments)) is .Ok(parsed) {
+            validate_tool_arguments(specs, original_name, parsed).is_empty()
+        } else {
+            false
+        }
+        if original_valid { continue }
+        let repaired_name = resolve_repaired_tool_name(original_name, specs)
+        let repaired_arguments = repair_tool_arguments_json(original_arguments.clone())
+        let repaired_valid = if (try std.json.Value.parse(repaired_arguments)) is .Ok(parsed_repaired) {
+            validate_tool_arguments(specs, repaired_name, parsed_repaired).is_empty()
+        } else {
+            false
+        }
+        if repaired_valid {
+            message.tool_calls[index].function.name = repaired_name
+            let parsed_repaired = std.json.Value.parse(repaired_arguments) ?? std.json.Value.Null
+            message.tool_calls[index].function.arguments = jsonrepair_format_value(parsed_repaired)
+        }
+    }
+}
+
+/// Match Fantasy's pre-execution validation gate. Unknown-tool ordering and
+/// required-key presence are exact; full JSON Schema type validation is not
+/// performed upstream.
+priv fn validate_tool_arguments(specs: Vec<provider.ChatTool>, name: str, args: std.json.Value) -> str {
+    let names: Vec<str> = []
+    for tool in specs {
+        names.push(tool.function.name.clone())
         if tool.function.name != name { continue }
+        if args is .List { .. } { return "invalid JSON input: json: cannot unmarshal array into Go value of type map[string]interface {}" }
+        if args is .Str { .. } { return "invalid JSON input: json: cannot unmarshal string into Go value of type map[string]interface {}" }
+        if args is .Number { .. } { return "invalid JSON input: json: cannot unmarshal number into Go value of type map[string]interface {}" }
+        if args is .Bool { .. } { return "invalid JSON input: json: cannot unmarshal bool into Go value of type map[string]interface {}" }
         if (try tool.function.parameters.get("required")) is .Ok(required) {
             if required is .List { items } {
                 for item_index in 0u64..items.len() {
@@ -1015,7 +1163,7 @@ priv fn missing_required_tool_parameter(specs: Vec<provider.ChatTool>, name: str
         }
         return ""
     }
-    ""
+    "tool not found: $name. Available tools: ${std.text.join(names, ", ")}"
 }
 
 /// Built-in tools plus enabled configured custom tools.
@@ -2423,6 +2571,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             return failure("provider returned no choices", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
         }
         let message = response.choices[0].message.clone()
+        repair_message_tool_calls(mut message, request_specs.clone())
         if response.choices[0].finish_reason == "content_filter" {
             if !refusal_retry_used {
                 refusal_retry_used = true
@@ -2472,7 +2621,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             let executed_arguments_json = "{}"
             let dispatch_started_unix_ms = std.time.wall_ns() / 1_000_000
             let result = if (try std.json.Value.parse(call.function.arguments)) is .Ok(arguments) {
-                let validation_error = missing_required_tool_parameter(request_specs, call.function.name.clone(), arguments.clone())
+                let validation_error = validate_tool_arguments(request_specs, call.function.name.clone(), arguments.clone())
                 let hook_outcome = if validation_error.is_empty() {
                     run_tool_hooks(PreToolHookInput { hooks: input.pre_tool_hooks.clone(), session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: std.json.encode(arguments) })
                 } else {
