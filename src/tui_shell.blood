@@ -2724,8 +2724,68 @@ priv fn has_text_paste_attachment(state: TuiShellState) -> bool {
     false
 }
 
-priv fn render_attachment_chip<Msg>(mut v: tui.View<Msg>, att: TuiAttachment, index: u64, deleting: bool, focused: bool) {
-    let name = attachment_basename(att.file_name)
+
+priv fn attachment_chip_display_name(att: TuiAttachment) -> str {
+    truncate_display_cells(attachment_basename(att.file_name), 15u64)
+}
+
+priv fn attachment_more_text(count: u64) -> str {
+    let text = ""
+    text.push_u64(count)
+    text.push(" more…")
+    text
+}
+
+priv fn attachment_chip_width(att: TuiAttachment) -> u64 {
+    3u64 + ui.tokens.str_width_with(attachment_chip_display_name(att), .Wcwidth) + 2u64 + 4u64
+}
+
+priv fn attachment_editor_width(terminal_width: u16) -> u64 {
+    terminal_width.to_u64()
+}
+
+priv fn attachment_visible_chip_count(state: TuiShellState, terminal_width: u16) -> u64 {
+    let width = attachment_editor_width(terminal_width)
+    let total = paste_attachment_total_count(state)
+    if width == 0u64 || total == 0u64 { return 0u64 }
+    let offset = 0u64
+    let index = 0u64
+    let count = 0u64
+    let chip_atts: Vec<TuiAttachment> = []
+    for mentioned in state.attachments {
+        chip_atts.push(TuiAttachment { file_path: mentioned.clone(), file_name: mentioned.clone(), mime_type: "text/plain; charset=utf-8" })
+    }
+    for att in state.paste_attachments { chip_atts.push(att.clone()) }
+    for att in chip_atts {
+        let hidden = total - index
+        let hint_width = if hidden > 1u64 { ui.tokens.str_width_with(attachment_more_text(hidden - 1u64), .Wcwidth) } else { 0u64 }
+        let chip_width = attachment_chip_width(att)
+        if offset + chip_width + hint_width > width {
+            if index == 0u64 {
+                let room = if width > 3u64 + 4u64 + hint_width + 2u64 { width - 3u64 - 4u64 - hint_width - 2u64 } else { 0u64 }
+                if hidden > 1u64 && room >= 5u64 {
+                    let truncated = truncate_display_cells(attachment_chip_display_name(att), room)
+                    let first_width = 3u64 + ui.tokens.str_width_with(truncated, .Wcwidth) + 2u64 + 4u64
+                    return if first_width - 1u64 <= width { 1u64 } else { 0u64 }
+                }
+                return 0u64
+            }
+            return count
+        }
+        offset += chip_width
+        count += 1u64
+        index += 1u64
+    }
+    count
+}
+
+
+priv fn render_attachment_more<Msg>(mut v: tui.View<Msg>, count: u64, max_cells: u64) {
+    v.span(truncate_display_cells_no_tail(attachment_more_text(count), max_cells), ansi_style(251u8))
+}
+
+priv fn render_attachment_chip<Msg>(mut v: tui.View<Msg>, att: TuiAttachment, index: u64, deleting: bool, focused: bool, display_name: str) {
+    let name = display_name.clone()
     let icon_bg = if focused { 72u8 } else { 49u8 }
     let name_bg = if focused { 240u8 } else { 102u8 }
     v.span(" ", tui.Style { background: ansi256(icon_bg) })
@@ -2766,14 +2826,43 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, mut state: TuiShellSta
         render_plan_handoff(mut v, state)
     } else {
     if state.attachments.len() > 0u64 || state.paste_attachments.len() > 0u64 {
+        let chip_atts: Vec<TuiAttachment> = []
+        for mentioned in state.attachments {
+            chip_atts.push(TuiAttachment { file_path: mentioned.clone(), file_name: mentioned.clone(), mime_type: "text/plain; charset=utf-8" })
+        }
+        for att in state.paste_attachments { chip_atts.push(att.clone()) }
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             let chip_index = 0u64
-            for mentioned in state.attachments {
-                render_attachment_chip(mut v, TuiAttachment { file_path: mentioned.clone(), file_name: mentioned.clone(), mime_type: "text/plain; charset=utf-8" }, chip_index, state.paste_attachment_delete_mode, state.paste_attachment_focused && state.paste_attachment_selected == chip_index)
-                chip_index += 1u64
-            }
-            for att in state.paste_attachments {
-                render_attachment_chip(mut v, att, chip_index, state.paste_attachment_delete_mode, state.paste_attachment_focused && state.paste_attachment_selected == chip_index)
+            let chip_offset = 0u64
+            let row_width = attachment_editor_width(terminal_width)
+            let chip_total = chip_atts.len()
+            for att in chip_atts {
+                let hidden = chip_total - chip_index
+                let hint_width = if hidden > 1u64 { ui.tokens.str_width_with(attachment_more_text(hidden - 1u64), .Wcwidth) } else { 0u64 }
+                let display_name = attachment_chip_display_name(att)
+                let chip_width = 3u64 + ui.tokens.str_width_with(display_name, .Wcwidth) + 2u64 + 4u64
+                let focused = state.paste_attachment_focused && state.paste_attachment_selected == chip_index
+                if chip_offset + chip_width + hint_width > row_width {
+                    if chip_index > 0u64 {
+                        render_attachment_more(mut v, hidden, if row_width > chip_offset + 2u64 { row_width - chip_offset - 2u64 } else { 0u64 })
+                        break
+                    }
+                    let room = if row_width > 3u64 + 4u64 + hint_width + 2u64 { row_width - 3u64 - 4u64 - hint_width - 2u64 } else { 0u64 }
+                    let first_name = display_name.clone()
+                    let tail_count = 0u64
+                    if hidden > 1u64 && room >= 5u64 {
+                        first_name = truncate_display_cells(display_name, room)
+                        tail_count = hidden - 1u64
+                    }
+                    render_attachment_chip(mut v, att, chip_index, state.paste_attachment_delete_mode, focused, first_name)
+                    if tail_count > 0u64 {
+                        let first_width = 3u64 + ui.tokens.str_width_with(first_name, .Wcwidth) + 2u64 + 4u64
+                        render_attachment_more(mut v, tail_count, if row_width > first_width + 2u64 { row_width - first_width - 2u64 } else { 0u64 })
+                    }
+                    break
+                }
+                render_attachment_chip(mut v, att, chip_index, state.paste_attachment_delete_mode, focused, display_name)
+                chip_offset += chip_width
                 chip_index += 1u64
             }
         }
@@ -11259,7 +11348,9 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                     return .Redraw
                 }
                 if code == terminal.KEY_RIGHT && (mods & tui.engine.KEY_MOD_MASK) == 0 {
-                    if state.paste_attachment_selected + 1u64 < attachment_count { state.paste_attachment_selected += 1u64 }
+                    let visible_count = attachment_visible_chip_count(state, state.window_width)
+                    let last_index = if visible_count == 0u64 { 0u64 } else { std.num.min(attachment_count, visible_count) - 1u64 }
+                    if state.paste_attachment_selected < last_index { state.paste_attachment_selected += 1u64 }
                     return .Redraw
                 }
                 if (code == terminal.KEY_BACKSPACE || code == terminal.KEY_DELETE) && (mods & tui.engine.KEY_MOD_MASK) == 0 {
