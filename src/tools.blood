@@ -1966,7 +1966,7 @@ priv fn go_url_request_error(url: str) -> str {
 /// Fetch and convert one page using the upstream agentic-fetch browser-shaped
 /// request and simple content conversion. Returned tool errors use the same
 /// outer wording the agentic tool wraps in `Failed to fetch URL:`.
-pub fn fetch_page_content(url: str) -> ToolResult needs { http.Client, std.sys.Dns } {
+pub fn fetch_page_content(url: str) -> ToolResult needs { http.Client, std.sys.Dns, std.sys.Clock } {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return err("URL must start with http:// or https://")
     }
@@ -1974,19 +1974,22 @@ pub fn fetch_page_content(url: str) -> ToolResult needs { http.Client, std.sys.D
     if !malformed.is_empty() {
         return err("failed to create request: $malformed")
     }
+    let fetch_started_ns = std.time.wall_ns()
     try {
         let content = loop (current_url: str = url.clone(), redirect_count: u64 = 0u64) {
             let metadata_detail = metadata_refusal_detail(current_url)
             if !metadata_detail.is_empty() {
                 return err("failed to fetch URL: Get \"$current_url\": $metadata_detail")
             }
+            let elapsed_ms = (std.time.wall_ns() - fetch_started_ns) / 1_000_000
+            let remaining_ms = if elapsed_ms >= 30_000i64 { 1i64 } else { 30_000i64 - elapsed_ms }
             let options = http.RequestOptions {
                 headers: [
                     ("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"),
                     ("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
                     ("Accept-Language", "en-US,en;q=0.5"),
                 ],
-                timeout: .Some(http.ClientTimeout { connect_ms: 30_000, headers_ms: 0, total_ms: 30_000, idle_ms: 0 }),
+                timeout: .Some(http.ClientTimeout { connect_ms: 30_000, headers_ms: 0, total_ms: remaining_ms.to_u64(), idle_ms: 0 }),
                 max_response_bytes: .Some(5_242_880u64),
             }
             let req0 = http.ClientRequest.get(current_url)
