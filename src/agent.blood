@@ -1853,7 +1853,7 @@ priv fn subagent_input(input: RunInput, prompt: str, access: str) -> RunInput {
 /// Render the upstream agentic-fetch subagent system prompt. The default
 /// template text is source-derived; only working directory, date, and the two
 /// view-dependent sentences vary in this first implementation.
-priv fn agentic_fetch_system_prompt(working_dir: str, date: str, has_view: bool) -> str {
+priv fn agentic_fetch_system_prompt(working_dir: str, date: str, has_view: bool, has_grep: bool) -> str {
     let template = r#"You are a web content analysis agent for Crush. Your task is to analyze web content, search results, or web pages to extract the information requested by the user.
 
 <rules>
@@ -1933,7 +1933,9 @@ You have access to a web_fetch tool that allows you to fetch web pages:
 "#.replace("{{WORKDIR}}", working_dir).replace("{{DATE}}", date)
     if !has_view {
         template = template.replace("3. If the content is provided in a file path, use the grep and view tools to efficiently search through it", "3. Analyze the content provided inline; if it was truncated, say so when it matters")
-        template = template.replace("(or save it to a file if large)", "truncated if large")
+        template = template.replace("(or save it to a file if large)", "(truncated if large)")
+    } else if !has_grep {
+        template = template.replace("use the grep and view tools to efficiently search through it", "use the view tool to efficiently search through it")
     }
     template
 }
@@ -1945,6 +1947,14 @@ priv fn spill_file_stem(text: str) -> str {
         if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' { out.push_byte(b) } else { out.push("-") }
     }
     if out.is_empty() { "tool" } else { out.clone() }
+}
+
+priv fn fetch_reader_flags(input: RunInput) -> (bool, bool) {
+    (!input.disabled_tools.contains("view"), !input.disabled_tools.contains("grep"))
+}
+
+priv fn fetch_reader_phrase(has_view: bool, has_grep: bool) -> str {
+    if has_view && has_grep { "view and grep" } else if has_view { "view" } else { "" }
 }
 
 /// Run the synchronous small-model web-analysis delegation behind one
@@ -1969,6 +1979,7 @@ priv fn run_agentic_fetch_tool(input: RunInput, args: std.json.Value, parent_cal
     if try { std.sys.Fs.make_dir_all(tmp_dir)?; false } catch { std.sys.IoError { .. } => true } {
         return tools.ToolResult { content: "Failed to create temporary directory", is_error: true }
     }
+    let (has_view, has_grep) = fetch_reader_flags(input)
     let full_prompt = ""
     if url.is_empty() {
         full_prompt = "$prompt
@@ -1988,6 +1999,17 @@ Web page URL: $url
 <webpage_content>
 ${page.content}
 </webpage_content>"
+        } else if !has_view {
+            let kept = tools.truncate_bytes_boundary(page.content, 50_000u64)
+            full_prompt = "$prompt
+
+Web page URL: $url
+
+<webpage_content>
+$kept
+</webpage_content>
+
+The page was truncated to its first ${kept.len()} of ${page.content.len()} bytes."
         } else {
             let spill_path = std.path.join(tmp_dir, "page-1.md")
             let spill_bytes: Vec<u8> = []
@@ -1997,16 +2019,18 @@ ${page.content}
                 let _ = try { std.sys.Fs.remove_tree(tmp_dir)?; true } catch { std.sys.IoError { .. } => false }
                 return tools.ToolResult { content: "Failed to write content to file", is_error: true }
             }
+            let readers = fetch_reader_phrase(has_view, has_grep)
+            let noun = if has_grep { "tools" } else { "tool" }
             full_prompt = "$prompt
 
 The web page from $url has been saved to: $spill_path
 
-Use the view and grep tools to analyze this file and extract the requested information."
+Use the $readers $noun to analyze this file and extract the requested information."
         }
     }
     let child = subagent_input(input, full_prompt, "fetch")
     child.root = tmp_dir.clone()
-    child.system_prompt_override = agentic_fetch_system_prompt(tmp_dir, prompt_date(), true)
+    child.system_prompt_override = agentic_fetch_system_prompt(tmp_dir, prompt_date(), has_view, has_grep)
     child.force_todo_reminder = true
     child.parent_tool_call_id = parent_call_id.clone()
     let outcome = run_coder(child, [], agent_events.AgentBridge.share(parent_bridge))
@@ -2192,7 +2216,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             return failure(error, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
         }
         let request_specs = if input.agent_access == "fetch" {
-            upstream_tool_specs.fetch_subagent()
+            upstream_tool_specs.fetch_subagent(input.disabled_tools)
         } else {
             agent_tool_specs(input.custom_tools, input.depth == 0, input.agent_access == "read", mode == "plan", input.disabled_tools, input.enabled_tools, input.mcp_tools, input.interactive, selection.context_window, input.allowed_commands, input.blocked_commands)
         }
@@ -2339,17 +2363,26 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                                 tools.ToolResult { content: "Fetched content from $fetch_url:
 
 ${page.content}" }
+                            } else if input.disabled_tools.contains("view") {
+                                let kept = tools.truncate_bytes_boundary(page.content, 50_000u64)
+                                tools.ToolResult { content: "Fetched content from $fetch_url:
+
+$kept
+
+The page was truncated to its first ${kept.len()} of ${page.content.len()} bytes." }
                             } else {
                                 let spill_path = std.path.join(root, "page-${spill_file_stem(call.id)}.md")
                                 let spill_bytes: Vec<u8> = []
                                 spill_bytes.push_bytes(std.bytes.of_str(page.content))
                                 let wrote = try { std.sys.Fs.write(spill_path, spill_bytes)?; true } catch { std.sys.IoError { .. } => false }
                                 if wrote {
+                                    let nested_readers = fetch_reader_phrase(!input.disabled_tools.contains("view"), !input.disabled_tools.contains("grep"))
+                                    let nested_noun = if input.disabled_tools.contains("grep") { "tool" } else { "tools" }
                                     tools.ToolResult { content: "Fetched content from $fetch_url (large page)
 
 Content saved to: $spill_path
 
-Use the view and grep tools to analyze this file." }
+Use the $nested_readers $nested_noun to analyze this file." }
                                 } else {
                                     tools.ToolResult { content: "Failed to write content to file", is_error: true }
                                 }
