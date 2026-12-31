@@ -38,7 +38,7 @@ pub enum TuiShellMsg {
     AgentUsage { prompt_tokens: u64, completion_tokens: u64 },
     PermissionPrompt { tool: str, detail: str, description: str, session_program: str, danger: str, arguments_json: str },
     ToolStart { id: str, name: str, arguments_json: str },
-    ToolEnd { id: str, name: str, content: str, is_error: bool },
+    ToolEnd { id: str, name: str, content: str, is_error: bool, metadata_json: str },
     Warning { text: str },
     AgentOutput { text: str, failed: bool, cancelled: bool, meta: bool = false, elapsed_seconds: u64 = 0, finished_hhmm: str = "", },
 }
@@ -125,6 +125,8 @@ priv struct TuiShellState {
     active_tool_call_id: str = "",
     active_tool_marker_line: u64 = 0,
     active_tool_wait_line: u64 = 0,
+    active_tool_name: str = "",
+    active_tool_arguments_json: str = "",
     compact_dialog_open: bool = false,
     compact_dialog_preview: bool = true,
     compact_instructions: str = "",
@@ -1927,6 +1929,15 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             v.span("  ", tui.Style {})
             v.span(line[20u64..line.len()], ansi_style(59u8))
         }
+    } else if line.starts_with("┃TOOLPEND┃") {
+        let (tool_name, param) = tool_marker_parts(line, "┃TOOLPEND┃")
+        push_tool_header_line(mut v, "pending", tool_name, param)
+    } else if line.starts_with("┃TOOLFIN┃") {
+        let (tool_name, param) = tool_marker_parts(line, "┃TOOLFIN┃")
+        push_tool_header_line(mut v, "done", tool_name, param)
+    } else if line.starts_with("┃TOOLERRHEAD┃") {
+        let (tool_name, param) = tool_marker_parts(line, "┃TOOLERRHEAD┃")
+        push_tool_header_line(mut v, "error", tool_name, param)
     } else if line.starts_with("┃TOOLDONE┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span("  ", tui.Style {})
@@ -1936,6 +1947,18 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             v.span(" ", tui.Style {})
             v.span(line[14u64..line.len()], ansi_style(255u8))
         }
+    } else if line.starts_with("┃TOOLCODE┃") {
+        let parts = line.split("┃")
+        let number = if parts.len() > 2u64 { parts[2].clone() } else { "" }
+        let text = if parts.len() > 3u64 { parts[3].clone() } else { "" }
+        push_tool_code_row(mut v, number, text, terminal_width)
+    } else if line.starts_with("┃TOOLDIFF┃") {
+        let parts = line.split("┃")
+        let kind = if parts.len() > 2u64 { parts[2].clone() } else { "" }
+        let before = if parts.len() > 3u64 { parts[3].clone() } else { "" }
+        let after = if parts.len() > 4u64 { parts[4].clone() } else { "" }
+        let text = if parts.len() > 5u64 { parts[5].clone() } else { "" }
+        push_tool_diff_row(mut v, PermissionDiffRow { kind, before, after, content: text }, terminal_width)
     } else if line.starts_with("┃TOOLOUT┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             let output = line[13u64..line.len()]
@@ -2371,6 +2394,53 @@ priv fn push_permission_diff<Msg>(mut v: tui.View<Msg>, rows: Vec<PermissionDiff
     while shown < viewport_rows {
         v.text("")
         shown += 1u64
+    }
+}
+
+priv fn transcript_code_block_width(terminal_width: u16) -> u64 {
+    if terminal_width > 8u16 { terminal_width.to_u64() - 8u64 } else { terminal_width.to_u64() }
+}
+
+priv fn push_tool_code_row<Msg>(mut v: tui.View<Msg>, number: str, text: str, terminal_width: u16) {
+    let block_width = transcript_code_block_width(terminal_width)
+    let digits = if number.len() == 0u64 { 1u64 } else { number.len() }
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span("    ", tui.Style {})
+        v.span(" ", diff_style(255i64, 235u8))
+        v.span(right_align_number(number, digits), diff_style(102i64, 235u8))
+        v.span(" ", diff_style(-1i64, 235u8))
+        v.span("  ", diff_style(-1i64, 235u8))
+        v.span(text, diff_style(251i64, 235u8))
+        let used = digits + 4u64 + text.len()
+        if block_width > used { v.span(repeat_piece(" ", block_width - used), diff_style(-1i64, 235u8)) }
+    }
+}
+
+priv fn push_tool_diff_row<Msg>(mut v: tui.View<Msg>, row: PermissionDiffRow, terminal_width: u16) {
+    let kind = row.kind.clone()
+    let before = row.before.clone()
+    let after = row.after.clone()
+    let content = row.content.clone()
+    let diff_width = transcript_code_block_width(terminal_width)
+    let before_digits = if before.len() == 0u64 { 1u64 } else { before.len() }
+    let after_digits = if after.len() == 0u64 { 1u64 } else { after.len() }
+    let number_fg = if kind == "equal" { 102i64 } else if kind == "insert" { 65i64 } else if kind == "delete" { 131i64 } else { 251i64 }
+    let number_bg = if kind == "equal" || kind == "delete" { 235u8 } else { 236u8 }
+    let code_bg = if kind == "equal" { 235u8 } else { 236u8 }
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span("    ", tui.Style {})
+        v.span(" ", diff_style(255i64, number_bg))
+        v.span(right_align_number(if kind == "hunk" { "…" } else { before }, before_digits), diff_style(number_fg, number_bg))
+        v.span("  ", diff_style(-1i64, number_bg))
+        v.span(right_align_number(if kind == "hunk" { "…" } else { after }, after_digits), diff_style(number_fg, number_bg))
+        v.span(" ", diff_style(-1i64, number_bg))
+        let prefix = if kind == "insert" { "+ " } else if kind == "delete" { "- " } else { "  " }
+        let prefix_fg = if kind == "hunk" { 251i64 } else { number_fg }
+        v.span(prefix, diff_style(prefix_fg, code_bg))
+        v.span(content, diff_style(251i64, code_bg))
+        let number_width = before_digits + after_digits + 4u64
+        let used = number_width + 2u64 + content.len()
+        if diff_width > used { v.span(repeat_piece(" ", diff_width - used), diff_style(-1i64, code_bg)) }
     }
 }
 
@@ -3827,6 +3897,99 @@ priv fn tool_result_sentinel_lines(content: str, is_error: bool) -> Vec<str> {
     tool_output_sentinel_lines(content)
 }
 
+
+priv fn trim_trailing_empty_lines(move lines: Vec<str>) -> Vec<str> {
+    while lines.len() > 0u64 && lines[lines.len() - 1u64].is_empty() {
+        let _ = lines.remove(lines.len() - 1u64) ?? ""
+    }
+    lines
+}
+
+priv fn ascii_digits_only(text: str) -> bool {
+    if text.is_empty() { return false }
+    for byte: u32 in text.chars() {
+        if byte < '0' || byte > '9' { return false }
+    }
+    true
+}
+
+priv fn view_result_content_lines(content: str) -> Vec<str> {
+    let body = if content.starts_with("<file>\n") { content[7u64..content.len()].clone() } else { content.clone() }
+    let lines: Vec<str> = []
+    for line in body.lines() {
+        if line.starts_with("</file>") { break }
+        if (try line.find("|")) is .Ok(bar_at) {
+            let number = line[..bar_at].trim()
+            if ascii_digits_only(number) {
+                lines.push(line[bar_at + 1u64..line.len()].clone())
+                continue
+            }
+        }
+        if !content.starts_with("<file>\n") { lines.push(line.clone()) }
+    }
+    trim_trailing_empty_lines(lines)
+}
+
+priv fn argument_text(arguments_json: str, key: str) -> str {
+    if (try std.json.Value.parse(arguments_json)) is .Ok(args) {
+        return tools.string_field(args, key) ?? ""
+    }
+    ""
+}
+
+priv fn metadata_text(metadata_json: str, key: str) -> str {
+    if (try std.json.Value.parse(metadata_json)) is .Ok(metadata) {
+        return tools.string_field(metadata, key) ?? ""
+    }
+    ""
+}
+
+priv fn push_tool_code_sentinels(mut out: Vec<str>, lines: Vec<str>) {
+    for i in 0u64..lines.len() {
+        let number = i + 1u64
+        out.push("┃TOOLCODE┃$number┃${lines[i]}")
+    }
+}
+
+priv struct ToolResultRenderInput {
+    tool_name: str = "",
+    arguments_json: str = "",
+    content: str = "",
+    metadata_json: str = "",
+    is_error: bool = false,
+}
+
+/// Convert provider-invisible tool results into the typed display rows used
+/// by upstream's per-tool renderers. Generic/bash output remains plain.
+priv fn tool_result_sentinel_lines_for(input: ToolResultRenderInput) -> Vec<str> {
+    let tool_name = input.tool_name.clone()
+    let arguments_json = input.arguments_json.clone()
+    let content = input.content.clone()
+    let metadata_json = input.metadata_json.clone()
+    let is_error = input.is_error
+    if is_error { return tool_result_sentinel_lines(content, is_error) }
+    let out: Vec<str> = []
+    if tool_name == "view" {
+        push_tool_code_sentinels(mut out, view_result_content_lines(content))
+        return out
+    }
+    if tool_name == "write" {
+        push_tool_code_sentinels(mut out, trim_trailing_empty_lines(argument_text(arguments_json, "content").split("\n")))
+        return out
+    }
+    if tool_name == "edit" {
+        let old_content = metadata_text(metadata_json, "old_content")
+        let new_content = metadata_text(metadata_json, "new_content")
+        if !old_content.is_empty() || !new_content.is_empty() {
+            for row in permission_diff_rows(old_content, new_content) {
+                out.push("┃TOOLDIFF┃${row.kind}┃${row.before}┃${row.after}┃${row.content}")
+            }
+            return out
+        }
+    }
+    tool_result_sentinel_lines(content, is_error)
+}
+
 priv fn replace_tool_wait_lines(lines: Vec<str>, wait_line: u64, replacement: Vec<str>) -> Vec<str> {
     let out: Vec<str> = []
     for i in 0u64..lines.len() {
@@ -3844,6 +4007,10 @@ priv fn finish_active_tool_line(mut state: TuiShellState, marker: str, replaceme
     let current = state.lines[state.active_tool_marker_line].clone()
     if current.starts_with("┃TOOLBASH┃") {
         state.lines[state.active_tool_marker_line] = "$marker${current[14u64..current.len()]}"
+    } else if current.starts_with("┃TOOLPEND┃") {
+        let rest = current["┃TOOLPEND┃".len()..current.len()].clone()
+        let finished_marker = if marker == "┃TOOLERROR┃" { "┃TOOLERRHEAD┃" } else { "┃TOOLFIN┃" }
+        state.lines[state.active_tool_marker_line] = "$finished_marker$rest"
     }
     if marker == "┃TOOLERROR┃" {
         let scan = state.active_tool_marker_line + 1u64
@@ -3904,13 +4071,15 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             let no_messages: Vec<session.Message> = []
             tui_push_tool_card_lines(mut state.lines, no_messages, name, id, arguments_json, false)
             state.active_tool_call_id = id.clone()
+            state.active_tool_name = name.clone()
+            state.active_tool_arguments_json = arguments_json.clone()
             state.active_tool_marker_line = marker_line
             state.active_tool_wait_line = tool_wait_line(state.lines, marker_line)
             .Redraw
         },
-        .ToolEnd { id, name, content, is_error } => {
+        .ToolEnd { id, name, content, is_error, metadata_json } => {
             if state.active_tool_call_id == id {
-                finish_active_tool_line(mut state, if is_error { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" }, tool_result_sentinel_lines(content, is_error))
+                finish_active_tool_line(mut state, if is_error { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" }, tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: name.clone(), arguments_json: state.active_tool_arguments_json.clone(), content: content.clone(), metadata_json: metadata_json.clone(), is_error }))
             }
             .Redraw
         },
@@ -4431,6 +4600,62 @@ priv fn tui_tool_output_for(messages: Vec<session.Message>, tool_call_id: str) -
     ""
 }
 
+
+priv fn tui_tool_metadata_for(messages: Vec<session.Message>, tool_call_id: str) -> str {
+    for msg in messages {
+        if msg.role == session.Role.Tool && msg.tool_call_id == tool_call_id {
+            return msg.metadata_json.clone()
+        }
+    }
+    ""
+}
+
+priv fn tool_display_name(tool_name: str) -> str {
+    if tool_name == "view" { return "View" }
+    if tool_name == "write" { return "Write" }
+    if tool_name == "edit" { return "Edit" }
+    if tool_name == "ls" { return "LS" }
+    if tool_name == "glob" { return "Glob" }
+    if tool_name == "grep" { return "Grep" }
+    if tool_name == "replace_symbol" { return "Replace Symbol" }
+    if tool_name.is_empty() { return "Tool" }
+    let out = std.text.upper(tool_name[..1])
+    out.push(tool_name[1u64..tool_name.len()])
+    out
+}
+
+priv fn tool_header_param(tool_name: str, args: std.json.Value) -> str {
+    if tool_name == "view" || tool_name == "write" || tool_name == "edit" || tool_name == "replace_symbol" {
+        return tools.string_field(args, "file_path") ?? ""
+    }
+    if tool_name == "ls" { return tools.string_field(args, "path") ?? "" }
+    if tool_name == "glob" { return tools.string_field(args, "pattern") ?? "" }
+    if tool_name == "grep" { return tools.string_field(args, "pattern") ?? "" }
+    ""
+}
+
+priv fn tool_marker_parts(line: str, prefix: str) -> (str, str) {
+    if !line.starts_with(prefix) { return ("", "") }
+    let rest = line[prefix.len()..line.len()].clone()
+    if (try rest.find("┃")) is .Ok(bar_at) {
+        return (rest[..bar_at].clone(), rest[bar_at + 3u64..rest.len()].clone())
+    }
+    (rest, "")
+}
+
+priv fn push_tool_header_line<Msg>(mut v: tui.View<Msg>, status: str, tool_name: str, param: str) {
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span("  ", tui.Style {})
+        if status == "done" { v.span("✓", ansi_style(49u8)) } else if status == "error" { v.span("×", ansi_style(203u8)) } else { v.span("●", ansi_style(42u8)) }
+        v.span(" ", tui.Style {})
+        v.span(tool_display_name(tool_name), ansi_style(39u8))
+        if !param.is_empty() {
+            v.span(" ", tui.Style {})
+            v.span(param, ansi_style(59u8))
+        }
+    }
+}
+
 priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Message>, tool_name: str, tool_call_id: str, arguments_json: str, done: bool) {
     let args = std.json.Value.parse(arguments_json) ?? std.json.Value.Null
     let description = tools.string_field(args, "description") ?? tool_name.clone()
@@ -4440,8 +4665,14 @@ priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Mess
         output = output[..cwd_at].clone()
     }
     let denied = output == "User denied permission"
-    let marker = if done { if denied { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" } } else { "┃TOOLBASH┃" }
-    lines.push("$marker$description")
+    if tool_name == "bash" {
+        let marker = if done { if denied { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" } } else { "┃TOOLBASH┃" }
+        lines.push("$marker$description")
+    } else {
+        let param = tool_header_param(tool_name, args)
+        let marker = if done { if denied { "┃TOOLERRHEAD┃" } else { "┃TOOLFIN┃" } } else { "┃TOOLPEND┃" }
+        lines.push("$marker$tool_name┃$param")
+    }
     lines.push("")
     if !command.is_empty() {
         lines.push(if denied { "┃TOOLCMDERR┃$command" } else { "┃TOOLCMD┃$command" })
@@ -4450,11 +4681,9 @@ priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Mess
     if done {
         if denied {
             lines.push("┃TOOLWARN┃Permission denied.")
-        } else if output.trim().is_empty() {
-            lines.push("┃TOOLOUT┃")
         } else {
-            for output_line in output.trim_end().lines() {
-                lines.push("┃TOOLOUT┃$output_line")
+            for output_line in tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: tool_name.clone(), arguments_json: arguments_json.clone(), content: output.clone(), metadata_json: tui_tool_metadata_for(messages, tool_call_id), is_error: denied }) {
+                lines.push(output_line.clone())
             }
         }
     } else {
@@ -5197,7 +5426,7 @@ priv fn agent_event_to_forwarded(move ev: agent_events.AgentEvent) -> ForwardedA
         .Error { text } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentOutput { text: move text, failed: true, cancelled: false, meta: true, elapsed_seconds: 0u64, finished_hhmm: "00:00" } },
         .Warning { text } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.Warning { text: move text } },
         .ToolStart { id, name, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolStart { id: move id, name: move name, arguments_json: move arguments_json } },
-        .ToolEnd { id, name, content, is_error } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolEnd { id: move id, name: move name, content: move content, is_error } },
+        .ToolEnd { id, name, content, is_error, metadata_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolEnd { id: move id, name: move name, content: move content, is_error, metadata_json: move metadata_json } },
     }
 }
 

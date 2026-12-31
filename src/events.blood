@@ -16,7 +16,7 @@ pub enum AgentEvent {
     TextDelta { text: str },
     Usage { prompt_tokens: u64, completion_tokens: u64 },
     ToolStart { id: str, name: str, arguments_json: str },
-    ToolEnd { id: str, name: str, content: str, is_error: bool },
+    ToolEnd { id: str, name: str, content: str, is_error: bool, metadata_json: str },
     PermissionRequest { tool: str, detail: str, description: str, session_program: str, danger: str, arguments_json: str },
     Done { text: str, failed: bool, cancelled: bool, elapsed_seconds: u64, finished_hhmm: str },
     CompactDone { text: str, failed: bool, cancelled: bool, elapsed_seconds: u64, finished_hhmm: str },

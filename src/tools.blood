@@ -67,6 +67,7 @@ pub struct ToolResult {
     pub content: str,
     pub is_error: bool = false,
     pub stop_turn: bool = false,
+    pub metadata_json: str = "",
 }
 
 priv fn ok(content: str) -> ToolResult {
@@ -257,19 +258,26 @@ pub fn write_file(root: str, path: str, content: str) -> ToolResult needs { std.
         std.Malformed { .. } => return err("unsafe path: $path"),
     }
     let existed = try { std.sys.Fs.exists(full)? } catch { std.sys.IoError { .. } => false }
+    let old_content = ""
     if existed {
         let existing: Option<str> = try { .Some(std.sys.Fs.read_text(full)?) } catch {
             std.sys.IoError { .. } => return io_error_text("read", path),
             std.Malformed { .. } => .None,
         }
-        if existing is .Some(old_content) && old_content == content {
+        old_content = existing ?? ""
+        if old_content == content {
             return err("File $full already contains the exact content. No changes made.")
         }
     }
     try {
         ensure_parent(full)?
         std.sys.write_text(full, content)?
-        ok("<result>\nFile successfully written: $full\n</result>")
+        let result = ok("<result>\nFile successfully written: $full\n</result>")
+        result.metadata_json = std.json.encode(permission_json_object([
+            ("old_content", std.json.Value.Str { value: old_content }),
+            ("new_content", std.json.Value.Str { value: content.clone() }),
+        ]))
+        result
     } catch {
         std.sys.IoError { .. } => io_error_text("write", path),
         NotFound { .. } => err("path has no parent: $path"),
@@ -576,7 +584,12 @@ pub fn edit_file(input: EditInput) -> ToolResult needs { std.sys.Fs } {
                 std.sys.write_text(full, restore_line_endings(raw, updated))?
                 let message = if new.is_empty() { "Content deleted from file: $full" } else { "Content replaced in file: $full" }
                 if corrected { message.push("\n"); message.push(whitespace_corrected_note()) }
-                ok("<result>\n$message\n</result>\n")
+                let result = ok("<result>\n$message\n</result>\n")
+                result.metadata_json = std.json.encode(permission_json_object([
+                    ("old_content", std.json.Value.Str { value: text.clone() }),
+                    ("new_content", std.json.Value.Str { value: updated }),
+                ]))
+                result
             },
             .Err(message) => err("$message in $path"),
         }

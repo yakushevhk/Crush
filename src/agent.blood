@@ -1763,13 +1763,14 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                 std.sys.Stdio.eprintln("[crush] tool ${call.id}: $state")
             }
             if bridge.events is .Some(sink) {
-                let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolEnd { id: call.id.clone(), name: call.function.name.clone(), content: result.content.clone(), is_error: result.is_error })
+                let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolEnd { id: call.id.clone(), name: call.function.name.clone(), content: result.content.clone(), is_error: result.is_error, metadata_json: result.metadata_json.clone() })
             }
             events.push(TranscriptEvent {
                 role: session.Role.Tool,
                 content: result.content.clone(),
                 tool_call_id: call.id.clone(),
                 tool_name: call.function.name.clone(),
+                metadata_json: result.metadata_json.clone(),
             })
             messages.push(provider.tool_message(call.id, result.content))
             if result.stop_turn {

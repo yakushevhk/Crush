@@ -4,7 +4,7 @@ import json, os, pathlib, re, shutil, subprocess, sys, threading, time, hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from cell_sgr_compare import compare_sgr_lines, parse_cells, canonical_cell
+from cell_sgr_compare import compare_sgr_lines, parse_cells, canonical_cell, DEFAULT_STYLE, blank_dynamic_placeholders
 
 UPSTREAM_SHA = "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
 
@@ -71,6 +71,28 @@ def cropped_dialog_compare(out_dir, side_a, side_b, case):
             details.append({"row":row+4,"count":len(bad),"cells":bad[:12]})
             total+=len(bad)
     return {"rows":len(details),"cells":total,"details":details,"columns":"8..71","screen_rows":"4..22"}
+
+
+def normalized_canonical(cell):
+    char,style=canonical_cell(cell)
+    merged=dict(DEFAULT_STYLE); merged.update(style)
+    return char,merged
+
+def cropped_final_transcript_compare(out_dir, side_a, side_b, case):
+    # Rows 4..14 cover the completed tool cards/transcript while excluding
+    # the header path; elapsed-second digits in the metadata row are normalized.
+    a_lines=(out_dir/f"{side_a}-{case}-final.sgr.txt").read_text(errors="replace").splitlines()[3:14]
+    b_lines=(out_dir/f"{side_b}-{case}-final.sgr.txt").read_text(errors="replace").splitlines()[3:14]
+    details=[]; total=0
+    for row,(a_line,b_line) in enumerate(zip(a_lines,b_lines)):
+        a=blank_dynamic_placeholders(parse_cells(a_line)); b=blank_dynamic_placeholders(parse_cells(b_line)); bad=[]
+        for col in range(max(len(a),len(b))):
+            ca=normalized_canonical(a[col] if col<len(a) else (" ",{}))
+            cb=normalized_canonical(b[col] if col<len(b) else (" ",{}))
+            if ca!=cb: bad.append({"col":col,"upstream":repr(ca),"blood":repr(cb)})
+        if bad:
+            details.append({"row":row+4,"count":len(bad),"cells":bad[:12]}); total+=len(bad)
+    return {"rows":len(details),"cells":total,"details":details,"screen_rows":"4..14"}
 
 
 def dialog_compare(out_dir, side_a, side_b, case):
@@ -141,6 +163,13 @@ def normalized_payloads(result):
     return text.replace(result["project"],"<PROJECT>")
 
 
+def wire_diff_summary(up,bl):
+    a=normalized_payloads(up); b=normalized_payloads(bl)
+    if a==b: return {"equal":True}
+    at=next((i for i,(x,y) in enumerate(zip(a,b)) if x!=y),min(len(a),len(b)))
+    return {"equal":False,"first_difference":at,"upstream_excerpt":a[max(0,at-180):at+360],"blood_excerpt":b[max(0,at-180):at+360],"upstream_length":len(a),"blood_length":len(b)}
+
+
 def main():
     upstream=pathlib.Path(sys.argv[1] if len(sys.argv)>1 else "/tmp/crush-upstream-bin").resolve()
     blood=pathlib.Path(sys.argv[2] if len(sys.argv)>2 else "/tmp/crush-blood-shellfinal3").resolve()
@@ -153,20 +182,22 @@ def main():
             bl=run_case("blood",blood,case,fixture_root,out_dir,80,24)
             canonical=cropped_dialog_compare(out_dir,"upstream","blood",case)
             fullscreen=dialog_compare(out_dir,"upstream","blood",case)
+            final_transcript=cropped_final_transcript_compare(out_dir,"upstream","blood",case)
             expected_content="alpha\ngamma\n"
             comparisons={
                 "prompt_visible_exact": up["prompt_visible"] and bl["prompt_visible"],
                 "canonical_cell_sgr_exact": canonical["rows"]==0 and canonical["cells"]==0,
+                "final_transcript_cell_sgr_exact": final_transcript["rows"]==0 and final_transcript["cells"]==0,
                 "no_server_errors": not up["errors"] and not bl["errors"],
                 "approval_completes": up["approved"] and bl["approved"] and up["final_visible"] and bl["final_visible"],
                 "filesystem_effect_exact": up["file_content"]==expected_content and bl["file_content"]==expected_content,
-                "provider_wire_exact": normalized_payloads(up)==normalized_payloads(bl),
+                "provider_wire_exact": wire_diff_summary(up,bl)["equal"],
             }
             hidden={"plain","payloads","project"}
-            cases[case]={"upstream":{k:v for k,v in up.items() if k not in hidden},"blood":{k:v for k,v in bl.items() if k not in hidden},"canonical":canonical,"full_screen_informational":fullscreen,"comparisons":comparisons,"passed":all(comparisons.values())}
+            cases[case]={"upstream":{k:v for k,v in up.items() if k not in hidden},"blood":{k:v for k,v in bl.items() if k not in hidden},"canonical":canonical,"final_transcript":final_transcript,"full_screen_informational":fullscreen,"wire_diff":wire_diff_summary(up,bl),"comparisons":comparisons,"passed":all(comparisons.values())}
     finally:
         shutil.rmtree(fixture_root,ignore_errors=True)
-    report={"date":"2026-12-30","purpose":"Prove upstream-shaped write/edit permission diff dialogs, approval execution, filesystem effects, and provider wires against exact upstream revision "+UPSTREAM_SHA+".","method":"Paired real tmux captures at 80x24 with deterministic mock providers. The measured acceptance gate is canonical cell+SGR equality inside the cropped 80x24 permission-dialog rectangle. Full-screen comparison is retained only as informational evidence because transcript tool-card rendering is a separately documented partial area.","upstream_sha256":sha256(upstream),"blood_sha256":sha256(blood),"cases":cases,"passed":all(c["passed"] for c in cases.values())}
+    report={"date":"2026-12-30","purpose":"Prove upstream-shaped write/edit permission diff dialogs, approval execution, filesystem effects, and provider wires against exact upstream revision "+UPSTREAM_SHA+".","method":"Paired real tmux captures at 80x24 with deterministic mock providers. The measured acceptance gate is canonical cell+SGR equality inside the cropped 80x24 permission-dialog rectangle and rows 4..14 of the completed transcript. Full-screen comparison is retained only as informational evidence because the paired fixture paths necessarily differ and other transcript workflows remain partial.","upstream_sha256":sha256(upstream),"blood_sha256":sha256(blood),"cases":cases,"passed":all(c["passed"] for c in cases.values())}
     artifact=pathlib.Path("docs/ux/tui-permission-diff-proof-2026-12-30.json"); artifact.write_text(json.dumps(report,indent=2,sort_keys=True)+"\n")
     print(json.dumps({"passed":report["passed"],"failed":[f"{n}.{k}" for n,c in cases.items() for k,v in c["comparisons"].items() if not v],"case_passed":{n:c["passed"] for n,c in cases.items()}}))
     return 0 if report["passed"] else 1
