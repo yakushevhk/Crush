@@ -1,0 +1,77 @@
+{
+  "passed": true,
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "blood_binary": "/tmp/crush-blood-multistep1",
+  "blood_sha256": "eb316a013e5d34fe2727eae327733d792d686d70b34daee741d7762fc92d2947",
+  "cases": {
+    "success": {
+      "returncodes_equal_zero": true,
+      "wire_shape_five_agent_requests": true,
+      "kinds_exact": true,
+      "all_agent_wires_exact": true,
+      "filesystem_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "passed": true,
+      "upstream_kinds": [
+        "outer-initial",
+        "subagent-0",
+        "subagent-1",
+        "subagent-2",
+        "outer-final"
+      ],
+      "blood_kinds": [
+        "outer-initial",
+        "subagent-0",
+        "subagent-1",
+        "subagent-2",
+        "outer-final"
+      ]
+    },
+    "missing_description": {
+      "returncodes_equal_zero": true,
+      "wire_shape_five_agent_requests": true,
+      "kinds_exact": true,
+      "all_agent_wires_exact": true,
+      "filesystem_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "passed": true,
+      "upstream_kinds": [
+        "outer-initial",
+        "subagent-0",
+        "subagent-1",
+        "subagent-2",
+        "outer-final"
+      ],
+      "blood_kinds": [
+        "outer-initial",
+        "subagent-0",
+        "subagent-1",
+        "subagent-2",
+        "outer-final"
+      ]
+    }
+  },
+  "structural": {
+    "success.returncodes_equal_zero": true,
+    "success.wire_shape_five_agent_requests": true,
+    "success.kinds_exact": true,
+    "success.all_agent_wires_exact": true,
+    "success.filesystem_exact": true,
+    "success.stdout_exact": true,
+    "success.stderr_empty": true,
+    "missing_description.returncodes_equal_zero": true,
+    "missing_description.wire_shape_five_agent_requests": true,
+    "missing_description.kinds_exact": true,
+    "missing_description.all_agent_wires_exact": true,
+    "missing_description.filesystem_exact": true,
+    "missing_description.stdout_exact": true,
+    "missing_description.stderr_empty": true
+  },
+  "scope": "physical paired noninteractive loopback proof at exact upstream SHA. In the success case the read-only task child runs one real bash command that creates child.txt, then a second-step view of that file, then returns its final answer; the missing-description case proves upstream fantasy required-parameter validation and the resulting absent file. Complete outer/subagent payloads and filesystem effects are compared after only machine-specific project/data-path normalization.",
+  "known_gaps": [
+    "parallel/multiple same-step tools, empty-description/type validation, bash errors/timeouts/background jobs, write-access multi-step editing chains, interactive permission surfaces, persistent child sessions/cost rollup, and async lifecycle remain open"
+  ]
+}

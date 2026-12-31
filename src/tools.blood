@@ -4329,7 +4329,8 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
             glob_files(root, pattern, string_field(args, "path") ?? "")
         },
         "bash" => {
-            let .Some(command) = string_field(args, "command") else { return err("bash requires command") }
+            if !(string_field(args, "description") is .Some(_)) { return err("missing required parameter: description") }
+            let .Some(command) = string_field(args, "command") else { return err("missing required parameter: command") }
             let effective_blocked = crush.resolve_blocked_commands(allowed_commands, blocked_commands)
             let block_check = crush.analyze_block_command_with(command, effective_blocked)
             if block_check.matched && mode == "yolo" {
