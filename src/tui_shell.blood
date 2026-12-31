@@ -2267,6 +2267,76 @@ priv fn wrap_permission_panel_text(text: str, width: u64) -> Vec<str> {
     rows
 }
 
+priv fn permission_json_string_field(arguments_json: str, key: str) -> str {
+    if arguments_json.is_empty() { return "" }
+    if (try std.json.Value.parse(arguments_json)) is .Ok(args) {
+        return tools.string_field(args, key) ?? ""
+    }
+    ""
+}
+
+priv fn permission_json_u64_field(arguments_json: str, key: str) -> u64 {
+    if arguments_json.is_empty() { return 0u64 }
+    if (try std.json.Value.parse(arguments_json)) is .Ok(args) {
+        return tools.u64_field(args, key) ?? 0u64
+    }
+    0u64
+}
+
+priv fn permission_simple_content_text(state: TuiShellState) -> str {
+    let args = state.permission_arguments_json
+    if state.permission_tool == "bash" {
+        let command = state.permission_detail.clone()
+        let prefix = "cd ${state.root} && "
+        if command.starts_with(prefix) { return command[prefix.len()..command.len()].clone() }
+        return command
+    }
+    if state.permission_tool == "download" {
+        let url = permission_json_string_field(args, "url")
+        let file_path = permission_json_string_field(args, "file_path")
+        let timeout = permission_json_u64_field(args, "timeout")
+        let content = "URL: $url\nFile: $file_path"
+        if timeout > 0u64 { content.push("\nTimeout: ${timeout}s") }
+        return content
+    }
+    if state.permission_tool == "fetch" {
+        return permission_json_string_field(args, "url")
+    }
+    if state.permission_tool == "agentic_fetch" {
+        let url = permission_json_string_field(args, "url")
+        let prompt = permission_json_string_field(args, "prompt")
+        if url.is_empty() { return "Prompt: $prompt" }
+        return "URL: $url\n\nPrompt: $prompt"
+    }
+    if state.permission_tool == "view" {
+        let file_path = permission_json_string_field(args, "file_path")
+        let offset = permission_json_u64_field(args, "offset")
+        let limit = permission_json_u64_field(args, "limit")
+        let content = "File: $file_path"
+        if offset > 0u64 { content.push("\nStarting from line: ${offset + 1u64}") }
+        if limit > 0u64 && limit != 2000u64 { content.push("\nLines to read: $limit") }
+        return content
+    }
+    if state.permission_tool == "ls" {
+        let path = permission_json_string_field(args, "path")
+        let content = "Directory: $path"
+        if (try std.json.Value.parse(args)) is .Ok(parsed) {
+            if (try parsed.get("ignore")) is .Ok(ignore) && ignore.is_array() && ignore.len() > 0u64 {
+                let patterns = ""
+                for i in 0u64..ignore.len() {
+                    if (ignore.at(i) ?? std.json.Value.Null).as_str() is .Some(item) {
+                        if i > 0u64 { patterns.push(", ") }
+                        patterns.push(item.clone())
+                    }
+                }
+                if !patterns.is_empty() { content.push("\nIgnore patterns: $patterns") }
+            }
+        }
+        return content
+    }
+    state.permission_detail.clone()
+}
+
 priv fn permission_simple_panel_rows(text: str, width: u64) -> Vec<str> {
     let rows: Vec<str> = [""]
     let inner_width = if width > 4u64 { width - 4u64 } else { width }
@@ -2355,13 +2425,14 @@ priv fn permission_simple_layout(state: TuiShellState, width: u16, height: u16) 
     }
     let max_height = if force { height } else { ((height.to_u64() * 80u64) / 100u64).to_u16() }
     let content_width = if dialog_width.to_u64() > 4u64 { dialog_width.to_u64() - 4u64 } else { 0u64 }
-    let full_rows = permission_simple_panel_rows(state.permission_detail, content_width)
+    let full_rows = permission_simple_panel_rows(permission_simple_content_text(state.clone()), content_width)
     let natural_rows = full_rows.len()
     let min_content = if natural_rows < 3u64 { natural_rows } else { 3u64 }
     let warning_lines = if state.permission_danger.is_empty() { [] } else { wrap_simple_words("⚠ Potentially dangerous: ${state.permission_danger}", content_width) }
     let inner_height = if max_height.to_u64() > 2u64 { max_height.to_u64() - 2u64 } else { 1u64 }
     let (buttons_stacked, compact_fits) = permission_button_metrics(state, content_width)
-    let chrome = fit_permission_chrome_general(inner_height, warning_lines.len(), 5u64, buttons_stacked, compact_fits, natural_rows, min_content)
+    let base_header_lines = if state.permission_tool == "bash" || state.permission_tool == "terminal" || state.permission_tool == "download" { 5u64 } else { 4u64 }
+    let chrome = fit_permission_chrome_general(inner_height, warning_lines.len(), base_header_lines, buttons_stacked, compact_fits, natural_rows, min_content)
     let room = if inner_height > chrome.chrome_height { inner_height - chrome.chrome_height } else { 1u64 }
     let wanted_rows = if natural_rows < 3u64 { 3u64 } else { natural_rows }
     let available_rows = if wanted_rows < room { wanted_rows } else { room }
@@ -3044,6 +3115,11 @@ priv fn push_permission_panel_scroll_line<Msg>(mut v: tui.View<Msg>, text: str, 
             }
             let visible = text.len() + 2u64
             if content_width > visible { v.span(repeat_piece(" ", content_width - visible), tui.Style { background: ansi256(237u8) }) }
+        } else if !text.is_empty() {
+            v.span("  ", tui.Style { foreground: ansi256(255u8), background: ansi256(237u8) })
+            v.span(text, tui.Style { foreground: ansi256(255u8), background: ansi256(237u8) })
+            let visible = text.len() + 2u64
+            if content_width > visible { v.span(repeat_piece(" ", content_width - visible), tui.Style { background: ansi256(237u8) }) }
         } else {
             v.span(repeat_piece(" ", content_width), tui.Style { background: ansi256(237u8) })
         }
@@ -3083,10 +3159,39 @@ priv fn push_permission_button_centered<Msg>(mut v: tui.View<Msg>, label: str, u
     }
 }
 
+priv fn permission_url_host(raw_url: str) -> str {
+    let scheme_pos = raw_url.find("://") ?? return ""
+    let start = scheme_pos + 3u64
+    let end = raw_url.len()
+    let pos = start
+    while pos < raw_url.len() {
+        let ch = raw_url.byte(pos)
+        if ch == '/' || ch == '?' || ch == '#' { end = pos; break }
+        pos += 1u64
+    }
+    if end <= start { return "" }
+    let host = ""
+    for i in start..end {
+        let ch = raw_url.byte(i)
+        if ch >= 'A' && ch <= 'Z' { host.push_byte(ch + 32u8) } else if ch < 128u8 { host.push_byte(ch) }
+    }
+    if host.ends_with(":80") && raw_url.starts_with("http://") { return host[0u64..host.len() - 3u64].clone() }
+    if host.ends_with(":443") && raw_url.starts_with("https://") { return host[0u64..host.len() - 4u64].clone() }
+    host
+}
+
+priv fn permission_session_label_info(state: TuiShellState) -> (str, u64) {
+    let covers = state.permission_session_program.clone()
+    if covers.is_empty() && (state.permission_tool == "fetch" || state.permission_tool == "agentic_fetch") {
+        covers = permission_url_host(permission_json_string_field(state.permission_arguments_json, "url"))
+    }
+    if covers.len() > 30u64 { covers = covers[0u64..29u64].clone(); covers.push("…") }
+    if covers.is_empty() { return ("Allow for Session", 10u64) }
+    ("Allow $covers for Session", covers.len() + 11u64)
+}
+
 priv fn push_permission_buttons<Msg>(mut v: tui.View<Msg>, state: TuiShellState, content_width: u64, fullscreen: bool, compact: bool) {
-    let program = state.permission_session_program.clone()
-    let session_label = if program.is_empty() { "Allow for Session" } else { "Allow $program for Session" }
-    let session_underline = if program.is_empty() { 10u64 } else { program.len() + 11u64 }
+    let (session_label, session_underline) = permission_session_label_info(state.clone())
     let total = 9u64 + 2u64 + session_label.len() + 4u64 + 2u64 + 8u64
     if compact {
         let compact_total = if total > 8u64 { total - 8u64 } else { total }
@@ -3943,8 +4048,8 @@ priv fn permission_chrome_is_short(inner_height: u64, header_lines: u64, buttons
 }
 
 priv fn permission_button_metrics(state: TuiShellState, content_width: u64) -> (bool, bool) {
-    let program = state.permission_session_program
-    let session_label_len = if program.is_empty() { 17u64 } else { program.len() + 17u64 }
+    let (session_label, _session_underline) = permission_session_label_info(state.clone())
+    let session_label_len = session_label.len()
     let total = 9u64 + 2u64 + session_label_len + 4u64 + 2u64 + 8u64
     let compact_width = if total > 8u64 { total - 8u64 } else { total }
     (total > content_width, compact_width <= content_width)
@@ -4100,12 +4205,30 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
                 push_permission_key_value(mut v, "File", diff_file_path)
             }
         } else {
-            if header_pos < chrome_layout.header_lines {
-                push_permission_key_value(mut v, "Path", ".")
-                header_pos += 1u64
-            }
-            if header_pos < chrome_layout.header_lines {
-                push_permission_key_value(mut v, "Desc", state.permission_description)
+            if state.permission_tool == "download" {
+                if header_pos < chrome_layout.header_lines {
+                    push_permission_key_value(mut v, "URL", permission_json_string_field(state.permission_arguments_json, "url"))
+                    header_pos += 1u64
+                }
+                if header_pos < chrome_layout.header_lines {
+                    push_permission_key_value(mut v, "File", permission_json_string_field(state.permission_arguments_json, "file_path"))
+                }
+            } else if state.permission_tool == "view" {
+                if header_pos < chrome_layout.header_lines {
+                    push_permission_key_value(mut v, "File", permission_json_string_field(state.permission_arguments_json, "file_path"))
+                }
+            } else if state.permission_tool == "ls" {
+                if header_pos < chrome_layout.header_lines {
+                    push_permission_key_value(mut v, "Directory", permission_json_string_field(state.permission_arguments_json, "path"))
+                }
+            } else {
+                if header_pos < chrome_layout.header_lines {
+                    push_permission_key_value(mut v, "Path", ".")
+                    header_pos += 1u64
+                }
+                if (state.permission_tool == "bash" || state.permission_tool == "terminal") && header_pos < chrome_layout.header_lines {
+                    push_permission_key_value(mut v, "Desc", state.permission_description)
+                }
             }
         }
         if chrome_layout.gap_above {
@@ -4122,7 +4245,7 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
             }
             if chrome_layout.gap_below { v.text("") }
         } else {
-            let panel_rows = permission_simple_panel_rows(state.permission_detail, simple_layout.viewport_width)
+            let panel_rows = permission_simple_panel_rows(permission_simple_content_text(state.clone()), simple_layout.viewport_width)
             let max_scroll = if panel_rows.len() > simple_layout.available_rows { panel_rows.len() - simple_layout.available_rows } else { 0u64 }
             let scroll_offset = if state.permission_simple_scroll > max_scroll { max_scroll } else { state.permission_simple_scroll }
             let thumb_size = if simple_layout.needs_scrollbar {
@@ -4136,7 +4259,7 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
                 let row_index = scroll_offset + shown
                 let text = if row_index < panel_rows.len() { panel_rows[row_index].clone() } else { "" }
                 let scrollbar = if !simple_layout.needs_scrollbar { "" } else if shown >= thumb_start && shown < thumb_start + thumb_size { "thumb" } else { "track" }
-                push_permission_panel_scroll_line(mut v, text, simple_layout.viewport_width, true, scrollbar)
+                push_permission_panel_scroll_line(mut v, text, simple_layout.viewport_width, state.permission_tool == "bash", scrollbar)
                 shown += 1u64
             }
             if chrome_layout.gap_below { v.text("") }
@@ -6924,7 +7047,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                         return .Redraw
                     }
                     let layout = permission_simple_layout(state.clone(), state.window_width, state.window_height)
-                    let row_count = permission_simple_panel_rows(state.permission_detail, layout.viewport_width).len()
+                    let row_count = permission_simple_panel_rows(permission_simple_content_text(state.clone()), layout.viewport_width).len()
                     let max_scroll = if row_count > layout.available_rows { row_count - layout.available_rows } else { 0u64 }
                     if kind == terminal.MOUSE_SCROLL_UP {
                         if state.permission_simple_scroll >= 3u64 { state.permission_simple_scroll -= 3u64 } else { state.permission_simple_scroll = 0u64 }
@@ -7576,7 +7699,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                     }
                 } else {
                     let layout = permission_simple_layout(state.clone(), state.window_width, state.window_height)
-                    let row_count = permission_simple_panel_rows(state.permission_detail, layout.viewport_width).len()
+                    let row_count = permission_simple_panel_rows(permission_simple_content_text(state.clone()), layout.viewport_width).len()
                     let max_scroll = if row_count > layout.available_rows { row_count - layout.available_rows } else { 0u64 }
                     if code == terminal.KEY_UP || code == 'K' {
                         if state.permission_simple_scroll > 0u64 { state.permission_simple_scroll -= 1u64 }

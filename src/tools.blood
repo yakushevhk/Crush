@@ -2278,7 +2278,8 @@ pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root:
 pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, blocked_commands: Vec<str>, safe_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>, move bridge: agent_events.AgentBridge) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, http.Client } {
     let cancel_file = bridge.cancel_file.clone()
     let saving_fetch = name == "fetch" && file_path_field(args).is_some()
-    if (!read_only(name) || saving_fetch) && mode == "normal" {
+    let outside_read_tool = (name == "view" || name == "ls") && file_path_field(args) is .Some(read_path) && (read_path.starts_with("/") || read_path == ".." || read_path.starts_with("../"))
+    if (!read_only(name) || saving_fetch || name == "fetch" || outside_read_tool) && mode == "normal" {
         let denied = false
         let bash_dangerous = false
         let danger_reason = ""
@@ -2305,7 +2306,8 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
         if denied {
             if interactive {
                 let permission_snapshot_json = if name == "write" || name == "edit" { permission_params_json(name, args, root) } else { "" }
-                if !interactive_permission_allowed_with_danger(name, args, root, job_root, interactive, bash_dangerous, danger_reason, permission_snapshot_json.clone(), move bridge) {
+                let permission_name = if saving_fetch { "download" } else { name.clone() }
+                if !interactive_permission_allowed_with_danger(permission_name, args, root, job_root, interactive, bash_dangerous, danger_reason, permission_snapshot_json.clone(), move bridge) {
                     return denied_file_tool_result(name, args, root, permission_snapshot_json)
                 }
             } else {
