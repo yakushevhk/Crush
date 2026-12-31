@@ -2307,32 +2307,127 @@ pub fn fetch_page_content(url: str) -> ToolResult needs { http.Client, std.sys.D
     }
 }
 
-/// Download an HTTP(S) URL into a project-relative file.
-pub fn download_file(url: str, root: str, path: str) -> ToolResult needs { http.Client, std.sys.Fs } {
+priv fn download_timeout_ms(timeout_seconds: u64) -> u64 {
+    if timeout_seconds == 0u64 { return 30_000u64 }
+    let context_ms = if timeout_seconds > 600u64 { 600_000u64 } else { timeout_seconds * 1000u64 }
+    if context_ms < 30_000u64 { context_ms } else { 30_000u64 }
+}
+
+/// Download an HTTP(S) URL into a project-relative file. The measured simple
+/// lifecycle matches upstream; true streaming writes and nofollow replacement
+/// hardening remain disclosed gaps because bytes are accumulated before save.
+pub fn download_file(url: str, root: str, path: str, timeout_seconds: u64) -> ToolResult needs { http.Client, std.sys.Fs, std.sys.Clock } {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return err("url must start with https:// or http://")
+        return err("URL must start with http:// or https://")
+    }
+    let malformed = go_url_request_error(url)
+    if !malformed.is_empty() {
+        return err("Failed to create request: $malformed")
     }
     let full = try { project_path(root, path)? } catch {
         std.Malformed { .. } => return err("unsafe path: $path"),
     }
+    let total_ms = download_timeout_ms(timeout_seconds)
+    let fetch_started_ns = std.time.wall_ns()
     try {
-        let options = http.RequestOptions { timeout: .Some(http.ClientTimeout.streaming()) }
-        let response = http.Client.get(url, options)?
-        if response.status != 200 {
-            return err("Request failed with status code: ${response.status}")
+        let final_status: u16 = 0
+        let final_headers = http.ClientHeaders.new()
+        let bytes: Vec<u8> = []
+        loop (current_url: str = url.clone(), redirect_count: u64 = 0u64) {
+            let elapsed_ms = (std.time.wall_ns() - fetch_started_ns) / 1_000_000
+            let remaining_ms = if elapsed_ms >= total_ms.to_i64() { 1i64 } else { total_ms.to_i64() - elapsed_ms }
+            let options = http.RequestOptions {
+                headers: [("User-Agent", "crush/1.0")],
+                timeout: .Some(http.ClientTimeout { connect_ms: total_ms, headers_ms: 0, total_ms: remaining_ms.to_u64(), idle_ms: 0 }),
+            }
+            let req0 = http.ClientRequest.get(current_url)
+            let req = try { req0.with_options(options)? } catch {
+                http.InvalidHeader.EmptyName => return err("Failed to create request"),
+                http.InvalidHeader.BadNameByte { .. } => return err("Failed to create request"),
+                http.InvalidHeader.BadValueByte { .. } => return err("Failed to create request"),
+                http.InvalidHeader.EmptyBearerToken => return err("Failed to create request"),
+            }
+            let opened = http.Client.open(req)?
+            let (status, headers, body) = http.OpenedResponse.into_parts(move opened)
+            let is_redirect = status == 301u16 || status == 302u16 || status == 303u16 || status == 307u16 || status == 308u16
+            let location = if is_redirect { headers.get("location") ?? "" } else { "" }
+            if is_redirect && !location.is_empty() {
+                http.Client.close_body_quiet(move body)
+                let next_redirect_count = redirect_count + 1u64
+                if next_redirect_count >= 10u64 {
+                    return err("Failed to download from URL: Get \"$location\": stopped after 10 redirects")
+                }
+                let base = try { http.parse_url(current_url)? } catch {
+                    http.BadUrl { .. } => return err("Failed to download from URL"),
+                }
+                let next = try { http.resolve_location(base, location)? } catch {
+                    http.FetchError.BadRedirect { why } => return err("Failed to download from URL: $why"),
+                    http.FetchError.BadUrl { .. }
+                    | http.FetchError.Insecure { .. }
+                    | http.FetchError.NoAddress { .. }
+                    | http.FetchError.BadAddress { .. }
+                    | http.FetchError.UnsupportedAddress { .. }
+                    | http.FetchError.PrivateAddress { .. }
+                    | http.FetchError.Timeout { .. }
+                    | http.FetchError.Cancelled { .. }
+                    | http.FetchError.Network { .. }
+                    | http.FetchError.Tls { .. }
+                    | http.FetchError.Reply { .. }
+                    | http.FetchError.TooLarge { .. }
+                    | http.FetchError.Short { .. } => return err("Failed to download from URL"),
+                }
+                continue(http.url_text(next), next_redirect_count)
+            }
+            defer http.Client.close_body_quiet(move body)
+            final_status = status
+            final_headers = headers.clone()
+            while true {
+                let chunk = try { http.Client.read_body(mut body, 65_536u64)? } catch {
+                    http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } => {
+                        if timeout_seconds > 0u64 && timeout_seconds < 30u64 {
+                            return err("Failed to write file: context deadline exceeded")
+                        }
+                        return err("Failed to write file: context deadline exceeded (Client.Timeout or context cancellation while reading body)")
+                    },
+                    failure => fail failure,
+                }
+                let http.ClientBodyChunk { data, done } = move chunk
+                if data.len() > 0u64 { bytes.push_bytes(data.view_of()) }
+                if done { break }
+            }
+            break
+        }
+        if final_status != 200 {
+            let status_text = http_status_text(final_status)
+            if status_text.is_empty() { return err("Request failed with status code: $final_status") }
+            return err("Request failed with status code: $final_status $status_text")
         }
         ensure_parent(full)?
-        let data: Vec<u8> = []
-        data.push_bytes(response.bytes())
-        std.sys.Fs.write(full, data)?
-        let message = "Successfully downloaded ${data.len()} bytes to $path"
-        if response.headers.get("content-type") is .Some(content_type) {
+        std.sys.Fs.write(full, bytes)?
+        let message = "Successfully downloaded ${bytes.len()} bytes to $path"
+        if final_headers.get("content-type") is .Some(content_type) {
             message.push(" (Content-Type: $content_type)")
         }
         ok(message)
     } catch {
-        http.ClientError.Request { .. } => err("download request failed"),
-        http.ClientError.Response { .. } => err("download response failed"),
+        http.ClientError.Request { url: failed_url, kind, .. } => match kind {
+            http.RequestError.Connect { detail } => err("Failed to download from URL: Get \"$failed_url\": ${go_connect_error(failed_url, detail)}"),
+            http.RequestError.Dns { detail, .. } => err("Failed to download from URL: Get \"$failed_url\": $detail"),
+            http.RequestError.Timeout { phase, .. } => {
+                if timeout_seconds > 0u64 && timeout_seconds < 30u64 {
+                    err("Failed to download from URL: Get \"$failed_url\": context deadline exceeded")
+                } else {
+                    match phase {
+                        http.TimeoutPhase.Header | http.TimeoutPhase.Total => err("Failed to download from URL: Get \"$failed_url\": context deadline exceeded (Client.Timeout exceeded while awaiting headers)"),
+                        _ => err("Failed to download from URL: Get \"$failed_url\": context deadline exceeded"),
+                    }
+                }
+            },
+            http.RequestError.InvalidUrl { detail } => err("Failed to download from URL: Get \"$failed_url\": $detail"),
+            http.RequestError.Transport { detail } => err("Failed to download from URL: Get \"$failed_url\": $detail"),
+            _ => err("Failed to download from URL"),
+        },
+        http.ClientError.Response { .. } => err("Failed to write file"),
         std.sys.IoError { .. } => io_error_text("download", path),
         NotFound { .. } => err("path has no parent: $path"),
     }
@@ -3659,7 +3754,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
         "fetch" => {
             let .Some(url) = string_field(args, "url") else { return err("fetch requires url") }
             if file_path_field(args) is .Some(path) {
-                download_file(url, root, path)
+                download_file(url, root, path, u64_field(args, "timeout") ?? 0)
             } else {
                 fetch_url(url, string_field(args, "format") ?? "markdown", u64_field(args, "timeout") ?? 0)
             }
@@ -3667,7 +3762,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
         "download" => {
             let .Some(url) = string_field(args, "url") else { return err("download requires url") }
             let .Some(path) = file_path_field(args) else { return err("download requires file_path") }
-            download_file(url, root, path)
+            download_file(url, root, path, u64_field(args, "timeout") ?? 0)
         },
         "lsp_restart" => {
             let client_name = string_field(args, "name") ?? ""

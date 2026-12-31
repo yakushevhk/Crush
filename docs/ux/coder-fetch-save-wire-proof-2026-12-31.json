@@ -1,0 +1,197 @@
+{
+  "passed": true,
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "blood_binary": "/tmp/crush-blood-fetch-save",
+  "blood_sha256": "97cd286fe6da439858c8018719b5a8b2789ee2fb16489b2951889e4609514c94",
+  "cases": {
+    "binary_save": {
+      "returncodes_equal_zero": true,
+      "payload_count_exact": true,
+      "all_requests_exact": true,
+      "tool_results_exact": true,
+      "filesystem_exact": true,
+      "upstream_tool_result": {
+        "content": "Successfully downloaded 70000 bytes to out.bin (Content-Type: application/octet-stream)",
+        "role": "tool",
+        "tool_call_id": "filecall_0"
+      },
+      "blood_tool_result": {
+        "content": "Successfully downloaded 70000 bytes to out.bin (Content-Type: application/octet-stream)",
+        "role": "tool",
+        "tool_call_id": "filecall_0"
+      },
+      "upstream_stderr": "",
+      "blood_stderr": "",
+      "passed": true
+    },
+    "redirect_save": {
+      "returncodes_equal_zero": true,
+      "payload_count_exact": true,
+      "all_requests_exact": true,
+      "tool_results_exact": true,
+      "filesystem_exact": true,
+      "upstream_tool_result": {
+        "content": "Successfully downloaded 70000 bytes to out.bin (Content-Type: application/octet-stream)",
+        "role": "tool",
+        "tool_call_id": "filecall_0"
+      },
+      "blood_tool_result": {
+        "content": "Successfully downloaded 70000 bytes to out.bin (Content-Type: application/octet-stream)",
+        "role": "tool",
+        "tool_call_id": "filecall_0"
+      },
+      "upstream_stderr": "",
+      "blood_stderr": "",
+      "passed": true
+    },
+    "nested_save": {
+      "returncodes_equal_zero": true,
+      "payload_count_exact": true,
+      "all_requests_exact": true,
+      "tool_results_exact": true,
+      "filesystem_exact": true,
+      "upstream_tool_result": {
+        "content": "Successfully downloaded 70000 bytes to nested/out.bin (Content-Type: application/octet-stream)",
+        "role": "tool",
+        "tool_call_id": "filecall_0"
+      },
+      "blood_tool_result": {
+        "content": "Successfully downloaded 70000 bytes to nested/out.bin (Content-Type: application/octet-stream)",
+        "role": "tool",
+        "tool_call_id": "filecall_0"
+      },
+      "upstream_stderr": "",
+      "blood_stderr": "",
+      "passed": true
+    },
+    "overwrite_save": {
+      "returncodes_equal_zero": true,
+      "payload_count_exact": true,
+      "all_requests_exact": true,
+      "tool_results_exact": true,
+      "filesystem_exact": true,
+      "upstream_tool_result": {
+        "content": "Successfully downloaded 70000 bytes to out.bin (Content-Type: application/octet-stream)",
+        "role": "tool",
+        "tool_call_id": "filecall_0"
+      },
+      "blood_tool_result": {
+        "content": "Successfully downloaded 70000 bytes to out.bin (Content-Type: application/octet-stream)",
+        "role": "tool",
+        "tool_call_id": "filecall_0"
+      },
+      "upstream_stderr": "",
+      "blood_stderr": "",
+      "passed": true
+    },
+    "status_500": {
+      "returncodes_equal_zero": true,
+      "payload_count_exact": true,
+      "all_requests_exact": true,
+      "tool_results_exact": true,
+      "filesystem_exact": true,
+      "upstream_tool_result": {
+        "content": "Request failed with status code: 500 Internal Server Error",
+        "role": "tool",
+        "tool_call_id": "filecall_0"
+      },
+      "blood_tool_result": {
+        "content": "Request failed with status code: 500 Internal Server Error",
+        "role": "tool",
+        "tool_call_id": "filecall_0"
+      },
+      "upstream_stderr": "",
+      "blood_stderr": "",
+      "passed": true
+    },
+    "timeout_one": {
+      "returncodes_equal_zero": true,
+      "payload_count_exact": true,
+      "all_requests_exact": true,
+      "tool_results_exact": true,
+      "filesystem_exact": true,
+      "upstream_tool_result": {
+        "content": "Failed to download from URL: Get \"http://127.0.0.1:42605/slowhead\": context deadline exceeded",
+        "role": "tool",
+        "tool_call_id": "filecall_0"
+      },
+      "blood_tool_result": {
+        "content": "Failed to download from URL: Get \"http://127.0.0.1:42605/slowhead\": context deadline exceeded",
+        "role": "tool",
+        "tool_call_id": "filecall_0"
+      },
+      "upstream_stderr": "",
+      "blood_stderr": "",
+      "passed": true
+    },
+    "malformed_port": {
+      "returncodes_equal_zero": true,
+      "payload_count_exact": true,
+      "all_requests_exact": true,
+      "tool_results_exact": true,
+      "filesystem_exact": true,
+      "upstream_tool_result": {
+        "content": "Failed to create request: parse \"http://127.0.0.1:bad/x\": invalid port \":bad\" after host",
+        "role": "tool",
+        "tool_call_id": "filecall_0"
+      },
+      "blood_tool_result": {
+        "content": "Failed to create request: parse \"http://127.0.0.1:bad/x\": invalid port \":bad\" after host",
+        "role": "tool",
+        "tool_call_id": "filecall_0"
+      },
+      "upstream_stderr": "",
+      "blood_stderr": "",
+      "passed": true
+    }
+  },
+  "structural": {
+    "binary_save.returncodes_equal_zero": true,
+    "binary_save.payload_count_exact": true,
+    "binary_save.all_requests_exact": true,
+    "binary_save.tool_results_exact": true,
+    "binary_save.filesystem_exact": true,
+    "binary_save.passed": true,
+    "redirect_save.returncodes_equal_zero": true,
+    "redirect_save.payload_count_exact": true,
+    "redirect_save.all_requests_exact": true,
+    "redirect_save.tool_results_exact": true,
+    "redirect_save.filesystem_exact": true,
+    "redirect_save.passed": true,
+    "nested_save.returncodes_equal_zero": true,
+    "nested_save.payload_count_exact": true,
+    "nested_save.all_requests_exact": true,
+    "nested_save.tool_results_exact": true,
+    "nested_save.filesystem_exact": true,
+    "nested_save.passed": true,
+    "overwrite_save.returncodes_equal_zero": true,
+    "overwrite_save.payload_count_exact": true,
+    "overwrite_save.all_requests_exact": true,
+    "overwrite_save.tool_results_exact": true,
+    "overwrite_save.filesystem_exact": true,
+    "overwrite_save.passed": true,
+    "status_500.returncodes_equal_zero": true,
+    "status_500.payload_count_exact": true,
+    "status_500.all_requests_exact": true,
+    "status_500.tool_results_exact": true,
+    "status_500.filesystem_exact": true,
+    "status_500.passed": true,
+    "timeout_one.returncodes_equal_zero": true,
+    "timeout_one.payload_count_exact": true,
+    "timeout_one.all_requests_exact": true,
+    "timeout_one.tool_results_exact": true,
+    "timeout_one.filesystem_exact": true,
+    "timeout_one.passed": true,
+    "malformed_port.returncodes_equal_zero": true,
+    "malformed_port.payload_count_exact": true,
+    "malformed_port.all_requests_exact": true,
+    "malformed_port.tool_results_exact": true,
+    "malformed_port.filesystem_exact": true,
+    "malformed_port.passed": true
+  },
+  "scope": "physical paired loopback proof at exact upstream SHA. Each case emits one fetch call with file_path in --yolo noninteractive mode and compares complete decoded request sequences plus resulting filesystem state after normalizing only machine-specific project/data paths.",
+  "known_gaps": [
+    "measured binary/redirect/status/timeout/malformed cases only; true streaming writes, partial-file behavior after mid-body errors, symlink replacement races, smart/absolute path breadth, permission UI, proxy/TLS, and larger downloads remain open"
+  ]
+}
