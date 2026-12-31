@@ -36,7 +36,7 @@ pub enum TuiShellMsg {
     AnimTick,
     AgentDelta { text: str },
     AgentUsage { prompt_tokens: u64, completion_tokens: u64 },
-    PermissionPrompt { tool: str, detail: str, description: str, session_program: str },
+    PermissionPrompt { tool: str, detail: str, description: str, session_program: str, danger: str },
     ToolStart { id: str, name: str, arguments_json: str },
     ToolEnd { id: str, name: str, content: str, is_error: bool },
     Warning { text: str },
@@ -113,6 +113,7 @@ priv struct TuiShellState {
     permission_detail: str = "",
     permission_description: str = "",
     permission_session_program: str = "",
+    permission_danger: str = "",
     inprocess: bool = false,
     agent_busy: bool = false,
     queued_prompts: Vec<str> = [],
@@ -2138,8 +2139,8 @@ priv fn push_permission_panel_line<Msg>(mut v: tui.View<Msg>, text: str, content
     }
 }
 
-priv fn push_permission_button<Msg>(mut v: tui.View<Msg>, label: str, underline_at: u64, selected: bool) {
-    let bg = if selected { 207u8 } else { 237u8 }
+priv fn push_permission_button<Msg>(mut v: tui.View<Msg>, label: str, underline_at: u64, selected: bool, negative: bool) {
+    let bg = if selected { if negative { 203u8 } else { 207u8 } } else { 237u8 }
     let fg = if selected { 231u8 } else { 255u8 }
     let style = tui.Style { foreground: ansi256(fg), background: ansi256(bg) }
     v.span("  ", style)
@@ -2152,13 +2153,13 @@ priv fn push_permission_button<Msg>(mut v: tui.View<Msg>, label: str, underline_
     v.span("  ", style)
 }
 
-priv fn push_permission_button_centered<Msg>(mut v: tui.View<Msg>, label: str, underline_at: u64, selected: bool, content_width: u64) {
+priv fn push_permission_button_centered<Msg>(mut v: tui.View<Msg>, label: str, underline_at: u64, selected: bool, negative: bool, content_width: u64) {
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         let button_width = label.len() + 4u64
         if content_width > button_width {
             v.span(repeat_piece(" ", (content_width - button_width) / 2u64), tui.Style {})
         }
-        push_permission_button(mut v, label, underline_at, selected)
+        push_permission_button(mut v, label, underline_at, selected, negative)
     }
 }
 
@@ -2168,20 +2169,20 @@ priv fn push_permission_buttons<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
     let session_underline = if program.is_empty() { 10u64 } else { program.len() + 11u64 }
     let total = 9u64 + 2u64 + session_label.len() + 4u64 + 2u64 + 8u64
     if total > content_width {
-        push_permission_button_centered(mut v, "Allow", 0u64, state.permission_selected == 0u64, content_width)
-        push_permission_button_centered(mut v, session_label, session_underline, state.permission_selected == 1u64, content_width)
-        push_permission_button_centered(mut v, "Deny", 0u64, state.permission_selected == 2u64, content_width)
+        push_permission_button_centered(mut v, "Allow", 0u64, state.permission_selected == 0u64, !state.permission_danger.is_empty(), content_width)
+        push_permission_button_centered(mut v, session_label, session_underline, state.permission_selected == 1u64, !state.permission_danger.is_empty(), content_width)
+        push_permission_button_centered(mut v, "Deny", 0u64, state.permission_selected == 2u64, false, content_width)
         return
     }
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         let spare = if content_width > total { content_width - total } else { 0u64 }
         let leading = if fullscreen { spare / 2u64 } else { spare }
         if leading > 0u64 { v.span(repeat_piece(" ", leading), tui.Style {}) }
-        push_permission_button(mut v, "Allow", 0u64, state.permission_selected == 0u64)
+        push_permission_button(mut v, "Allow", 0u64, state.permission_selected == 0u64, !state.permission_danger.is_empty())
         v.span("  ", tui.Style {})
-        push_permission_button(mut v, session_label, session_underline, state.permission_selected == 1u64)
+        push_permission_button(mut v, session_label, session_underline, state.permission_selected == 1u64, !state.permission_danger.is_empty())
         v.span("  ", tui.Style {})
-        push_permission_button(mut v, "Deny", 0u64, state.permission_selected == 2u64)
+        push_permission_button(mut v, "Deny", 0u64, state.permission_selected == 2u64, false)
     }
 }
 
@@ -2917,6 +2918,12 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
     ) { mut v =>
         push_permission_title(mut v, content_width)
         v.text("")
+        if !state.permission_danger.is_empty() {
+            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                v.span("⚠ Potentially dangerous: ${state.permission_danger}", ansi_style(227u8))
+            }
+            v.text("")
+        }
         push_permission_key_value(mut v, "Tool", if state.permission_tool.is_empty() { "bash" } else { state.permission_tool.clone() })
         push_permission_key_value(mut v, "Path", ".")
         push_permission_key_value(mut v, "Desc", state.permission_description)
@@ -3614,13 +3621,14 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
             .Redraw
         },
-        .PermissionPrompt { tool, detail, description, session_program } => {
+        .PermissionPrompt { tool, detail, description, session_program, danger } => {
             state.permission_pending = true
-            state.permission_selected = 0u64
+            state.permission_selected = if danger.is_empty() { 0u64 } else { 2u64 }
             state.permission_tool = tool.clone()
             state.permission_detail = detail.clone()
             state.permission_description = description.clone()
             state.permission_session_program = session_program.clone()
+            state.permission_danger = danger.clone()
             replace_permission_prompt_with_tool_card(mut state, detail, description)
             if tui_latest_session_meta(state.data_dir) is .Some(latest) {
                 state.session_title = latest.title.clone()
@@ -4889,7 +4897,7 @@ priv fn agent_event_to_forwarded(move ev: agent_events.AgentEvent) -> ForwardedA
     match move ev {
         .TextDelta { text } => ForwardedAgentEvent.Text { text: move text },
         .Usage { prompt_tokens, completion_tokens } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentUsage { prompt_tokens, completion_tokens } },
-        .PermissionRequest { tool, detail, description, session_program } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.PermissionPrompt { tool: move tool, detail: move detail, description: move description, session_program: move session_program } },
+        .PermissionRequest { tool, detail, description, session_program, danger } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.PermissionPrompt { tool: move tool, detail: move detail, description: move description, session_program: move session_program, danger: move danger } },
         .Done { text, failed, cancelled, elapsed_seconds, finished_hhmm } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentOutput { text: move text, failed, cancelled, meta: true, elapsed_seconds, finished_hhmm: move finished_hhmm } },
         .CompactDone { text, failed, cancelled, elapsed_seconds, finished_hhmm } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentOutput { text: move text, failed, cancelled, meta: true, elapsed_seconds, finished_hhmm: move finished_hhmm } },
         .Error { text } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentOutput { text: move text, failed: true, cancelled: false, meta: true, elapsed_seconds: 0u64, finished_hhmm: "00:00" } },
@@ -5138,7 +5146,7 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
                     if !permission_waiting && permission_scan.contains("Permission required: allow ") {
                         permission_waiting = true
                         let (permission_tool, permission_detail, permission_description) = permission_prompt_parts(permission_scan)
-                        if std.sync.Sink.send<TuiShellMsg>(out_sink, .PermissionPrompt { tool: permission_tool, detail: permission_detail, description: permission_description, session_program: "" }) is .Ok {
+                        if std.sync.Sink.send<TuiShellMsg>(out_sink, .PermissionPrompt { tool: permission_tool, detail: permission_detail, description: permission_description, session_program: "", danger: "" }) is .Ok {
                             let _ = waker.wake()
                         }
                         let answer = ""

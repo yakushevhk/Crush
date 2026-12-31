@@ -1278,16 +1278,22 @@ pub struct ShellCommandCheck {
     pub names: Vec<str> = [],
     pub wrapper_name: str = "",
     pub wrapper_by_path_only: bool = false,
+    pub vague: str = "",
+    pub wrappers: Vec<Vec<str>> = [],
 }
 
 priv fn merge_check(mut into: ShellCommandCheck, sub: ShellCommandCheck) {
     for name in sub.names {
         if !into.names.contains(name) { into.names.push(name.clone()) }
     }
+    for wrapper in sub.wrappers {
+        if !into.wrappers.contains(wrapper) { into.wrappers.push(wrapper.clone()) }
+    }
     if into.wrapper_name.is_empty() && !sub.wrapper_name.is_empty() {
         into.wrapper_name = sub.wrapper_name.clone()
         into.wrapper_by_path_only = sub.wrapper_by_path_only
     }
+    if into.vague.is_empty() && !sub.vague.is_empty() { into.vague = sub.vague.clone() }
     into.hidden = into.hidden || (into.names.len() == 0 && sub.hidden)
     into.matched = into.names.len() > 0 || !into.wrapper_name.is_empty()
 }
@@ -1322,12 +1328,14 @@ priv fn wrapper_path_only(args: Vec<str>) -> bool {
 priv fn analyze_block_invocation(args: Vec<str>, first_dynamic: bool, depth: u64, blocked: Vec<str>) -> ShellCommandCheck {
     let check = ShellCommandCheck {}
     if args.len() == 0 || depth > 16u64 { return check }
+    if first_dynamic { check.vague = "expansion in command name" }
     let resolved = resolve_wrappers(args)
     if resolved.opaque {
         check.hidden = true
         check.matched = true
         check.wrapper_name = normalize_block_command(args[0])
         check.wrapper_by_path_only = wrapper_path_only(args)
+        check.wrappers.push(args.clone())
     }
     let inner = if resolved.argv.len() > 0 { resolved.argv.clone() } else { args.clone() }
     let program = normalize_block_command(inner[0])
@@ -1417,6 +1425,8 @@ pub fn analyze_block_command_depth_with(command: str, depth: u64, blocked: Vec<s
     } else if !result.wrapper_name.is_empty() {
         result.reason = "${result.wrapper_name} hides the command it runs"
         result.hidden = true
+    } else {
+        result.reason = result.vague.clone()
     }
     result.matched = result.names.len() > 0 || !result.wrapper_name.is_empty()
     result
@@ -1445,6 +1455,59 @@ pub fn shell_check_blocked_sentence(check: ShellCommandCheck) -> str {
         sentence.push("; ${check.wrapper_name} hides the command it runs")
     }
     sentence
+}
+
+priv fn shell_function_name_valid(name: str) -> bool {
+    if name.is_empty() { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' || (i > 0u64 && b >= '0' && b <= '9')
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn shell_single_quote(text: str) -> str {
+    let out = "'"
+    for c in text.chars() {
+        if c == '\'' {
+            out.push("'\"'\"'")
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    out.push("'")
+    out
+}
+
+/// Emit a conservative /bin/sh runtime guard prelude. This is not upstream's
+/// mvdan/sh middleware: it exists so dynamically expanded bare dangerous
+/// names cannot bypass approval in the current Blood executor. Exact opaque
+/// env argv shown to the user is peeled enough to run; other opaque env forms
+/// fail closed. Wrapper/shell-builtin corners and absolute-path dynamic
+/// commands remain documented gaps.
+pub fn runtime_shell_guard_prelude(blocked: Vec<str>, approved_names: Vec<str>, approved_wrappers: Vec<Vec<str>>) -> str {
+    let out = ""
+    for name in blocked {
+        if approved_names.contains(name) { continue }
+        if name == "env" || name == "eval" || name == "alias" || name == "nohup" || name == "xargs" { continue }
+        if !shell_function_name_valid(name) { continue }
+        out.push(name)
+        out.push("() {\nprintf '%s\\n' ")
+        out.push(shell_single_quote("Error: blocked: $name is a dangerous command"))
+        out.push(" >&2\nexit 127\n}\n")
+    }
+    let env_cases = ""
+    for wrapper in approved_wrappers {
+        if wrapper.len() == 0 || normalize_block_command(wrapper[0]) != "env" { continue }
+        let joined = std.text.join(vec_tail(wrapper, 1), " ")
+        env_cases.push(shell_single_quote(joined))
+        env_cases.push(")\nshift\nset -- $1\n\"$@\"\nreturn\n;;\n")
+    }
+    out.push("env() {\ncase \"$*\" in\n")
+    out.push(env_cases)
+    out.push("esac\ncase \"$${1-}\" in\n-S|--split-string|-P|--preserve-path|-C|--chdir|-a|--argv0|-i|--ignore-environment|-)\nprintf '%s\\n' 'Error: blocked: env hides the command it runs' >&2\nexit 127\n;;\nesac\ncase \"$*\" in\n*-u\\ PATH*|*--unset=PATH*|*--unset\\ PATH*|PATH=*|*\\ PATH=*)\nprintf '%s\\n' 'Error: blocked: env hides the command it runs' >&2\nexit 127\n;;\nesac\ncommand env \"$@\"\n}\n")
+    out
 }
 
 pub fn upstream_yolo_blocked_message_with(command: str, blocked: Vec<str>) -> str {
@@ -1513,6 +1576,21 @@ test "upstream dangerous command analysis covers names wrappers and substitution
     assert !analyze_block_command("npm install x").matched
     assert analyze_block_command("go test -exec ./x ./...").names.contains("go")
     assert !analyze_block_command("go test ./...").matched
+    assert analyze_block_command("CMD=curl; $$CMD x").reason == "expansion in command name"
+    assert !analyze_block_command("CMD=curl; $$CMD x").matched
+    assert analyze_block_command("env -S 'echo ok'").wrappers.len() == 1u64
+    assert analyze_block_command("env -S 'echo ok'").wrappers[0] == ["env", "-S", "echo ok"]
+}
+
+test "runtime shell guard prelude waives only checked names and exact opaque env argv" {
+    let check = analyze_block_command("env -S 'echo ok'; CMD=curl; $$CMD x")
+    let prelude = runtime_shell_guard_prelude(default_blocked_commands(), check.names, check.wrappers)
+    assert prelude.contains("curl()")
+    assert prelude.contains("Error: blocked: curl is a dangerous command")
+    assert prelude.contains("'-S echo ok')")
+    assert prelude.contains("env hides the command it runs")
+    let waived = runtime_shell_guard_prelude(default_blocked_commands(), ["curl"], [])
+    assert !waived.contains("curl()")
 }
 
 test "upstream yolo blocked messages compose exact remediation" {

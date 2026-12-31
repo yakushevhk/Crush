@@ -1421,11 +1421,15 @@ priv fn formatted_bash_output(job_root: str, shell_id: str, exit_code: str) -> s
     let stdout = truncate_shell_output(job_log_text(job_root, shell_id), job_root, shell_id)
     let stderr = truncate_shell_output(job_error_text(job_root, shell_id), job_root, shell_id)
     let error_message = stderr.clone()
-    if !exit_code.is_empty() && exit_code != "0" {
+    let interpreter_error = error_message.starts_with("Error: blocked:")
+    if interpreter_error && error_message.ends_with("\n") {
+        error_message = error_message[..error_message.len() - 1].clone()
+    }
+    if !exit_code.is_empty() && exit_code != "0" && !interpreter_error {
         if !error_message.is_empty() { error_message.push("\n") }
         error_message.push("Exit code $exit_code")
     }
-    if !stdout.is_empty() && !stderr.is_empty() { stdout.push("\n") }
+    if !stdout.is_empty() && !stderr.is_empty() && !interpreter_error { stdout.push("\n") }
     if !error_message.is_empty() {
         stdout.push("\n")
         stdout.push(error_message)
@@ -1920,11 +1924,11 @@ priv fn permission_parts(name: str, args: std.json.Value) -> (str, str) {
     (detail, string_field(args, "description") ?? "")
 }
 
-priv fn structured_permission_decision(name: str, args: std.json.Value, session_program: str, bridge: view agent_events.AgentBridge) -> str {
+priv fn structured_permission_decision(name: str, args: std.json.Value, session_program: str, danger: str, bridge: view agent_events.AgentBridge) -> str {
     if bridge.events is .Some(sink) {
         if bridge.permission_decisions is .Some(receiver) {
             let (detail, description) = permission_parts(name, args)
-            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .PermissionRequest { tool: name.clone(), detail, description, session_program: session_program.clone() })
+            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .PermissionRequest { tool: name.clone(), detail, description, session_program: session_program.clone(), danger: danger.clone() })
             let received: Option<agent_events.PermissionDecision> = try { .Some(receiver.recv()?) } catch {
                 std.sync.ChannelClosed { .. } => .None,
             }
@@ -1969,7 +1973,7 @@ priv fn confirm_permission(name: str, args: std.json.Value) -> str needs { std.s
 /// Resolve one interactive permission prompt and persist exact session grants.
 /// Non-interactive calls and negative/EOF answers deny. This is the shared
 /// bootstrap prompt used by built-in and custom tools.
-priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Value, job_root: str, interactive: bool, bash_dangerous: bool, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Value, job_root: str, interactive: bool, bash_dangerous: bool, danger_reason: str, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     defer agent_events.AgentBridge.release(move bridge)
     let grant_key = permission_key(name, args)
     if permission_granted(job_root, grant_key) { return true }
@@ -1985,7 +1989,7 @@ priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Val
         let grant = crush.bash_grant_key(command, bash_dangerous)
         if grant != command { session_program = grant.clone() }
     }
-    let decision = structured_permission_decision(name, args, session_program, bridge)
+    let decision = structured_permission_decision(name, args, session_program, danger_reason, bridge)
     if decision.is_empty() { decision = confirm_permission(name, args) }
     if decision == "session" {
         if name == "bash" && string_field(args, "command") is .Some(command) {
@@ -2009,7 +2013,7 @@ priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Val
 }
 
 pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root: str, interactive: bool, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
-    interactive_permission_allowed_with_danger(name, args, job_root, interactive, false, move bridge)
+    interactive_permission_allowed_with_danger(name, args, job_root, interactive, false, "", move bridge)
 }
 
 /// Execute one built-in tool call by name with a JSON object argument.
@@ -2019,11 +2023,13 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
     if (!read_only(name) || saving_fetch) && mode == "normal" {
         let denied = false
         let bash_dangerous = false
+        let danger_reason = ""
         if name == "bash" {
             if string_field(args, "command") is .Some(command) {
                 let permission_blocked = crush.resolve_blocked_commands(allowed_commands, blocked_commands)
                 let permission_check = crush.analyze_block_command_with(command, permission_blocked)
                 bash_dangerous = permission_check.matched
+                danger_reason = permission_check.reason.clone()
                 denied = permission_check.matched || !safe_read_only_shell(command, root, safe_commands)
             }
         } else {
@@ -2040,7 +2046,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
         }
         if denied {
             if interactive {
-                if !interactive_permission_allowed_with_danger(name, args, job_root, interactive, bash_dangerous, move bridge) {
+                if !interactive_permission_allowed_with_danger(name, args, job_root, interactive, bash_dangerous, danger_reason, move bridge) {
                     return ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
                 }
             } else {
@@ -2152,7 +2158,15 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
                     std.Malformed { .. } => return err("unsafe working_dir: $working_dir"),
                 }
             }
-            run_shell_managed(BackgroundJobStart { working_root, command, description: string_field(args, "description") ?? "", job_root: job_root.clone(), cancel_file }, bool_field(args, "run_in_background") ?? false, u64_field(args, "auto_background_after") ?? 0, u64_field(args, "timeout_ms") ?? 0)
+            let runtime_command = command.clone()
+            if mode != "sysadmin" {
+                let prelude = crush.runtime_shell_guard_prelude(effective_blocked, block_check.names, block_check.wrappers)
+                if !prelude.is_empty() {
+                    runtime_command = prelude
+                    runtime_command.push(command)
+                }
+            }
+            run_shell_managed(BackgroundJobStart { working_root, command: runtime_command, description: string_field(args, "description") ?? "", job_root: job_root.clone(), cancel_file }, bool_field(args, "run_in_background") ?? false, u64_field(args, "auto_background_after") ?? 0, u64_field(args, "timeout_ms") ?? 0)
         },
         "job_output" => background_job_output(job_root, string_field(args, "shell_id") ?? "", bool_field(args, "wait") ?? false),
         "job_kill" => kill_background_job(job_root, string_field(args, "shell_id") ?? ""),
