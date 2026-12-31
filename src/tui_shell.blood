@@ -236,6 +236,8 @@ priv struct TuiShellState {
     editor_visual_goal: u64 = 0,
     editor_visual_goal_active: bool = false,
     editor_scroll_offset: u64 = 0,
+    paste_stream_open: bool = false,
+    paste_stream_text: str = "",
     prompt_history: Vec<str> = [],
     prompt_history_index: i64 = -1,
     prompt_history_draft: str = "",
@@ -9235,62 +9237,82 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
     .Redraw
 }
 
+priv fn paste_span_has_end_marker(rx: [u8], off: u64, len: u64) -> bool {
+    let pos = off + len
+    pos + 6u64 <= rx.len() && rx[pos] == 0x1Bu8 && rx[pos + 1u64] == 0x5Bu8 && rx[pos + 2u64] == 0x32u8 && rx[pos + 3u64] == 0x30u8 && rx[pos + 4u64] == 0x31u8 && rx[pos + 5u64] == 0x7Eu8
+}
+
+priv fn tui_apply_paste_text(mut state: TuiShellState, raw: str) -> tui.Action {
+    let dialog_input_open = state.commands_dialog_open || state.mcp_arguments_dialog_open || state.sessions_dialog_open || state.models_dialog_open || state.api_key_dialog_open || state.compact_dialog_open
+    if !state.chat_focused && !dialog_input_open && !compact_inline_active(state) {
+        let clean = editor_upstream_sanitize_paste(raw)
+        if !clean.is_empty() {
+            let before_paste = state.input.text()
+            let _ = state.input.insert(clean)
+            tui_history_note_edit(mut state, before_paste)
+            state.editor_visual_goal = 0u64
+            state.editor_visual_goal_active = false
+        }
+        return .Redraw
+    }
+    if dialog_input_open {
+        let clean = dialog_upstream_sanitize_paste(raw)
+        if state.mcp_arguments_dialog_open {
+            let focused = state.mcp_argument_focused
+            if !clean.is_empty() && focused < state.mcp_argument_values.len() && focused < state.mcp_argument_cursors.len() {
+                let pasted = dialog_insert_paste_text(state.mcp_argument_values[focused], state.mcp_argument_cursors[focused], clean)
+                state.mcp_argument_values[focused] = pasted.0
+                state.mcp_argument_cursors[focused] = pasted.1
+                mcp_argument_refresh_overflow(mut state, focused)
+            }
+            return .Redraw
+        }
+        if state.sessions_dialog_open {
+            if !clean.is_empty() && state.sessions_mode == 1u64 {
+                let pasted = dialog_insert_paste_text(state.sessions_rename_input, state.sessions_rename_cursor, clean)
+                state.sessions_rename_input = pasted.0
+                state.sessions_rename_cursor = pasted.1
+            }
+            return .Redraw
+        }
+        if state.api_key_dialog_open {
+            if !clean.is_empty() && (state.api_key_state == 0u64 || state.api_key_state == 3u64) {
+                let pasted = dialog_insert_paste_text(state.api_key_input, state.api_key_input_cursor, clean)
+                state.api_key_input = pasted.0
+                state.api_key_input_cursor = pasted.1
+            }
+            return .Redraw
+        }
+        if state.compact_dialog_open {
+            if !clean.is_empty() {
+                let pasted = dialog_insert_paste_text(state.compact_instructions, state.compact_instructions_cursor, clean)
+                state.compact_instructions = pasted.0
+                state.compact_instructions_cursor = pasted.1
+            }
+            return .Redraw
+        }
+        return .Redraw
+    }
+    .None
+}
+
 priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<agent_events.PermissionDecision>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc } {
     if ev is .Paste { span } {
         let off = span.off.to_u64()
         let len = span.len.to_u64()
         if off <= rx.len() && len <= rx.len() - off {
-            let dialog_input_open = state.commands_dialog_open || state.mcp_arguments_dialog_open || state.sessions_dialog_open || state.models_dialog_open || state.api_key_dialog_open || state.compact_dialog_open
-            if !state.chat_focused && !dialog_input_open && !compact_inline_active(state) {
-                let raw = std.text.from_utf8_lossy(rx[off..off + len])
-                let clean = editor_upstream_sanitize_paste(raw)
-                if !clean.is_empty() {
-                    let before_paste = state.input.text()
-                    let _ = state.input.insert(clean)
-                    tui_history_note_edit(mut state, before_paste)
-                    state.editor_visual_goal = 0u64
-                    state.editor_visual_goal_active = false
-                }
-                return .Redraw
+            let chunk = std.text.from_utf8_lossy(rx[off..off + len])
+            let paste_end = paste_span_has_end_marker(rx, off, len)
+            if !state.paste_stream_open && paste_end {
+                return tui_apply_paste_text(mut state, chunk)
             }
-            if dialog_input_open {
-                let raw = std.text.from_utf8_lossy(rx[off..off + len])
-                let clean = dialog_upstream_sanitize_paste(raw)
-                if state.mcp_arguments_dialog_open {
-                    let focused = state.mcp_argument_focused
-                    if !clean.is_empty() && focused < state.mcp_argument_values.len() && focused < state.mcp_argument_cursors.len() {
-                        let pasted = dialog_insert_paste_text(state.mcp_argument_values[focused], state.mcp_argument_cursors[focused], clean)
-                        state.mcp_argument_values[focused] = pasted.0
-                        state.mcp_argument_cursors[focused] = pasted.1
-                        mcp_argument_refresh_overflow(mut state, focused)
-                    }
-                    return .Redraw
-                }
-                if state.sessions_dialog_open {
-                    if !clean.is_empty() && state.sessions_mode == 1u64 {
-                        let pasted = dialog_insert_paste_text(state.sessions_rename_input, state.sessions_rename_cursor, clean)
-                        state.sessions_rename_input = pasted.0
-                        state.sessions_rename_cursor = pasted.1
-                    }
-                    return .Redraw
-                }
-                if state.api_key_dialog_open {
-                    if !clean.is_empty() && (state.api_key_state == 0u64 || state.api_key_state == 3u64) {
-                        let pasted = dialog_insert_paste_text(state.api_key_input, state.api_key_input_cursor, clean)
-                        state.api_key_input = pasted.0
-                        state.api_key_input_cursor = pasted.1
-                    }
-                    return .Redraw
-                }
-                if state.compact_dialog_open {
-                    if !clean.is_empty() {
-                        let pasted = dialog_insert_paste_text(state.compact_instructions, state.compact_instructions_cursor, clean)
-                        state.compact_instructions = pasted.0
-                        state.compact_instructions_cursor = pasted.1
-                    }
-                    return .Redraw
-                }
-                return .Redraw
+            state.paste_stream_open = true
+            state.paste_stream_text.push(chunk)
+            if paste_end {
+                let raw = state.paste_stream_text.clone()
+                state.paste_stream_open = false
+                state.paste_stream_text = ""
+                return tui_apply_paste_text(mut state, raw)
             }
         }
         return .None
@@ -11013,6 +11035,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     }
     let run_config = tui.RunConfig { title: "Crush", mouse: initial_mouse_enabled }
     let rt = tui.Runtime.new<TuiShellMsg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), run_config)
+    rt.keys.cursor.options.streaming_paste = true
     let upstream_theme = rt.theme()
     upstream_theme.base = ui.tokens.PackedColor.default()
     upstream_theme.sunken = ui.tokens.PackedColor.default()
@@ -11988,6 +12011,14 @@ test "editor visual vertical target preserves softwrap column" {
     let moved = editor_visual_move_target(text, text.len(), 54u64, true, 0u64, false)
     assert moved.0 == 55u64
     assert moved.1 == 1u64
+}
+
+test "streaming paste end marker detection recognizes only the final chunk boundary" {
+    let final_rx = b"x\x1b[201~"
+    assert paste_span_has_end_marker(final_rx, 0u64, 1u64)
+    assert paste_span_has_end_marker(final_rx, 1u64, 0u64)
+    assert !paste_span_has_end_marker(final_rx, 0u64, 0u64)
+    assert !paste_span_has_end_marker(b"x\x1b[20", 0u64, 1u64)
 }
 
 test "editor paste sanitization matches upstream control lifecycle" {

@@ -20,6 +20,9 @@ CASES = {
     "snow60": {"paste": "☃" * 60},
     "wide30": {"paste": "🙂" * 30},
     "middle_insert": {"paste": "b", "type_first": "ac", "left_before_paste": True},
+    "chunk_ascii": {"chunks": ["\x1b[200~one\nsn", "ow", "man☃\x1b[201~"]},
+    "chunk_crlf": {"chunks": ["\x1b[200~a\r", "\nb\x1b[201~"]},
+    "chunk_invalid_utf8": {"chunk_hex": ["1b5b3230307e61e2", "98", "8380621b5b3230317e"]},
 }
 
 
@@ -31,6 +34,18 @@ def terminal_row(raw, row):
 def paste_text(session, text):
     payload = "\x1b[200~" + text + "\x1b[201~"
     subprocess.run(["tmux", "send-keys", "-t", session, "-l", payload], check=True, stdout=subprocess.DEVNULL)
+
+
+def paste_chunks(session, chunks):
+    for chunk in chunks:
+        subprocess.run(["tmux", "send-keys", "-t", session, "-l", chunk], check=True, stdout=subprocess.DEVNULL)
+        time.sleep(0.08)
+
+
+def paste_chunk_bytes(session, chunks):
+    for chunk in chunks:
+        subprocess.run([b"tmux", b"send-keys", b"-t", session.encode(), b"-l", chunk], check=True, stdout=subprocess.DEVNULL)
+        time.sleep(0.08)
 
 
 def run_case(binary, side, project, root, out_dir, case, spec):
@@ -45,7 +60,12 @@ def run_case(binary, side, project, root, out_dir, case, spec):
             bp.send(session, *list(spec["type_first"]))
         if spec.get("left_before_paste"):
             bp.send(session, "Left")
-        paste_text(session, spec["paste"])
+        if "chunks" in spec:
+            paste_chunks(session, spec["chunks"])
+        elif "chunk_hex" in spec:
+            paste_chunk_bytes(session, [bytes.fromhex(chunk) for chunk in spec["chunk_hex"]])
+        else:
+            paste_text(session, spec["paste"])
         time.sleep(0.3)
         state = cursor_state(session)
         raw = capture_sgr(session, out_dir / f"{side}-{case}.sgr.txt")
@@ -123,9 +143,9 @@ def main():
     report = {
         "date": "2026-12-31",
         "purpose": "Prove main-editor bracketed paste insertion and upstream paste sanitization against exact upstream revision " + UPSTREAM_SHA + ".",
-        "method": "Paired real tmux sessions at 60x30 with a deterministic local mock provider. Literal bracketed-paste bytes are injected into the pane. Static cases cover simple ASCII, LF, CRLF, bare CR, tabs plus C0 and CSI control input, sixty snowmen, thirty wide emoji, and insertion in the middle of existing text. Rows 24-26 are compared as canonical terminal cells plus SGR state and visible tmux cursor x/y/visibility is compared exactly. A final multiline paste is submitted and the complete provider chat-completion payload containing `one\\ntwo` is compared byte-for-byte after JSON decoding.",
+        "method": "Paired real tmux sessions at 60x30 with a deterministic local mock provider. Literal bracketed-paste bytes are injected into the pane. Static cases cover simple ASCII, LF, CRLF, bare CR, tabs plus C0 and CSI control input, sixty snowmen, thirty wide emoji, and insertion in the middle of existing text. Streaming cases send the bracketed payload as separate tmux writes with sleeps, covering ASCII continuation, a CRLF split across writes, and a snowman UTF-8 sequence split across writes plus a stray continuation byte. Rows 24-26 are compared as canonical terminal cells plus SGR state and visible tmux cursor x/y/visibility is compared exactly. A final multiline paste is submitted and the complete provider chat-completion payload containing `one\\ntwo` is compared byte-for-byte after JSON decoding.",
         "scope_limitations": [
-            "Only bounded paste payloads small enough to arrive as one terminal paste event are proven. Streaming chunks, invalid UTF-8 split across chunks, OSC/DCS paste variants, maximum-content limits, paste while dialogs/completions/chat focus/agent busy are open. Zero-width-joiner grapheme rendering is a known open mismatch, undo/redo interaction, mouse placement and pixel parity remain open.",
+            "Only the measured bounded and streaming paste shapes are proven. Other chunk boundaries, EOF-terminated paste, OSC/DCS paste variants, maximum-content limits, paste while dialogs/completions/chat focus/agent busy are open. Zero-width-joiner grapheme rendering is a known open mismatch, undo/redo interaction, mouse placement and pixel parity remain open.",
         ],
         "upstream_sha256": sha256(sys.argv[1]),
         "blood_sha256": sha256(sys.argv[2]),
