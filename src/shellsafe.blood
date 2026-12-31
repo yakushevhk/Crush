@@ -804,6 +804,7 @@ priv struct BlockToken {
     text: str = "",
     kind: u64 = 0,
     dynamic: bool = false,
+    exec_dynamic: bool = false,
 }
 
 priv struct BlockLex {
@@ -812,12 +813,13 @@ priv struct BlockLex {
     valid: bool = true,
 }
 
-priv fn push_block_word(mut tokens: Vec<BlockToken>, mut current: str, mut started: bool, mut dynamic: bool) {
+priv fn push_block_word(mut tokens: Vec<BlockToken>, mut current: str, mut started: bool, mut dynamic: bool, mut exec_dynamic: bool) {
     if started {
-        tokens.push(BlockToken { text: current.clone(), kind: TOK_WORD, dynamic })
+        tokens.push(BlockToken { text: current.clone(), kind: TOK_WORD, dynamic, exec_dynamic })
         current = ""
         started = false
         dynamic = false
+        exec_dynamic = false
     }
 }
 
@@ -865,12 +867,13 @@ priv fn lex_block_shell(command: str) -> BlockLex {
     let current = ""
     let started = false
     let dynamic = false
+    let exec_dynamic = false
     let valid = true
     let i: u64 = 0
     while i < command.len() {
         let b = command.byte(i)
         if ascii_space(b) {
-            push_block_word(mut tokens, mut current, mut started, mut dynamic)
+            push_block_word(mut tokens, mut current, mut started, mut dynamic, mut exec_dynamic)
             i += 1
             continue
         }
@@ -879,13 +882,13 @@ priv fn lex_block_shell(command: str) -> BlockLex {
             continue
         }
         if b == '\n' || b == ';' {
-            push_block_word(mut tokens, mut current, mut started, mut dynamic)
+            push_block_word(mut tokens, mut current, mut started, mut dynamic, mut exec_dynamic)
             tokens.push(BlockToken { text: if b == '\n' { "\n" } else { ";" }, kind: TOK_SEP })
             i += 1
             continue
         }
         if b == '&' {
-            push_block_word(mut tokens, mut current, mut started, mut dynamic)
+            push_block_word(mut tokens, mut current, mut started, mut dynamic, mut exec_dynamic)
             if i + 1 < command.len() && command.byte(i + 1) == '&' {
                 tokens.push(BlockToken { text: "&&", kind: TOK_SEP })
                 i += 2
@@ -896,7 +899,7 @@ priv fn lex_block_shell(command: str) -> BlockLex {
             continue
         }
         if b == '|' {
-            push_block_word(mut tokens, mut current, mut started, mut dynamic)
+            push_block_word(mut tokens, mut current, mut started, mut dynamic, mut exec_dynamic)
             if i + 1 < command.len() && command.byte(i + 1) == '|' {
                 tokens.push(BlockToken { text: "||", kind: TOK_SEP })
                 i += 2
@@ -910,11 +913,12 @@ priv fn lex_block_shell(command: str) -> BlockLex {
             continue
         }
         if b == '<' || b == '>' {
-            push_block_word(mut tokens, mut current, mut started, mut dynamic)
+            push_block_word(mut tokens, mut current, mut started, mut dynamic, mut exec_dynamic)
             if i + 1 < command.len() && command.byte(i + 1) == '(' {
                 let end = extract_substitution(command, i + 2, ')')
                 inners.push(command[i + 2..if end > i + 2 { end - 1 } else { end }].clone())
                 dynamic = true
+                exec_dynamic = true
                 started = true
                 i = end
             } else {
@@ -925,13 +929,13 @@ priv fn lex_block_shell(command: str) -> BlockLex {
             continue
         }
         if b == '(' {
-            push_block_word(mut tokens, mut current, mut started, mut dynamic)
+            push_block_word(mut tokens, mut current, mut started, mut dynamic, mut exec_dynamic)
             tokens.push(BlockToken { text: "(", kind: TOK_LPAREN })
             i += 1
             continue
         }
         if b == ')' {
-            push_block_word(mut tokens, mut current, mut started, mut dynamic)
+            push_block_word(mut tokens, mut current, mut started, mut dynamic, mut exec_dynamic)
             tokens.push(BlockToken { text: ")", kind: TOK_RPAREN })
             i += 1
             continue
@@ -966,6 +970,7 @@ priv fn lex_block_shell(command: str) -> BlockLex {
                     let end = extract_substitution(command, i + 2, ')')
                     inners.push(command[i + 2..if end > i + 2 { end - 1 } else { end }].clone())
                     dynamic = true
+                    exec_dynamic = true
                     i = end
                     continue
                 }
@@ -973,6 +978,7 @@ priv fn lex_block_shell(command: str) -> BlockLex {
                     let end = extract_substitution(command, i + 1, '`')
                     inners.push(command[i + 1..if end > i + 1 { end - 1 } else { end }].clone())
                     dynamic = true
+                    exec_dynamic = true
                     i = end
                     continue
                 }
@@ -992,6 +998,7 @@ priv fn lex_block_shell(command: str) -> BlockLex {
             if i + 1 < command.len() && command.byte(i + 1) == '(' {
                 let end = extract_substitution(command, i + 2, ')')
                 inners.push(command[i + 2..if end > i + 2 { end - 1 } else { end }].clone())
+                exec_dynamic = true
                 i = end
             } else {
                 i += 1
@@ -1005,6 +1012,7 @@ priv fn lex_block_shell(command: str) -> BlockLex {
         }
         if b == '`' {
             dynamic = true
+            exec_dynamic = true
             started = true
             let end = extract_substitution(command, i + 1, '`')
             inners.push(command[i + 1..if end > i + 1 { end - 1 } else { end }].clone())
@@ -1021,7 +1029,7 @@ priv fn lex_block_shell(command: str) -> BlockLex {
         started = true
         i = push_command_char(mut current, command, i)
     }
-    push_block_word(mut tokens, mut current, mut started, mut dynamic)
+    push_block_word(mut tokens, mut current, mut started, mut dynamic, mut exec_dynamic)
     BlockLex { tokens, inners, valid }
 }
 
@@ -1325,10 +1333,14 @@ priv fn wrapper_path_only(args: Vec<str>) -> bool {
     true
 }
 
-priv fn analyze_block_invocation(args: Vec<str>, first_dynamic: bool, depth: u64, blocked: Vec<str>) -> ShellCommandCheck {
+priv fn analyze_block_invocation(args: Vec<str>, first_dynamic: bool, substitution_dynamic: bool, depth: u64, blocked: Vec<str>) -> ShellCommandCheck {
     let check = ShellCommandCheck {}
     if args.len() == 0 || depth > 16u64 { return check }
-    if first_dynamic { check.vague = "expansion in command name" }
+    if first_dynamic {
+        check.vague = "expansion in command name"
+    } else if substitution_dynamic {
+        check.vague = "substitution in arguments"
+    }
     let resolved = resolve_wrappers(args)
     if resolved.opaque {
         check.hidden = true
@@ -1353,12 +1365,29 @@ priv fn analyze_block_invocation(args: Vec<str>, first_dynamic: bool, depth: u64
     check
 }
 
+priv fn redirect_process_substitution_present(command: str) -> bool {
+    let i: u64 = 0
+    while i < command.len() {
+        let b = command.byte(i)
+        if b != '<' && b != '>' {
+            i += 1
+            continue
+        }
+        let j = i + 1
+        while j < command.len() && (command.byte(j) == ' ' || command.byte(j) == '\t') { j += 1 }
+        if j + 1 < command.len() && command.byte(j) == b && command.byte(j + 1) == '(' { return true }
+        i += 1
+    }
+    false
+}
+
 pub fn analyze_block_command_depth_with(command: str, depth: u64, blocked: Vec<str>) -> ShellCommandCheck {
     let result = ShellCommandCheck {}
     if depth > 16u64 { return result }
     let lexed = lex_block_shell(command)
     if !lexed.valid { return result }
     let current: Vec<BlockToken> = []
+    let substitution_dynamic = false
     let at_command = true
     let skip_next = false
     for token in lexed.tokens {
@@ -1367,8 +1396,9 @@ pub fn analyze_block_command_depth_with(command: str, depth: u64, blocked: Vec<s
                 let words: Vec<str> = []
                 let dynamic_first = current.len() > 0 && current[0].dynamic
                 for part in current { words.push(part.text.clone()) }
-                merge_check(mut result, analyze_block_invocation(words, dynamic_first, depth, blocked))
+                merge_check(mut result, analyze_block_invocation(words, dynamic_first, substitution_dynamic, depth, blocked))
                 current = []
+                substitution_dynamic = false
             }
             skip_next = true
             continue
@@ -1378,8 +1408,9 @@ pub fn analyze_block_command_depth_with(command: str, depth: u64, blocked: Vec<s
                 let words: Vec<str> = []
                 let dynamic_first = current.len() > 0 && current[0].dynamic
                 for part in current { words.push(part.text.clone()) }
-                merge_check(mut result, analyze_block_invocation(words, dynamic_first, depth, blocked))
+                merge_check(mut result, analyze_block_invocation(words, dynamic_first, substitution_dynamic, depth, blocked))
                 current = []
+                substitution_dynamic = false
             }
             at_command = true
             skip_next = false
@@ -1390,8 +1421,9 @@ pub fn analyze_block_command_depth_with(command: str, depth: u64, blocked: Vec<s
                 let words: Vec<str> = []
                 let dynamic_first = current.len() > 0 && current[0].dynamic
                 for part in current { words.push(part.text.clone()) }
-                merge_check(mut result, analyze_block_invocation(words, dynamic_first, depth, blocked))
+                merge_check(mut result, analyze_block_invocation(words, dynamic_first, substitution_dynamic, depth, blocked))
                 current = []
+                substitution_dynamic = false
             }
             at_command = false
             continue
@@ -1403,6 +1435,7 @@ pub fn analyze_block_command_depth_with(command: str, depth: u64, blocked: Vec<s
         }
         if at_command && is_assignment_word(token.text) { continue }
         if at_command && token.text == "time" { continue }
+        if current.len() > 0 && token.exec_dynamic { substitution_dynamic = true }
         current.push(token.clone())
         at_command = false
     }
@@ -1410,10 +1443,13 @@ pub fn analyze_block_command_depth_with(command: str, depth: u64, blocked: Vec<s
         let words: Vec<str> = []
         let dynamic_first = current.len() > 0 && current[0].dynamic
         for part in current { words.push(part.text.clone()) }
-        merge_check(mut result, analyze_block_invocation(words, dynamic_first, depth, blocked))
+        merge_check(mut result, analyze_block_invocation(words, dynamic_first, substitution_dynamic, depth, blocked))
     }
     for inner in lexed.inners {
         merge_check(mut result, analyze_block_command_depth_with(inner, depth + 1, blocked))
+    }
+    if result.vague.is_empty() && redirect_process_substitution_present(command) {
+        result.vague = "process substitution in redirect position"
     }
     if result.names.len() > 0 {
         let reason = std.text.join(result.names, ", ")
@@ -1578,6 +1614,15 @@ test "upstream dangerous command analysis covers names wrappers and substitution
     assert !analyze_block_command("go test ./...").matched
     assert analyze_block_command("CMD=curl; $$CMD x").reason == "expansion in command name"
     assert !analyze_block_command("CMD=curl; $$CMD x").matched
+    assert analyze_block_command("$$CMD x").reason == "expansion in command name"
+    assert analyze_block_command("echo $$HOME/$$USER").reason == ""
+    assert analyze_block_command("echo $(date)").reason == "substitution in arguments"
+    assert analyze_block_command("echo \"$(date)\"").reason == "substitution in arguments"
+    assert analyze_block_command("echo `date`").reason == "substitution in arguments"
+    assert analyze_block_command("cat <(date)").reason == "substitution in arguments"
+    assert analyze_block_command("echo hi > >(date)").reason == "process substitution in redirect position"
+    assert analyze_block_command("cat < <(echo hello)").reason == "process substitution in redirect position"
+    assert analyze_block_command("echo data > >(curl x)").names.contains("curl")
     assert analyze_block_command("env -S 'echo ok'").wrappers.len() == 1u64
     assert analyze_block_command("env -S 'echo ok'").wrappers[0] == ["env", "-S", "echo ok"]
 }

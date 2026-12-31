@@ -13,11 +13,15 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from cell_sgr_compare import canonical_cell, parse_cells
+
 UPSTREAM_SHA = "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
 CASES = {
     "dynamic_bare_name": {"command": "CMD=curl; $CMD x", "approval_key": "a"},
     "hidden_opaque_env": {"command": "env -S 'echo ok'; W=-S; env $W 'echo no'", "approval_key": "a"},
     "dynamic_enter_defaults_to_deny": {"command": "CMD=curl; $CMD x", "approval_key": "Enter"},
+    "substitution_enter_defaults_to_deny": {"command": "echo $(date)", "approval_key": "Enter"},
+    "process_redirect_enter_defaults_to_deny": {"command": "echo hi > >(date)", "approval_key": "Enter"},
 }
 
 
@@ -32,6 +36,79 @@ def capture(session, path):
     pathlib.Path(str(path).replace(".sgr.txt", ".sgr.plain.txt")).write_text(plain)
     return plain
 
+
+
+
+def permission_dialog_compare(out_dir, case_name):
+    def load(side):
+        raw_path = out_dir / f"{side}-{case_name}-prompt.sgr.txt"
+        plain_path = out_dir / f"{side}-{case_name}-prompt.sgr.plain.txt"
+        raw = raw_path.read_text(errors="replace").splitlines()
+        plain = plain_path.read_text(errors="replace").splitlines()
+        try:
+            title = next(index for index, line in enumerate(plain) if "Permission Required" in line)
+            top = max(index for index in range(title) if "╭" in plain[index])
+            bottom = next(index for index in range(title, len(plain)) if "╰" in plain[index])
+            left = plain[top].find("╭")
+            right = plain[title].rfind("│")
+        except StopIteration:
+            return None
+        rows = []
+        for index in range(top, bottom + 1):
+            cells = parse_cells(raw[index])
+            rows.append(cells[left:right + 1])
+        return {"rows": rows, "geometry": (top, bottom, left, right)}
+
+    upstream = load("upstream")
+    blood = load("blood")
+    if upstream is None or blood is None:
+        return {"rows": 999, "cells": 999, "details": [{"error": "permission dialog region missing"}]}
+    details = []
+    total = 0
+    row_count = max(len(upstream["rows"]), len(blood["rows"]))
+    for row in range(row_count):
+        left_rows = upstream["rows"][row] if row < len(upstream["rows"]) else []
+        right_rows = blood["rows"][row] if row < len(blood["rows"]) else []
+        mismatches = []
+        for col in range(max(len(left_rows), len(right_rows))):
+            upstream_cell = left_rows[col] if col < len(left_rows) else (" ", {})
+            blood_cell = right_rows[col] if col < len(right_rows) else (" ", {})
+            if canonical_cell(upstream_cell) != canonical_cell(blood_cell):
+                mismatches.append({"col": col, "upstream": repr(canonical_cell(upstream_cell)), "blood": repr(canonical_cell(blood_cell))})
+        if mismatches:
+            details.append({"row": row, "count": len(mismatches), "cells": mismatches[:8]})
+            total += len(mismatches)
+    if upstream["geometry"] != blood["geometry"]:
+        total += 1
+        details.append({"error": "dialog geometry mismatch", "upstream": upstream["geometry"], "blood": blood["geometry"]})
+    return {"rows": len(details), "cells": total, "details": details[:10]}
+
+def warning_reasons(screen):
+    lines = screen.splitlines()
+    reasons = []
+    for index, line in enumerate(lines):
+        if "Potentially dangerous:" not in line:
+            continue
+        first = line.split("Potentially dangerous:", 1)[1]
+        if "│" in first:
+            first = first.rsplit("│", 1)[0]
+        reason = first.strip()
+        cursor = index + 1
+        while cursor < len(lines):
+            continuation = lines[cursor]
+            if "│" not in continuation:
+                break
+            left = continuation.find("│")
+            right = continuation.rfind("│")
+            if right <= left:
+                break
+            content = continuation[left + 1:right].strip()
+            if not content:
+                break
+            reason += " " + content
+            cursor += 1
+        reasons.append(reason)
+    return reasons
 
 def normalize_value(value, project, data, port):
     text = json.dumps(value, sort_keys=True, separators=(",", ":"))
@@ -125,6 +202,7 @@ def run_case(side, binary, case_name, command, fixture_root, out_dir, approval_k
         return {
             "prompt_visible": "Permission Required" in prompt_screen,
             "danger_warning_visible": "Potentially dangerous:" in prompt_screen,
+            "danger_warnings": warning_reasons(prompt_screen),
             "completed": "runtime-complete" in final_screen,
             "final_screen": final_screen,
             "continuation_payloads": continuation_payloads,
@@ -151,16 +229,19 @@ def main():
             command = spec["command"]
             up = run_case("upstream", upstream, case_name, command, fixture_root, out_dir, spec["approval_key"])
             bl = run_case("blood", blood, case_name, command, fixture_root, out_dir, spec["approval_key"])
+            dialog_compare = permission_dialog_compare(out_dir, case_name)
             comparisons = {
                 "prompt_exact": up["prompt_visible"] and bl["prompt_visible"],
+                "dialog_canonical_cell_sgr_exact": dialog_compare["rows"] == 0 and dialog_compare["cells"] == 0,
                 "danger_warning_exact": up["danger_warning_visible"] == bl["danger_warning_visible"],
+                "danger_reason_exact": up["danger_warnings"] == bl["danger_warnings"],
                 "completion_exact": up["completed"] == bl["completed"],
                 "continuation_count_exact": len(up["continuation_payloads"]) == len(bl["continuation_payloads"]),
                 "tool_results_exact": up["tool_results"] == bl["tool_results"],
                 "continuation_wire_exact": up["continuation_payloads"] == bl["continuation_payloads"],
                 "no_server_errors": not up["errors"] and not bl["errors"],
             }
-            cases[case_name] = {"upstream": {k: v for k, v in up.items() if k != "final_screen"}, "blood": {k: v for k, v in bl.items() if k != "final_screen"}, "comparisons": comparisons, "passed": all(comparisons.values())}
+            cases[case_name] = {"upstream": {k: v for k, v in up.items() if k != "final_screen"}, "blood": {k: v for k, v in bl.items() if k != "final_screen"}, "dialog_canonical": dialog_compare, "comparisons": comparisons, "passed": all(comparisons.values())}
     finally:
         shutil.rmtree(fixture_root, ignore_errors=True)
     report = {
@@ -170,7 +251,7 @@ def main():
         "blood_binary": str(blood),
         "blood_sha256": hashlib.sha256(blood.read_bytes()).hexdigest(),
         "purpose": "Prove runtime shell block enforcement after approval against exact upstream revision " + UPSTREAM_SHA + ".",
-        "method": "Approve dynamically revealing shell lines in fullscreen normal mode (or press Enter for the dangerous-default denial case), then compare continuation provider wires and exact tool-result objects after normalizing only project/data/port values.",
+        "method": "Approve dynamically revealing shell lines in fullscreen normal mode (or press Enter for dangerous-default denial cases), then compare danger reasons, cropped permission-dialog canonical cell+SGR state, continuation provider wires, and exact tool-result objects after normalizing only project/data/port values.",
         "cases": cases,
         "passed": all(result["passed"] for result in cases.values()),
     }

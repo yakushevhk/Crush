@@ -1,6 +1,6 @@
 {
   "blood_binary": "/tmp/crush-blood-perm2",
-  "blood_sha256": "5c7f9556ad5340bc427dd6a5498bf98eaee1c523e5552e85b92e51d11845f7e4",
+  "blood_sha256": "c5164a7bd04cbb305cfbc531f1d5f59e66dfd5f9e93f4a35f07db3a12fe3c14e",
   "cases": {
     "dynamic_bare_name": {
       "blood": {
@@ -777,6 +777,9 @@
           }
         ],
         "danger_warning_visible": true,
+        "danger_warnings": [
+          "expansion in command name"
+        ],
         "errors": [],
         "prompt_visible": true,
         "provider_requests": 3,
@@ -792,10 +795,17 @@
         "completion_exact": true,
         "continuation_count_exact": true,
         "continuation_wire_exact": true,
+        "danger_reason_exact": true,
         "danger_warning_exact": true,
+        "dialog_canonical_cell_sgr_exact": true,
         "no_server_errors": true,
         "prompt_exact": true,
         "tool_results_exact": true
+      },
+      "dialog_canonical": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
       },
       "passed": true,
       "upstream": {
@@ -1572,6 +1582,9 @@
           }
         ],
         "danger_warning_visible": true,
+        "danger_warnings": [
+          "expansion in command name"
+        ],
         "errors": [],
         "prompt_visible": true,
         "provider_requests": 3,
@@ -1589,6 +1602,9 @@
         "completed": false,
         "continuation_payloads": [],
         "danger_warning_visible": true,
+        "danger_warnings": [
+          "expansion in command name"
+        ],
         "errors": [],
         "prompt_visible": true,
         "provider_requests": 2,
@@ -1598,16 +1614,26 @@
         "completion_exact": true,
         "continuation_count_exact": true,
         "continuation_wire_exact": true,
+        "danger_reason_exact": true,
         "danger_warning_exact": true,
+        "dialog_canonical_cell_sgr_exact": true,
         "no_server_errors": true,
         "prompt_exact": true,
         "tool_results_exact": true
+      },
+      "dialog_canonical": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
       },
       "passed": true,
       "upstream": {
         "completed": false,
         "continuation_payloads": [],
         "danger_warning_visible": true,
+        "danger_warnings": [
+          "expansion in command name"
+        ],
         "errors": [],
         "prompt_visible": true,
         "provider_requests": 2,
@@ -2389,6 +2415,9 @@
           }
         ],
         "danger_warning_visible": true,
+        "danger_warnings": [
+          "env hides the command it runs"
+        ],
         "errors": [],
         "prompt_visible": true,
         "provider_requests": 3,
@@ -2404,10 +2433,17 @@
         "completion_exact": true,
         "continuation_count_exact": true,
         "continuation_wire_exact": true,
+        "danger_reason_exact": true,
         "danger_warning_exact": true,
+        "dialog_canonical_cell_sgr_exact": true,
         "no_server_errors": true,
         "prompt_exact": true,
         "tool_results_exact": true
+      },
+      "dialog_canonical": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
       },
       "passed": true,
       "upstream": {
@@ -3184,6 +3220,9 @@
           }
         ],
         "danger_warning_visible": true,
+        "danger_warnings": [
+          "env hides the command it runs"
+        ],
         "errors": [],
         "prompt_visible": true,
         "provider_requests": 3,
@@ -3194,6 +3233,92 @@
             "tool_call_id": "runtimecall_1"
           }
         ]
+      }
+    },
+    "process_redirect_enter_defaults_to_deny": {
+      "blood": {
+        "completed": false,
+        "continuation_payloads": [],
+        "danger_warning_visible": true,
+        "danger_warnings": [
+          "process substitution in redirect position"
+        ],
+        "errors": [],
+        "prompt_visible": true,
+        "provider_requests": 2,
+        "tool_results": []
+      },
+      "comparisons": {
+        "completion_exact": true,
+        "continuation_count_exact": true,
+        "continuation_wire_exact": true,
+        "danger_reason_exact": true,
+        "danger_warning_exact": true,
+        "dialog_canonical_cell_sgr_exact": true,
+        "no_server_errors": true,
+        "prompt_exact": true,
+        "tool_results_exact": true
+      },
+      "dialog_canonical": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
+      },
+      "passed": true,
+      "upstream": {
+        "completed": false,
+        "continuation_payloads": [],
+        "danger_warning_visible": true,
+        "danger_warnings": [
+          "process substitution in redirect position"
+        ],
+        "errors": [],
+        "prompt_visible": true,
+        "provider_requests": 2,
+        "tool_results": []
+      }
+    },
+    "substitution_enter_defaults_to_deny": {
+      "blood": {
+        "completed": false,
+        "continuation_payloads": [],
+        "danger_warning_visible": true,
+        "danger_warnings": [
+          "substitution in arguments"
+        ],
+        "errors": [],
+        "prompt_visible": true,
+        "provider_requests": 2,
+        "tool_results": []
+      },
+      "comparisons": {
+        "completion_exact": true,
+        "continuation_count_exact": true,
+        "continuation_wire_exact": true,
+        "danger_reason_exact": true,
+        "danger_warning_exact": true,
+        "dialog_canonical_cell_sgr_exact": true,
+        "no_server_errors": true,
+        "prompt_exact": true,
+        "tool_results_exact": true
+      },
+      "dialog_canonical": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
+      },
+      "passed": true,
+      "upstream": {
+        "completed": false,
+        "continuation_payloads": [],
+        "danger_warning_visible": true,
+        "danger_warnings": [
+          "substitution in arguments"
+        ],
+        "errors": [],
+        "prompt_visible": true,
+        "provider_requests": 2,
+        "tool_results": []
       }
     }
   },
