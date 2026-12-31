@@ -1,0 +1,213 @@
+/// Shared line-diff primitives used by tool metadata and terminal rendering.
+/// They intentionally mirror go-udiff's three-context-line hunk grouping for
+/// ordinary line-oriented text files.
+namespace crush
+
+pub fn diff_content_lines(text: str) -> Vec<str> {
+    let lines = text.split("\n")
+    while lines.len() > 0u64 && lines[lines.len() - 1u64].is_empty() {
+        let _ = lines.remove(lines.len() - 1u64) ?? ""
+    }
+    lines
+}
+
+pub struct DiffLineOp {
+    pub kind: str = "",
+    pub content: str = "",
+    pub before_line: u64 = 0,
+    pub after_line: u64 = 0,
+    pub before_pos: u64 = 0,
+    pub after_pos: u64 = 0,
+}
+
+priv fn diff_matrix_index(row: u64, col: u64, width: u64) -> u64 {
+    row * width + col
+}
+
+/// Build line operations with a longest-common-subsequence dynamic program.
+/// This matches upstream's minimal line-edit shape for ordinary source files;
+/// pathological repeated-line ties can still differ from go-udiff's exact
+/// Myers tie-breaking, and very large files fall back to the documented
+/// prefix/suffix approximation below rather than allocating quadratic memory.
+pub fn diff_line_operations(old_lines: Vec<str>, new_lines: Vec<str>) -> Vec<DiffLineOp> {
+    let ops: Vec<DiffLineOp> = []
+    let n = old_lines.len()
+    let m = new_lines.len()
+    let width = m + 1u64
+    if (n + 1u64) * width > 4_000_000u64 {
+        // Large-file fallback: preserve the common edges as equal operations
+        // and the whole middle as one replacement. The caller documents this
+        // as partial rather than silently claiming complete upstream parity.
+        let prefix = 0u64
+        while prefix < n && prefix < m && old_lines[prefix] == new_lines[prefix] { prefix += 1u64 }
+        let suffix = 0u64
+        while suffix < n - prefix && suffix < m - prefix && old_lines[n - 1u64 - suffix] == new_lines[m - 1u64 - suffix] { suffix += 1u64 }
+        for i in 0u64..prefix {
+            ops.push(DiffLineOp { kind: "equal", content: old_lines[i].clone(), before_line: i + 1u64, after_line: i + 1u64, before_pos: i + 1u64, after_pos: i + 1u64 })
+        }
+        for i in prefix..n - suffix {
+            ops.push(DiffLineOp { kind: "delete", content: old_lines[i].clone(), before_line: i + 1u64, before_pos: i + 1u64, after_pos: prefix + 1u64 })
+        }
+        for j in prefix..m - suffix {
+            ops.push(DiffLineOp { kind: "insert", content: new_lines[j].clone(), after_line: j + 1u64, before_pos: prefix + 1u64, after_pos: j + 1u64 })
+        }
+        for i in n - suffix..n {
+            let j = m - (n - i)
+            ops.push(DiffLineOp { kind: "equal", content: old_lines[i].clone(), before_line: i + 1u64, after_line: j + 1u64, before_pos: i + 1u64, after_pos: j + 1u64 })
+        }
+        return ops
+    }
+    let dp = Vec.filled((n + 1u64) * width, 0u64)
+    let ii = n
+    while ii > 0u64 {
+        ii -= 1u64
+        let jj = m
+        while jj > 0u64 {
+            jj -= 1u64
+            let at = diff_matrix_index(ii, jj, width)
+            if old_lines[ii] == new_lines[jj] {
+                dp[at] = dp[diff_matrix_index(ii + 1u64, jj + 1u64, width)] + 1u64
+            } else {
+                let delete_len = dp[diff_matrix_index(ii + 1u64, jj, width)]
+                let insert_len = dp[diff_matrix_index(ii, jj + 1u64, width)]
+                dp[at] = if delete_len >= insert_len { delete_len } else { insert_len }
+            }
+        }
+    }
+    let i = 0u64
+    let j = 0u64
+    while i < n && j < m {
+        if old_lines[i] == new_lines[j] {
+            ops.push(DiffLineOp { kind: "equal", content: old_lines[i].clone(), before_line: i + 1u64, after_line: j + 1u64, before_pos: i + 1u64, after_pos: j + 1u64 })
+            i += 1u64
+            j += 1u64
+        } else if dp[diff_matrix_index(i + 1u64, j, width)] >= dp[diff_matrix_index(i, j + 1u64, width)] {
+            ops.push(DiffLineOp { kind: "delete", content: old_lines[i].clone(), before_line: i + 1u64, before_pos: i + 1u64, after_pos: j + 1u64 })
+            i += 1u64
+        } else {
+            ops.push(DiffLineOp { kind: "insert", content: new_lines[j].clone(), after_line: j + 1u64, before_pos: i + 1u64, after_pos: j + 1u64 })
+            j += 1u64
+        }
+    }
+    while i < n {
+        ops.push(DiffLineOp { kind: "delete", content: old_lines[i].clone(), before_line: i + 1u64, before_pos: i + 1u64, after_pos: j + 1u64 })
+        i += 1u64
+    }
+    while j < m {
+        ops.push(DiffLineOp { kind: "insert", content: new_lines[j].clone(), after_line: j + 1u64, before_pos: i + 1u64, after_pos: j + 1u64 })
+        j += 1u64
+    }
+    ops
+}
+
+
+/// Split text into physical lines while retaining each line's terminating
+/// newline. Keeping the terminator is required for exact unified diffs: a
+/// change that only adds or removes the final newline is still a real edit.
+pub fn diff_lines_keep_endings(text: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    let start = 0u64
+    let pos = 0u64
+    while pos < text.len() {
+        if text.byte(pos) == 10u8 {
+            let end = pos + 1u64
+            lines.push(text[start..end].clone())
+            start = end
+        }
+        pos += 1u64
+    }
+    if start < text.len() { lines.push(text[start..text.len()].clone()) }
+    lines
+}
+
+priv fn push_diff_range_header(mut out: str, sign: str, start: u64, count: u64) {
+    out.push(" ")
+    out.push(sign)
+    if count > 1u64 {
+        out.push_u64(start)
+        out.push(",")
+        out.push_u64(count)
+    } else if start == 1u64 && count == 0u64 {
+        // Match the odd GNU diff -u empty-file edge case preserved by go-udiff.
+        out.push("0,0")
+    } else {
+        out.push_u64(start)
+    }
+}
+
+priv fn push_unified_diff_line(mut out: str, sign: str, content: str) {
+    out.push(sign)
+    out.push(content)
+    if !content.ends_with("\n") {
+        out.push("\n\\ No newline at end of file\n")
+    }
+}
+
+/// Generate the compact unified patch stored in upstream write/edit tool
+/// metadata, including its addition/removal counts. The line-operation engine
+/// is the same LCS implementation used by the terminal diff renderer; highly
+/// pathological repeated-line ties can therefore still differ from go-udiff's
+/// exact Myers tie-breaking, as documented in the parity matrix.
+pub fn generate_unified_diff(before_content: str, after_content: str, file_name: str) -> (str, u64, u64) {
+    if before_content == after_content { return ("", 0u64, 0u64) }
+    let label = if file_name.starts_with("/") { file_name[1u64..file_name.len()].clone() } else { file_name.clone() }
+    let ops = diff_line_operations(diff_lines_keep_endings(before_content), diff_lines_keep_endings(after_content))
+    let change_positions: Vec<u64> = []
+    for i in 0u64..ops.len() {
+        if ops[i].kind != "equal" { change_positions.push(i) }
+    }
+    if change_positions.is_empty() { return ("", 0u64, 0u64) }
+    let out = "--- a/$label\n+++ b/$label\n"
+    let additions = 0u64
+    let removals = 0u64
+    let group_index = 0u64
+    while group_index < change_positions.len() {
+        let group_start = change_positions[group_index]
+        let group_end = change_positions[group_index]
+        let next_index = group_index + 1u64
+        while next_index < change_positions.len() {
+            let candidate = change_positions[next_index]
+            let equal_gap = candidate - group_end - 1u64
+            if equal_gap > 6u64 { break }
+            group_end = candidate
+            next_index += 1u64
+        }
+        group_index = next_index
+        let row_start = if group_start > 3u64 { group_start - 3u64 } else { 0u64 }
+        let row_end = if group_end + 4u64 < ops.len() { group_end + 4u64 } else { ops.len() }
+        let old_count = 0u64
+        let new_count = 0u64
+        let old_start = 0u64
+        let new_start = 0u64
+        for op_index in row_start..row_end {
+            let op = ops[op_index]
+            if op.kind != "insert" { old_count += 1u64 }
+            if op.kind != "delete" { new_count += 1u64 }
+            if old_start == 0u64 {
+                old_start = if op.before_line > 0u64 { op.before_line } else { op.before_pos }
+            }
+            if new_start == 0u64 {
+                new_start = if op.after_line > 0u64 { op.after_line } else { op.after_pos }
+            }
+        }
+        if old_start == 0u64 { old_start = 1u64 }
+        if new_start == 0u64 { new_start = 1u64 }
+        out.push("@@")
+        push_diff_range_header(mut out, "-", old_start, old_count)
+        push_diff_range_header(mut out, "+", new_start, new_count)
+        out.push(" @@\n")
+        for op_index in row_start..row_end {
+            let op = ops[op_index]
+            if op.kind == "equal" {
+                push_unified_diff_line(mut out, " ", op.content)
+            } else if op.kind == "delete" {
+                removals += 1u64
+                push_unified_diff_line(mut out, "-", op.content)
+            } else {
+                additions += 1u64
+                push_unified_diff_line(mut out, "+", op.content)
+            }
+        }
+    }
+    (out, additions, removals)
+}
