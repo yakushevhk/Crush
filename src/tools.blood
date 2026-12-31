@@ -1223,40 +1223,112 @@ priv fn http_status_text(status: u16) -> str {
 
 priv fn fetch_timeout_ms(timeout_seconds: u64) -> u64 {
     if timeout_seconds == 0u64 { return 30_000u64 }
-    if timeout_seconds > 120u64 { return 120_000u64 }
-    timeout_seconds * 1000u64
+    let context_ms = if timeout_seconds > 120u64 { 120_000u64 } else { timeout_seconds * 1000u64 }
+    if context_ms < 30_000u64 { context_ms } else { 30_000u64 }
 }
 
 /// Retrieve an HTTP(S) URL as UTF-8 text using the upstream fetch display
 /// formats. Exact secret redaction and token-boundary pre-read slack remain
 /// disclosed gaps.
-pub fn fetch_url(url: str, format: str, timeout_seconds: u64) -> ToolResult needs { http.Client } {
+pub fn fetch_url(url: str, format: str, timeout_seconds: u64) -> ToolResult needs { http.Client, std.sys.Clock } {
     if url.is_empty() { return err("URL parameter is required") }
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return err("URL must start with http:// or https://")
+    }
+    let malformed = go_url_request_error(url)
+    if !malformed.is_empty() {
+        return err("Failed to create request: $malformed")
     }
     let selected = if format.is_empty() { "markdown" } else { format.lower() }
     if selected != "text" && selected != "markdown" && selected != "html" {
         return err("Format must be one of: text, markdown, html")
     }
+    let total_ms = fetch_timeout_ms(timeout_seconds)
+    let fetch_started_ns = std.time.wall_ns()
     try {
-        let total_ms = fetch_timeout_ms(timeout_seconds)
-        let options = http.RequestOptions {
-            headers: [("User-Agent", "crush/1.0")],
-            timeout: .Some(http.ClientTimeout { connect_ms: total_ms, headers_ms: 0, total_ms, idle_ms: 0 }),
-            max_response_bytes: .Some(106_496u64),
+        let final_status: u16 = 0
+        let final_headers = http.ClientHeaders.new()
+        let bytes: Vec<u8> = []
+        loop (current_url: str = url.clone(), redirect_count: u64 = 0u64) {
+            let elapsed_ms = (std.time.wall_ns() - fetch_started_ns) / 1_000_000
+            let remaining_ms = if elapsed_ms >= total_ms.to_i64() { 1i64 } else { total_ms.to_i64() - elapsed_ms }
+            let options = http.RequestOptions {
+                headers: [("User-Agent", "crush/1.0")],
+                timeout: .Some(http.ClientTimeout { connect_ms: total_ms, headers_ms: 0, total_ms: remaining_ms.to_u64(), idle_ms: 0 }),
+                max_response_bytes: .Some(106_496u64),
+            }
+            let req0 = http.ClientRequest.get(current_url)
+            let req = try { req0.with_options(options)? } catch {
+                http.InvalidHeader.EmptyName => return err("Failed to create request"),
+                http.InvalidHeader.BadNameByte { .. } => return err("Failed to create request"),
+                http.InvalidHeader.BadValueByte { .. } => return err("Failed to create request"),
+                http.InvalidHeader.EmptyBearerToken => return err("Failed to create request"),
+            }
+            let opened = http.Client.open(req)?
+            let (status, headers, body) = http.OpenedResponse.into_parts(move opened)
+            let is_redirect = status == 301u16 || status == 302u16 || status == 303u16 || status == 307u16 || status == 308u16
+            let location = if is_redirect { headers.get("location") ?? "" } else { "" }
+            if is_redirect && !location.is_empty() {
+                http.Client.close_body_quiet(move body)
+                let next_redirect_count = redirect_count + 1u64
+                if next_redirect_count >= 10u64 {
+                    return err("Failed to fetch URL: Get \"$location\": stopped after 10 redirects")
+                }
+                let base = try { http.parse_url(current_url)? } catch {
+                    http.BadUrl { .. } => return err("Failed to fetch URL"),
+                }
+                let next = try { http.resolve_location(base, location)? } catch {
+                    http.FetchError.BadRedirect { why } => return err("Failed to fetch URL: $why"),
+                    http.FetchError.BadUrl { .. }
+                    | http.FetchError.Insecure { .. }
+                    | http.FetchError.NoAddress { .. }
+                    | http.FetchError.BadAddress { .. }
+                    | http.FetchError.UnsupportedAddress { .. }
+                    | http.FetchError.PrivateAddress { .. }
+                    | http.FetchError.Timeout { .. }
+                    | http.FetchError.Cancelled { .. }
+                    | http.FetchError.Network { .. }
+                    | http.FetchError.Tls { .. }
+                    | http.FetchError.Reply { .. }
+                    | http.FetchError.TooLarge { .. }
+                    | http.FetchError.Short { .. } => return err("Failed to fetch URL"),
+                }
+                continue(http.url_text(next), next_redirect_count)
+            }
+            defer http.Client.close_body_quiet(move body)
+            final_status = status
+            final_headers = headers.clone()
+            while bytes.len() < 106_496u64 {
+                let remaining = 106_496u64 - bytes.len()
+                let chunk = try { http.Client.read_body(mut body, remaining)? } catch {
+                    http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } => {
+                        if timeout_seconds > 0u64 && timeout_seconds < 30u64 {
+                            return err("Failed to read response body: context deadline exceeded")
+                        }
+                        return err("Failed to read response body: context deadline exceeded (Client.Timeout or context cancellation while reading body)")
+                    },
+                    failure => fail failure,
+                }
+                let http.ClientBodyChunk { data, done } = move chunk
+                if data.len() > 0u64 { bytes.push_bytes(data.view_of()) }
+                if done { break }
+            }
+            break
         }
-        let response = http.Client.get(url, options)?
-        if response.status != 200 {
-            let status_text = http_status_text(response.status)
-            if status_text.is_empty() { return err("Request failed with status code: ${response.status}") }
-            return err("Request failed with status code: ${response.status} $status_text")
+        if final_status != 200 {
+            let status_text = http_status_text(final_status)
+            if status_text.is_empty() { return err("Request failed with status code: $final_status") }
+            return err("Request failed with status code: $final_status $status_text")
         }
-        let text = try { response.text()? } catch {
-            http.ClientError.Response { .. } => return err("Response content is not valid UTF-8"),
-            failure => fail failure,
+        let raw_text = try { std.text.from_utf8_slice(bytes.view_of())? } catch {
+            std.Malformed { .. } => return err("Response content is not valid UTF-8"),
         }
-        let content_type = response.headers.get("content-type") ?? ""
+        let text = if bytes.len() == 106_496u64 {
+            raw_text[..fetch_token_boundary(raw_text)].clone()
+        } else {
+            raw_text.clone()
+        }
+        let content_type = final_headers.get("content-type") ?? ""
         let is_html = content_type.contains("text/html")
         let content = if selected == "text" {
             if is_html { html_plain_text_simple(text) } else { text.clone() }
@@ -1268,10 +1340,10 @@ pub fn fetch_url(url: str, format: str, timeout_seconds: u64) -> ToolResult need
             wrapped
         } else {
             if is_html {
-                let body = html_body_inner(text)
-                if body.is_empty() { return err("No body content found in HTML") }
+                let body_inner = html_body_inner(text)
+                if body_inner.is_empty() { return err("No body content found in HTML") }
                 let wrapped = "<html>\n<body>\n"
-                wrapped.push(body)
+                wrapped.push(body_inner)
                 wrapped.push("\n</body>\n</html>")
                 wrapped
             } else {
@@ -1288,14 +1360,24 @@ pub fn fetch_url(url: str, format: str, timeout_seconds: u64) -> ToolResult need
         http.ClientError.Request { url: failed_url, kind, .. } => match kind {
             http.RequestError.Connect { detail } => err("Failed to fetch URL: Get \"$failed_url\": ${go_connect_error(failed_url, detail)}"),
             http.RequestError.Dns { detail, .. } => err("Failed to fetch URL: Get \"$failed_url\": $detail"),
-            http.RequestError.Timeout { phase, .. } => match phase {
-                http.TimeoutPhase.Header | http.TimeoutPhase.Total => err("Failed to fetch URL: Get \"$failed_url\": context deadline exceeded (Client.Timeout exceeded while awaiting headers)"),
-                _ => err("Failed to fetch URL: Get \"$failed_url\": context deadline exceeded"),
+            http.RequestError.Timeout { phase, .. } => {
+                if timeout_seconds > 0u64 && timeout_seconds < 30u64 {
+                    err("Failed to fetch URL: Get \"$failed_url\": context deadline exceeded")
+                } else {
+                    match phase {
+                        http.TimeoutPhase.Header | http.TimeoutPhase.Total => err("Failed to fetch URL: Get \"$failed_url\": context deadline exceeded (Client.Timeout exceeded while awaiting headers)"),
+                        _ => err("Failed to fetch URL: Get \"$failed_url\": context deadline exceeded"),
+                    }
+                }
             },
+            http.RequestError.InvalidUrl { detail } => err("Failed to fetch URL: Get \"$failed_url\": $detail"),
+            http.RequestError.Transport { detail } => err("Failed to fetch URL: Get \"$failed_url\": $detail"),
             _ => err("Failed to fetch URL"),
         },
-        http.ClientError.Response { kind: http.ResponseError.BodyTooLarge, .. } => err("Failed to read response body: response too large"),
-        http.ClientError.Response { .. } => err("Response content is not valid UTF-8"),
+        http.ClientError.Response { kind, .. } => match kind {
+            http.ResponseError.Decode { .. } => err("Response content is not valid UTF-8"),
+            _ => err("Failed to read response body"),
+        },
     }
 }
 

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -33,6 +34,31 @@ class FetchHandler(filewire.FileToolHandler):
             body = b"plain text\nsecond line\n"
             self.send_response(200)
             self.send_header("content-type", "text/plain; charset=utf-8")
+        elif self.path.startswith("/redir"):
+            self.send_response(302)
+            self.send_header("location", "/html")
+            self.send_header("content-length", "0")
+            self.end_headers()
+            return
+        elif self.path.startswith("/loop"):
+            self.send_response(302)
+            self.send_header("location", "/loop")
+            self.send_header("content-length", "0")
+            self.end_headers()
+            return
+        elif self.path.startswith("/nolocation"):
+            self.send_response(302)
+            self.send_header("content-type", "text/plain")
+            body = b"redirect without location"
+        elif self.path.startswith("/big"):
+            body = (b"abcdefghij " * 10000)
+            self.send_response(200)
+            self.send_header("content-type", "text/plain; charset=utf-8")
+        elif self.path.startswith("/slowhead"):
+            time.sleep(2)
+            body = b"slow"
+            self.send_response(200)
+            self.send_header("content-type", "text/plain")
         elif self.path.startswith("/invalid"):
             body = b"bad\xffutf8"
             self.send_response(200)
@@ -95,6 +121,13 @@ def main():
         {"name": "text_plain", "args": {"url": url("/plain"), "format": "text"}},
         {"name": "status_500", "args": {"url": url("/status"), "format": "markdown"}},
         {"name": "invalid_utf8", "args": {"url": url("/invalid"), "format": "markdown"}},
+        {"name": "redirect_html", "args": {"url": url("/redir"), "format": "markdown"}},
+        {"name": "big_plain_markdown", "args": {"url": url("/big"), "format": "markdown"}},
+        {"name": "timeout_one", "args": {"url": url("/slowhead"), "format": "markdown", "timeout": 1}},
+        {"name": "redirect_loop", "args": {"url": url("/loop"), "format": "markdown"}},
+        {"name": "redirect_no_location", "args": {"url": url("/nolocation"), "format": "markdown"}},
+        {"name": "malformed_port", "args": {"url": "http://127.0.0.1:bad/x", "format": "markdown"}},
+        {"name": "malformed_escape", "args": {"url": url("/bad%zz"), "format": "markdown"}},
     ]
     results = {}
     try:
@@ -143,7 +176,7 @@ def main():
         "structural": structural,
         "scope": "physical paired loopback proof at exact upstream SHA. Each case emits one fetch call in --yolo noninteractive mode, uses one local server for provider and page traffic, and compares complete decoded request sequences after normalizing only machine-specific project/data paths.",
         "known_gaps": [
-            "measured simple HTML/text/status/UTF-8 cases only; redirects, timeout races, truncation/token-boundary/redaction, malformed URLs, streaming download saves, permissions UI, and full goquery/html-to-markdown breadth remain open",
+            "measured simple HTML/text/status/UTF-8/redirect/oversized plaintext/one-second timeout/malformed-URL cases only; redirect matrix and timeout races, exact token-boundary/redaction breadth, streaming download saves, permissions UI, compression, and full goquery/html-to-markdown breadth remain open",
         ],
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "coder-fetch-wire-proof-2026-12-31.json"
