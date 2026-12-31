@@ -23,6 +23,8 @@ pub struct TranscriptEvent {
     pub tool_call_id: str = "",
     pub tool_name: str = "",
     pub metadata_json: str = "",
+    pub tool_started_unix_ms: i64 = 0,
+    pub tool_finished_unix_ms: i64 = 0,
 }
 
 /// Bounded outcome of one non-interactive coding-agent run.
@@ -2071,6 +2073,32 @@ priv fn run_agent_tool(input: RunInput, args: std.json.Value) -> tools.ToolResul
     }
 }
 
+
+priv fn stamped_tool_result(result: tools.ToolResult, started_unix_ms: i64) -> tools.ToolResult needs { std.sys.Clock } {
+    tools.ToolResult {
+        content: result.content.clone(),
+        is_error: result.is_error,
+        stop_turn: result.stop_turn,
+        metadata_json: result.metadata_json.clone(),
+        started_unix_ms,
+        finished_unix_ms: std.time.wall_ns() / 1_000_000,
+    }
+}
+
+priv fn run_timed_agentic_fetch_tool(input: RunInput, args: std.json.Value, parent_call_id: str, parent_bridge: view agent_events.AgentBridge) -> tools.ToolResult
+    needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+{
+    let started_unix_ms = std.time.wall_ns() / 1_000_000
+    stamped_tool_result(run_agentic_fetch_tool(input, args, parent_call_id, parent_bridge), started_unix_ms)
+}
+
+priv fn run_timed_agent_tool(input: RunInput, args: std.json.Value) -> tools.ToolResult
+    needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+{
+    let started_unix_ms = std.time.wall_ns() / 1_000_000
+    stamped_tool_result(run_agent_tool(input, args), started_unix_ms)
+}
+
 /// Inputs for a session-lifecycle observer hook run by the CLI shell.
 pub struct LifecycleHookInput {
     pub hooks: Vec<config.HookConfig> = [],
@@ -2335,7 +2363,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                     if input.disabled_tools.contains(call.function.name) {
                         tools.ToolResult { content: "tool ${call.function.name} is disabled by configuration", is_error: true }
                     } else if call.function.name == "agent" {
-                        run_agent_tool(input, effective_arguments)
+                        run_timed_agent_tool(input, effective_arguments)
                     } else if input.agent_access == "read" && !read_subagent_builtin(call.function.name) {
                         tools.ToolResult { content: "tool ${call.function.name} is unavailable to a read-only subagent", is_error: true }
                     } else if call.function.name == "agentic_fetch" {
@@ -2344,12 +2372,12 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                             let fetch_url = tools.string_field(effective_arguments, "url") ?? ""
                             let fetch_permission_description = if fetch_url.is_empty() { "Search the web and analyze results" } else { "Fetch and analyze content from URL: $fetch_url" }
                             if tools.interactive_custom_permission_allowed(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, fetch_permission_description, executed_arguments_json, move fetch_permission_bridge) {
-                                run_agentic_fetch_tool(input, effective_arguments, call.id.clone(), bridge)
+                                run_timed_agentic_fetch_tool(input, effective_arguments, call.id.clone(), bridge)
                             } else {
                                 tools.ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
                             }
                         } else {
-                            run_agentic_fetch_tool(input, effective_arguments, call.id.clone(), bridge)
+                            run_timed_agentic_fetch_tool(input, effective_arguments, call.id.clone(), bridge)
                         }
                     } else if call.function.name == "web_fetch" && input.agent_access == "fetch" {
                         let fetch_url = tools.string_field(effective_arguments, "url") ?? ""
@@ -2480,6 +2508,8 @@ Use the $nested_readers $nested_noun to analyze this file." }
                 tool_call_id: call.id.clone(),
                 tool_name: call.function.name.clone(),
                 metadata_json: result.metadata_json.clone(),
+                tool_started_unix_ms: result.started_unix_ms,
+                tool_finished_unix_ms: result.finished_unix_ms,
             })
             messages.push(provider.tool_message(call.id, result.content))
             if result.stop_turn {

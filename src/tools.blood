@@ -68,6 +68,8 @@ pub struct ToolResult {
     pub is_error: bool = false,
     pub stop_turn: bool = false,
     pub metadata_json: str = "",
+    pub started_unix_ms: i64 = 0,
+    pub finished_unix_ms: i64 = 0,
 }
 
 priv fn ok(content: str) -> ToolResult {
@@ -3319,7 +3321,8 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
     if file_path_field(args) is .Some(path) {
         if protected_path(path) { return err("refusing protected credential path: $path") }
     }
-    match name {
+    let tool_started_unix_ms = std.time.wall_ns() / 1_000_000
+    let result = match name {
         "view" => {
             let .Some(path) = file_path_field(args) else { return err("view requires file_path") }
             let result = view_file(root, path, (u64_field(args, "offset") ?? 0) + 1, u64_field(args, "limit") ?? 0)
@@ -3508,6 +3511,9 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
         },
         _ => err("unknown tool: $name"),
     }
+    result.started_unix_ms = tool_started_unix_ms
+    result.finished_unix_ms = std.time.wall_ns() / 1_000_000
+    result
 }
 
 test "managed shell returns quick output synchronously" {

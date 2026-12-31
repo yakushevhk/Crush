@@ -2041,6 +2041,17 @@ priv fn push_agent_prompt_row<Msg>(mut v: tui.View<Msg>, prompt: str, wrap_width
     }
 }
 
+
+priv fn push_bash_description_with_took<Msg>(mut v: tui.View<Msg>, text: str) {
+    if text.ends_with(")") && (try text.rfind(" (took=")) is .Ok(at) {
+        v.span(text[0..at], ansi_style(255u8))
+        v.span(" ", tui.Style {})
+        v.span(text[at + 1u64..text.len()], ansi_style(59u8))
+    } else {
+        v.span(text, ansi_style(255u8))
+    }
+}
+
 priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme, terminal_width: u16, wrap_width: u64, animation_frame: u64, animation_label: str, animation_elapsed: str, focus_line: bool) {
     if line.is_empty() {
         if focus_line {
@@ -2105,7 +2116,7 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             v.span(" ", tui.Style {})
             v.span("Bash", ansi_style(39u8))
             v.span(" ", tui.Style {})
-            v.span(line[14u64..line.len()], ansi_style(255u8))
+            push_bash_description_with_took(mut v, line[14u64..line.len()].clone())
         }
     } else if line.starts_with("┃TOOLCODE┃") {
         let parts = line.split("┃")
@@ -2163,7 +2174,7 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             v.span(" ", tui.Style {})
             v.span("Bash", ansi_style(39u8))
             v.span(" ", tui.Style {})
-            v.span(line[13u64..line.len()], ansi_style(255u8))
+            push_bash_description_with_took(mut v, line[13u64..line.len()].clone())
         }
     } else if line.starts_with("┃TOOLERROR┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -2172,7 +2183,7 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             v.span(" ", tui.Style {})
             v.span("Bash", ansi_style(39u8))
             v.span(" ", tui.Style {})
-            v.span(line[15u64..line.len()], ansi_style(255u8))
+            push_bash_description_with_took(mut v, line[15u64..line.len()].clone())
         }
     } else if line.starts_with("┃TOOLWARN┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -5451,14 +5462,21 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             if state.active_tool_call_id == id {
                 if state.active_tool_started_ns > 0 {
                     let elapsed_seconds = wall_truncated_elapsed_seconds(state.active_tool_started_ns)
-                    if elapsed_seconds >= 2u64 && state.active_tool_marker_line < state.lines.len() && state.lines[state.active_tool_marker_line].starts_with("┃TOOLPEND┃") {
-                        let parts = state.lines[state.active_tool_marker_line].split("┃")
-                        if parts.len() > 3u64 {
-                            let param = if parts.len() > 3u64 { parts[3].clone() } else { "" }
+                    if elapsed_seconds >= 2u64 && state.active_tool_marker_line < state.lines.len() {
+                        if state.lines[state.active_tool_marker_line].starts_with("┃TOOLPEND┃") {
+                            let parts = state.lines[state.active_tool_marker_line].split("┃")
+                            if parts.len() > 3u64 {
+                                let param = if parts.len() > 3u64 { parts[3].clone() } else { "" }
+                                let duration = format_go_duration_seconds(elapsed_seconds)
+                                remember_finished_tool_duration(mut state, parts[2].clone(), param.clone(), duration.clone())
+                                param.push(" (took=$duration)")
+                                state.lines[state.active_tool_marker_line] = "┃TOOLPEND┃${parts[2]}┃$param"
+                            }
+                        } else if state.lines[state.active_tool_marker_line].starts_with("┃TOOLBASH┃") {
+                            let description = state.lines[state.active_tool_marker_line][14u64..state.lines[state.active_tool_marker_line].len()].clone()
                             let duration = format_go_duration_seconds(elapsed_seconds)
-                            remember_finished_tool_duration(mut state, parts[2].clone(), param.clone(), duration.clone())
-                            param.push(" (took=$duration)")
-                            state.lines[state.active_tool_marker_line] = "┃TOOLPEND┃${parts[2]}┃$param"
+                            description.push(" (took=$duration)")
+                            state.lines[state.active_tool_marker_line] = "┃TOOLBASH┃$description"
                         }
                     }
                 }
@@ -6047,6 +6065,19 @@ priv fn tui_tool_output_for(messages: Vec<session.Message>, tool_call_id: str) -
 }
 
 
+
+priv fn tui_tool_duration_label(messages: Vec<session.Message>, tool_call_id: str) -> str {
+    for msg in messages {
+        if msg.role == session.Role.Tool && msg.tool_call_id == tool_call_id {
+            if msg.tool_started_unix_ms <= 0 || msg.tool_finished_unix_ms < msg.tool_started_unix_ms { return "" }
+            let elapsed = (msg.tool_finished_unix_ms / 1000i64) - (msg.tool_started_unix_ms / 1000i64)
+            if elapsed >= 2i64 { return format_go_duration_seconds(elapsed.to_u64()) }
+            return ""
+        }
+    }
+    ""
+}
+
 priv fn tui_tool_metadata_for(messages: Vec<session.Message>, tool_call_id: str) -> str {
     for msg in messages {
         if msg.role == session.Role.Tool && msg.tool_call_id == tool_call_id {
@@ -6267,11 +6298,14 @@ priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Mess
         output = output[..cwd_at].clone()
     }
     let denied = output == "User denied permission"
+    let duration_label = if done { tui_tool_duration_label(messages, tool_call_id) } else { "" }
     if tool_name == "bash" {
+        if !duration_label.is_empty() { description.push(" (took=$duration_label)") }
         let marker = if done { if denied { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" } } else { "┃TOOLBASH┃" }
         lines.push("$marker$description")
     } else {
         let param = tool_header_param(tool_name, args)
+        if !duration_label.is_empty() { param.push(" (took=$duration_label)") }
         let header_name = tool_name.clone()
         for custom in custom_tools {
             if custom.name == tool_name {

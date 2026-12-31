@@ -1,0 +1,59 @@
+{
+  "blood_sha256": "0a2e7a0d7f4be6bca2b26e4f5e1c58b22b24819f0b33140f288412c8b7f6d994",
+  "capture_canonical": {
+    "first-final": {
+      "cells": 0,
+      "details": [],
+      "rows": 0
+    },
+    "restored": {
+      "cells": 0,
+      "details": [],
+      "rows": 0
+    }
+  },
+  "comparisons": {
+    "first_completed_exact": true,
+    "first_final_bash_header_cell_sgr_exact": true,
+    "no_server_errors": true,
+    "permission_visible_both": true,
+    "permission_wait_excluded_final": true,
+    "permission_wait_excluded_restored": true,
+    "restored_bash_header_cell_sgr_exact": true,
+    "restored_completed_exact": true,
+    "restored_duration_matches_live": true
+  },
+  "date": "2026-12-31",
+  "method": "Paired real tmux sessions at 110x30 use one deterministic provider and a bash call sleeping 2.2 seconds. Approval is deliberately delayed three seconds after the permission appears; a correct clock excludes that wait. The process is killed after completion, relaunched with --continue, and the restored transcript must retain the same duration. Only HH:MM and the measured took= second count are normalized because wall-clock second truncation can legitimately straddle a boundary in sequential paired runs. Canonical cell+SGR comparison is scoped to the completed Bash header rows; unrelated spinner wording and shell-output syntax highlighting breadth are not part of this proof.",
+  "passed": true,
+  "purpose": "Prove upstream-shaped persistent bash tool durations across process restart and --continue transcript restoration.",
+  "results": {
+    "blood": {
+      "errors": [],
+      "final_durations": [
+        3
+      ],
+      "first_completed": true,
+      "permission_seen": true,
+      "provider_requests": 3,
+      "restored_completed": true,
+      "restored_durations": [
+        3
+      ]
+    },
+    "upstream": {
+      "errors": [],
+      "final_durations": [
+        3
+      ],
+      "first_completed": true,
+      "permission_seen": true,
+      "provider_requests": 3,
+      "restored_completed": true,
+      "restored_durations": [
+        3
+      ]
+    }
+  },
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+}

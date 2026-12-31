@@ -1184,6 +1184,8 @@ $arg_prompt" }
                 message.tool_call_id = event.tool_call_id.clone()
                 message.tool_name = event.tool_name.clone()
                 message.metadata_json = event.metadata_json.clone()
+                message.tool_started_unix_ms = event.tool_started_unix_ms
+                message.tool_finished_unix_ms = event.tool_finished_unix_ms
                 session.append_message(store, message)?
             }
             session.sync_meta(store, session_id)?
