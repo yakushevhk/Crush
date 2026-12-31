@@ -1,0 +1,138 @@
+{
+  "blood_cursors": {
+    "api_key_paste_inserted": {
+      "visible": true,
+      "x": 46,
+      "y": 13
+    },
+    "commands_filter_paste_ignored": {
+      "visible": true,
+      "x": 29,
+      "y": 7
+    },
+    "compact_instructions_paste_inserted": {
+      "visible": true,
+      "x": 49,
+      "y": 17
+    },
+    "models_filter_paste_ignored": {
+      "visible": true,
+      "x": 28,
+      "y": 7
+    },
+    "sessions_filter_paste_ignored": {
+      "visible": true,
+      "x": 29,
+      "y": 7
+    },
+    "sessions_rename_paste_inserted": {
+      "visible": true,
+      "x": 54,
+      "y": 9
+    }
+  },
+  "blood_sha256": "4310646a57b7891f07b1da020d278c45de2d729b0af3df84f49e17096d73aa5b",
+  "comparison_count": 30,
+  "comparisons": {
+    "api_key_paste_inserted_canonical_cell_sgr_exact": true,
+    "api_key_paste_inserted_cursor_exact": true,
+    "api_key_paste_inserted_same_terminal_row": true,
+    "api_key_paste_inserted_sanitized_content_blood": true,
+    "api_key_paste_inserted_sanitized_content_upstream": true,
+    "commands_filter_paste_ignored_canonical_cell_sgr_exact": true,
+    "commands_filter_paste_ignored_cursor_exact": true,
+    "commands_filter_paste_ignored_same_terminal_row": true,
+    "commands_filter_paste_ignored_zz_absent_blood": true,
+    "commands_filter_paste_ignored_zz_absent_upstream": true,
+    "compact_instructions_paste_inserted_canonical_cell_sgr_exact": true,
+    "compact_instructions_paste_inserted_cursor_exact": true,
+    "compact_instructions_paste_inserted_same_terminal_row": true,
+    "compact_instructions_paste_inserted_sanitized_content_blood": true,
+    "compact_instructions_paste_inserted_sanitized_content_upstream": true,
+    "models_filter_paste_ignored_canonical_cell_sgr_exact": true,
+    "models_filter_paste_ignored_cursor_exact": true,
+    "models_filter_paste_ignored_same_terminal_row": true,
+    "models_filter_paste_ignored_zz_absent_blood": true,
+    "models_filter_paste_ignored_zz_absent_upstream": true,
+    "sessions_filter_paste_ignored_canonical_cell_sgr_exact": true,
+    "sessions_filter_paste_ignored_cursor_exact": true,
+    "sessions_filter_paste_ignored_same_terminal_row": true,
+    "sessions_filter_paste_ignored_zz_absent_blood": true,
+    "sessions_filter_paste_ignored_zz_absent_upstream": true,
+    "sessions_rename_paste_inserted_canonical_cell_sgr_exact": true,
+    "sessions_rename_paste_inserted_cursor_exact": true,
+    "sessions_rename_paste_inserted_same_terminal_row": true,
+    "sessions_rename_paste_inserted_sanitized_content_blood": true,
+    "sessions_rename_paste_inserted_sanitized_content_upstream": true
+  },
+  "errors": [],
+  "method": "In one paired lifecycle per side, submit one synthetic prompt, then paste `zz` into commands filter, models filter, and sessions filter where upstream consumes but does not insert paste; paste a mixed LF/CR/tab/control/CSI/snowman/replacement-scalar payload into the compact instructions argument input, sessions inline rename, and local-provider API-key dialog where upstream does insert paste. Compare exact tmux cursor x/y/visibility and canonical cells+SGR for the input rows.",
+  "pass": true,
+  "proof": "paired upstream/Blood dialog paste routing and textinput sanitization",
+  "row_comparisons": {
+    "api_key_paste_inserted": {
+      "cells": 0,
+      "details": []
+    },
+    "commands_filter_paste_ignored": {
+      "cells": 0,
+      "details": []
+    },
+    "compact_instructions_paste_inserted": {
+      "cells": 0,
+      "details": []
+    },
+    "models_filter_paste_ignored": {
+      "cells": 0,
+      "details": []
+    },
+    "sessions_filter_paste_ignored": {
+      "cells": 0,
+      "details": []
+    },
+    "sessions_rename_paste_inserted": {
+      "cells": 0,
+      "details": []
+    }
+  },
+  "scope": "Measured paste routing at 120x30 only. It proves single-space LF/CR/tab textinput sanitization, measured control/CSI removal, snowman insertion and replacement-scalar removal, compact instructions/sessions rename/API-key routing, and negative routing for commands/models/sessions-filter. Broader MCP argument paste shapes, Unicode caret movement after insertion, word/kill editing, streaming chunks, invalid UTF-8 split across chunks, paste while busy/chat-focused, OAuth/SSH/pinentry/terminal inputs, and pixel parity remain open.",
+  "terminal": {
+    "cols": 120,
+    "rows": 30,
+    "type": "tmux canonical cells+SGR rows plus visible hardware cursor"
+  },
+  "upstream_cursors": {
+    "api_key_paste_inserted": {
+      "visible": true,
+      "x": 46,
+      "y": 13
+    },
+    "commands_filter_paste_ignored": {
+      "visible": true,
+      "x": 29,
+      "y": 7
+    },
+    "compact_instructions_paste_inserted": {
+      "visible": true,
+      "x": 49,
+      "y": 17
+    },
+    "models_filter_paste_ignored": {
+      "visible": true,
+      "x": 28,
+      "y": 7
+    },
+    "sessions_filter_paste_ignored": {
+      "visible": true,
+      "x": 29,
+      "y": 7
+    },
+    "sessions_rename_paste_inserted": {
+      "visible": true,
+      "x": 54,
+      "y": 9
+    }
+  },
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+}

@@ -2233,6 +2233,63 @@ priv fn editor_upstream_sanitize_paste(raw: str) -> str {
     out
 }
 
+/// Mirrors bubbles textinput paste sanitization after upstream paste CRLF
+/// normalization: LF, bare CR, CRLF, and tab each become one space,
+/// replacement scalars drop, and other C0/C1 controls drop. Complete CSI
+/// sequences are removed defensively;
+/// the measured terminal paste path does not expose them as printable bytes.
+priv fn dialog_upstream_sanitize_paste(raw: str) -> str {
+    let out = ""
+    let pos: u64 = 0
+    while pos < raw.len() {
+        let decoded = std.text.decode_char_bounded(raw, pos, raw.len())
+        if decoded.len == 0u64 { break }
+        let c = decoded.c
+        let next_pos = pos + decoded.len
+        if c == std.text.Char(0xFFFD) {
+            pos = next_pos
+            continue
+        }
+        if c == std.text.Char(27) {
+            pos = editor_ansi_sequence_end(raw, pos)
+            continue
+        }
+        if c == std.text.Char(13) {
+            let following = std.text.decode_char_bounded(raw, next_pos, raw.len())
+            out.push(" ")
+            if following.len > 0u64 && following.c == std.text.Char(10) {
+                pos = next_pos + following.len
+            } else {
+                pos = next_pos
+            }
+            continue
+        }
+        if c == std.text.Char(10) || c == std.text.Char(9) {
+            out.push(" ")
+        } else if c < std.text.Char(32) || (c >= std.text.Char(0x7F) && c <= std.text.Char(0x9F)) {
+            // Drop controls.
+        } else {
+            out.push_char(c)
+        }
+        pos = next_pos
+    }
+    out
+}
+
+priv fn dialog_display_cursor(value: str, cursor: u64) -> u64 {
+    let pos = std.text.floor_char_boundary(value, std.num.min(cursor, value.len()))
+    ui.tokens.str_width_with(value[..pos], .Wcwidth)
+}
+
+priv fn dialog_insert_paste_text(value: str, cursor: u64, clean: str) -> (str, u64) {
+    let pos = std.text.floor_char_boundary(value, std.num.min(cursor, value.len()))
+    let edited = ""
+    edited.push(value[..pos])
+    edited.push(clean)
+    edited.push(value[pos..])
+    (edited, pos + clean.len())
+}
+
 /// Loads newest-first user prompts for upstream prompt-history navigation.
 /// The journal is chronological, while upstream SQLite returns created_at DESC.
 priv fn tui_prompt_history_candidates(store: session.Store, session_id: str) -> Vec<session.Message> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
@@ -4980,7 +5037,7 @@ priv fn render_mcp_arguments_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellSt
                                 let thumb = viewport_row >= thumb_pos && viewport_row < thumb_pos + thumb_size
                                 display.push(if thumb { "┃" } else { "│" })
                             }
-                            v.input_box("mcp-argument-input", display, cursor_col: std.num.min(state.mcp_argument_cursors[index] + 3u64, base_width).to_u32())
+                            v.input_box("mcp-argument-input", display, cursor_col: std.num.min(dialog_display_cursor(state.mcp_argument_values[index], state.mcp_argument_cursors[index]) + 3u64, base_width).to_u32())
                             v.input_span(1u32, 1u32, ansi_style(86u8))
                             if value.is_empty() {
                                 v.input_span(3u32, visible.len().to_u32(), ansi_style(59u8))
@@ -5098,7 +5155,7 @@ priv fn render_commands_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
         v.text("")
         let filter_content = if state.commands_filter.is_empty() { "Type to filter" } else { state.commands_filter }
         let filter_display = " > ${filter_content}"
-        v.input_box("commands-filter-input", filter_display, cursor_col: (3u64 + state.commands_filter_cursor).to_u32())
+        v.input_box("commands-filter-input", filter_display, cursor_col: (3u64 + dialog_display_cursor(state.commands_filter, state.commands_filter_cursor)).to_u32())
         v.input_span(1u32, 1u32, ansi_style(86u8))
         let filter_cursor = if state.commands_filter.is_empty() { 0u64 } else { std.num.min(state.commands_filter_cursor, filter_content.len()) }
         if state.commands_filter.is_empty() {
@@ -5256,7 +5313,7 @@ priv fn render_api_key_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, w
         if state.api_key_state == 0u64 || state.api_key_state == 3u64 {
             let key_content = if state.api_key_input.is_empty() && state.api_key_state == 0u64 { "Paste your key..." } else { state.api_key_input }
             let key_display = if state.api_key_state == 3u64 { " E ${key_content}" } else { " > ${key_content}" }
-            v.input_box("api-key-input", key_display, cursor_col: (3u64 + state.api_key_input_cursor).to_u32())
+            v.input_box("api-key-input", key_display, cursor_col: (3u64 + dialog_display_cursor(state.api_key_input, state.api_key_input_cursor)).to_u32())
             v.input_span(1u32, 1u32, ansi_style(if state.api_key_state == 3u64 { 204u8 } else { 86u8 }))
             let key_cursor = if state.api_key_input.is_empty() { 0u64 } else { std.num.min(state.api_key_input_cursor, key_content.len()) }
             if state.api_key_input.is_empty() && state.api_key_state == 0u64 {
@@ -5354,7 +5411,7 @@ priv fn render_models_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, wi
         let placeholder = if state.models_type_small { "Choose a model for small, simple tasks" } else { "Choose a model for large, complex tasks" }
         let filter_content = if state.models_filter.is_empty() { placeholder } else { state.models_filter }
         let filter_display = " > ${filter_content}"
-        v.input_box("models-filter-input", filter_display, cursor_col: (3u64 + state.models_filter_cursor).to_u32())
+        v.input_box("models-filter-input", filter_display, cursor_col: (3u64 + dialog_display_cursor(state.models_filter, state.models_filter_cursor)).to_u32())
         v.input_span(1u32, 1u32, ansi_style(86u8))
         let filter_cursor = if state.models_filter.is_empty() { 0u64 } else { std.num.min(state.models_filter_cursor, filter_content.len()) }
         if state.models_filter.is_empty() {
@@ -5458,7 +5515,7 @@ priv fn render_sessions_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
         if state.sessions_mode == 0u64 {
             let filter_content = if state.sessions_filter.is_empty() { "Enter session name" } else { state.sessions_filter }
             let filter_display = " > ${filter_content}"
-            v.input_box("sessions-filter-input", filter_display, cursor_col: (3u64 + state.sessions_filter_cursor).to_u32())
+            v.input_box("sessions-filter-input", filter_display, cursor_col: (3u64 + dialog_display_cursor(state.sessions_filter, state.sessions_filter_cursor)).to_u32())
             v.input_span(1u32, 1u32, ansi_style(86u8))
             let filter_cursor = if state.sessions_filter.is_empty() { 0u64 } else { std.num.min(state.sessions_filter_cursor, filter_content.len()) }
             if state.sessions_filter.is_empty() {
@@ -5501,7 +5558,7 @@ priv fn render_sessions_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
                     if renaming_selected {
                         let rename_display = " ${state.sessions_rename_input}"
                         let rename_width = if scrollbar_mode > 0u64 { content_width + 1u64 } else { content_width + 2u64 }
-                        v.input_box("sessions-rename-input", rename_display, width: .fixed(rename_width.to_u16()), cursor_col: (1u64 + state.sessions_rename_cursor).to_u32())
+                        v.input_box("sessions-rename-input", rename_display, width: .fixed(rename_width.to_u16()), cursor_col: (1u64 + dialog_display_cursor(state.sessions_rename_input, state.sessions_rename_cursor)).to_u32())
                         let rename_cursor = std.num.min(state.sessions_rename_cursor, state.sessions_rename_input.len())
                         if rename_cursor < state.sessions_rename_input.len() {
                             if rename_cursor > 0u64 {
@@ -5592,7 +5649,7 @@ priv fn render_compact_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, w
         }
         let compact_content = if state.compact_instructions.is_empty() { "e.g. \"focus on the failing tests\"" } else { state.compact_instructions }
         let compact_display = "> ${compact_content}"
-        v.input_box("compact-instructions-input", compact_display, cursor_col: (2u64 + state.compact_instructions_cursor).to_u32())
+        v.input_box("compact-instructions-input", compact_display, cursor_col: (2u64 + dialog_display_cursor(state.compact_instructions, state.compact_instructions_cursor)).to_u32())
         v.input_span(0u32, 1u32, ansi_style(86u8))
         let compact_cursor = if state.compact_instructions.is_empty() { 0u64 } else { std.num.min(state.compact_instructions_cursor, compact_content.len()) }
         if state.compact_instructions.is_empty() {
@@ -9196,6 +9253,45 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 }
                 return .Redraw
             }
+            if dialog_input_open {
+                let raw = std.text.from_utf8_lossy(rx[off..off + len])
+                let clean = dialog_upstream_sanitize_paste(raw)
+                if state.mcp_arguments_dialog_open {
+                    let focused = state.mcp_argument_focused
+                    if !clean.is_empty() && focused < state.mcp_argument_values.len() && focused < state.mcp_argument_cursors.len() {
+                        let pasted = dialog_insert_paste_text(state.mcp_argument_values[focused], state.mcp_argument_cursors[focused], clean)
+                        state.mcp_argument_values[focused] = pasted.0
+                        state.mcp_argument_cursors[focused] = pasted.1
+                        mcp_argument_refresh_overflow(mut state, focused)
+                    }
+                    return .Redraw
+                }
+                if state.sessions_dialog_open {
+                    if !clean.is_empty() && state.sessions_mode == 1u64 {
+                        let pasted = dialog_insert_paste_text(state.sessions_rename_input, state.sessions_rename_cursor, clean)
+                        state.sessions_rename_input = pasted.0
+                        state.sessions_rename_cursor = pasted.1
+                    }
+                    return .Redraw
+                }
+                if state.api_key_dialog_open {
+                    if !clean.is_empty() && (state.api_key_state == 0u64 || state.api_key_state == 3u64) {
+                        let pasted = dialog_insert_paste_text(state.api_key_input, state.api_key_input_cursor, clean)
+                        state.api_key_input = pasted.0
+                        state.api_key_input_cursor = pasted.1
+                    }
+                    return .Redraw
+                }
+                if state.compact_dialog_open {
+                    if !clean.is_empty() {
+                        let pasted = dialog_insert_paste_text(state.compact_instructions, state.compact_instructions_cursor, clean)
+                        state.compact_instructions = pasted.0
+                        state.compact_instructions_cursor = pasted.1
+                    }
+                    return .Redraw
+                }
+                return .Redraw
+            }
         }
         return .None
     }
@@ -11901,6 +11997,21 @@ test "editor paste sanitization matches upstream control lifecycle" {
     assert editor_upstream_sanitize_paste("a\rb") == "a\nb"
     assert editor_upstream_sanitize_paste("a\tb\u{1}c\u{1b}[31md") == "a    bcd"
     assert editor_upstream_sanitize_paste("a\u{fffd}b") == "ab"
+}
+
+test "dialog paste sanitization uses single spaces and strips measured controls" {
+    assert std.text.decode_char_bounded("�", 0u64, 3u64).c == std.text.Char(0xFFFD)
+    assert dialog_upstream_sanitize_paste("abc") == "abc"
+    assert dialog_upstream_sanitize_paste("a\tb\nc\rd") == "a b c d"
+    assert dialog_upstream_sanitize_paste("a\r\nb") == "a b"
+    assert dialog_upstream_sanitize_paste("a\u{1}b\u{1b}[31mc☃") == "abc☃"
+    assert dialog_upstream_sanitize_paste("a\u{fffd}b") == "ab"
+}
+
+test "dialog display cursor counts terminal cells rather than utf8 bytes" {
+    assert dialog_display_cursor("ab☃", 2u64) == 2u64
+    assert dialog_display_cursor("ab☃", 5u64) == 3u64
+    assert dialog_display_cursor("ab☃", 4u64) == 2u64
 }
 
 test "editor paste preserves zwj scalars in document" {

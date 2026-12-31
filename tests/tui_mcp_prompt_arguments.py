@@ -187,7 +187,7 @@ def run_side(side, binary, fixture_root, out_dir, width=100, height=30):
         while time.time() < deadline:
             time.sleep(0.25)
             mcp = runtime.capture(session, out_dir / f"{side}-mcp.sgr.txt")
-            if "○ System" in mcp and "◉ MCP" in mcp:
+            if "review" in mcp and "○ System" in mcp and "◉ MCP" in mcp:
                 break
         log_path = project / "mcp-methods.log"
         pre_methods = []
