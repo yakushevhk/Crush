@@ -1653,6 +1653,25 @@ pub fn format_json_preserving_lexemes(content: str) -> str {
     content.clone()
 }
 
+priv fn url_authority_with_port(url: str) -> str {
+    let after_scheme = if url.starts_with("http://") { url[7u64..url.len()].clone() } else if url.starts_with("https://") { url[8u64..url.len()].clone() } else { return "" }
+    let end = after_scheme.find("/") ?? after_scheme.find("?") ?? after_scheme.len()
+    let authority = after_scheme[0..end].clone()
+    let host_port = if (try authority.rfind("@")) is .Ok(at) { authority[at + 1u64..authority.len()].clone() } else { authority }
+    if host_port.contains(":") { return host_port }
+    if url.starts_with("http://") { return "$host_port:80" }
+    "$host_port:443"
+}
+
+priv fn go_connect_error(url: str, detail: str) -> str {
+    let lower = detail.lower()
+    let target = url_authority_with_port(url)
+    if lower.contains("connection refused") { return "dial tcp $target: connect: connection refused" }
+    if lower.contains("connection reset") { return "dial tcp $target: connect: connection reset by peer" }
+    if lower.contains("timed out") || lower.contains("timeout") { return "dial tcp $target: connect: connection timed out" }
+    detail.clone()
+}
+
 /// Fetch and convert one page using the upstream agentic-fetch browser-shaped
 /// request and simple content conversion. Returned tool errors use the same
 /// outer wording the agentic tool wraps in `Failed to fetch URL:`.
@@ -1684,8 +1703,17 @@ pub fn fetch_page_content(url: str) -> ToolResult needs { http.Client } {
         }
         ok(content)
     } catch {
-        http.ClientError.Request { .. } => err("failed to fetch URL"),
-        http.ClientError.Response { .. } => err("failed to read response body"),
+        http.ClientError.Request { url, kind, .. } => match kind {
+            http.RequestError.Connect { detail } => err("failed to fetch URL: Get \"$url\": ${go_connect_error(url, detail)}"),
+            http.RequestError.Dns { detail, .. } => err("failed to fetch URL: Get \"$url\": $detail"),
+            http.RequestError.Timeout { .. } => err("failed to fetch URL: Get \"$url\": context deadline exceeded"),
+            http.RequestError.InvalidUrl { detail } => err("failed to fetch URL: Get \"$url\": $detail"),
+            _ => err("failed to fetch URL"),
+        },
+        http.ClientError.Response { kind, .. } => match kind {
+            http.ResponseError.Decode { .. } => err("response content is not valid UTF-8"),
+            _ => err("failed to read response body"),
+        },
     }
 }
 
