@@ -5168,16 +5168,25 @@ priv fn metadata_text(metadata_json: str, key: str) -> str {
     ""
 }
 
-priv fn push_tool_code_sentinels(mut out: Vec<str>, lines: Vec<str>) {
+priv fn push_tool_code_sentinels_offset(mut out: Vec<str>, lines: Vec<str>, offset: u64) {
     let max_lines = if lines.len() > 11u64 { 10u64 } else { lines.len() }
+    let max_number_text = ""
+    max_number_text.push_u64(max_lines + offset)
+    let digits = max_number_text.len()
     for i in 0u64..max_lines {
-        let number = i + 1u64
+        let number_text = ""
+        number_text.push_u64(i + 1u64 + offset)
+        let number = right_align_number(number_text, digits)
         out.push("┃TOOLCODE┃$number┃${lines[i]}")
     }
     if lines.len() > 11u64 {
         let hidden = lines.len() - 10u64
         out.push("┃TOOLTRUNC┃code┃$hidden")
     }
+}
+
+priv fn push_tool_code_sentinels(mut out: Vec<str>, lines: Vec<str>) {
+    push_tool_code_sentinels_offset(mut out, lines, 0u64)
 }
 
 priv fn push_tool_diff_sentinels(mut out: Vec<str>, rows: Vec<PermissionDiffRow>, write_capped_width: bool) {
@@ -5234,7 +5243,8 @@ priv fn tool_result_sentinel_lines_for(input: ToolResultRenderInput) -> Vec<str>
     }
     let out: Vec<str> = []
     if tool_name == "view" {
-        push_tool_code_sentinels(mut out, view_result_content_lines(content))
+        let offset = if (try std.json.Value.parse(arguments_json)) is .Ok(args) { tools.u64_field(args, "offset") ?? 0u64 } else { 0u64 }
+        push_tool_code_sentinels_offset(mut out, view_result_content_lines(content), offset)
         return out
     }
     if tool_name == "write" {
