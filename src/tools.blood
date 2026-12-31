@@ -1979,6 +1979,25 @@ pub fn url_origin(raw_url: str) -> str {
     "${scheme}://$host"
 }
 
+priv fn path_has_git_segment(relative: str) -> bool {
+    for segment in relative.split("/") {
+        if segment.lower() == ".git" { return true }
+    }
+    false
+}
+
+/// Upstream write-target grant shape: ordinary in-project writes share the
+/// project grant, while outside files and anything under a .git component are
+/// narrowed to the exact physical file.
+priv fn write_file_permission_key(name: str, canonical_root: str, canonical_file: str) -> str {
+    let prefix = "$canonical_root/"
+    if canonical_file.starts_with(prefix) {
+        let relative = canonical_file[prefix.len()..canonical_file.len()].clone()
+        if !path_has_git_segment(relative) { return "$name:project:$canonical_root" }
+    }
+    "$name:file:$canonical_file"
+}
+
 priv fn permission_key(name: str, args: std.json.Value, root: str) -> str needs { std.sys.Fs } {
     if name == "bash" {
         if string_field(args, "command") is .Some(command) && !command.is_empty() { return "bash:$command" }
@@ -1987,7 +2006,13 @@ priv fn permission_key(name: str, args: std.json.Value, root: str) -> str needs 
     if file_path_field(args) is .Some(path) {
         let candidate = if path.starts_with("/") { path.clone() } else { std.path.join(root, path) }
         let canonical: Option<str> = try { std.sys.Fs.resolve(candidate)? }
-        if canonical is .Some(resolved) { return "$name:$resolved" }
+        if canonical is .Some(resolved) {
+            if name == "write" || name == "edit" || name == "multiedit" {
+                let maybe_root: Option<str> = try { std.sys.Fs.resolve(root)? }
+                if maybe_root is .Some(canonical_root) { return write_file_permission_key(name, canonical_root, resolved) }
+            }
+            return "$name:$resolved"
+        }
         return "$name:$candidate"
     }
     if string_field(args, "url") is .Some(url) {
@@ -2977,6 +3002,29 @@ test "file permission keys resolve symlinked missing paths" {
         let got = permission_key("fetch", args, root)
         let expected = std.sys.Fs.resolve(std.path.join(root, "realdir/missing.txt"))?
         assert got == "fetch:$expected"
+        assert remove_tree_if_present(base)
+    }
+}
+
+test "write permission keys use project or exact file shape" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let base = "/tmp/crush-write-grant-shape-test"
+        let root = std.path.join(base, "project")
+        assert remove_tree_if_present(base)
+        std.sys.Fs.make_dir_all(std.path.join(root, ".git/hooks"))?
+        let ordinary_args = std.json.Value.parse(r#"{"file_path":"src/new.txt"}"#)?
+        let ordinary = permission_key("write", ordinary_args, root)
+        let canonical_root = std.sys.Fs.resolve(root)?
+        assert ordinary == "write:project:$canonical_root"
+        let git_args = std.json.Value.parse(r#"{"file_path":".git/hooks/run"}"#)?
+        let git_key = permission_key("write", git_args, root)
+        let canonical_git = std.sys.Fs.resolve(std.path.join(root, ".git/hooks/run"))?
+        assert git_key == "write:file:$canonical_git"
+        let edit_args = std.json.Value.parse(r#"{"file_path":"src/new.txt"}"#)?
+        assert permission_key("edit", edit_args, root) == "edit:project:$canonical_root"
+        let download_args = std.json.Value.parse(r#"{"file_path":"src/new.txt"}"#)?
+        let canonical_file = std.sys.Fs.resolve(std.path.join(root, "src/new.txt"))?
+        assert permission_key("fetch", download_args, root) == "fetch:$canonical_file"
         assert remove_tree_if_present(base)
     }
 }
