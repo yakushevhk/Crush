@@ -27,8 +27,16 @@ HTML_PAGE = '<html><head><title>T</title><style>x</style><script>bad</script></h
 
 
 class FetchHandler(filewire.FileToolHandler):
+    page_hits = []
+    other_port = 0
+
     def do_GET(self):
-        if self.path.startswith("/html"):
+        type(self).page_hits.append({"path": self.path, "host": self.headers.get("host", ""), "user_agent": self.headers.get("user-agent", ""), "authorization": self.headers.get("authorization", "")})
+        if self.path.startswith("/foreign"):
+            body = b"foreign ok"
+            self.send_response(200)
+            self.send_header("content-type", "text/plain; charset=utf-8")
+        elif self.path.startswith("/html"):
             body = HTML_PAGE.encode()
             self.send_response(200)
             self.send_header("content-type", "text/html; charset=utf-8")
@@ -174,6 +182,10 @@ def main():
     server = ThreadingHTTPServer(("127.0.0.1", 0), FetchHandler)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    foreign_server = ThreadingHTTPServer(("127.0.0.1", 0), FetchHandler)
+    foreign_server.daemon_threads = True
+    threading.Thread(target=foreign_server.serve_forever, daemon=True).start()
+    FetchHandler.other_port = foreign_server.server_port
 
     def url(path):
         return f"http://127.0.0.1:{server.server_port}{path}"
@@ -187,6 +199,12 @@ def main():
         {"name": "status_500", "args": {"url": url("/status"), "format": "markdown"}},
         {"name": "invalid_utf8", "args": {"url": url("/invalid"), "format": "markdown"}},
         {"name": "redirect_html", "args": {"url": url("/redir"), "format": "markdown"}},
+        {"name": "redirect_absolute", "args": {"url": url("/redirabs"), "format": "markdown"}},
+        {"name": "redirect_cross_origin", "args": {"url": url("/redircross"), "format": "markdown"}},
+        {"name": "redirect_userinfo", "args": {"url": url("/rediruserinfo"), "format": "markdown"}},
+        {"name": "redirect_query", "args": {"url": url("/redirquery"), "format": "markdown"}},
+        {"name": "redirect_dotdot", "args": {"url": url("/dir/start"), "format": "markdown"}},
+        {"name": "redirect_fragment", "args": {"url": url("/redirfragment"), "format": "markdown"}},
         {"name": "big_plain_markdown", "args": {"url": url("/big"), "format": "markdown"}},
         {"name": "timeout_one", "args": {"url": url("/slowhead"), "format": "markdown", "timeout": 1}},
         {"name": "redirect_loop", "args": {"url": url("/loop"), "format": "markdown"}},
@@ -206,8 +224,12 @@ def main():
             FetchHandler.chat_payloads = []
             FetchHandler.tool_chain = [("fetch", case["args"])]
             case_root = root / case["name"]
+            FetchHandler.page_hits = []
             up_proc, up_payloads, up_project, up_data = run_side(upstream_bin, case_root / "up", server.server_port, True)
+            up_hits = list(FetchHandler.page_hits)
+            FetchHandler.page_hits = []
             blood_proc, blood_payloads, blood_project, blood_data = run_side(blood_bin, case_root / "bl", server.server_port, True)
+            blood_hits = list(FetchHandler.page_hits)
             up_norm = [filewire.normalize_json(payload, up_project, up_data) for payload in up_payloads]
             blood_norm = [filewire.normalize_json(payload, blood_project, blood_data) for payload in blood_payloads]
             up_tool = next((m for payload in up_norm[1:] for m in payload.get("messages", []) if m.get("role") == "tool"), {})
@@ -223,6 +245,9 @@ def main():
                 "blood_first_tools": [t.get("function", {}).get("name") for t in (blood_payloads[0].get("tools", []) if blood_payloads else [])],
                 "all_requests_exact": up_norm == blood_norm,
                 "tool_results_exact": up_tool == blood_tool,
+                "page_hits_exact": up_hits == blood_hits,
+                "upstream_page_hits": up_hits,
+                "blood_page_hits": blood_hits,
                 "upstream_tool_result": up_tool,
                 "blood_tool_result": blood_tool,
                 "upstream_stderr": up_proc.stderr[-1000:],
@@ -233,6 +258,8 @@ def main():
     finally:
         server.shutdown()
         server.server_close()
+        foreign_server.shutdown()
+        foreign_server.server_close()
         shutil.rmtree(root, ignore_errors=True)
 
     structural = {f"{name}.{key}": value for name, result in results.items() for key, value in result.items() if isinstance(value, bool)}
@@ -247,7 +274,7 @@ def main():
         "structural": structural,
         "scope": "physical paired loopback proof at exact upstream SHA. Each case emits one fetch call in --yolo noninteractive mode, uses one local server for provider and page traffic, and compares complete decoded request sequences after normalizing only machine-specific project/data paths.",
         "known_gaps": [
-            "measured simple HTML/text/status/UTF-8/redirect/oversized plaintext/one-second timeout/malformed-URL cases only; redirect matrix and timeout races, exact token-boundary/redaction breadth, streaming download saves, permissions UI, compression, and full goquery/html-to-markdown breadth remain open",
+            "measured simple HTML/text/status/UTF-8/redirect/oversized plaintext/one-second timeout/malformed-URL cases only; redirect downgrade/timeout races, exact token-boundary/redaction breadth, permissions UI, multi-member gzip breadth, and full goquery/html-to-markdown breadth remain open",
         ],
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "coder-fetch-wire-proof-2026-12-31.json"
