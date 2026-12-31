@@ -981,7 +981,7 @@
     "listed_before_execution": true,
     "no_get_before_selection": true
   },
-  "blood_sha256": "60388c45c5f93f430345157df28e36a2267f23d943d1f1224e4b0d50a5bf81f6",
+  "blood_sha256": "f44c78b2b5befb377ef5352a4437bdfe829899e90cacce97f625df6ea6b2851d",
   "both_canonical": {
     "cells": 0,
     "details": [],
@@ -1003,7 +1003,10 @@
     "system_canonical_cell_sgr_exact": true,
     "system_palette_visible_exact": true,
     "typed_canonical_cell_sgr_exact": true,
-    "upstream_prompt_wire_exact": true
+    "upstream_prompt_wire_exact": true,
+    "wheeldown2_canonical_cell_sgr_exact": true,
+    "wheeldown_canonical_cell_sgr_exact": true,
+    "wheelup_canonical_cell_sgr_exact": true
   },
   "date": "2026-12-31",
   "dialog_geometry": {
@@ -1070,6 +1073,54 @@
         "right": 77,
         "top": 2
       }
+    },
+    "wheeldown": {
+      "blood": {
+        "bottom": 28,
+        "left": 23,
+        "present": true,
+        "right": 77,
+        "top": 2
+      },
+      "upstream": {
+        "bottom": 28,
+        "left": 23,
+        "present": true,
+        "right": 77,
+        "top": 2
+      }
+    },
+    "wheeldown2": {
+      "blood": {
+        "bottom": 28,
+        "left": 23,
+        "present": true,
+        "right": 77,
+        "top": 2
+      },
+      "upstream": {
+        "bottom": 28,
+        "left": 23,
+        "present": true,
+        "right": 77,
+        "top": 2
+      }
+    },
+    "wheelup": {
+      "blood": {
+        "bottom": 28,
+        "left": 23,
+        "present": true,
+        "right": 77,
+        "top": 2
+      },
+      "upstream": {
+        "bottom": 28,
+        "left": 23,
+        "present": true,
+        "right": 77,
+        "top": 2
+      }
     }
   },
   "final_canonical": {
@@ -1082,7 +1133,7 @@
     "details": [],
     "rows": 0
   },
-  "method": "Paired real tmux sessions at 100x30 with one synthetic stdio MCP prompt named review with eight generated arguments, only the first required. The proof captures the System tab, the MCP tab after Tab, the initial arguments dialog, the typed first field, the vertically scrolled focus on the eighth field, the completed first/eighth fields, and the final transcript after Enter. Cropped dialog rectangles and the executed user/assistant rows are compared as canonical terminal cells plus SGR state. MCP child logs prove prompts/list happens before selection and prompts/get happens only after selection. Provider wires are normalized only for machine-specific project/data paths and sorted by the independent title/main-request shape.",
+  "method": "Paired real tmux sessions at 100x30 with one synthetic stdio MCP prompt named review with eight generated arguments, only the first required. The proof captures the System tab, the MCP tab after Tab, the initial arguments dialog, the typed first field, three mouse-wheel scroll states, the vertically scrolled focus on the eighth field, the completed first/eighth fields, and the final transcript after Enter. Cropped dialog rectangles and the executed user/assistant rows are compared as canonical terminal cells plus SGR state. MCP child logs prove prompts/list happens before selection and prompts/get happens only after selection. Provider wires are normalized only for machine-specific project/data paths and sorted by the independent title/main-request shape.",
   "passed": true,
   "purpose": "Prove multi-field MCP prompt dialog collection and execution against exact upstream revision b97e2cce1646ced0bcce9429ddc1ac8035cd56e9.",
   "scope_limitations": [
@@ -2053,5 +2104,20 @@
     "listed_before_execution": true,
     "no_get_before_selection": true
   },
-  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "wheeldown2_canonical": {
+    "cells": 0,
+    "details": [],
+    "rows": 0
+  },
+  "wheeldown_canonical": {
+    "cells": 0,
+    "details": [],
+    "rows": 0
+  },
+  "wheelup_canonical": {
+    "cells": 0,
+    "details": [],
+    "rows": 0
+  }
 }

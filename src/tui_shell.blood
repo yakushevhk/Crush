@@ -8090,6 +8090,8 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
                 state.mcp_arguments = prompt.arguments.clone()
                 state.mcp_argument_values = []
                 state.mcp_argument_cursors = []
+                state.mcp_argument_offsets = []
+                state.mcp_argument_offset_rights = []
                 for _argument in prompt.arguments {
                     state.mcp_argument_values.push("")
                     state.mcp_argument_cursors.push(0u64)
@@ -8321,6 +8323,36 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                         mode_menu_apply_mode(mut state, mode_index)
                     }
                     return .Redraw
+                }
+                return .Redraw
+            }
+            return .None
+        }
+        if state.mcp_arguments_dialog_open {
+            if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
+                let base_width = mcp_arguments_base_width(state.clone(), state.window_width)
+                let viewport = mcp_arguments_viewport_height(state.clone(), state.window_height, base_width)
+                let max_scroll = mcp_arguments_max_scroll(state.clone(), state.window_height, base_width)
+                if kind == terminal.MOUSE_SCROLL_UP {
+                    if state.mcp_arguments_scroll >= 3u64 { state.mcp_arguments_scroll -= 3u64 } else { state.mcp_arguments_scroll = 0u64 }
+                } else {
+                    state.mcp_arguments_scroll += 3u64
+                    if state.mcp_arguments_scroll > max_scroll { state.mcp_arguments_scroll = max_scroll }
+                }
+                if viewport > 0u64 && state.mcp_arguments.len() > 0u64 {
+                    let field_start = state.mcp_argument_focused * 3u64
+                    let field_end = field_start + 2u64
+                    let viewport_bottom = state.mcp_arguments_scroll + viewport - 1u64
+                    let visible = field_start >= state.mcp_arguments_scroll && field_end <= viewport_bottom
+                    if !visible {
+                        let candidate = if kind == terminal.MOUSE_SCROLL_DOWN {
+                            state.mcp_arguments_scroll / 3u64
+                        } else {
+                            viewport_bottom / 3u64
+                        }
+                        state.mcp_argument_focused = std.num.min(candidate, state.mcp_arguments.len() - 1u64)
+                        mcp_arguments_ensure_focus_visible(mut state)
+                    }
                 }
                 return .Redraw
             }

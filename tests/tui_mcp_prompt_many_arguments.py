@@ -10,6 +10,10 @@ from cell_sgr_compare import parse_cells, canonical_cell, DEFAULT_STYLE, blank_d
 
 UPSTREAM_SHA = runtime.UPSTREAM_SHA
 
+
+def wheel(session, button, col=40, row=15):
+    subprocess.run(["tmux", "send-keys", "-t", session, "-l", f"\x1b[<{button};{col};{row}M"], check=True)
+
 MCP_SERVER = r'''#!/usr/bin/env python3
 import json, sys
 for line in sys.stdin:
@@ -193,7 +197,16 @@ def run_side(side, binary, fixture_root, out_dir):
         runtime.tmux("send-keys", "-t", session, "src/main.py")
         time.sleep(0.25)
         runtime.capture(session, out_dir / f"{side}-typed.sgr.txt")
-        runtime.tmux("send-keys", "-t", session, *(["Tab"] * 7))
+        wheel(session, 65)
+        time.sleep(0.35)
+        runtime.capture(session, out_dir / f"{side}-wheeldown.sgr.txt")
+        wheel(session, 65)
+        time.sleep(0.35)
+        runtime.capture(session, out_dir / f"{side}-wheeldown2.sgr.txt")
+        wheel(session, 64)
+        time.sleep(0.35)
+        runtime.capture(session, out_dir / f"{side}-wheelup.sgr.txt")
+        runtime.tmux("send-keys", "-t", session, *(["Tab"] * 6))
         time.sleep(0.35)
         runtime.capture(session, out_dir / f"{side}-second.sgr.txt")
         runtime.tmux("send-keys", "-t", session, "abc")
@@ -259,13 +272,16 @@ def main():
     arguments_cmp = cropped_dialog_compare(out_dir, "arguments", "Review code")
     typed_cmp = cropped_dialog_compare(out_dir, "typed", "Review code")
     second_cmp = cropped_dialog_compare(out_dir, "second", "Review code")
+    wheeldown_cmp = cropped_dialog_compare(out_dir, "wheeldown", "Review code")
+    wheeldown2_cmp = cropped_dialog_compare(out_dir, "wheeldown2", "Review code")
+    wheelup_cmp = cropped_dialog_compare(out_dir, "wheelup", "Review code")
     both_cmp = cropped_dialog_compare(out_dir, "both", "Review code")
     geometry = {
         stage: {
             "upstream": dialog_geometry(out_dir, "upstream", stage, "Review code"),
             "blood": dialog_geometry(out_dir, "blood", stage, "Review code"),
         }
-        for stage in ["arguments", "typed", "second", "both"]
+        for stage in ["arguments", "typed", "wheeldown", "wheeldown2", "wheelup", "second", "both"]
     }
     final_cmp = final_compare(out_dir)
     up_wire = prompt_wire_facts(up)
@@ -279,6 +295,9 @@ def main():
         "arguments_canonical_cell_sgr_exact": arguments_cmp["rows"] == 0 and arguments_cmp["cells"] == 0,
         "typed_canonical_cell_sgr_exact": typed_cmp["rows"] == 0 and typed_cmp["cells"] == 0,
         "second_canonical_cell_sgr_exact": second_cmp["rows"] == 0 and second_cmp["cells"] == 0,
+        "wheeldown_canonical_cell_sgr_exact": wheeldown_cmp["rows"] == 0 and wheeldown_cmp["cells"] == 0,
+        "wheeldown2_canonical_cell_sgr_exact": wheeldown2_cmp["rows"] == 0 and wheeldown2_cmp["cells"] == 0,
+        "wheelup_canonical_cell_sgr_exact": wheelup_cmp["rows"] == 0 and wheelup_cmp["cells"] == 0,
         "both_canonical_cell_sgr_exact": both_cmp["rows"] == 0 and both_cmp["cells"] == 0,
         "upstream_prompt_wire_exact": all(up_wire.values()),
         "blood_prompt_wire_exact": all(bl_wire.values()),
@@ -291,7 +310,7 @@ def main():
     report = {
         "date": "2026-12-31",
         "purpose": "Prove multi-field MCP prompt dialog collection and execution against exact upstream revision " + UPSTREAM_SHA + ".",
-        "method": "Paired real tmux sessions at 100x30 with one synthetic stdio MCP prompt named review with eight generated arguments, only the first required. The proof captures the System tab, the MCP tab after Tab, the initial arguments dialog, the typed first field, the vertically scrolled focus on the eighth field, the completed first/eighth fields, and the final transcript after Enter. Cropped dialog rectangles and the executed user/assistant rows are compared as canonical terminal cells plus SGR state. MCP child logs prove prompts/list happens before selection and prompts/get happens only after selection. Provider wires are normalized only for machine-specific project/data paths and sorted by the independent title/main-request shape.",
+        "method": "Paired real tmux sessions at 100x30 with one synthetic stdio MCP prompt named review with eight generated arguments, only the first required. The proof captures the System tab, the MCP tab after Tab, the initial arguments dialog, the typed first field, three mouse-wheel scroll states, the vertically scrolled focus on the eighth field, the completed first/eighth fields, and the final transcript after Enter. Cropped dialog rectangles and the executed user/assistant rows are compared as canonical terminal cells plus SGR state. MCP child logs prove prompts/list happens before selection and prompts/get happens only after selection. Provider wires are normalized only for machine-specific project/data paths and sorted by the independent title/main-request shape.",
         "scope_limitations": [
             "Only one static eight-field ASCII stdio prompt is proven at 100x30; dynamic width, horizontal input overflow, narrow/short sizing, unicode editing, long prompt-response wrapping, pagination, list_changed refresh, HTTP transport, empty-prompt suppression, errors, persistent capability caching, and exact connection lifecycle remain open.",
             "Upstream keeps one persistent MCP child while the Blood port currently reconnects for the execution request; the required method ordering is proven, but connection reuse is not.",
@@ -307,6 +326,9 @@ def main():
         "arguments_canonical": arguments_cmp,
         "typed_canonical": typed_cmp,
         "second_canonical": second_cmp,
+        "wheeldown_canonical": wheeldown_cmp,
+        "wheeldown2_canonical": wheeldown2_cmp,
+        "wheelup_canonical": wheelup_cmp,
         "both_canonical": both_cmp,
         "dialog_geometry": geometry,
         "final_canonical": final_cmp,

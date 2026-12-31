@@ -94,6 +94,20 @@ def cropped_dialog_compare(out_dir, stage, needle="Commands"):
         return rows
     return compare_cell_rows(crop(upstream_text, upstream_plain, us), crop(blood_text, blood_plain, bs))
 
+def warning_compare(out_dir):
+    upstream_text = (out_dir / "upstream-warning.sgr.txt").read_text(errors="replace").splitlines()
+    blood_text = (out_dir / "blood-warning.sgr.txt").read_text(errors="replace").splitlines()
+    upstream_plain = (out_dir / "upstream-warning.sgr.plain.txt").read_text(errors="replace").splitlines()
+    blood_plain = (out_dir / "blood-warning.sgr.plain.txt").read_text(errors="replace").splitlines()
+    try:
+        us = next(i for i, line in enumerate(upstream_plain) if "Required argument 'path' is missing." in line)
+        bs = next(i for i, line in enumerate(blood_plain) if "Required argument 'path' is missing." in line)
+    except StopIteration:
+        return {"rows": 999, "cells": 999, "same_row": False, "details": [{"error": "warning row missing"}]}
+    result = compare_cell_rows([parse_cells(upstream_text[us])], [parse_cells(blood_text[bs])])
+    result["same_row"] = us == bs
+    return result
+
 def final_compare(out_dir):
     upstream_text = (out_dir / "upstream-final.sgr.txt").read_text(errors="replace").splitlines()
     blood_text = (out_dir / "blood-final.sgr.txt").read_text(errors="replace").splitlines()
@@ -172,6 +186,9 @@ def run_side(side, binary, fixture_root, out_dir):
         runtime.tmux("send-keys", "-t", session, "Enter")
         time.sleep(0.6)
         runtime.capture(session, out_dir / f"{side}-arguments.sgr.txt")
+        runtime.tmux("send-keys", "-t", session, "Enter")
+        time.sleep(0.45)
+        warning = runtime.capture(session, out_dir / f"{side}-warning.sgr.txt")
         runtime.tmux("send-keys", "-t", session, "src/main.py")
         time.sleep(0.35)
         runtime.capture(session, out_dir / f"{side}-typed.sgr.txt")
@@ -194,6 +211,7 @@ def run_side(side, binary, fixture_root, out_dir):
             "system_palette_visible": "Commands" in system and "System" in system and "MCP" in system,
             "mcp_palette_visible": "review" in mcp and "◉ MCP" in mcp,
             "completed": "mcp-done" in final,
+            "warning_visible": "Required argument 'path' is missing." in warning,
             "payloads": normalized_payloads,
             "payload_kinds": [bool(payload.get("tools")) for payload in ordered_payloads],
             "pre_methods": pre_methods,
@@ -212,6 +230,7 @@ def prompt_wire_facts(result):
         "listed_before_execution": "prompts/list" in pre_methods,
         "no_get_before_selection": "prompts/get" not in pre_methods,
         "get_after_selection": "prompts/get" in methods and methods.index("prompts/list") < methods.index("prompts/get"),
+        "exactly_one_get_after_validation": len(get_entries) == 1,
         "get_prompt_name_exact": bool(get_entries) and (get_entries[-1].get("params") or {}).get("name") == "review",
         "get_arguments_exact": bool(get_entries) and ((get_entries[-1].get("params") or {}).get("arguments") or {}) == {"path": "src/main.py"},
     }
@@ -233,6 +252,8 @@ def main():
     system_cmp = cropped_dialog_compare(out_dir, "system")
     mcp_cmp = cropped_dialog_compare(out_dir, "mcp")
     arguments_cmp = cropped_dialog_compare(out_dir, "arguments", "Review code")
+    warning_dialog_cmp = cropped_dialog_compare(out_dir, "warning", "Review code")
+    warning_cmp = warning_compare(out_dir)
     typed_cmp = cropped_dialog_compare(out_dir, "typed", "Review code")
     final_cmp = final_compare(out_dir)
     up_wire = prompt_wire_facts(up)
@@ -244,6 +265,9 @@ def main():
         "provider_wire_kinds_exact": up["payload_kinds"] == bl["payload_kinds"] == [False, True],
         "provider_wires_exact": up["payloads"] == bl["payloads"] and len(up["payloads"]) == 2,
         "arguments_canonical_cell_sgr_exact": arguments_cmp["rows"] == 0 and arguments_cmp["cells"] == 0,
+        "warning_visible_exact": up["warning_visible"] and bl["warning_visible"],
+        "warning_notice_canonical_cell_sgr_exact": warning_cmp["rows"] == 0 and warning_cmp["cells"] == 0 and warning_cmp["same_row"],
+        "warning_dialog_canonical_cell_sgr_exact": warning_dialog_cmp["rows"] == 0 and warning_dialog_cmp["cells"] == 0,
         "typed_canonical_cell_sgr_exact": typed_cmp["rows"] == 0 and typed_cmp["cells"] == 0,
         "upstream_prompt_wire_exact": all(up_wire.values()),
         "blood_prompt_wire_exact": all(bl_wire.values()),
@@ -255,7 +279,7 @@ def main():
     report = {
         "date": "2026-12-31",
         "purpose": "Prove required-argument MCP prompt dialog collection and execution against exact upstream revision " + UPSTREAM_SHA + ".",
-        "method": "Paired real tmux sessions at 100x30 with one synthetic stdio MCP prompt named review with one required path argument. The proof captures the System tab, the MCP tab after Tab, the initial arguments dialog, the typed argument dialog, and the completed transcript after Enter. Cropped dialog rectangles and the executed user/assistant rows are compared as canonical terminal cells plus SGR state. MCP child logs prove prompts/list happens before selection and prompts/get happens only after selection. Provider wires are normalized only for machine-specific project/data paths and sorted by the independent title/main-request shape.",
+        "method": "Paired real tmux sessions at 100x30 with one synthetic stdio MCP prompt named review with one required path argument. The proof captures the System tab, the MCP tab after Tab, the initial arguments dialog, the required-missing warning after Enter with an empty value, the typed argument dialog, and the completed transcript after valid Enter. Cropped dialog rectangles and the executed user/assistant rows are compared as canonical terminal cells plus SGR state. MCP child logs prove prompts/list happens before selection and exactly one prompts/get happens only after validation succeeds. Provider wires are normalized only for machine-specific project/data paths and sorted by the independent title/main-request shape.",
         "scope_limitations": [
             "Only one static required-argument stdio prompt is proven; multiple arguments, optional arguments, scrolling/narrow sizing, unicode editing, pagination, list_changed refresh, HTTP transport, empty-prompt suppression, errors, persistent capability caching, and exact connection lifecycle remain open.",
             "Upstream keeps one persistent MCP child while the Blood port currently reconnects for the execution request; the required method ordering is proven, but connection reuse is not.",
@@ -269,6 +293,8 @@ def main():
         "system_canonical": system_cmp,
         "mcp_canonical": mcp_cmp,
         "arguments_canonical": arguments_cmp,
+        "warning_notice_canonical": warning_cmp,
+        "warning_dialog_canonical": warning_dialog_cmp,
         "typed_canonical": typed_cmp,
         "final_canonical": final_cmp,
         "comparisons": comparisons,
