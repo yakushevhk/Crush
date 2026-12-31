@@ -1979,12 +1979,17 @@ pub fn url_origin(raw_url: str) -> str {
     "${scheme}://$host"
 }
 
-priv fn permission_key(name: str, args: std.json.Value) -> str {
+priv fn permission_key(name: str, args: std.json.Value, root: str) -> str needs { std.sys.Fs } {
     if name == "bash" {
         if string_field(args, "command") is .Some(command) && !command.is_empty() { return "bash:$command" }
     }
     if string_field(args, "action") is .Some(action) && !action.is_empty() { return "$name:$action" }
-    if file_path_field(args) is .Some(path) { return "$name:$path" }
+    if file_path_field(args) is .Some(path) {
+        let candidate = if path.starts_with("/") { path.clone() } else { std.path.join(root, path) }
+        let canonical: Option<str> = try { std.sys.Fs.resolve(candidate)? }
+        if canonical is .Some(resolved) { return "$name:$resolved" }
+        return "$name:$candidate"
+    }
     if string_field(args, "url") is .Some(url) {
         if name == "fetch" || name == "agentic_fetch" { return "$name:${url_origin(url)}" }
         return "$name:$url"
@@ -2259,7 +2264,7 @@ priv fn confirm_permission(name: str, args: std.json.Value) -> str needs { std.s
 /// bootstrap prompt used by built-in and custom tools.
 priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Value, root: str, job_root: str, interactive: bool, bash_dangerous: bool, danger_reason: str, permission_snapshot_json: str, description_override: str, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     defer agent_events.AgentBridge.release(move bridge)
-    let grant_key = permission_key(name, args)
+    let grant_key = permission_key(name, args, root)
     if permission_granted(job_root, grant_key) { return true }
     if name == "bash" {
         if string_field(args, "command") is .Some(command) {
@@ -2595,7 +2600,7 @@ test "session permission grants persist exact keys" {
         assert permission_granted(job_root, "bash:echo hi")
         assert !permission_granted(job_root, "bash:echo other")
         let args = std.json.Value.parse(r#"{"command":"echo hi"}"#)?
-        assert permission_key("bash", args) == "bash:echo hi"
+        assert permission_key("bash", args, ".") == "bash:echo hi"
     }
 }
 
@@ -2959,6 +2964,21 @@ test "URL origin session grants follow upstream normalization" {
     assert url_origin("http://example.com:443/") == "http://example.com:443"
     assert url_origin("https://example.com@evil.com") == "https://evil.com"
     assert url_origin("https://example.com") != url_origin("https://example.com@evil.com")
+}
+
+test "file permission keys resolve symlinked missing paths" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let base = "/tmp/crush-permission-path-key-test"
+        let root = std.path.join(base, "project")
+        assert remove_tree_if_present(base)
+        std.sys.Fs.make_dir_all(std.path.join(root, "realdir"))?
+        std.sys.Fs.symlink(std.path.join(root, "realdir"), std.path.join(root, "linkdir"))?
+        let args = std.json.Value.parse(r#"{"file_path":"linkdir/missing.txt"}"#)?
+        let got = permission_key("fetch", args, root)
+        let expected = std.sys.Fs.resolve(std.path.join(root, "realdir/missing.txt"))?
+        assert got == "fetch:$expected"
+        assert remove_tree_if_present(base)
+    }
 }
 
 test "ansi stripping removes csi and osc sequences" {

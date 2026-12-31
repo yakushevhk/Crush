@@ -1,0 +1,44 @@
+{
+  "blood_sha256": "bc558fef3e86189f34f00aaac3f9d393dac99d5c016ea5ae2d4f9966f9e9b733",
+  "comparisons": {
+    "download_hits_exact": true,
+    "final_complete_both": true,
+    "no_server_errors": true,
+    "prompt_visible_both": true,
+    "provider_wire_exact": true,
+    "request_counts_exact": true,
+    "second_download_autoapproved": true
+  },
+  "date": "2026-12-30",
+  "method": "Paired real tmux sessions at 110x30 share one deterministic loopback server. The mock provider first calls fetch with file_path linkdir/out.txt, the user chooses Allow for Session, and the provider then calls fetch for realdir/out.txt, where linkdir is a symlink to realdir. The scoped pass measures autoapproval across the two spellings, exact loopback download hits, provider request counts, provider wires, and final completion; complete download rendering and outside-root symlink behavior are outside this grant-key proof.",
+  "passed": true,
+  "provider_wire_exact": true,
+  "purpose": "Prove that a download session grant follows the upstream resolved target file rather than the spelling or symlink used in file_path.",
+  "results": {
+    "blood": {
+      "agent_requests": 3,
+      "download_hits": [
+        "/download-one",
+        "/download-two"
+      ],
+      "errors": [],
+      "final_complete": true,
+      "final_permission_open": false,
+      "prompt_visible": true,
+      "provider_requests": 4
+    },
+    "upstream": {
+      "agent_requests": 3,
+      "download_hits": [
+        "/download-one",
+        "/download-two"
+      ],
+      "errors": [],
+      "final_complete": true,
+      "final_permission_open": false,
+      "prompt_visible": true,
+      "provider_requests": 4
+    }
+  },
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+}
