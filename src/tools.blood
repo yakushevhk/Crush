@@ -1212,6 +1212,194 @@ pub fn html_text_simple(html: str) -> str {
     out.trim().clone()
 }
 
+
+priv struct JsonFormatResult {
+    ok: bool = false,
+    pos: u64 = 0,
+    text: str = "",
+}
+
+priv fn json_format_bad() -> JsonFormatResult {
+    JsonFormatResult {}
+}
+
+priv fn json_skip_ws(text: str, pos: u64) -> u64 {
+    let pos = pos
+    while pos < text.len() {
+        let b = text.byte(pos)
+        if b != ' ' && b != '\t' && b != '\n' && b != '\r' { break }
+        pos += 1u64
+    }
+    pos
+}
+
+priv fn json_hex_digit(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+priv fn json_scan_string(text: str, start: u64) -> JsonFormatResult {
+    if start >= text.len() || text.byte(start) != '"' { return json_format_bad() }
+    let pos = start + 1u64
+    while pos < text.len() {
+        let b = text.byte(pos)
+        if b == '"' {
+            return JsonFormatResult { ok: true, pos: pos + 1u64, text: text[start..pos + 1u64].clone() }
+        }
+        if b < 0x20u8 { return json_format_bad() }
+        if b == '\\' {
+            pos += 1u64
+            if pos >= text.len() { return json_format_bad() }
+            let escape = text.byte(pos)
+            if escape == '"' || escape == '\\' || escape == '/' || escape == 'b' || escape == 'f' || escape == 'n' || escape == 'r' || escape == 't' {
+                pos += 1u64
+                continue
+            }
+            if escape == 'u' {
+                if pos + 4u64 >= text.len() { return json_format_bad() }
+                for i in pos + 1u64..pos + 5u64 {
+                    if !json_hex_digit(text.byte(i)) { return json_format_bad() }
+                }
+                pos += 5u64
+                continue
+            }
+            return json_format_bad()
+        }
+        pos += 1u64
+    }
+    json_format_bad()
+}
+
+priv fn json_number_end(text: str, start: u64) -> u64 {
+    let pos = start
+    if pos < text.len() && text.byte(pos) == '-' { pos += 1u64 }
+    if pos >= text.len() { return start }
+    if text.byte(pos) == '0' {
+        pos += 1u64
+    } else if text.byte(pos) >= '1' && text.byte(pos) <= '9' {
+        while pos < text.len() && text.byte(pos) >= '0' && text.byte(pos) <= '9' { pos += 1u64 }
+    } else {
+        return start
+    }
+    if pos < text.len() && text.byte(pos) == '.' {
+        pos += 1u64
+        let digits = pos
+        while pos < text.len() && text.byte(pos) >= '0' && text.byte(pos) <= '9' { pos += 1u64 }
+        if pos == digits { return start }
+    }
+    if pos < text.len() && (text.byte(pos) == 'e' || text.byte(pos) == 'E') {
+        pos += 1u64
+        if pos < text.len() && (text.byte(pos) == '+' || text.byte(pos) == '-') { pos += 1u64 }
+        let digits = pos
+        while pos < text.len() && text.byte(pos) >= '0' && text.byte(pos) <= '9' { pos += 1u64 }
+        if pos == digits { return start }
+    }
+    pos
+}
+
+priv fn json_indent(mut out: str, width: u64) {
+    for _i in 0u64..width { out.push(" ") }
+}
+
+priv fn json_format_value(text: str, start: u64, indent: u64) -> JsonFormatResult {
+    let pos = json_skip_ws(text, start)
+    if pos >= text.len() { return json_format_bad() }
+    let b = text.byte(pos)
+    if b == '"' {
+        let scanned = json_scan_string(text, pos)
+        if !scanned.ok { return json_format_bad() }
+        return JsonFormatResult { ok: true, pos: scanned.pos, text: scanned.text.clone() }
+    }
+    if b == '{' { return json_format_object(text, pos, indent) }
+    if b == '[' { return json_format_array(text, pos, indent) }
+    if text[pos..text.len()].starts_with("true") { return JsonFormatResult { ok: true, pos: pos + 4u64, text: "true" } }
+    if text[pos..text.len()].starts_with("false") { return JsonFormatResult { ok: true, pos: pos + 5u64, text: "false" } }
+    if text[pos..text.len()].starts_with("null") { return JsonFormatResult { ok: true, pos: pos + 4u64, text: "null" } }
+    let end = json_number_end(text, pos)
+    if end > pos {
+        return JsonFormatResult { ok: true, pos: end, text: text[pos..end].clone() }
+    }
+    json_format_bad()
+}
+
+priv fn json_format_object(text: str, start: u64, indent: u64) -> JsonFormatResult {
+    let pos = json_skip_ws(text, start + 1u64)
+    if pos < text.len() && text.byte(pos) == '}' {
+        return JsonFormatResult { ok: true, pos: pos + 1u64, text: "{}" }
+    }
+    let out = "{"
+    loop {
+        pos = json_skip_ws(text, pos)
+        let key = json_scan_string(text, pos)
+        if !key.ok { return json_format_bad() }
+        pos = json_skip_ws(text, key.pos)
+        if pos >= text.len() || text.byte(pos) != ':' { return json_format_bad() }
+        let value = json_format_value(text, pos + 1u64, indent + 2u64)
+        if !value.ok { return json_format_bad() }
+        pos = value.pos
+        out.push("\n")
+        json_indent(mut out, indent + 2u64)
+        out.push(key.text)
+        out.push(": ")
+        out.push(value.text)
+        pos = json_skip_ws(text, pos)
+        if pos >= text.len() { return json_format_bad() }
+        if text.byte(pos) == ',' {
+            out.push(",")
+            pos += 1u64
+            continue
+        }
+        if text.byte(pos) == '}' {
+            out.push("\n")
+            json_indent(mut out, indent)
+            out.push("}")
+            return JsonFormatResult { ok: true, pos: pos + 1u64, text: out.clone() }
+        }
+        return json_format_bad()
+    }
+}
+
+priv fn json_format_array(text: str, start: u64, indent: u64) -> JsonFormatResult {
+    let pos = json_skip_ws(text, start + 1u64)
+    if pos < text.len() && text.byte(pos) == ']' {
+        return JsonFormatResult { ok: true, pos: pos + 1u64, text: "[]" }
+    }
+    let out = "["
+    loop {
+        let value = json_format_value(text, pos, indent + 2u64)
+        if !value.ok { return json_format_bad() }
+        pos = value.pos
+        out.push("\n")
+        json_indent(mut out, indent + 2u64)
+        out.push(value.text)
+        pos = json_skip_ws(text, pos)
+        if pos >= text.len() { return json_format_bad() }
+        if text.byte(pos) == ',' {
+            out.push(",")
+            pos += 1u64
+            continue
+        }
+        if text.byte(pos) == ']' {
+            out.push("\n")
+            json_indent(mut out, indent)
+            out.push("]")
+            return JsonFormatResult { ok: true, pos: pos + 1u64, text: out.clone() }
+        }
+        return json_format_bad()
+    }
+}
+
+/// Format valid JSON exactly like Go encoding/json.Indent with a two-space
+/// indent while preserving source number lexemes, key order, duplicate keys,
+/// and string escapes. Invalid input is returned unchanged.
+pub fn format_json_preserving_lexemes(content: str) -> str {
+    let start = json_skip_ws(content, 0u64)
+    let formatted = json_format_value(content, start, 0u64)
+    if formatted.ok && json_skip_ws(content, formatted.pos) == content.len() {
+        return formatted.text.clone()
+    }
+    content.clone()
+}
+
 /// Fetch and convert one page using the upstream agentic-fetch browser-shaped
 /// request and simple content conversion. Returned tool errors use the same
 /// outer wording the agentic tool wraps in `Failed to fetch URL:`.
@@ -1236,6 +1424,8 @@ pub fn fetch_page_content(url: str) -> ToolResult needs { http.Client } {
         let text = response.text()?
         let content = if response.headers.get("content-type") is .Some(content_type) && content_type.contains("text/html") {
             html_text_simple(text)
+        } else if response.headers.get("content-type") is .Some(content_type) && (content_type.contains("application/json") || content_type.contains("text/json")) {
+            format_json_preserving_lexemes(text)
         } else {
             text.clone()
         }
@@ -3127,6 +3317,20 @@ test "write permission keys use project or exact file shape" {
         assert permission_key("fetch", download_args, root) == "fetch:$canonical_file"
         assert remove_tree_if_present(base)
     }
+}
+
+test "json formatter preserves lexemes key order duplicates and escapes" {
+    let input = r#"{"z":1,"a":2,"id":9007199254740993,"value":0.1234567890123456789,"a":3,"s":"é","html":"<b>&</b>"}"#
+    let formatted = format_json_preserving_lexemes(input)
+    assert formatted.contains("9007199254740993")
+    assert formatted.contains("0.1234567890123456789")
+    assert formatted.contains("\n  \"z\": 1,")
+    assert formatted.contains("\n  \"a\": 2,")
+    assert formatted.contains("\n  \"a\": 3,")
+    assert formatted.contains(r#""s":"é""#) == false
+    assert formatted.contains(r#""s": "é""#)
+    assert format_json_preserving_lexemes(r#"{"id":}"#) == r#"{"id":}"#
+    assert format_json_preserving_lexemes("  [true,null,\"text\",1]  ") == "[\n  true,\n  null,\n  \"text\",\n  1\n]"
 }
 
 test "ansi stripping removes csi and osc sequences" {

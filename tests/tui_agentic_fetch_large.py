@@ -8,7 +8,7 @@ import tui_runtime_block_wire as runtime
 from cell_sgr_compare import compare_sgr_lines
 from tui_agentic_fetch_url import payload_classes, normalize_payload
 
-INNER_PAGE = "Inner synthetic alpha beta\n"
+INNER_PAGE = r'{"id":9007199254740993,"value":0.1234567890123456789,"z":1,"a":2,"nested":{"s":"\u00e9","html":"<b>&</b>"}}'
 PAGE = "".join(f"synthetic-line-{i:03d}-" + "x" * 79 + "\n" for i in range(600))
 
 
@@ -143,7 +143,7 @@ def main():
             state["gets"].append(self.path)
             body = (INNER_PAGE if self.path == "/inner" else PAGE).encode()
             self.send_response(200)
-            self.send_header("content-type", "text/plain; charset=utf-8")
+            self.send_header("content-type", "application/json" if self.path == "/inner" else "text/plain; charset=utf-8")
             self.send_header("content-length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -214,7 +214,7 @@ def main():
     report = {
         "date": "2026-12-31",
         "purpose": "Prove upstream-shaped large-page agentic_fetch spill-file delegation and nested view wire behavior.",
-        "method": "Paired real tmux sessions share one deterministic loopback text page larger than 50000 bytes. The web-analysis subagent is driven to view the saved spill path, fetch small and large inner pages with web_fetch, then answer. Complete payloads are compared exactly after normalizing only the implementation-specific crush-fetch temporary path. Visual nested-tool tree parity is measured separately and intentionally not claimed here.",
+        "method": "Paired real tmux sessions share one deterministic loopback text page larger than 50000 bytes. The web-analysis subagent is driven to view the saved spill path, fetch a precise-number JSON inner page and a large inner page with web_fetch, then answer. Complete payloads are compared exactly after normalizing only the implementation-specific crush-fetch temporary path. Visual nested-tool tree parity is measured separately and intentionally not claimed here.",
         "page_bytes": len(PAGE.encode()),
         "upstream_sha256": runtime.hashlib.sha256(upstream.read_bytes()).hexdigest(),
         "blood_sha256": runtime.hashlib.sha256(blood.read_bytes()).hexdigest(),
