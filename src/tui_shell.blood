@@ -1747,6 +1747,20 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
     } else {
         v.text("")
     }
+    let editor_hardware_cursor = normal_mode && !state.chat_focused && !state.commands_dialog_open && !state.mcp_arguments_dialog_open && !state.sessions_dialog_open && !state.models_dialog_open && !state.api_key_dialog_open && !state.compact_dialog_open && !state.permission_pending
+    if editor_hardware_cursor {
+        let content = if running {
+            if compaction_in_progress(state) { "Hang on..." } else { state.working_placeholder.clone() }
+        } else if state.input.text().is_empty() {
+            state.ready_placeholder.clone()
+        } else {
+            state.input.text()
+        }
+        let display = "  > ${content}"
+        v.input_box("main-editor-input", display, cursor_col: (4u64 + state.input.caret()).to_u32())
+        v.input_span(0u32, 4u32, tui.Style { foreground: ansi256(49u8), bold: true })
+        v.input_span(4u32, content.len().to_u32(), ansi_style(if !running && !state.input.text().is_empty() { 255u8 } else { 59u8 }))
+    } else {
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         if plan_mode {
             v.span(" ⏸ ", ansi_style(102u8))
@@ -1775,6 +1789,7 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
             v.span(" ! ", tui.Style { foreground: ansi256(235u8), background: ansi256(190u8), bold: true })
             v.span(" Go crazy", ansi_style(59u8))
         }
+    }
     }
     for row in 0u64..2u64 {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -9369,7 +9384,9 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             return .Redraw
         }
         if kind != terminal.KEY_RELEASE && code == terminal.KEY_TAB && (mods & terminal.MOD_CTRL) == 0 && (mods & terminal.MOD_SHIFT) == 0 {
-            state.chat_focused = !state.chat_focused
+            if state.lines.len() > 0u64 {
+                state.chat_focused = !state.chat_focused
+            }
             return .Redraw
         }
         if kind != terminal.KEY_RELEASE && state.chat_focused && (mods & terminal.MOD_CTRL) == 0 {
