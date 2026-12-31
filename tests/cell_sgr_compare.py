@@ -118,6 +118,13 @@ def blank_dynamic_placeholders(cells):
         end = spinner.end(1)
         for col in range(spinner.start(1), min(len(out), end)):
             out[col] = (" ", dict(out[col][1]))
+    turn_timer = re.match(r"^   (\S{15}) ((?:\d+h \d+m|\d+m \d+s|\d+s))", plain)
+    if turn_timer:
+        for col in range(turn_timer.start(1), min(len(out), turn_timer.end(1))):
+            out[col] = (" ", dict(out[col][1]))
+        for col in range(turn_timer.start(2), min(len(out), turn_timer.end(2))):
+            if plain[col] != " ":
+                out[col] = (" ", dict(out[col][1]))
     return out
 
 

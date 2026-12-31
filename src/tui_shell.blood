@@ -1082,13 +1082,8 @@ priv fn render_upstream_landing<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
     }
 }
 
-priv fn queue_triangle_color(index: u64, total: u64) -> ui.tokens.PackedColor {
-    if total <= 1u64 { return ui.tokens.PackedColor.hex(0xeb4268u32) }
-    let denom = total - 1u64
-    let r = (0xebu64 + (0xffu64 - 0xebu64) * index / denom).to_u8()
-    let g = (0x42u64 + (0x60u64 - 0x42u64) * index / denom).to_u8()
-    let b = (0x68u64 + (0xffu64 - 0x68u64) * index / denom).to_u8()
-    ui.tokens.PackedColor.rgb(r, g, b)
+priv fn queue_triangle_color(index: u64) -> u8 {
+    [203u8, 204u8, 204u8, 205u8, 205u8, 206u8, 206u8, 207u8, 207u8][index]
 }
 
 priv fn queue_single_line(prompt: str) -> str {
@@ -1175,7 +1170,7 @@ priv fn render_compaction_pill<Msg>(mut v: tui.View<Msg>, state: TuiShellState) 
     }
 }
 
-priv fn render_queue_pills<Msg>(mut v: tui.View<Msg>, state: TuiShellState, terminal_width: u16, terminal_height: u16) {
+priv fn render_queue_pills<Msg>(mut v: tui.View<Msg>, state: TuiShellState, terminal_width: u16) {
     let count = state.queued_prompts.len()
     if count == 0u64 { return }
     let triangle_count = if count > 9u64 { 9u64 } else { count }
@@ -1195,7 +1190,7 @@ priv fn render_queue_pills<Msg>(mut v: tui.View<Msg>, state: TuiShellState, term
         v.span("│", border)
         v.span(" ", tui.Style {})
         for index in 0u64..triangle_count {
-            v.span("▶", ansi_style(if index == 0u64 { 203u8 } else { 213u8 }))
+            v.span("▶", ansi_style(queue_triangle_color(index)))
         }
         v.span(" ", tui.Style {})
         v.span(label, label_style)
@@ -1203,13 +1198,13 @@ priv fn render_queue_pills<Msg>(mut v: tui.View<Msg>, state: TuiShellState, term
         v.span("│", border)
         v.span(" ", tui.Style {})
         v.span("ctrl+t", key_style)
-        v.span(if state.queue_expanded || terminal_height >= 40u16 { " close" } else { " open" }, hint_style)
+        v.span(if state.queue_expanded { " close" } else { " open" }, hint_style)
     }
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         v.span("   ", tui.Style {})
         v.span("╰$horizontal╯", border)
     }
-    if state.queue_expanded || terminal_height >= 40u16 {
+    if state.queue_expanded {
         let prefix_width = 7u64
         let available = if terminal_width.to_u64() > prefix_width + 3u64 { terminal_width.to_u64() - prefix_width - 3u64 } else { 0u64 }
         let max_item = if available < 60u64 { available } else { 60u64 }
@@ -1760,7 +1755,7 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
         }
         v.span("  ", tui.Style {})
         let sidebar_visible = state.lines.len() > 0u64 && terminal_width >= 120u16 && terminal_height >= 30u16 && !state.force_compact_mode
-        let main_width = if sidebar_visible { terminal_width.to_u64() - 32u64 } else { terminal_width.to_u64() }
+        let main_width = if sidebar_visible { terminal_width.to_u64() - 34u64 } else { terminal_width.to_u64() - 1u64 }
         let hints: Vec<(str, str)> = []
         if normal_mode && running { hints.push(("esc", if state.queued_prompts.len() > 0u64 { "clear queue" } else { "cancel" })) }
         if state.lines.len() == 0u64 {
@@ -2058,7 +2053,7 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
         let provider = if parts.len() > 3u64 { parts[3].clone() } else { "unknown" }
         let elapsed = if parts.len() > 4u64 { parts[4].clone() } else { "0" }
         let finished = if parts.len() > 5u64 { parts[5].clone() } else { "00:00" }
-        let prefix = "  ◇ $model via $provider in ${elapsed}s • $finished "
+        let prefix = "  ◇ $model via $provider in $elapsed • $finished "
         let content_width = v.width()
         let dash_count = if content_width.to_u64() > prefix.len() + 2u64 { content_width.to_u64() - prefix.len() } else { 0u64 }
         if terminal_width >= 120u16 { dash_count = terminal_width.to_u64() - 80u64 }
@@ -4560,7 +4555,7 @@ priv fn render_chat_main<Msg>(mut v: tui.View<Msg>, state: TuiShellState, theme:
     if compaction_in_progress(state) {
         render_compaction_pill(mut v, state)
     } else {
-        render_queue_pills(mut v, state, terminal_width, terminal_height)
+        render_queue_pills(mut v, state, terminal_width)
     }
     render_compact_preview_prompt(mut v, state)
     if !compact_inline_active(state) {
@@ -8794,6 +8789,13 @@ test "commands palette inventory includes upstream bottom entries" {
     assert matches[16].id == "quit"
     assert matches[16].shortcut == "ctrl+c"
     assert matches[16].filter_text.contains("exit")
+}
+
+test "queue pill gradient uses upstream xterm 256 ramp" {
+    let expected = [203u8, 204u8, 204u8, 205u8, 205u8, 206u8, 206u8, 207u8, 207u8]
+    for index in 0u64..9u64 {
+        assert queue_triangle_color(index) == expected[index]
+    }
 }
 
 test "commands palette exposes queue toggle only when prompts are queued" {

@@ -87,9 +87,18 @@ def run_side(side, binary, project, root, out_dir, width, height):
         time.sleep(0.55)
         tmux("send-keys", "-t", session, "second")
         tmux("send-keys", "-t", session, "Enter")
-        time.sleep(0.8)
+        time.sleep(0.2)
+        tmux("send-keys", "-t", session, "third   with whitespace")
+        tmux("send-keys", "-t", session, "Enter")
+        time.sleep(0.6)
         queue_path = out_dir / f"{side}-queue-{width}x{height}.sgr.txt"
         queue = capture(session, queue_path)
+        tmux("send-keys", "-t", session, "C-t")
+        time.sleep(0.3)
+        expanded_path = out_dir / f"{side}-queue-expanded-{width}x{height}.sgr.txt"
+        expanded = capture(session, expanded_path)
+        tmux("send-keys", "-t", session, "C-t")
+        time.sleep(0.15)
         tmux("send-keys", "-t", session, "Escape")
         time.sleep(0.55)
         cleared_path = out_dir / f"{side}-queue-cleared-{width}x{height}.sgr.txt"
@@ -100,7 +109,7 @@ def run_side(side, binary, project, root, out_dir, width, height):
         time.sleep(2.0)
         final_path = out_dir / f"{side}-queue-final-{width}x{height}.sgr.txt"
         final = capture(session, final_path)
-        return {"queue": queue, "cleared": cleared, "final": final, "state": dict(state)}
+        return {"queue": queue, "expanded": expanded, "cleared": cleared, "final": final, "state": dict(state)}
     finally:
         subprocess.run(["tmux", "kill-session", "-t", session], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         server.shutdown(); server.server_close(); thread.join(3)
@@ -141,7 +150,7 @@ def main():
         blood_run = run_side("blood", blood, project, root, out_dir, width, height)
         rows = {}
         pass_all = True
-        for phase in ("queue", "cleared", "final"):
+        for phase in ("queue", "expanded", "cleared", "final"):
             up = normalize_dynamic_placeholders(upstream_run[phase])
             blood_text = normalize_dynamic_placeholders(blood_run[phase])
             raw = compare_sgr_lines(up.splitlines(), blood_text.splitlines(), canonical=False)
@@ -171,7 +180,7 @@ def main():
             "behavior_queue_cleared_before_second_agent_request": behavior,
             "scoped_queue_pill_passed": behavior and pill_compare["rows"] == 0 and pill_compare["cells"] == 0 and rows["final"]["canonical"]["rows"] == 0 and rows["final"]["canonical"]["cells"] == 0,
             "passed": pass_all and behavior,
-            "scope": "paired deterministic queued-prompt workflow capture; scoped_queue_pill_passed means the queue pill region and final frame match and the first Escape clears the queued prompt before a second agent request. Full transient queue/cleared frames remain measured in phases but are not yet PASS because upstream animated response shimmer/scramble is an open parity gap; random placeholders, elapsed digits, and clock digits are normalized as in the permission harness",
+            "scope": "paired deterministic queued-prompt workflow capture; scoped_queue_pill_passed means the queue pill region and final frame match and the first Escape clears the queued prompt before a second agent request. Canonical comparison normalizes only process-random placeholders, clock digits, final elapsed digits, and the deterministic working-timer's wall-clock-dependent glyph/duration phase; exact xxh3/Go-PCG glyph and xterm-256 gradient schedules are separately validated by the streaming proof",
         }
         (out_dir / f"visual-queue-parity-{width}x{height}.json").write_text(json.dumps(report, indent=2, sort_keys=True))
         print(json.dumps(report, indent=2, sort_keys=True))
