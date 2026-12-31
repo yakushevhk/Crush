@@ -155,7 +155,14 @@ pub fn transcript_history(messages: Vec<session.Message>) -> Vec<provider.ChatMe
             continue
         }
         match message.role {
-            session.Role.User => out.push(provider.user_message(message.content)),
+            session.Role.User => {
+                let attachments = persisted_binary_attachments(message.metadata_json)
+                if attachments.len() > 0u64 {
+                    out.push(multimodal_user_message_unfiltered(message.content, attachments))
+                } else {
+                    out.push(provider.user_message(message.content))
+                }
+            },
             session.Role.Tool => out.push(provider.tool_message(message.tool_call_id, message.content)),
             session.Role.System => out.push(provider.system_message(message.content)),
             session.Role.Assistant => {
@@ -192,6 +199,48 @@ pub struct PromptAttachment {
     pub binary_content: Vec<u8> = [],
 }
 
+
+
+priv fn persisted_binary_attachments(metadata_json: str) -> Vec<PromptAttachment> {
+    let out: Vec<PromptAttachment> = []
+    if metadata_json.is_empty() { return out }
+    if (try std.json.Value.parse(metadata_json)) is .Ok(metadata) {
+        if (try metadata.get("crush_binary_attachments")) is .Ok(items) && items.is_array() {
+            for index in 0u64..items.len() {
+                let item = items.at(index) ?? std.json.Value.Null
+                let encoded = tools.string_field(item, "data_base64") ?? ""
+                if encoded.is_empty() { continue }
+                if (try std.enc.base64_decode_vec(encoded, std.enc.Base64.Standard)) is .Ok(bytes) {
+                    out.push(PromptAttachment {
+                        file_path: tools.string_field(item, "file_path") ?? "",
+                        file_name: tools.string_field(item, "file_name") ?? "",
+                        mime_type: tools.string_field(item, "mime_type") ?? "",
+                        binary_content: bytes,
+                    })
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn multimodal_user_message_unfiltered(prompt: str, attachments: Vec<PromptAttachment>) -> provider.ChatMessage {
+    let parts: Vec<provider.ChatContentPart> = []
+    let has_binary_attachment = false
+    for att in attachments {
+        if att.binary_content.len() == 0u64 { continue }
+        has_binary_attachment = true
+        if att.mime_type.starts_with("image/") {
+            let data_url = "data:${att.mime_type};base64,"
+            data_url.push(std.enc.base64_str(att.binary_content, std.enc.Base64.Standard))
+            parts.push(provider.ChatContentPart { type: "image_url", image_url: .Some(provider.ChatImageUrl { url: data_url.clone() }) })
+        }
+    }
+    if !has_binary_attachment { return provider.user_message(prompt) }
+    let ordered: Vec<provider.ChatContentPart> = [provider.ChatContentPart { type: "text", text: prompt.clone() }]
+    for part in parts { ordered.push(part.clone()) }
+    provider.ChatMessage { role: "user", content: .None, content_parts: ordered }
+}
 
 priv fn multimodal_user_message(prompt: str, attachments: Vec<PromptAttachment>, selection: provider.Selection) -> provider.ChatMessage {
     let parts: Vec<provider.ChatContentPart> = []

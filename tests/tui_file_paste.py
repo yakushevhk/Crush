@@ -72,6 +72,11 @@ def run_submit(binary, side, project, root, out_dir, case, pasted):
         raw = capture_sgr(session,out_dir/f'{side}-{case}-submit.sgr.txt')
         rows = terminal_rows(raw,list(range(1,13)))
         with bp.BenchHandler.lock: payloads=list(bp.BenchHandler.chat_payloads[start:])
+        with bp.BenchHandler.lock: second_start = len(bp.BenchHandler.chat_payloads)
+        bp.send(session,'z'); time.sleep(.12); bp.send(session,'Enter')
+        if not bp.wait_text(session,'bench-response-z',timeout=7)[0]: raise RuntimeError(f'{side} {case} no second response')
+        time.sleep(.35)
+        with bp.BenchHandler.lock: second_payloads=list(bp.BenchHandler.chat_payloads[second_start:])
         bp.send(session,'y'); time.sleep(.25)
         cleared_raw=capture_sgr(session,out_dir/f'{side}-{case}-cleared.sgr.txt')
         cleared_rows=terminal_rows(cleared_raw,[23,24,25,26])
@@ -87,7 +92,7 @@ def run_submit(binary, side, project, root, out_dir, case, pasted):
             restored_rows=terminal_rows(restored_raw,list(range(1,13)))
         finally:
             subprocess.run(['tmux','kill-session','-t',restored_session],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        return {'cursor':cur,'rows':rows,'payloads':payloads,'cleared_rows':cleared_rows,'cleared_cursor':cleared_cursor,'cleared_has_chip':any(('img one.png' in ''.join(ch for ch,_ in row) or 'sound.wav' in ''.join(ch for ch,_ in row)) for row in cleared_rows),'restored_rows':restored_rows,'restored_cursor':restored_cursor}
+        return {'cursor':cur,'rows':rows,'payloads':payloads,'second_payloads':second_payloads,'cleared_rows':cleared_rows,'cleared_cursor':cleared_cursor,'cleared_has_chip':any(('img one.png' in ''.join(ch for ch,_ in row) or 'sound.wav' in ''.join(ch for ch,_ in row)) for row in cleared_rows),'restored_rows':restored_rows,'restored_cursor':restored_cursor}
     finally:
         subprocess.run(['tmux','kill-session','-t',session],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 
@@ -130,8 +135,8 @@ def main():
       'audio_chip_attached':up_cases['audio']['raw_has_audio'] and blood_cases['audio']['raw_has_audio'],
       'multiple_chips_attached':up_cases['multiple']['raw_has_img'] and up_cases['multiple']['raw_has_audio'] and blood_cases['multiple']['raw_has_img'] and blood_cases['multiple']['raw_has_audio'],
       'unsupported_file_pastes_as_text':up_cases['fallback']['raw_has_plain'] and blood_cases['fallback']['raw_has_plain'],
-      'provider_request_counts_exact':all(len(up_submit[c]['payloads'])==2 and len(blood_submit[c]['payloads'])==2 for c in up_submit),
-      'provider_payloads_exact':all(sorted(json.dumps(x,sort_keys=True) for x in up_submit[c]['payloads'])==sorted(json.dumps(x,sort_keys=True) for x in blood_submit[c]['payloads']) for c in up_submit),
+      'provider_request_counts_exact':all(len(up_submit[c]['payloads'])==2 and len(blood_submit[c]['payloads'])==2 and len(up_submit[c]['second_payloads'])==1 and len(blood_submit[c]['second_payloads'])==1 for c in up_submit),
+      'provider_payloads_exact':all(sorted(json.dumps(x,sort_keys=True) for x in up_submit[c]['payloads'])==sorted(json.dumps(x,sort_keys=True) for x in blood_submit[c]['payloads']) and sorted(json.dumps(x,sort_keys=True) for x in up_submit[c]['second_payloads'])==sorted(json.dumps(x,sort_keys=True) for x in blood_submit[c]['second_payloads']) for c in up_submit),
       'attachments_cleared_after_submit':all(not up_submit[c]['cleared_has_chip'] and not blood_submit[c]['cleared_has_chip'] for c in up_submit),
       'submit_cursors_exact':all(up_submit[c]['cursor']==blood_submit[c]['cursor'] for c in up_submit),
       'cleared_cursors_exact':all(up_submit[c]['cleared_cursor']==blood_submit[c]['cleared_cursor'] for c in up_submit),
@@ -153,8 +158,8 @@ def main():
     report={
       'date':'2026-12-31',
       'purpose':'Prove pasted image/audio file-path attachment lifecycle against exact upstream revision '+UPSTREAM_SHA+'.',
-      'method':'Paired real tmux sessions at 60x30 with deterministic local mock provider and tiny synthetic PNG/WAV files. Bracketed pasted file paths include an escaped space. Editor chip rows, cursors, final and --continue transcript rows are compared as canonical terminal cells plus SGR state; complete provider request objects are compared after JSON decoding.',
-      'scope_limitations':['This proof covers valid image/audio file paths only. Directory and over-5MiB warnings, unsupported-model warnings, attachment removal/focus/mouse/preview/truncation/N-more, structured binary persistence into subsequent provider turns, Windows Terminal quoting, non-OpenAI provider binary wire shapes, and pixel parity remain open.'],
+      'method':'Paired real tmux sessions at 60x30 with deterministic local mock provider and tiny synthetic PNG/WAV files. Bracketed pasted file paths include an escaped space. Editor chip rows, cursors, final and --continue transcript rows, plus the subsequent-turn provider history, are compared as canonical terminal cells plus SGR state; complete provider request objects are compared after JSON decoding.',
+      'scope_limitations':['This proof covers valid image/audio file paths only. Directory and over-5MiB warnings, unsupported-model warnings, attachment removal/focus/mouse/preview/truncation/N-more, Windows Terminal quoting, non-OpenAI provider binary wire shapes, and pixel parity remain open.'],
       'upstream_sha256':sha256(upstream_bin),'blood_sha256':sha256(blood_bin),
       'upstream_cases':up_cases,'blood_cases':blood_cases,'upstream_submit':up_submit,'blood_submit':blood_submit,
       'row_canonical':reports,'comparisons':comparisons,'passed':all(comparisons.values())

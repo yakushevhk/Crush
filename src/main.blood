@@ -1036,7 +1036,11 @@ $arg_prompt" }
             session.save_meta(store, meta)?
         }
         let user_message = session.make_message(session_id, session.Role.User, prompt)?
-        if hidden_user || options.attachment_names.len() > 0u64 {
+        let has_binary_attachments = false
+        for att in options.prompt_attachments {
+            if att.binary_content.len() > 0u64 { has_binary_attachments = true }
+        }
+        if hidden_user || options.attachment_names.len() > 0u64 || has_binary_attachments {
             let metadata = "{"
             let parts = 0u64
             if hidden_user {
@@ -1047,6 +1051,27 @@ $arg_prompt" }
                 if parts > 0u64 { metadata.push(",") }
                 metadata.push("\"crush_paste_attachments\":")
                 metadata.push(std.json.encode(options.attachment_names))
+                parts += 1u64
+            }
+            if has_binary_attachments {
+                if parts > 0u64 { metadata.push(",") }
+                metadata.push("\"crush_binary_attachments\":[")
+                let binary_count = 0u64
+                for att in options.prompt_attachments {
+                    if att.binary_content.len() == 0u64 { continue }
+                    if binary_count > 0u64 { metadata.push(",") }
+                    metadata.push("{\"file_path\":")
+                    metadata.push(std.json.encode(att.file_path))
+                    metadata.push(",\"file_name\":")
+                    metadata.push(std.json.encode(att.file_name))
+                    metadata.push(",\"mime_type\":")
+                    metadata.push(std.json.encode(att.mime_type))
+                    metadata.push(",\"data_base64\":")
+                    metadata.push(std.json.encode(std.enc.base64_str(att.binary_content, std.enc.Base64.Standard)))
+                    metadata.push("}")
+                    binary_count += 1u64
+                }
+                metadata.push("]")
             }
             metadata.push("}")
             user_message.metadata_json = metadata
