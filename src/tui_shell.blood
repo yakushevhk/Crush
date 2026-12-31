@@ -36,7 +36,7 @@ pub enum TuiShellMsg {
     AnimTick,
     AgentDelta { text: str },
     AgentUsage { prompt_tokens: u64, completion_tokens: u64 },
-    PermissionPrompt { tool: str, detail: str, description: str, session_program: str, danger: str },
+    PermissionPrompt { tool: str, detail: str, description: str, session_program: str, danger: str, arguments_json: str },
     ToolStart { id: str, name: str, arguments_json: str },
     ToolEnd { id: str, name: str, content: str, is_error: bool },
     Warning { text: str },
@@ -114,6 +114,7 @@ priv struct TuiShellState {
     permission_description: str = "",
     permission_session_program: str = "",
     permission_danger: str = "",
+    permission_arguments_json: str = "",
     inprocess: bool = false,
     agent_busy: bool = false,
     queued_prompts: Vec<str> = [],
@@ -2246,6 +2247,133 @@ priv fn shell_command_colors(text: str) -> Vec<u8> {
     colors
 }
 
+priv struct PermissionDiffRow {
+    kind: str = "",
+    before: str = "",
+    after: str = "",
+    content: str = "",
+}
+
+priv fn permission_diff_parts(arguments_json: str) -> (str, str, str) {
+    if arguments_json.is_empty() { return ("", "", "") }
+    if (try std.json.Value.parse(arguments_json)) is .Ok(params) {
+        let file_path = tools.string_field(params, "file_path") ?? ""
+        let old_content = tools.string_field(params, "old_content") ?? ""
+        let new_content = tools.string_field(params, "new_content") ?? ""
+        if !file_path.is_empty() { return (file_path, old_content, new_content) }
+    }
+    ("", "", "")
+}
+
+priv fn diff_content_lines(text: str) -> Vec<str> {
+    let lines = text.split("\n")
+    while lines.len() > 0u64 && lines[lines.len() - 1u64].is_empty() {
+        let _ = lines.remove(lines.len() - 1u64) ?? ""
+    }
+    lines
+}
+
+/// Build the contiguous-change unified diff rows needed by upstream's
+/// permission dialog. Multiple separated edit hunks are still collapsed into
+/// one middle change; that broader udiff/Myers parity gap is documented.
+priv fn permission_diff_rows(old_content: str, new_content: str) -> Vec<PermissionDiffRow> {
+    let rows: Vec<PermissionDiffRow> = []
+    let old_lines = diff_content_lines(old_content)
+    let new_lines = diff_content_lines(new_content)
+    let prefix = 0u64
+    while prefix < old_lines.len() && prefix < new_lines.len() && old_lines[prefix] == new_lines[prefix] { prefix += 1u64 }
+    let suffix = 0u64
+    while suffix < old_lines.len() - prefix && suffix < new_lines.len() - prefix && old_lines[old_lines.len() - 1u64 - suffix] == new_lines[new_lines.len() - 1u64 - suffix] { suffix += 1u64 }
+    let old_mid_len = old_lines.len() - prefix - suffix
+    let new_mid_len = new_lines.len() - prefix - suffix
+    if old_mid_len == 0u64 && new_mid_len == 0u64 { return rows }
+    let context_before = if prefix > 3u64 { 3u64 } else { prefix }
+    let context_after = if suffix > 3u64 { 3u64 } else { suffix }
+    let hunk_old_start_index = prefix - context_before
+    let hunk_new_start_index = hunk_old_start_index
+    let old_count = context_before + old_mid_len + context_after
+    let new_count = context_before + new_mid_len + context_after
+    let old_start = hunk_old_start_index + 1u64
+    let new_start = hunk_new_start_index + 1u64
+    rows.push(PermissionDiffRow { kind: "hunk", content: "@@ -$old_start,$old_count +$new_start,$new_count @@" })
+    let before_line = old_start
+    let after_line = new_start
+    for index in hunk_old_start_index..prefix {
+        rows.push(PermissionDiffRow { kind: "equal", before: "$before_line", after: "$after_line", content: old_lines[index].clone() })
+        before_line += 1u64
+        after_line += 1u64
+    }
+    for index in prefix..prefix + old_mid_len {
+        rows.push(PermissionDiffRow { kind: "delete", before: "$before_line", content: old_lines[index].clone() })
+        before_line += 1u64
+    }
+    for index in prefix..prefix + new_mid_len {
+        rows.push(PermissionDiffRow { kind: "insert", after: "$after_line", content: new_lines[index].clone() })
+        after_line += 1u64
+    }
+    for index in prefix + old_mid_len..prefix + old_mid_len + context_after {
+        rows.push(PermissionDiffRow { kind: "equal", before: "$before_line", after: "$after_line", content: old_lines[index].clone() })
+        before_line += 1u64
+        after_line += 1u64
+    }
+    rows
+}
+
+priv fn right_align_number(text: str, width: u64) -> str {
+    if text.len() >= width { return text.clone() }
+    let out = repeat_piece(" ", width - text.len())
+    out.push(text)
+    out
+}
+
+priv fn diff_style(fg: i64, bg: u8) -> tui.Style {
+    if fg < 0 {
+        tui.Style { background: ansi256(bg) }
+    } else {
+        tui.Style { foreground: ansi256(fg.to_u8()), background: ansi256(bg) }
+    }
+}
+
+priv fn push_permission_diff_row<Msg>(mut v: tui.View<Msg>, row: PermissionDiffRow, diff_width: u64, before_digits: u64, after_digits: u64) {
+    let number_fg = if row.kind == "equal" { 102i64 } else if row.kind == "insert" { 65i64 } else if row.kind == "delete" { 131i64 } else { 251i64 }
+    let number_bg = if row.kind == "equal" || row.kind == "delete" { 235u8 } else { 236u8 }
+    let code_bg = if row.kind == "equal" { 235u8 } else { 236u8 }
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span(" ", diff_style(255i64, number_bg))
+        v.span(right_align_number(if row.kind == "hunk" { "…" } else { row.before.clone() }, before_digits), diff_style(number_fg, number_bg))
+        v.span("  ", diff_style(-1i64, number_bg))
+        v.span(right_align_number(if row.kind == "hunk" { "…" } else { row.after.clone() }, after_digits), diff_style(number_fg, number_bg))
+        v.span(" ", diff_style(-1i64, number_bg))
+        let prefix = if row.kind == "insert" { "+ " } else if row.kind == "delete" { "- " } else { "  " }
+        let prefix_fg = if row.kind == "hunk" { 251i64 } else { number_fg }
+        v.span(prefix, diff_style(prefix_fg, code_bg))
+        v.span(row.content, diff_style(251i64, code_bg))
+        let number_width = before_digits + after_digits + 4u64
+        let used = number_width + 2u64 + row.content.len()
+        if diff_width > used { v.span(repeat_piece(" ", diff_width - used), diff_style(-1i64, code_bg)) }
+        v.span(" ", tui.Style {})
+    }
+}
+
+priv fn push_permission_diff<Msg>(mut v: tui.View<Msg>, rows: Vec<PermissionDiffRow>, diff_width: u64, viewport_rows: u64) {
+    let before_digits = 1u64
+    let after_digits = 1u64
+    for row in rows {
+        if row.before.len() > before_digits { before_digits = row.before.len() }
+        if row.after.len() > after_digits { after_digits = row.after.len() }
+    }
+    let shown = 0u64
+    for row in rows {
+        if shown >= viewport_rows { break }
+        push_permission_diff_row(mut v, row, diff_width, before_digits, after_digits)
+        shown += 1u64
+    }
+    while shown < viewport_rows {
+        v.text("")
+        shown += 1u64
+    }
+}
+
 priv fn push_permission_panel_line<Msg>(mut v: tui.View<Msg>, text: str, content_width: u64, command: bool) {
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         if command && !text.is_empty() {
@@ -2313,7 +2441,7 @@ priv fn push_permission_buttons<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
     }
 }
 
-priv fn push_permission_help<Msg>(mut v: tui.View<Msg>) {
+priv fn push_permission_help<Msg>(mut v: tui.View<Msg>, diff_view: bool) {
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         v.span("←/→", ansi_style(102u8))
         v.span(" choose", ansi_style(59u8))
@@ -2323,6 +2451,12 @@ priv fn push_permission_help<Msg>(mut v: tui.View<Msg>) {
         v.span(" • ", ansi_style(237u8))
         v.span("esc", ansi_style(102u8))
         v.span(" deny", ansi_style(59u8))
+        if diff_view {
+            v.span(" • ", ansi_style(237u8))
+            v.span("shift+←↓↑→", ansi_style(102u8))
+            v.span(" scroll ", ansi_style(59u8))
+            v.span("…", ansi_style(237u8))
+        }
     }
 }
 
@@ -3026,8 +3160,13 @@ priv fn render_compact_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, w
 }
 
 priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
+    let (diff_file_path, diff_old_content, diff_new_content) = permission_diff_parts(state.permission_arguments_json)
+    let has_diff_view = (state.permission_tool == "write" || state.permission_tool == "edit" || state.permission_tool == "replace_symbol") && !diff_file_path.is_empty()
     let force = width <= 77u16 || height <= 20u16
-    let dialog_width = if force { width } else {
+    let dialog_width = if force { width } else if has_diff_view {
+        let ratio = ((width.to_u64() * 80u64) / 100u64).to_u16()
+        if ratio > 180u16 { 180u16 } else { ratio }
+    } else {
         let ratio = ((width.to_u64() * 60u64) / 100u64).to_u16()
         if ratio > 100u16 { 100u16 } else { ratio }
     }
@@ -3037,11 +3176,17 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
     if !state.permission_danger.is_empty() {
         warning_lines = wrap_simple_words("⚠ Potentially dangerous: ${state.permission_danger}", content_width)
     }
-    let dialog_height = 15u16 + if warning_lines.is_empty() { 0u16 } else { warning_lines.len().to_u16() + 1u16 }
+    let warning_extra = if warning_lines.is_empty() { 0u16 } else { warning_lines.len().to_u16() + 1u16 }
+    let dialog_height = if has_diff_view {
+        if force { height } else { ((height.to_u64() * 80u64) / 100u64).to_u16() }
+    } else {
+        15u16 + warning_extra
+    }
     let spare_height = if height > dialog_height { height - dialog_height } else { 0u16 }
+    let overlay_height = if has_diff_view { tui.Sizing.fixed(dialog_height) } else { tui.Sizing.Hug }
     v.overlay("permission-dialog",
         width: .fixed(dialog_width),
-        height: .Hug,
+        height: overlay_height,
         border: .Rounded,
         border_color: ansi256(63u8),
         padding: .x(1),
@@ -3060,16 +3205,29 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
             v.text("")
         }
         push_permission_key_value(mut v, "Tool", if state.permission_tool.is_empty() { "bash" } else { state.permission_tool.clone() })
-        push_permission_key_value(mut v, "Path", ".")
-        push_permission_key_value(mut v, "Desc", state.permission_description)
+        if has_diff_view {
+            push_permission_key_value(mut v, "File", diff_file_path)
+        } else {
+            push_permission_key_value(mut v, "Path", ".")
+            push_permission_key_value(mut v, "Desc", state.permission_description)
+        }
         v.text("")
-        push_permission_panel_line(mut v, "", content_width, false)
-        push_permission_panel_line(mut v, state.permission_detail, content_width, true)
-        push_permission_panel_line(mut v, "", content_width, false)
-        v.text("")
+        if has_diff_view {
+            let inner_height = if dialog_height > 2u16 { dialog_height.to_u64() - 2u64 } else { 1u64 }
+            let chrome_height = 9u64 + warning_extra.to_u64()
+            let viewport_rows = if inner_height > chrome_height { inner_height - chrome_height } else { 1u64 }
+            let rows = permission_diff_rows(diff_old_content, diff_new_content)
+            push_permission_diff(mut v, rows, if content_width > 0u64 { content_width - 1u64 } else { content_width }, viewport_rows)
+            v.text("")
+        } else {
+            push_permission_panel_line(mut v, "", content_width, false)
+            push_permission_panel_line(mut v, state.permission_detail, content_width, true)
+            push_permission_panel_line(mut v, "", content_width, false)
+            v.text("")
+        }
         push_permission_buttons(mut v, state, content_width, force)
         v.text("")
-        push_permission_help(mut v)
+        push_permission_help(mut v, has_diff_view)
     }
 }
 
@@ -3756,7 +3914,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
             .Redraw
         },
-        .PermissionPrompt { tool, detail, description, session_program, danger } => {
+        .PermissionPrompt { tool, detail, description, session_program, danger, arguments_json } => {
             state.permission_pending = true
             state.permission_selected = if danger.is_empty() { 0u64 } else { 2u64 }
             state.permission_tool = tool.clone()
@@ -3764,6 +3922,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             state.permission_description = description.clone()
             state.permission_session_program = session_program.clone()
             state.permission_danger = danger.clone()
+            state.permission_arguments_json = arguments_json.clone()
             replace_permission_prompt_with_tool_card(mut state, detail, description)
             if tui_latest_session_meta(state.data_dir) is .Some(latest) {
                 state.session_title = latest.title.clone()
@@ -5032,7 +5191,7 @@ priv fn agent_event_to_forwarded(move ev: agent_events.AgentEvent) -> ForwardedA
     match move ev {
         .TextDelta { text } => ForwardedAgentEvent.Text { text: move text },
         .Usage { prompt_tokens, completion_tokens } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentUsage { prompt_tokens, completion_tokens } },
-        .PermissionRequest { tool, detail, description, session_program, danger } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.PermissionPrompt { tool: move tool, detail: move detail, description: move description, session_program: move session_program, danger: move danger } },
+        .PermissionRequest { tool, detail, description, session_program, danger, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.PermissionPrompt { tool: move tool, detail: move detail, description: move description, session_program: move session_program, danger: move danger, arguments_json: move arguments_json } },
         .Done { text, failed, cancelled, elapsed_seconds, finished_hhmm } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentOutput { text: move text, failed, cancelled, meta: true, elapsed_seconds, finished_hhmm: move finished_hhmm } },
         .CompactDone { text, failed, cancelled, elapsed_seconds, finished_hhmm } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentOutput { text: move text, failed, cancelled, meta: true, elapsed_seconds, finished_hhmm: move finished_hhmm } },
         .Error { text } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentOutput { text: move text, failed: true, cancelled: false, meta: true, elapsed_seconds: 0u64, finished_hhmm: "00:00" } },
@@ -5281,7 +5440,7 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
                     if !permission_waiting && permission_scan.contains("Permission required: allow ") {
                         permission_waiting = true
                         let (permission_tool, permission_detail, permission_description) = permission_prompt_parts(permission_scan)
-                        if std.sync.Sink.send<TuiShellMsg>(out_sink, .PermissionPrompt { tool: permission_tool, detail: permission_detail, description: permission_description, session_program: "", danger: "" }) is .Ok {
+                        if std.sync.Sink.send<TuiShellMsg>(out_sink, .PermissionPrompt { tool: permission_tool, detail: permission_detail, description: permission_description, session_program: "", danger: "", arguments_json: "" }) is .Ok {
                             let _ = waker.wake()
                         }
                         let answer = ""

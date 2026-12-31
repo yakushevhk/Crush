@@ -1995,11 +1995,75 @@ priv fn permission_parts(name: str, args: std.json.Value) -> (str, str) {
     (detail, string_field(args, "description") ?? "")
 }
 
-priv fn structured_permission_decision(name: str, args: std.json.Value, session_program: str, danger: str, bridge: view agent_events.AgentBridge) -> str {
+priv fn permission_json_object(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let keys = std.buf.new<str>()
+    let values = std.buf.new<std.json.Value>()
+    for pair in pairs {
+        let (key, value) = pair
+        keys.push(key.clone())
+        values.push(value.clone())
+    }
+    .Object { keys, values }
+}
+
+priv fn permission_file_text(root: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    if root.is_empty() { return .None }
+    let full = try { project_path(root, path)? } catch {
+        std.Malformed { .. } => return .None,
+    }
+    try {
+        if std.sys.Fs.exists(full)? { .Some(std.sys.Fs.read_text(full)?) } else { .Some("") }
+    } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+}
+
+/// Build the tool-specific permission parameter object upstream's dialog
+/// consumes. Raw write/edit arguments do not contain the full before/after
+/// file contents, so the permission boundary computes them before approval.
+/// Batch edit combinations not representable as one contiguous result fall
+/// back to the raw argument object and remain a documented partial area.
+priv fn permission_params_json(name: str, args: std.json.Value, root: str) -> str needs { std.sys.Fs } {
+    if name == "write" {
+        if file_path_field(args) is .Some(path) {
+            let old_content = permission_file_text(root, path) ?? ""
+            let new_content = string_field(args, "content") ?? ""
+            return std.json.encode(permission_json_object([
+                ("file_path", std.json.Value.Str { value: path.clone() }),
+                ("old_content", std.json.Value.Str { value: old_content }),
+                ("new_content", std.json.Value.Str { value: new_content }),
+            ]))
+        }
+    }
+    if name == "edit" {
+        if file_path_field(args) is .Some(path) {
+            let old_content = permission_file_text(root, path) ?? ""
+            let old = string_field(args, "old_string") ?? ""
+            let new = string_field(args, "new_string") ?? ""
+            let new_content = if old.is_empty() {
+                new.clone()
+            } else {
+                match apply_edit_text(normalize_line_endings(old_content), old, new, bool_field(args, "replace_all") ?? false) {
+                    .Ok((updated, _count, _corrected)) => updated,
+                    .Err(_message) => old_content.clone(),
+                }
+            }
+            return std.json.encode(permission_json_object([
+                ("file_path", std.json.Value.Str { value: path.clone() }),
+                ("old_content", std.json.Value.Str { value: old_content }),
+                ("new_content", std.json.Value.Str { value: new_content }),
+            ]))
+        }
+    }
+    std.json.encode(args)
+}
+
+priv fn structured_permission_decision(name: str, args: std.json.Value, session_program: str, danger: str, arguments_json: str, bridge: view agent_events.AgentBridge) -> str {
     if bridge.events is .Some(sink) {
         if bridge.permission_decisions is .Some(receiver) {
             let (detail, description) = permission_parts(name, args)
-            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .PermissionRequest { tool: name.clone(), detail, description, session_program: session_program.clone(), danger: danger.clone() })
+            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .PermissionRequest { tool: name.clone(), detail, description, session_program: session_program.clone(), danger: danger.clone(), arguments_json: arguments_json.clone() })
             let received: Option<agent_events.PermissionDecision> = try { .Some(receiver.recv()?) } catch {
                 std.sync.ChannelClosed { .. } => .None,
             }
@@ -2044,7 +2108,7 @@ priv fn confirm_permission(name: str, args: std.json.Value) -> str needs { std.s
 /// Resolve one interactive permission prompt and persist exact session grants.
 /// Non-interactive calls and negative/EOF answers deny. This is the shared
 /// bootstrap prompt used by built-in and custom tools.
-priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Value, job_root: str, interactive: bool, bash_dangerous: bool, danger_reason: str, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Value, root: str, job_root: str, interactive: bool, bash_dangerous: bool, danger_reason: str, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     defer agent_events.AgentBridge.release(move bridge)
     let grant_key = permission_key(name, args)
     if permission_granted(job_root, grant_key) { return true }
@@ -2060,7 +2124,7 @@ priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Val
         let grant = crush.bash_grant_key(command, bash_dangerous)
         if grant != command { session_program = grant.clone() }
     }
-    let decision = structured_permission_decision(name, args, session_program, danger_reason, bridge)
+    let decision = structured_permission_decision(name, args, session_program, danger_reason, permission_params_json(name, args, root), bridge)
     if decision.is_empty() { decision = confirm_permission(name, args) }
     if decision == "session" {
         if name == "bash" && string_field(args, "command") is .Some(command) {
@@ -2084,7 +2148,7 @@ priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Val
 }
 
 pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root: str, interactive: bool, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
-    interactive_permission_allowed_with_danger(name, args, job_root, interactive, false, "", move bridge)
+    interactive_permission_allowed_with_danger(name, args, "", job_root, interactive, false, "", move bridge)
 }
 
 /// Execute one built-in tool call by name with a JSON object argument.
@@ -2117,7 +2181,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
         }
         if denied {
             if interactive {
-                if !interactive_permission_allowed_with_danger(name, args, job_root, interactive, bash_dangerous, danger_reason, move bridge) {
+                if !interactive_permission_allowed_with_danger(name, args, root, job_root, interactive, bash_dangerous, danger_reason, move bridge) {
                     return ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
                 }
             } else {
