@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Paired agentic_fetch nested malformed URL proof."""
+"""Paired agentic_fetch nested cloud-metadata refusal proof."""
 import json, os, pathlib, re, shutil, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -53,14 +53,20 @@ def run_side(side, binary, project, data, server_port, state, out_dir):
                 {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}},
             ]
         if payload.get("tools") and "web content analysis agent" in system:
-            if tool_results:
+            if "webfetch-metadata-v6" in tool_results:
                 return [
                     {"choices": [{"delta": {"role": "assistant", "content": "analysis answer\n\n## Sources\n- http://example.test/page"}}]},
                     {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 2, "completion_tokens": 2}},
                 ]
+            if "webfetch-metadata-v4" in tool_results:
+                args = {"url": "http://[fd00:ec2::254]/latest/meta-data"}
+                return [
+                    {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "webfetch-metadata-v6", "type": "function", "function": {"name": "web_fetch", "arguments": json.dumps(args, separators=(",", ":"))}}]}}]},
+                    {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
+                ]
             args = {"url": "http://169.254.169.254/latest/meta-data"}
             return [
-                {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "webfetch-metadata", "type": "function", "function": {"name": "web_fetch", "arguments": json.dumps(args, separators=(",", ":"))}}]}}]},
+                {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "webfetch-metadata-v4", "type": "function", "function": {"name": "web_fetch", "arguments": json.dumps(args, separators=(",", ":"))}}]}}]},
                 {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
             ]
         if payload.get("tools"):
@@ -221,8 +227,8 @@ def main():
     }
     report = {
         "date": "2026-12-31",
-        "purpose": "Prove upstream-shaped nested web_fetch cloud-metadata refusal inside synchronous agentic_fetch.",
-        "method": "Paired real tmux sessions at 110x30 share one deterministic loopback page/provider. The outer model calls agentic_fetch once; the web-analysis subagent is driven through a link-local cloud metadata URL that must be refused before any network dial, then returns a fixed answer. Payloads are classified semantically and compared exactly after normalizing only the implementation-specific temporary crush-fetch directory path. Canonical cell+SGR comparison covers permission and final screens.",
+        "purpose": "Prove upstream-shaped nested web_fetch cloud-metadata refusals inside synchronous agentic_fetch.",
+        "method": "Paired real tmux sessions at 110x30 share one deterministic loopback page/provider. The outer model calls agentic_fetch once; the web-analysis subagent is driven through literal IPv4 and IPv6 cloud-metadata URLs that must be refused before any network dial, then returns a fixed answer. Payloads are classified semantically and compared exactly after normalizing only the implementation-specific temporary crush-fetch directory path. Canonical cell+SGR comparison covers permission and final screens.",
         "upstream_sha256": runtime.hashlib.sha256(upstream.read_bytes()).hexdigest(),
         "blood_sha256": runtime.hashlib.sha256(blood.read_bytes()).hexdigest(),
         "results": {side: {key: value for key, value in result.items() if key != "classes"} for side, result in results.items()},

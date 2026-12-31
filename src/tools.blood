@@ -1659,14 +1659,38 @@ priv fn url_authority_with_port(url: str) -> str {
     "$host_port:443"
 }
 
+priv fn url_authority(url: str) -> str {
+    let after_scheme = if url.starts_with("http://") { url[7u64..url.len()].clone() } else if url.starts_with("https://") { url[8u64..url.len()].clone() } else { return "" }
+    let end = after_scheme.find("/") ?? after_scheme.find("?") ?? after_scheme.len()
+    let authority = after_scheme[0..end].clone()
+    if (try authority.rfind("@")) is .Ok(at) { authority[at + 1u64..authority.len()].clone() } else { authority }
+}
+
+/// Detect literal cloud-metadata IPs before dialing. The returned string is
+/// `dial-target|metadata-host`; hostnames are intentionally handled by the real
+/// dialer rather than this literal fast path.
 priv fn cloud_metadata_target(url: str) -> str {
-    let target = url_authority_with_port(url)
+    let authority = url_authority(url)
+    if authority.is_empty() { return "" }
+    let default_port = if url.starts_with("http://") { "80" } else { "443" }
+    if authority.starts_with("[") {
+        if (try authority.find("]")) is .Ok(close) {
+            let host = authority[1u64..close].lower()
+            let rest = authority[close + 1u64..authority.len()].clone()
+            let port = if rest.starts_with(":") && rest.len() > 1u64 { rest[1u64..rest.len()].clone() } else { default_port.clone() }
+            if host == "fd00:ec2::254" || host == "fd20:ce::254" {
+                return "[$host]:$port|$host"
+            }
+        }
+        return ""
+    }
+    let target = if authority.contains(":") { authority.clone() } else { "$authority:$default_port" }
     let host = target.clone()
     if (try target.rfind(":")) is .Ok(at) {
         host = target[0..at].clone()
     }
     if host == "169.254.169.254" || host == "169.254.170.2" || host == "169.254.170.23" || host == "100.100.100.200" {
-        return target.clone()
+        return "$target|$host"
     }
     ""
 }
@@ -1740,9 +1764,13 @@ pub fn fetch_page_content(url: str) -> ToolResult needs { http.Client } {
     }
     let metadata_target = cloud_metadata_target(url)
     if !metadata_target.is_empty() {
+        let metadata_dial = metadata_target.clone()
         let metadata_host = metadata_target.clone()
-        if (try metadata_target.rfind(":")) is .Ok(at) { metadata_host = metadata_target[0..at].clone() }
-        return err("failed to fetch URL: Get \"$url\": dial tcp $metadata_target: refusing to connect to cloud metadata address $metadata_host")
+        if (try metadata_target.rfind("|")) is .Ok(at) {
+            metadata_dial = metadata_target[0..at].clone()
+            metadata_host = metadata_target[at + 1u64..metadata_target.len()].clone()
+        }
+        return err("failed to fetch URL: Get \"$url\": dial tcp $metadata_dial: refusing to connect to cloud metadata address $metadata_host")
     }
     try {
         let options = http.RequestOptions {
