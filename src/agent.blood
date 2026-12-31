@@ -2298,6 +2298,7 @@ priv fn run_agent_tool(input: RunInput, args: std.json.Value) -> tools.ToolResul
         } else {
             ""
         }
+        if report.is_empty() { report = outcome.last_assistant_text.trim().clone() }
         let content = "Subagent stopped early: it hit its step limit before finishing the task. Dispatch a new subagent with a narrower task."
         if !report.is_empty() {
             content.push("\n\nIts report before stopping:\n\n")
@@ -2485,6 +2486,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
     }
     let step_signatures: Vec<str> = []
     let refusal_retry_used = false
+    let latest_assistant_text = ""
     let max_steps = if input.depth > 0u64 {
         if input.max_subagent_steps > 0u64 { input.max_subagent_steps } else { 350u64 }
     } else {
@@ -2583,6 +2585,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
         let request_message = message.clone()
         messages.push(provider.assistant_message(move request_message))
         let assistant_text = if message.content is .Some(content) { content.clone() } else { "" }
+        latest_assistant_text = assistant_text.clone()
         events.push(TranscriptEvent {
             role: session.Role.Assistant,
             content: assistant_text.clone(),
@@ -2852,7 +2855,7 @@ Use the $nested_readers $nested_noun to analyze this file." }
     let limited = failure("agent reached the maximum of 12 steps", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
     limited.step_limited = true
     limited.final_messages = messages.clone()
-    limited.last_assistant_text = ""
+    limited.last_assistant_text = latest_assistant_text.clone()
     limited
 }
 

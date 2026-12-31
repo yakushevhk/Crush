@@ -24,6 +24,7 @@ def sha256(path):
 class StepLimitHandler(bp.BenchHandler):
     payloads = []
     max_steps = 1
+    wrapup_mode = "success"
 
     def do_POST(self):
         length = int(self.headers.get("content-length", "0"))
@@ -35,7 +36,7 @@ class StepLimitHandler(bp.BenchHandler):
         is_outer = bool(payload.get("tools")) and not is_subagent
         has_tool_result = any(message.get("role") == "tool" for message in messages)
         if not payload.get("tools"):
-            content = "wrapup-report" if is_subagent else "synthetic-title"
+            content = ("wrapup-report" if type(self).wrapup_mode == "success" else "") if is_subagent else "synthetic-title"
         elif is_subagent:
             tool_results = sum(1 for message in messages if message.get("role") == "tool")
             if tool_results < type(self).max_steps:
@@ -43,6 +44,7 @@ class StepLimitHandler(bp.BenchHandler):
                 call_id = f"subtool_{tool_results}"
                 self.send_headers()
                 self.write(base.sse_chunk({"role": "assistant"}))
+                self.write(base.sse_chunk({"content": "working checkpoint"}))
                 self.write(base.sse_chunk({"tool_calls": [{"id": call_id, "type": "function", "index": 0, "function": {"name": "view", "arguments": ""}}]}))
                 self.write(base.sse_chunk({"tool_calls": [{"index": 0, "function": {"arguments": encoded}}]}))
                 self.write(base.sse_chunk({}, "tool_calls"))
@@ -60,6 +62,14 @@ class StepLimitHandler(bp.BenchHandler):
             self.write(base.sse_chunk({"tool_calls": [{"index": 0, "function": {"arguments": encoded}}]}))
             self.write(base.sse_chunk({}, "tool_calls"))
             self.write("data: [DONE]\n\n")
+            return
+        if type(self).wrapup_mode == "error" and is_subagent and not payload.get("tools"):
+            body = b'{"error":{"message":"synthetic wrapup failure"}}'
+            self.send_response(500)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
         body = self.finish_payload(content).encode()
         self.send_response(200)
@@ -118,11 +128,12 @@ def main():
     thread.start()
     cases = {}
     try:
-        for max_steps in [1, 2]:
+        for max_steps, wrapup_mode in [(1, "success"), (2, "success"), (1, "empty")]:
             StepLimitHandler.max_steps = max_steps
+            StepLimitHandler.wrapup_mode = wrapup_mode
             StepLimitHandler.payloads = []
-            up_proc, up_payloads, up_project, up_data = run_side(upstream_bin, root / str(max_steps) / "up", server.server_port, max_steps)
-            blood_proc, blood_payloads, blood_project, blood_data = run_side(blood_bin, root / str(max_steps) / "bl", server.server_port, max_steps)
+            up_proc, up_payloads, up_project, up_data = run_side(upstream_bin, root / f"{max_steps}-{wrapup_mode}" / "up", server.server_port, max_steps)
+            blood_proc, blood_payloads, blood_project, blood_data = run_side(blood_bin, root / f"{max_steps}-{wrapup_mode}" / "bl", server.server_port, max_steps)
             up_agent = [payload for payload in up_payloads if payload.get("tools") or (payload.get("messages") and str(payload["messages"][0].get("content", "")).startswith("You are a subagent for Crush."))]
             blood_agent = [payload for payload in blood_payloads if payload.get("tools") or (payload.get("messages") and str(payload["messages"][0].get("content", "")).startswith("You are a subagent for Crush."))]
             up_norm = [filewire.normalize_json(payload, up_project, up_data) for payload in up_agent]
@@ -145,7 +156,7 @@ def main():
             if not result["all_agent_wires_exact"]:
                 result["upstream_wires"] = up_norm
                 result["blood_wires"] = blood_norm
-            cases[str(max_steps)] = result
+            cases[f"{max_steps}-{wrapup_mode}"] = result
     finally:
         server.shutdown()
         server.server_close()
@@ -160,9 +171,9 @@ def main():
         "blood_sha256": sha256(blood_bin),
         "cases": cases,
         "structural": structural,
-        "scope": "physical paired noninteractive loopback proof at exact upstream SHA. Both sides use options.max_subagent_steps=1 and =2; the child exhausts its configured step budget with repeated view calls, receives upstream's hidden tool-free wrap-up prompt without tools/tool_choice, and returns the exact step-limit error/report to the parent. Complete decoded payloads are compared after only machine-specific project/data-path normalization.",
+        "scope": "physical paired noninteractive loopback proof at exact upstream SHA. Both sides use options.max_subagent_steps=1 and =2 plus an empty-wrapup variant; the child exhausts its configured step budget with repeated view calls, receives upstream's hidden tool-free wrap-up prompt without tools/tool_choice, and returns the exact step-limit error/report to the parent. Complete decoded payloads are compared after only machine-specific project/data-path normalization.",
         "known_gaps": [
-            "loop/refusal/truncation/cut-short/halted classifications, zero/negative/default-350 config normalization, wrapup failure variants, interactive continuation labels/backgrounding, cost/session rollup, and broader tool executions remain open",
+            "loop/refusal/truncation/cut-short/halted classifications, zero/negative/default-350 config normalization, provider-error/refusal/truncation wrapup failure variants, interactive continuation labels/backgrounding, cost/session rollup, and broader tool executions remain open",
         ],
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "coder-agent-step-limit-wire-proof-2026-12-31.json"
