@@ -2,8 +2,8 @@
   "passed": true,
   "upstream_binary": "/tmp/crush-upstream-bin",
   "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
-  "blood_binary": "/tmp/crush-blood-perm3",
-  "blood_sha256": "cba86c1cc432b3a291f6b9badd55703a17b66b86f430bb04ca71dc1e68f11897",
+  "blood_binary": "/tmp/crush-blood-shellfinal3",
+  "blood_sha256": "c02698d00613559d0c4845e5e7fe9c02359d282d16893b32b62472fa657908d7",
   "cases": {
     "dynamic_hidden_curl_blocked": {
       "returncodes_equal_zero": true,
@@ -21984,5 +21984,5 @@
   "architectural_blockers": {
     "dynamic_absolute_curl_blocked": "Blood currently executes through /bin/sh, not upstream's mvdan/sh exec middleware; shell functions cannot intercept an absolute-path command expanded at runtime. Implementing this faithfully requires a native shell interpreter or equivalent exec mediation."
   },
-  "scope": "physical paired loopback proof at exact upstream SHA for runtime block-list enforcement after noninteractive normal-mode approval. Compares complete decoded request sequences after normalizing only machine-specific project/data paths. The absolute-path dynamic-command case is retained as measured evidence but is explicitly BLOCKED architecturally rather than counted as a pass/fail regression."
+  "scope": "physical paired loopback proof at exact upstream SHA for runtime block-list enforcement after noninteractive normal-mode approval, including transparent env/nice/timeout/nohup wrapper interiors and visible-wrapper execution regressions. Compares complete decoded request sequences after normalizing only machine-specific project/data paths. The absolute-path dynamic-command case is retained as measured evidence but is explicitly BLOCKED architecturally rather than counted as a pass/fail regression."
 }

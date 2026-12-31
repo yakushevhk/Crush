@@ -4,10 +4,11 @@
  │ go
 
    ● Bash shell classification probe
-
-     ls             ╭──────────────────────────────────────────────────────────╮
-                    │ Permission Required ╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱ │
-   Requesting permis│                                                          │
+                    ╭──────────────────────────────────────────────────────────╮
+     ls             │ Permission Required ╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱ │
+                    │                                                          │
+   Requesting permis│ ⚠ Potentially dangerous: ls                              │
+                    │                                                          │
                     │ Tool bash                                                │
                     │ Path .                                                   │
                     │ Desc shell classification probe                          │
@@ -16,11 +17,10 @@
                     │   ls                                                     │
                     │                                                          │
                     │                                                          │
-                    │              Allow      Allow ls for Session      Deny   │
+                    │                 Allow      Allow for Session      Deny   │
                     │                                                          │
                     │ ←/→ choose • enter confirm • esc deny                    │
-                    ╰──────────────────────────────────────────────────────────╯
-   > Brrrrr...
+   > Processing...  ╰──────────────────────────────────────────────────────────╯
  :::
  :::
 

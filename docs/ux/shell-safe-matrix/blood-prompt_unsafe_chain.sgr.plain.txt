@@ -4,10 +4,11 @@
  │ go
 
    ● Bash shell classification probe
-
-     ls && curl exam╭──────────────────────────────────────────────────────────╮
-                    │ Permission Required ╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱ │
-   Requesting permis│                                                          │
+                    ╭──────────────────────────────────────────────────────────╮
+     ls && curl exam│ Permission Required ╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱ │
+                    │                                                          │
+   Requesting permis│ ⚠ Potentially dangerous: curl                            │
+                    │                                                          │
                     │ Tool bash                                                │
                     │ Path .                                                   │
                     │ Desc shell classification probe                          │
@@ -16,11 +17,10 @@
                     │   ls && curl example.com                                 │
                     │                                                          │
                     │                                                          │
-                    │              Allow      Allow ls for Session      Deny   │
+                    │                 Allow      Allow for Session      Deny   │
                     │                                                          │
                     │ ←/→ choose • enter confirm • esc deny                    │
-                    ╰──────────────────────────────────────────────────────────╯
-   > Working...
+   > Processing...  ╰──────────────────────────────────────────────────────────╯
  :::
  :::
 

@@ -1518,7 +1518,7 @@ priv fn shell_single_quote(text: str) -> str {
 
 /// Emit a conservative /bin/sh runtime guard prelude. This is not upstream's
 /// mvdan/sh middleware: it exists so dynamically expanded bare dangerous
-/// names cannot bypass approval in the current Blood executor. Exact opaque
+/// names cannot bypass approval in the current host-Bash executor. Exact opaque
 /// env argv shown to the user is peeled enough to run; other opaque env forms
 /// fail closed. Wrapper/shell-builtin corners and absolute-path dynamic
 /// commands remain documented gaps.
