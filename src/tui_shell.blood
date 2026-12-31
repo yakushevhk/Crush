@@ -1970,39 +1970,7 @@ priv fn push_agent_markdown_row<Msg>(mut v: tui.View<Msg>, kind: str, text: str,
 }
 
 priv fn nested_tool_param(tool_name: str, args: std.json.Value) -> str {
-    let main = tool_header_param(tool_name, args)
-    let pairs: Vec<str> = []
-    if tool_name == "view" {
-        if tools.u64_field(args, "limit") is .Some(limit) && limit != 0u64 {
-            pairs.push("limit")
-            let text = ""
-            text.push_u64(limit)
-            pairs.push(text)
-        }
-        if tools.u64_field(args, "offset") is .Some(offset) && offset != 0u64 {
-            pairs.push("offset")
-            let text = ""
-            text.push_u64(offset)
-            pairs.push(text)
-        }
-    }
-    if pairs.len() >= 2u64 {
-        let suffix = " ("
-        let index: u64 = 0
-        while index + 1u64 < pairs.len() {
-            if index > 0u64 { suffix.push(", ") }
-            suffix.push(pairs[index])
-            suffix.push("=")
-            suffix.push(pairs[index + 1u64])
-            index += 2u64
-        }
-        suffix.push(")")
-        if main.is_empty() {
-            return suffix.trim()
-        }
-        main.push(suffix)
-    }
-    main
+    tool_header_param(tool_name, args)
 }
 
 priv fn push_agent_nested_row<Msg>(mut v: tui.View<Msg>, line: str, terminal_width: u16) {
@@ -2023,7 +1991,7 @@ priv fn push_agent_nested_row<Msg>(mut v: tui.View<Msg>, line: str, terminal_wid
             let content_width = if box_width > 15u64 { box_width - 15u64 } else { 1u64 }
             let fixed = 1u64 + 1u64 + ui.tokens.str_width_with(display_name, .Wcwidth) + 1u64
             let param_width = if content_width > fixed { content_width - fixed } else { 0u64 }
-            v.span(queue_truncate_cells(param, param_width), ansi_style(59u8))
+            v.span(queue_truncate_cells(width_adjusted_tool_param(param, param_width), param_width), ansi_style(59u8))
         }
     }
 }
@@ -5335,6 +5303,23 @@ priv fn remember_finished_tool_duration(mut state: TuiShellState, name: str, par
     state.finished_tool_durations.push(FinishedToolDuration { name: name.clone(), param: param.clone(), label: label.clone() })
 }
 
+
+priv fn param_with_added_took(param: str, label: str) -> str {
+    if param.ends_with(")") && param.contains("=") {
+        let out = param[..param.len() - 1u64].clone()
+        out.push(", took=")
+        out.push(label)
+        out.push(")")
+        return out
+    }
+    let out = param.clone()
+    if !out.is_empty() { out.push(" ") }
+    out.push("(took=")
+    out.push(label)
+    out.push(")")
+    out
+}
+
 priv fn reapply_finished_tool_durations(lines: Vec<str>, timings: Vec<FinishedToolDuration>) -> Vec<str> {
     if timings.len() == 0 { return lines.clone() }
     let out: Vec<str> = []
@@ -5345,7 +5330,7 @@ priv fn reapply_finished_tool_durations(lines: Vec<str>, timings: Vec<FinishedTo
             let (name, param) = tool_marker_parts(line, prefix)
             for timing in timings {
                 if timing.name == name && timing.param == param && !param.contains("(took=") {
-                    replaced = "$prefix$name┃$param (took=${timing.label})"
+                    replaced = "$prefix$name┃${param_with_added_took(param, timing.label)}"
                 }
             }
         }
@@ -6145,45 +6130,67 @@ priv fn tool_display_name(tool_name: str) -> str {
     title_case_tool_part(tool_name)
 }
 
-priv fn tool_header_param(tool_name: str, args: std.json.Value) -> str {
+priv fn push_u64_pair(mut pairs: Vec<str>, key: str, value: u64, suffix: str) {
+    pairs.push(key.clone())
+    let text = ""
+    text.push_u64(value)
+    text.push(suffix.clone())
+    pairs.push(text)
+}
+
+priv fn tool_param_text(main: str, pairs: Vec<str>) -> str {
+    if pairs.len() < 2u64 { return main.clone() }
+    let out = main.clone()
+    if !main.is_empty() { out.push(" ") }
+    out.push("(")
+    let index = 0u64
+    while index + 1u64 < pairs.len() {
+        if index > 0u64 { out.push(", ") }
+        out.push(pairs[index])
+        out.push("=")
+        out.push(pairs[index + 1u64])
+        index += 2u64
+    }
+    out.push(")")
+    out
+}
+
+priv fn tool_header_param(tool_name: str, args: std.json.Value, duration_label: str = "") -> str {
+    let pairs: Vec<str> = []
     if tool_name == "fetch" {
-        let main = tools.string_field(args, "url") ?? ""
-        let pairs: Vec<str> = []
         if tools.string_field(args, "format") is .Some(format) && !format.is_empty() {
             pairs.push("format")
             pairs.push(format)
         }
         if tools.u64_field(args, "timeout") is .Some(timeout) && timeout != 0u64 {
-            pairs.push("timeout")
-            let timeout_text = ""
-            timeout_text.push_u64(timeout)
-            timeout_text.push("s")
-            pairs.push(timeout_text)
+            push_u64_pair(mut pairs, "timeout", timeout, "s")
         }
-        if pairs.len() >= 2u64 {
-            let suffix = " ("
-            let index = 0u64
-            while index + 1u64 < pairs.len() {
-                if index > 0u64 { suffix.push(", ") }
-                suffix.push(pairs[index])
-                suffix.push("=")
-                suffix.push(pairs[index + 1u64])
-                index += 2u64
-            }
-            suffix.push(")")
-            main.push(suffix)
-        }
-        return main
     }
-    if tool_name == "agentic_fetch" || tool_name == "web_fetch" { return tools.string_field(args, "url") ?? "" }
+    if tool_name == "view" {
+        if tools.u64_field(args, "limit") is .Some(limit) && limit != 0u64 {
+            push_u64_pair(mut pairs, "limit", limit, "")
+        }
+        if tools.u64_field(args, "offset") is .Some(offset) && offset != 0u64 {
+            push_u64_pair(mut pairs, "offset", offset, "")
+        }
+    }
+    if tool_name == "edit" && (try args.get("edits")) is .Ok(edits) && edits.is_array() && edits.len() > 0u64 {
+        push_u64_pair(mut pairs, "edits", edits.len(), "")
+    }
+    if !duration_label.is_empty() {
+        pairs.push("took")
+        pairs.push(duration_label.clone())
+    }
+    if tool_name == "agentic_fetch" || tool_name == "web_fetch" { return tool_param_text(tools.string_field(args, "url") ?? "", pairs) }
+    if tool_name == "fetch" { return tool_param_text(tools.string_field(args, "url") ?? "", pairs) }
     if tool_name == "view" || tool_name == "write" || tool_name == "edit" || tool_name == "replace_symbol" {
-        return tools.string_field(args, "file_path") ?? ""
+        return tool_param_text(tools.string_field(args, "file_path") ?? "", pairs)
     }
-    if tool_name == "ls" { return tools.string_field(args, "path") ?? "" }
-    if tool_name == "glob" { return tools.string_field(args, "pattern") ?? "" }
-    if tool_name == "grep" { return tools.string_field(args, "pattern") ?? "" }
-    if args.is_object() && args.len() > 0u64 { return std.json.encode(canonical_json_value(args)) }
-    ""
+    if tool_name == "ls" { return tool_param_text(tools.string_field(args, "path") ?? "", pairs) }
+    if tool_name == "glob" { return tool_param_text(tools.string_field(args, "pattern") ?? "", pairs) }
+    if tool_name == "grep" { return tool_param_text(tools.string_field(args, "pattern") ?? "", pairs) }
+    if args.is_object() && args.len() > 0u64 { return tool_param_text(std.json.encode(canonical_json_value(args)), pairs) }
+    tool_param_text("", pairs)
 }
 
 priv fn tool_marker_parts(line: str, prefix: str) -> (str, str) {
@@ -6293,6 +6300,28 @@ priv fn push_terminal_ansi_spans<Msg>(mut v: tui.View<Msg>, text: str, base: tui
     if start < text.len() { v.span(text[start..text.len()].clone(), style) }
 }
 
+
+priv fn width_adjusted_tool_param(param: str, param_width: u64) -> str {
+    if !param.ends_with(")") { return param.clone() }
+    let search_from = if param.len() >= 2u64 { param.len() - 2u64 } else { 0u64 }
+    let open_at: u64 = 0
+    let found = false
+    while search_from > 0u64 {
+        if param.byte(search_from) == '(' && param.byte(search_from - 1u64) == ' ' {
+            open_at = search_from
+            found = true
+            break
+        }
+        search_from -= 1u64
+    }
+    if !found { return param.clone() }
+    let inner = param[open_at + 1u64..param.len() - 1u64].clone()
+    if !inner.contains("=") { return param.clone() }
+    let required = simple_display_width(inner) + 33u64
+    if param_width >= required { return param.clone() }
+    param[..open_at - 1u64].clone()
+}
+
 priv fn push_tool_header_line<Msg>(mut v: tui.View<Msg>, status: str, tool_name: str, param: str, wrap_width: u64) {
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         v.span("  ", tui.Style {})
@@ -6325,7 +6354,7 @@ priv fn push_tool_header_line<Msg>(mut v: tui.View<Msg>, status: str, tool_name:
             if custom_display {
                 push_terminal_ansi_spans(mut v, queue_truncate_terminal_ansi_cells(param, param_width), ansi_style(59u8))
             } else {
-                v.span(queue_truncate_cells(param, param_width), ansi_style(59u8))
+                v.span(queue_truncate_cells(width_adjusted_tool_param(param, param_width), param_width), ansi_style(59u8))
             }
         }
     }
@@ -6346,8 +6375,7 @@ priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Mess
         let marker = if done { if denied { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" } } else { "┃TOOLBASH┃" }
         lines.push("$marker$description")
     } else {
-        let param = tool_header_param(tool_name, args)
-        if !duration_label.is_empty() { param.push(" (took=$duration_label)") }
+        let param = tool_header_param(tool_name, args, duration_label)
         let header_name = tool_name.clone()
         for custom in custom_tools {
             if custom.name == tool_name {
@@ -9723,3 +9751,8 @@ test "custom display templates shape transcript tool headers" {
     assert param == "3 replicas"
 }
 
+
+test "tool header width drops key value pairs at upstream threshold" {
+    assert width_adjusted_tool_param("http://x/approved (format=markdown)", 42u64) == "http://x/approved"
+    assert width_adjusted_tool_param("http://x/approved (format=markdown)", 48u64) == "http://x/approved (format=markdown)"
+}

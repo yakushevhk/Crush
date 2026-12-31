@@ -15,7 +15,7 @@ def normalize(value, project, data, port):
     text = json.dumps(value, sort_keys=True, separators=(",", ":")).replace(str(port), "<PORT>")
     return json.loads(text)
 
-def run_side(side, binary, fixture_root, out_dir):
+def run_side(side, binary, fixture_root, out_dir, width=110, url_suffix=""):
     root = fixture_root / side
     project = root / "project"
     data = root / "data"
@@ -49,7 +49,7 @@ def run_side(side, binary, fixture_root, out_dir):
                 state["payloads"].append(payload)
                 tool_results = {str(message.get("tool_call_id", "")) for message in payload.get("messages", []) if message.get("role") == "tool"}
                 if payload.get("tools") and call_id not in tool_results:
-                    args = {"url": f"http://127.0.0.1:{self.server.server_port}/approved", "format": "markdown"}
+                    args = {"url": f"http://127.0.0.1:{self.server.server_port}/approved{url_suffix}", "format": "markdown"}
                     chunks = [
                         {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": call_id, "type": "function", "function": {"name": "fetch", "arguments": json.dumps(args, separators=(",", ":"))}}]}}]},
                         {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
@@ -79,7 +79,7 @@ def run_side(side, binary, fixture_root, out_dir):
             shell = f"cd '{project}' && exec env TERM=xterm-256color CRUSH_DISABLE_METRICS=1 CRUSH_DISABLE_PROVIDER_AUTO_UPDATE=1 HTTPS_PROXY=http://127.0.0.1:1 NO_PROXY=127.0.0.1,localhost '{binary}' --cwd '{project}' --data-dir '{data}'"
         else:
             shell = f"cd '{project}' && exec env TERM=xterm-256color CRUSH_TUI=1 '{binary}' --cwd '{project}' --data-dir '{data}' --normal interactive"
-        runtime.tmux("new-session", "-d", "-s", session, "-x", "110", "-y", "30", shell + "; sleep 3600")
+        runtime.tmux("new-session", "-d", "-s", session, "-x", str(width), "-y", "30", shell + "; sleep 3600")
         time.sleep(2)
         runtime.tmux("send-keys", "-t", session, "go")
         runtime.tmux("send-keys", "-t", session, "Enter")
