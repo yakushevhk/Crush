@@ -2181,10 +2181,11 @@ priv fn denied_file_tool_result(name: str, args: std.json.Value, root: str, perm
     result
 }
 
-priv fn structured_permission_decision(name: str, args: std.json.Value, session_program: str, danger: str, arguments_json: str, bridge: view agent_events.AgentBridge) -> str {
+priv fn structured_permission_decision(name: str, args: std.json.Value, session_program: str, danger: str, arguments_json: str, description_override: str, bridge: view agent_events.AgentBridge) -> str {
     if bridge.events is .Some(sink) {
         if bridge.permission_decisions is .Some(receiver) {
-            let (detail, description) = permission_parts(name, args)
+            let (detail, default_description) = permission_parts(name, args)
+            let description = if description_override.is_empty() { default_description.clone() } else { description_override.clone() }
             let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .PermissionRequest { tool: name.clone(), detail, description, session_program: session_program.clone(), danger: danger.clone(), arguments_json: arguments_json.clone() })
             let received: Option<agent_events.PermissionDecision> = try { .Some(receiver.recv()?) } catch {
                 std.sync.ChannelClosed { .. } => .None,
@@ -2230,7 +2231,7 @@ priv fn confirm_permission(name: str, args: std.json.Value) -> str needs { std.s
 /// Resolve one interactive permission prompt and persist exact session grants.
 /// Non-interactive calls and negative/EOF answers deny. This is the shared
 /// bootstrap prompt used by built-in and custom tools.
-priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Value, root: str, job_root: str, interactive: bool, bash_dangerous: bool, danger_reason: str, permission_snapshot_json: str, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Value, root: str, job_root: str, interactive: bool, bash_dangerous: bool, danger_reason: str, permission_snapshot_json: str, description_override: str, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     defer agent_events.AgentBridge.release(move bridge)
     let grant_key = permission_key(name, args)
     if permission_granted(job_root, grant_key) { return true }
@@ -2247,7 +2248,7 @@ priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Val
         if grant != command { session_program = grant.clone() }
     }
     let decision_params = if permission_snapshot_json.is_empty() { permission_params_json(name, args, root) } else { permission_snapshot_json.clone() }
-    let decision = structured_permission_decision(name, args, session_program, danger_reason, decision_params, bridge)
+    let decision = structured_permission_decision(name, args, session_program, danger_reason, decision_params, description_override, bridge)
     if decision.is_empty() { decision = confirm_permission(name, args) }
     if decision == "session" {
         if name == "bash" && string_field(args, "command") is .Some(command) {
@@ -2271,7 +2272,13 @@ priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Val
 }
 
 pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root: str, interactive: bool, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
-    interactive_permission_allowed_with_danger(name, args, "", job_root, interactive, false, "", "", move bridge)
+    interactive_permission_allowed_with_danger(name, args, "", job_root, interactive, false, "", "", "", move bridge)
+}
+
+/// Custom tools know their configured action/command at the call site, so
+/// they pass upstream's printable summary/details instead of raw tool input.
+pub fn interactive_custom_permission_allowed(name: str, args: std.json.Value, job_root: str, interactive: bool, description: str, details: str, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    interactive_permission_allowed_with_danger(name, args, "", job_root, interactive, false, "", details, description, move bridge)
 }
 
 /// Execute one built-in tool call by name with a JSON object argument.
@@ -2307,7 +2314,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
             if interactive {
                 let permission_snapshot_json = if name == "write" || name == "edit" { permission_params_json(name, args, root) } else { "" }
                 let permission_name = if saving_fetch { "download" } else { name.clone() }
-                if !interactive_permission_allowed_with_danger(permission_name, args, root, job_root, interactive, bash_dangerous, danger_reason, permission_snapshot_json.clone(), move bridge) {
+                if !interactive_permission_allowed_with_danger(permission_name, args, root, job_root, interactive, bash_dangerous, danger_reason, permission_snapshot_json.clone(), "", move bridge) {
                     return denied_file_tool_result(name, args, root, permission_snapshot_json)
                 }
             } else {

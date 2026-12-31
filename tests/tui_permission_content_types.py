@@ -9,17 +9,68 @@ from tui_permission_simple_scroll import simple_compare
 
 UPSTREAM_SHA = runtime.UPSTREAM_SHA
 OUTSIDE = pathlib.Path("/tmp/crush-permission-content-outside")
+MCP_SERVER = r"""#!/usr/bin/env python3
+import json, sys
+for line in sys.stdin:
+    try:
+        req = json.loads(line)
+    except Exception:
+        continue
+    method = req.get("method")
+    rid = req.get("id")
+    if method == "initialize":
+        result = {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}}, "serverInfo": {"name": "permission-mock", "version": "1"}}
+    elif method == "notifications/initialized":
+        continue
+    elif method == "tools/list":
+        result = {"tools": [{"name": "payload", "description": "Synthetic payload", "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "limit": {"type": "number"}, "options": {"type": "object"}}}}]}
+    elif method == "tools/call":
+        result = {"content": [{"type": "text", "text": "payload-output"}], "isError": False}
+    else:
+        if rid is not None:
+            print(json.dumps({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "method not found"}}), flush=True)
+        continue
+    print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": result}), flush=True)
+"""
 CASES = {
-    "fetch_read": ("fetch", {"url": "https://example.com/articles?id=42", "format": "markdown", "timeout": 30}),
-    "fetch_save": ("fetch", {"url": "https://example.com/file.txt", "file_path": "nested/out.txt", "timeout": 45}),
-    "view_outside": ("view", {"file_path": "/tmp/crush-permission-content-outside/secret.txt", "offset": 2, "limit": 7}),
-    "ls_outside": ("ls", {"path": "/tmp/crush-permission-content-outside", "ignore": ["*.log", "cache*"], "depth": 2}),
+    "fetch_read": {"tool": "fetch", "arguments": {"url": "https://example.com/articles?id=42", "format": "markdown", "timeout": 30}},
+    "fetch_save": {"tool": "fetch", "arguments": {"url": "https://example.com/file.txt", "file_path": "nested/out.txt", "timeout": 45}},
+    "view_outside": {"tool": "view", "arguments": {"file_path": "/tmp/crush-permission-content-outside/secret.txt", "offset": 2, "limit": 7}},
+    "ls_outside": {"tool": "ls", "arguments": {"path": "/tmp/crush-permission-content-outside", "ignore": ["*.log", "cache*"], "depth": 2}},
+    "mcp_json": {
+        "tool": "mcp__permsrv__payload",
+        "arguments": {"query": "release", "limit": 2, "options": {"include_body": True, "tags": ["alpha", "beta"]}},
+        "config": {"mcp": {"permsrv": {"type": "stdio", "command": "python3", "args": ["mcp_server.py"], "timeout": 5}}},
+        "write_mcp_server": True,
+    },
+    "custom_action": {
+        "tool": "demo_review",
+        "arguments": {"action": "comment", "number": "7", "body": "ship it"},
+        "config": {"custom_tools": {"demo_review": {
+            "description": "Review synthetic changes.",
+            "actions": {
+                "comment": {"description": "Comment on one item.", "command": "printf commented", "params": {"number": "Item number", "body": "Comment body"}, "required": ["number", "body"]},
+                "view": {"description": "Show one item.", "command": "printf viewed", "skip_permission": True},
+            },
+        }}},
+    },
+    "custom_default": {
+        "tool": "demo_deploy",
+        "arguments": {"target": "staging", "count": 3, "note": "line one\nline two"},
+        "config": {"custom_tools": {"demo_deploy": {
+            "description": "Deploy the synthetic build.",
+            "command": "printf deployed",
+            "params": {"target": "Target environment", "count": "Replica count", "note": "Operator note"},
+            "required": ["target"],
+        }}},
+    },
 }
 
 
 def one_case(args):
     case, side, binary, fixture_root, out_dir = args
-    tool, arguments = CASES[case]
+    spec = CASES[case]
+    tool, arguments = spec["tool"], spec["arguments"]
     root = fixture_root / f"{side}-{case}"
     project = root / "project"
     data = root / "data"
@@ -62,10 +113,14 @@ def one_case(args):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    (project / "crush.json").write_text(json.dumps({
+    if spec.get("write_mcp_server"):
+        (project / "mcp_server.py").write_text(MCP_SERVER)
+    project_config = {
         "providers": {"local": {"type": "openai-compat", "base_url": f"http://127.0.0.1:{server.server_port}/v1", "api_key": "synthetic", "models": [{"id": "synthetic-model"}]}},
         "models": {"large": {"provider": "local", "model": "synthetic-model"}},
-    }))
+    }
+    project_config.update(spec.get("config", {}))
+    (project / "crush.json").write_text(json.dumps(project_config))
     session = f"crush-permcontent-{side}-{case}-{os.getpid()}"
     try:
         if side == "upstream":
@@ -149,7 +204,7 @@ def main():
     report = {
         "date": "2026-12-30",
         "purpose": "Prove non-bash permission dialog headers, content panels, and session-button labels against exact upstream revision " + UPSTREAM_SHA + ".",
-        "method": "Paired real tmux sessions at 110x30 with deterministic mock providers. Cases cover fetch URL content and site-qualified session label, fetch-with-file_path rendered as the retired download permission shape, outside-file view metadata, and outside-directory ls metadata including ignore patterns. Dialogs remain pending and sessions are killed; execution/network behavior is outside this visual/content proof.",
+        "method": "Paired real tmux sessions at 110x30 with deterministic mock providers. Cases cover fetch URL content and site-qualified session label, fetch-with-file_path rendered as the retired download permission shape, outside-file view metadata, outside-directory ls metadata including ignore patterns, and shell-backed custom tools using upstream default permission summary/details, including an action-specific invocation. Dialogs remain pending and sessions are killed; execution/network behavior is outside this visual/content proof.",
         "upstream_sha256": runtime.hashlib.sha256(pathlib.Path(upstream).read_bytes()).hexdigest(),
         "blood_sha256": runtime.hashlib.sha256(pathlib.Path(blood).read_bytes()).hexdigest(),
         "cases": cases,

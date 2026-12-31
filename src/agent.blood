@@ -829,6 +829,88 @@ priv struct ResolvedCustomTool {
 }
 
 /// Resolve the action, command, permission policy, and required parameters
+priv fn str_buf_contains(values: buf<str>, needle: str) -> bool {
+    for index in 0..values.len() {
+        if values[index] == needle { return true }
+    }
+    false
+}
+
+priv fn custom_value_text(value: std.json.Value) -> str {
+    if value.as_str() is .Some(text) { return text.clone() }
+    std.json.encode(value)
+}
+
+priv fn push_indented_permission_value(mut out: str, name: str, value: str) {
+    if value.contains("\n") || value.len() > 60u64 {
+        out.push("$name:\n")
+        let trimmed = value.trim_end()
+        for line in trimmed.lines() {
+            out.push("  $line\n")
+        }
+    } else {
+        out.push("$name: $value\n")
+    }
+}
+
+priv fn push_indented_permission_command(mut out: str, command: str) {
+    let trimmed = command.trim()
+    let first = true
+    for line in trimmed.lines() {
+        if first {
+            out.push("  $line")
+            first = false
+        } else {
+            out.push("\n  $line")
+        }
+    }
+}
+
+/// Build upstream's printable custom-tool permission details: required
+/// parameters first in declaration order, other keys alphabetically, long or
+/// multiline values indented, then the exact command being approved.
+priv fn custom_permission_details(tool: config.NamedCustomTool, resolved: ResolvedCustomTool, args: std.json.Value) -> str {
+    let required = tool.config.required.clone()
+    if tool.config.actions.lookup(resolved.action) is .Some(action) {
+        for name in action.required {
+            if !required.contains(name) { required.push(name.clone()) }
+        }
+    }
+    let names: Vec<str> = []
+    let rest: Vec<str> = []
+    if args is .Object { keys: object_keys, values: object_values } {
+        for required_name in required {
+            if str_buf_contains(object_keys, required_name) && !names.contains(required_name) { names.push(required_name.clone()) }
+        }
+        for object_index in 0..object_keys.len() {
+            let key = object_keys[object_index]
+            if tool.config.actions.len() > 0 && key == "action" { continue }
+            if required.contains(key) || names.contains(key) { continue }
+            rest.push(key.clone())
+        }
+    }
+    rest.sort()
+    for key in rest { names.push(key.clone()) }
+    let out = ""
+    for name in names {
+        let value = custom_value_text(args.get(name) ?? std.json.Value.Null)
+        if value.is_empty() { continue }
+        push_indented_permission_value(mut out, name, value)
+    }
+    out.push("\nRuns:\n")
+    push_indented_permission_command(mut out, resolved.command)
+    tools.strip_ansi(out)
+}
+
+/// Build the leading custom-tool permission summary. Display-template
+/// rendering is still a documented gap; the no-template upstream shape is
+/// exact, including the action-specific description when present.
+priv fn custom_permission_summary(tool: config.NamedCustomTool, resolved: ResolvedCustomTool) -> str {
+    let what = if tool.config.actions.lookup(resolved.action) is .Some(action) && !action.description.is_empty() { action.description.clone() } else { tool.config.description.clone() }
+    let headline = if resolved.action == "execute" { tool.name.clone() } else { "${tool.name} ${resolved.action}" }
+    tools.strip_ansi("$headline\n\n$what")
+}
+
 /// for one custom-tool invocation.
 priv fn resolve_custom_tool(tool: config.NamedCustomTool, args: std.json.Value) -> ResolvedCustomTool {
     if tool.config.actions.len() == 0 {
@@ -1712,16 +1794,28 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                         if input.agent_access == "read" {
                             tools.ToolResult { content: "MCP tools are unavailable to a read-only subagent", is_error: true }
                         } else if find_mcp_server(input.mcp_servers, remote_tool.server) is .Some(mcp_server) {
-                            mcp_client.call_one(mcp_server.config, root, remote_tool.remote_name, effective_arguments)
+                            if input.interactive && mode == "normal" && !hook_outcome.allow && !allowed_tools.contains(call.function.name) {
+                                let mcp_permission_bridge = agent_events.AgentBridge.share(bridge)
+                                let mcp_permission_description = "execute ${call.function.name} with the following parameters:"
+                                if tools.interactive_custom_permission_allowed(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, mcp_permission_description, executed_arguments_json, move mcp_permission_bridge) {
+                                    mcp_client.call_one(mcp_server.config, root, remote_tool.remote_name, effective_arguments)
+                                } else {
+                                    tools.ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
+                                }
+                            } else {
+                                mcp_client.call_one(mcp_server.config, root, remote_tool.remote_name, effective_arguments)
+                            }
                         } else {
                             tools.ToolResult { content: "MCP server not found: ${remote_tool.server}", is_error: true }
                         }
                     } else if find_custom_tool(input.custom_tools, call.function.name) is .Some(custom_tool) {
                         let resolved_custom = resolve_custom_tool(custom_tool, effective_arguments)
                         let action_allow_key = "${call.function.name}:${resolved_custom.action}"
-                        if mode == "normal" && !resolved_custom.skip_permission && resolved_custom.problem.is_empty() && !hook_outcome.allow && !allowed_tools.contains(call.function.name) && !allowed_tools.contains(action_allow_key) {
+                        if input.interactive && mode == "normal" && !resolved_custom.skip_permission && resolved_custom.problem.is_empty() && !hook_outcome.allow && !allowed_tools.contains(call.function.name) && !allowed_tools.contains(action_allow_key) {
                             let custom_permission_bridge = agent_events.AgentBridge.share(bridge)
-                            if tools.interactive_permission_allowed(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, move custom_permission_bridge) {
+                            let custom_permission_description = custom_permission_summary(custom_tool, resolved_custom)
+                            let custom_permission_details_text = custom_permission_details(custom_tool, resolved_custom, effective_arguments)
+                            if tools.interactive_custom_permission_allowed(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, custom_permission_description, custom_permission_details_text, move custom_permission_bridge) {
                                 execute_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root, input.session_id, resolved_custom)
                             } else {
                                 tools.ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
@@ -2044,4 +2138,18 @@ test "bash tool description reflects effective configured dangerous command list
     }
     assert !bash_description.contains("curl,")
     assert bash_description.contains("ufw, example-danger)")
+}
+
+test "custom permission content uses upstream summary ordering and details" {
+    let action = config.CustomToolAction { description: "Comment on an item", command: "printf comment" }
+    action.required.push("number")
+    action.required.push("body")
+    let tool_config = config.CustomToolConfig { description: "Demo things", command: "printf base" }
+    tool_config.required.push("target")
+    tool_config.actions.insert("comment", action)
+    let tool = config.NamedCustomTool { name: "demo", config: tool_config }
+    let args = std.json.Value.parse(r#"{"action":"comment","body":"hi","number":"7","target":"staging","zeta":"z"}"#)?
+    let resolved = resolve_custom_tool(tool, args)
+    assert custom_permission_summary(tool, resolved) == "demo comment\n\nComment on an item"
+    assert custom_permission_details(tool, resolved, args) == "target: staging\nnumber: 7\nbody: hi\nzeta: z\n\nRuns:\n  printf comment"
 }
