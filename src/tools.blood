@@ -1848,13 +1848,29 @@ priv fn permission_key(name: str, args: std.json.Value) -> str {
     name.clone()
 }
 
-priv fn permission_store_path(job_root: str) -> str {
+priv fn process_instance_id() -> str needs { std.sys.Fs } {
+    let pid = "${std.os.current_pid()}"
+    let stat = try {
+        std.sys.Fs.read_text("/proc/self/stat")?
+    } catch {
+        std.sys.IoError { .. } => return pid,
+        std.Malformed { .. } => return pid,
+    }
+    let parts = stat.split(" ")
+    if parts.len() > 21 {
+        "${parts[0]}-${parts[21]}"
+    } else {
+        pid
+    }
+}
+
+priv fn permission_store_path(job_root: str) -> str needs { std.sys.Fs } {
     if job_root.is_empty() { return "" }
     let jobs_dir = std.path.parent(job_root) ?? ""
     let data_dir = std.path.parent(jobs_dir) ?? ""
     let session_id = std.path.file_name(job_root) ?? ""
     if data_dir.is_empty() || session_id.is_empty() { return "" }
-    std.path.join(std.path.join(data_dir, "permissions"), "$session_id.json")
+    std.path.join(std.path.join(data_dir, "permissions"), "$session_id-${process_instance_id()}.json")
 }
 
 priv fn load_permission_grants(job_root: str) -> Vec<str> needs { std.sys.Fs } {

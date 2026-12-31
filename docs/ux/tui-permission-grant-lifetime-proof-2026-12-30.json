@@ -1,0 +1,78 @@
+{
+  "blood": {
+    "errors": [],
+    "first_completed": true,
+    "first_labels": [
+      "Allow cat for Session"
+    ],
+    "payload_user_contents": [
+      [
+        "Generate a concise title for the following content:\n\ngo\n <think>\n\n</think>"
+      ],
+      [
+        "<system_reminder>This is a reminder that your todo list is currently empty. DO NOT mention this to the user explicitly b",
+        "go"
+      ],
+      [
+        "<system_reminder>This is a reminder that your todo list is currently empty. DO NOT mention this to the user explicitly b",
+        "go"
+      ],
+      [
+        "<system_reminder>This is a reminder that your todo list is currently empty. DO NOT mention this to the user explicitly b",
+        "go",
+        "go"
+      ]
+    ],
+    "provider_requests": 4,
+    "second_agent_requests": 3,
+    "second_labels": [
+      "Allow cat for Session"
+    ],
+    "second_prompt_visible": true
+  },
+  "comparisons": {
+    "first_completed_exact": true,
+    "first_label_exact": true,
+    "no_server_errors": true,
+    "second_label_exact": true,
+    "second_prompt_visible_exact": true
+  },
+  "date": "2026-12-30",
+  "method": "Approve cat one.txt for session in one process, kill that process, relaunch with --continue against the same project/data/session, request cat two.txt, and require a fresh permission prompt rather than auto-approval. Labels and continuation counts are compared exactly.",
+  "passed": true,
+  "purpose": "Prove memory-only process lifetime of fullscreen bash session permission grants against exact upstream revision b97e2cce1646ced0bcce9429ddc1ac8035cd56e9.",
+  "upstream": {
+    "errors": [],
+    "first_completed": true,
+    "first_labels": [
+      "Allow cat for Session"
+    ],
+    "payload_user_contents": [
+      [
+        "Generate a concise title for the following content:\n\ngo\n <think>\n\n</think>"
+      ],
+      [
+        "<system_reminder>This is a reminder that your todo list is currently empty. DO NOT mention this to the user explicitly b",
+        "go"
+      ],
+      [
+        "Generate a concise title for the following content:\n\ngo\n <think>\n\n</think>"
+      ],
+      [
+        "<system_reminder>This is a reminder that your todo list is currently empty. DO NOT mention this to the user explicitly b",
+        "go"
+      ],
+      [
+        "<system_reminder>This is a reminder that your todo list is currently empty. DO NOT mention this to the user explicitly b",
+        "go",
+        "go"
+      ]
+    ],
+    "provider_requests": 5,
+    "second_agent_requests": 3,
+    "second_labels": [
+      "Allow cat for Session"
+    ],
+    "second_prompt_visible": true
+  }
+}
