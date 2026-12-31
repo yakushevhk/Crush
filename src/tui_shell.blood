@@ -33,6 +33,7 @@ pub struct TuiAgentJob {
     pub mcp_prompt_request: bool = false,
     pub mcp_prompt_server: str = "",
     pub mcp_prompt_name: str = "",
+    pub mcp_prompt_args: Vec<(str, str)> = [],
 }
 
 pub enum TuiShellMsg {
@@ -166,6 +167,14 @@ priv struct TuiShellState {
     commands_filter: str = "",
     commands_selected: u64 = 0,
     commands_type: u64 = 0,
+    mcp_arguments_dialog_open: bool = false,
+    mcp_arguments_server: str = "",
+    mcp_arguments_prompt_name: str = "",
+    mcp_arguments_title: str = "",
+    mcp_arguments_description: str = "",
+    mcp_arguments: Vec<mcp_client.RemotePromptArgument> = [],
+    mcp_argument_values: Vec<str> = [],
+    mcp_argument_focused: u64 = 0,
     sessions_dialog_open: bool = false,
     sessions_filter: str = "",
     sessions_selected: u64 = 0,
@@ -3969,6 +3978,107 @@ priv fn render_command_palette_row<Msg>(mut v: tui.View<Msg>, title: str, shortc
 }
 
 
+priv fn mcp_argument_label(title: str) -> str {
+    let out = ""
+    let word_start = true
+    for index in 0u64..title.len() {
+        let byte = title.byte(index)
+        if byte == '_' || byte == '-' || byte == ' ' {
+            out.push_char(' ')
+            word_start = true
+        } else if word_start && byte >= 'a' && byte <= 'z' {
+            out.push_char(std.text.Char(byte.to_u32() - 32u32))
+            word_start = false
+        } else if !word_start && byte >= 'A' && byte <= 'Z' {
+            out.push_char(std.text.Char(byte.to_u32() + 32u32))
+        } else {
+            out.push_char(std.text.Char(byte.to_u32()))
+            word_start = false
+        }
+    }
+    out.trim().clone()
+}
+
+priv fn render_mcp_arguments_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
+    let argument_count = state.mcp_arguments.len()
+    if argument_count == 0u64 { return }
+    let desired_width = 54u16
+    let dialog_width = if width >= desired_width + 4u16 { desired_width } else if width > 20u16 { width - 4u16 } else { width }
+    if dialog_width < 24u16 || height < 8u16 { return }
+    let content_width = if dialog_width > 2u16 { (dialog_width - 2u16).to_u64() } else { 1u64 }
+    let has_description = !state.mcp_arguments_description.is_empty()
+    let dialog_height = (if has_description { 7u64 } else { 5u64 }) + argument_count * 3u64
+    if dialog_height > height.to_u64() { return }
+    v.overlay("mcp-arguments-dialog",
+        width: .fixed(dialog_width),
+        height: .fixed(dialog_height.to_u16()),
+        border: .Rounded,
+        border_color: ansi256(63u8),
+        padding: .x(0),
+        backdrop: false,
+        trap_focus: true,
+    ) { mut v =>
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            let title = if state.mcp_arguments_title.is_empty() { "Arguments" } else { state.mcp_arguments_title.clone() }
+            let fill_width = if content_width > title.len() + 3u64 { content_width - title.len() - 3u64 } else { 0u64 }
+            v.span(" ", tui.Style {})
+            v.span(title, ansi_style(63u8))
+            if fill_width > 0u64 { v.span(" ", ansi_style(63u8)) }
+            let slash_index: u64 = 0
+            while slash_index < fill_width {
+                v.span("╱", ansi_style(permission_slash_gradient_color(slash_index, fill_width)))
+                slash_index += 1
+            }
+        }
+        v.text("")
+        if has_description {
+            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                v.span(" ", tui.Style {})
+                v.span(state.mcp_arguments_description, ansi_style(255u8))
+            }
+            v.text("")
+        }
+        for index in 0u64..argument_count {
+            let focused = index == state.mcp_argument_focused
+            let argument = state.mcp_arguments[index].clone()
+            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                v.span(" ", tui.Style {})
+                v.span(mcp_argument_label(argument.title), ansi_style(if focused { 255u8 } else { 102u8 }))
+                if argument.required {
+                    v.span("*", tui.Style { foreground: ansi256(if focused { 63u8 } else { 102u8 }), bold: focused })
+                } else {
+                    v.span(" optional", ansi_style(102u8))
+                }
+            }
+            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                v.span(" ", tui.Style {})
+                v.span(">", ansi_style(if focused { 86u8 } else { 102u8 }))
+                v.span(" ", tui.Style {})
+                let value = state.mcp_argument_values[index].clone()
+                if value.is_empty() {
+                    v.span(argument.description, ansi_style(59u8))
+                } else {
+                    v.span(value, ansi_style(if focused { 255u8 } else { 102u8 }))
+                }
+            }
+            v.text("")
+        }
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span(" ", tui.Style {})
+            v.span("enter", ansi_style(102u8))
+            v.span(" confirm ", ansi_style(59u8))
+            v.span("•", ansi_style(237u8))
+            v.span(" ", ansi_style(59u8))
+            v.span("esc", ansi_style(102u8))
+            v.span(" exit ", ansi_style(59u8))
+            v.span("•", ansi_style(237u8))
+            v.span(" ", ansi_style(59u8))
+            v.span("↓/tab", ansi_style(102u8))
+            v.span(" next", ansi_style(59u8))
+        }
+    }
+}
+
 priv fn render_commands_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
     let dialog_width = if width >= 74u16 { 70u16 } else if width > 20u16 { width - 4u16 } else { width }
     if dialog_width < 20u16 || height < 10u16 { return }
@@ -5045,6 +5155,9 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
     }
     if state.commands_dialog_open {
         render_commands_dialog(mut v, state, width, height)
+    }
+    if state.mcp_arguments_dialog_open {
+        render_mcp_arguments_dialog(mut v, state, width, height)
     }
     if state.compact_dialog_open {
         render_compact_dialog(mut v, state, width, height)
@@ -7533,7 +7646,7 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
             let loaded_cfg: Option<config.CrushConfig> = try config.load_project_config(job.root)
             if loaded_cfg is .Some(cfg) {
                 if cfg.mcp.lookup(job.mcp_prompt_server) is .Some(server) {
-                    let result = mcp_client.get_prompt_user_text(server, job.root, job.mcp_prompt_name, [])
+                    let result = mcp_client.get_prompt_user_text(server, job.root, job.mcp_prompt_name, job.mcp_prompt_args)
                     if result.is_error {
                         prompt_error = result.content.clone()
                     } else {
@@ -7809,7 +7922,18 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
         }
         if selected_prompt is .Some(prompt) {
             if prompt.arguments.len() > 0u64 {
-                state.status = "MCP prompt arguments parity pending"
+                state.mcp_arguments_dialog_open = true
+                state.mcp_arguments_server = prompt.server.clone()
+                state.mcp_arguments_prompt_name = prompt.name.clone()
+                state.mcp_arguments_title = if prompt.title.is_empty() { "MCP Prompt Arguments" } else { prompt.title.clone() }
+                state.mcp_arguments_description = prompt.description.clone()
+                state.mcp_arguments = prompt.arguments.clone()
+                state.mcp_argument_values = []
+                for _argument in prompt.arguments {
+                    state.mcp_argument_values.push("")
+                }
+                state.mcp_argument_focused = 0u64
+                state.status = "MCP prompt arguments"
                 return .Redraw
             }
             let server_config: Option<config.McpServerConfig> = .None
@@ -8170,6 +8294,85 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                     return .Redraw
                 }
                 mode_menu_apply_mode(mut state, picked)
+                return .Redraw
+            }
+            return .Redraw
+        }
+        if kind != terminal.KEY_RELEASE && state.mcp_arguments_dialog_open {
+            let argument_count = state.mcp_arguments.len()
+            if code == terminal.KEY_ESCAPE {
+                state.mcp_arguments_dialog_open = false
+                state.mcp_arguments = []
+                state.mcp_argument_values = []
+                state.mcp_argument_focused = 0u64
+                state.status = "ready"
+                return .Redraw
+            }
+            if argument_count == 0u64 {
+                state.mcp_arguments_dialog_open = false
+                return .Redraw
+            }
+            if code == terminal.KEY_ENTER {
+                if state.mcp_argument_focused + 1u64 < argument_count && argument_count > 1u64 {
+                    state.mcp_argument_focused += 1u64
+                    return .Redraw
+                }
+                let missing = false
+                let missing_title = ""
+                for index in 0u64..argument_count {
+                    if state.mcp_arguments[index].required && state.mcp_argument_values[index].trim().is_empty() && !missing {
+                        missing = true
+                        missing_title = state.mcp_arguments[index].title.clone()
+                    }
+                }
+                if missing {
+                    state.notice = "Required argument '${missing_title}' is missing."
+                    state.notice_warning = true
+                    return .Redraw
+                }
+                let args: Vec<(str, str)> = []
+                for index in 0u64..argument_count {
+                    args.push((state.mcp_arguments[index].name.clone(), state.mcp_argument_values[index].clone()))
+                }
+                state.mcp_arguments_dialog_open = false
+                state.status = "loading MCP prompt"
+                state.agent_busy = true
+                let _sent = std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob {
+                    root: state.root.clone(),
+                    cancel_file: state.cancel_file.clone(),
+                    meta: true,
+                    prompt: "",
+                    data_dir: state.data_dir.clone(),
+                    requested_session: state.session.clone(),
+                    model: tui_large_model_override(state),
+                    small_model: tui_small_model_override(state),
+                    mode: state.mode.clone(),
+                    mcp_prompt_request: true,
+                    mcp_prompt_server: state.mcp_arguments_server.clone(),
+                    mcp_prompt_name: state.mcp_arguments_prompt_name.clone(),
+                    mcp_prompt_args: args,
+                })
+                return .Redraw
+            }
+            if code == terminal.KEY_DOWN || (code == terminal.KEY_TAB && (mods & terminal.MOD_SHIFT) == 0) {
+                state.mcp_argument_focused = (state.mcp_argument_focused + 1u64) % argument_count
+                return .Redraw
+            }
+            if code == terminal.KEY_UP || (code == terminal.KEY_TAB && (mods & terminal.MOD_SHIFT) != 0) {
+                state.mcp_argument_focused = if state.mcp_argument_focused == 0u64 { argument_count - 1u64 } else { state.mcp_argument_focused - 1u64 }
+                return .Redraw
+            }
+            if code == terminal.KEY_BACKSPACE {
+                let focused = state.mcp_argument_focused
+                let value = state.mcp_argument_values[focused].clone()
+                if value.len() > 0u64 {
+                    state.mcp_argument_values[focused] = value[..value.len() - 1u64].clone()
+                }
+                return .Redraw
+            }
+            if code >= 32u32 && code < 127u32 && (mods & terminal.MOD_CTRL) == 0 {
+                let focused = state.mcp_argument_focused
+                state.mcp_argument_values[focused].push_char(std.text.Char(code))
                 return .Redraw
             }
             return .Redraw
