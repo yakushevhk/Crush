@@ -153,6 +153,7 @@ def main():
             'providers': {'local': {'type':'openai-compat','base_url':f'http://127.0.0.1:{provider.port}/v1','api_key':'synthetic','models':[{'id':'synthetic-model'}]}},
             'models': {'large': {'provider':'local','model':'synthetic-model'}},
             'lsp': {'fake': {'command':'python3','args':[str(fake)],'filetypes':['py'],'root_markers':['lsp-root.marker'],'timeout':5,'env':{'FAKE_LSP_ENV':'injected'}}},
+            'options': {'enabled_tools': ['lsp_definition', 'lsp_references', 'lsp_symbols', 'lsp_replace_symbol', 'lsp_call_hierarchy', 'lsp_rename']},
         }))
         env=os.environ.copy(); env['CRUSH_DATA_DIR']=str(data); env['CRUSH_CONFIG_DIR']=str(config)
         started=time.perf_counter()
