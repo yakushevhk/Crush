@@ -1119,37 +1119,183 @@ pub fn truncate_bytes_boundary(text: str, max_bytes: u64) -> str {
     text[..end].clone()
 }
 
-/// Retrieve an HTTP(S) URL as UTF-8 text with a model-visible byte cap.
-pub fn fetch_url(url: str, format: str) -> ToolResult needs { http.Client } {
+priv fn token_byte_fetch(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-' || b == '+' || b == '/' || b == '=' || b == '.' || b == '~'
+}
+
+priv fn fetch_token_boundary(text: str) -> u64 {
+    let pos = text.len()
+    while pos > 0u64 {
+        let b = text.byte(pos - 1u64)
+        if b < 0x80u8 && !token_byte_fetch(b) { return pos }
+        pos -= 1u64
+    }
+    0u64
+}
+
+priv fn collapse_html_fields(text: str) -> str {
+    let out = ""
+    let pending = false
+    for ch in text.chars() {
+        if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' {
+            pending = true
+        } else {
+            if pending && !out.is_empty() { out.push(" ") }
+            pending = false
+            out.push_char(std.text.Char(ch))
+        }
+    }
+    out
+}
+
+priv fn html_body_inner(html: str) -> str {
+    let lower = html.lower()
+    let open_at = if (try lower.find("<body")) is .Ok(at) { at } else { return "" }
+    let open_end = if (try lower.find_from(">", open_at)) is .Ok(at) { at } else { return "" }
+    let close_at = if (try lower.find_from("</body", open_end + 1u64)) is .Ok(at) { at } else { html.len() }
+    html[open_end + 1u64..close_at].clone()
+}
+
+priv fn html_plain_text_simple(html: str) -> str {
+    let body = html_body_inner(html)
+    let source = if body.is_empty() { html.clone() } else { body }
+    let out = ""
+    let pos = 0u64
+    let skipping = false
+    let skip_depth = 0u64
+    while pos < source.len() {
+        if source.byte(pos) == '<' {
+            let tag = html_parse_tag(source, pos)
+            pos = tag.end
+            if !tag.comment {
+                if tag.name == "script" || tag.name == "style" {
+                    if tag.closing {
+                        if skip_depth > 0u64 { skip_depth -= 1u64 }
+                        skipping = skip_depth > 0u64
+                    } else {
+                        skip_depth += 1u64
+                        skipping = true
+                    }
+                }
+            }
+            continue
+        }
+        if skipping {
+            pos += 1u64
+            continue
+        }
+        let decoded = html_entity_or_char(source, pos)
+        out.push(decoded.0)
+        pos += decoded.1
+    }
+    collapse_html_fields(out)
+}
+
+priv fn http_status_text(status: u16) -> str {
+    match status {
+        200u16 => "OK",
+        201u16 => "Created",
+        202u16 => "Accepted",
+        204u16 => "No Content",
+        301u16 => "Moved Permanently",
+        302u16 => "Found",
+        304u16 => "Not Modified",
+        307u16 => "Temporary Redirect",
+        308u16 => "Permanent Redirect",
+        400u16 => "Bad Request",
+        401u16 => "Unauthorized",
+        403u16 => "Forbidden",
+        404u16 => "Not Found",
+        405u16 => "Method Not Allowed",
+        408u16 => "Request Timeout",
+        409u16 => "Conflict",
+        410u16 => "Gone",
+        418u16 => "I'm a teapot",
+        429u16 => "Too Many Requests",
+        500u16 => "Internal Server Error",
+        501u16 => "Not Implemented",
+        502u16 => "Bad Gateway",
+        503u16 => "Service Unavailable",
+        504u16 => "Gateway Timeout",
+        _ => "",
+    }
+}
+
+priv fn fetch_timeout_ms(timeout_seconds: u64) -> u64 {
+    if timeout_seconds == 0u64 { return 30_000u64 }
+    if timeout_seconds > 120u64 { return 120_000u64 }
+    timeout_seconds * 1000u64
+}
+
+/// Retrieve an HTTP(S) URL as UTF-8 text using the upstream fetch display
+/// formats. Exact secret redaction and token-boundary pre-read slack remain
+/// disclosed gaps.
+pub fn fetch_url(url: str, format: str, timeout_seconds: u64) -> ToolResult needs { http.Client } {
     if url.is_empty() { return err("URL parameter is required") }
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return err("URL must start with http:// or https://")
     }
-    let selected = if format.is_empty() { "markdown" } else { format }
+    let selected = if format.is_empty() { "markdown" } else { format.lower() }
     if selected != "text" && selected != "markdown" && selected != "html" {
         return err("Format must be one of: text, markdown, html")
     }
     try {
-        let options = http.RequestOptions { timeout: .Some(http.ClientTimeout.streaming()) }
+        let total_ms = fetch_timeout_ms(timeout_seconds)
+        let options = http.RequestOptions {
+            headers: [("User-Agent", "crush/1.0")],
+            timeout: .Some(http.ClientTimeout { connect_ms: total_ms, headers_ms: 0, total_ms, idle_ms: 0 }),
+            max_response_bytes: .Some(106_496u64),
+        }
         let response = http.Client.get(url, options)?
-        let text = response.text()?
         if response.status != 200 {
-            return err("Request failed with status code: ${response.status}")
+            let status_text = http_status_text(response.status)
+            if status_text.is_empty() { return err("Request failed with status code: ${response.status}") }
+            return err("Request failed with status code: ${response.status} $status_text")
         }
-        let content = truncate_bytes_boundary(text, 102_400)
-        if content.len() < text.len() {
-            content.push("\n\n[Content truncated to 102400 bytes]")
+        let text = try { response.text()? } catch {
+            http.ClientError.Response { .. } => return err("Response content is not valid UTF-8"),
+            failure => fail failure,
         }
-        if selected == "markdown" {
+        let content_type = response.headers.get("content-type") ?? ""
+        let is_html = content_type.contains("text/html")
+        let content = if selected == "text" {
+            if is_html { html_plain_text_simple(text) } else { text.clone() }
+        } else if selected == "markdown" {
+            let converted = if is_html { html_text_simple(text) } else { text.clone() }
             let wrapped = "```\n"
-            wrapped.push(content)
+            wrapped.push(converted)
             wrapped.push("\n```")
-            return ok(wrapped)
+            wrapped
+        } else {
+            if is_html {
+                let body = html_body_inner(text)
+                if body.is_empty() { return err("No body content found in HTML") }
+                let wrapped = "<html>\n<body>\n"
+                wrapped.push(body)
+                wrapped.push("\n</body>\n</html>")
+                wrapped
+            } else {
+                text.clone()
+            }
+        }
+        if content.len() >= 102_400u64 {
+            let truncated = truncate_bytes_boundary(content, 102_400u64)
+            truncated.push("\n\n[Content truncated to 102400 bytes]")
+            return ok(truncated)
         }
         ok(content)
     } catch {
-        http.ClientError.Request { .. } => err("fetch request failed"),
-        http.ClientError.Response { .. } => err("fetch response failed"),
+        http.ClientError.Request { url: failed_url, kind, .. } => match kind {
+            http.RequestError.Connect { detail } => err("Failed to fetch URL: Get \"$failed_url\": ${go_connect_error(failed_url, detail)}"),
+            http.RequestError.Dns { detail, .. } => err("Failed to fetch URL: Get \"$failed_url\": $detail"),
+            http.RequestError.Timeout { phase, .. } => match phase {
+                http.TimeoutPhase.Header | http.TimeoutPhase.Total => err("Failed to fetch URL: Get \"$failed_url\": context deadline exceeded (Client.Timeout exceeded while awaiting headers)"),
+                _ => err("Failed to fetch URL: Get \"$failed_url\": context deadline exceeded"),
+            },
+            _ => err("Failed to fetch URL"),
+        },
+        http.ClientError.Response { kind: http.ResponseError.BodyTooLarge, .. } => err("Failed to read response body: response too large"),
+        http.ClientError.Response { .. } => err("Response content is not valid UTF-8"),
     }
 }
 
@@ -1345,7 +1491,7 @@ pub fn html_text_simple(html: str) -> str {
                     out.push(")")
                     link_href = ""
                 } else {
-                    if !out.is_empty() { out.push(" ") }
+                    if out.is_empty() || out.byte(out.len() - 1u64) != ' ' { out.push(" ") }
                     out.push("[")
                     link_href = html_attr(tag.inside, "href")
                     link_title = html_attr(tag.inside, "title")
@@ -3433,7 +3579,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
             if file_path_field(args) is .Some(path) {
                 download_file(url, root, path)
             } else {
-                fetch_url(url, string_field(args, "format") ?? "markdown")
+                fetch_url(url, string_field(args, "format") ?? "markdown", u64_field(args, "timeout") ?? 0)
             }
         },
         "download" => {
