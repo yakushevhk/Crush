@@ -2235,20 +2235,39 @@ priv fn editor_upstream_sanitize_paste(raw: str) -> str {
 
 /// Loads newest-first user prompts for upstream prompt-history navigation.
 /// The journal is chronological, while upstream SQLite returns created_at DESC.
+priv fn tui_prompt_history_candidates(store: session.Store, session_id: str) -> Vec<session.Message> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let candidates: Vec<session.Message> = []
+    if session_id.is_empty() || session_id == "-" {
+        let ids = session.list_ids(store)?
+        for id in ids {
+            let messages = session.load_messages(store, id)?
+            for message in messages {
+                if message.role is session.Role.User && !message.content.is_empty() {
+                    candidates.push(message.clone())
+                }
+            }
+        }
+    } else {
+        let messages = session.load_messages(store, session_id)?
+        for message in messages {
+            if message.role is session.Role.User && !message.content.is_empty() {
+                candidates.push(message.clone())
+            }
+        }
+    }
+    candidates.sort_by(|a: session.Message, b: session.Message| -> std.Ordering { b.created_unix_ms.cmp(a.created_unix_ms) })
+    candidates
+}
+
 priv fn tui_load_prompt_history(mut state: TuiShellState) needs { std.sys.Fs } {
     state.prompt_history = []
     state.prompt_history_index = -1
     state.prompt_history_draft = ""
-    if state.session.is_empty() || state.session == "-" { return }
     try {
-        let messages = session.load_messages(tui_session_store(state.data_dir), state.session)?
-        let at = messages.len()
-        while at > 0u64 && state.prompt_history.len() < 200u64 {
-            at -= 1u64
-            let message = messages[at]
-            if message.role is session.Role.User && !message.content.is_empty() {
-                state.prompt_history.push(message.content.clone())
-            }
+        let candidates = tui_prompt_history_candidates(tui_session_store(state.data_dir), state.session)?
+        for message in candidates {
+            if state.prompt_history.len() >= 200u64 { break }
+            state.prompt_history.push(message.content.clone())
         }
     } catch {
         std.sys.IoError { .. } => state.prompt_history = [],
