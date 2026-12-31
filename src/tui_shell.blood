@@ -111,6 +111,7 @@ priv struct TuiShellState {
     permission_selected: u64 = 0,
     permission_diff_scroll: u64 = 0,
     permission_diff_x_scroll: u64 = 0,
+    permission_fullscreen: bool = false,
     permission_tool: str = "",
     permission_detail: str = "",
     permission_description: str = "",
@@ -2130,7 +2131,7 @@ priv fn push_wrapped_ascii_lines<Msg>(mut v: tui.View<Msg>, text: str, width: u6
 priv fn permission_slash_gradient_color(index: u64, count: u64) -> u8 {
     if count <= 1u64 { return 63u8 }
     let t = index.to_f64() / (count - 1u64).to_f64()
-    if t < 0.0388801433308084 { 63u8 } else if t < 0.2669632676732959 { 99u8 } else if t < 0.5335 { 135u8 } else if t < 0.8412723756292284 { 171u8 } else { 207u8 }
+    if t < 0.0388801433308084 { 63u8 } else if t < 0.2669632676732959 { 99u8 } else if t < 0.5335 { 135u8 } else if t < 0.833 { 171u8 } else { 207u8 }
 }
 
 priv fn push_permission_title<Msg>(mut v: tui.View<Msg>, width: u64) {
@@ -3438,7 +3439,7 @@ priv fn render_compact_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, w
 }
 
 priv fn permission_diff_viewport_rows(state: TuiShellState, width: u16, height: u16) -> u64 {
-    let force = width <= 77u16 || height <= 20u16
+    let force = width <= 77u16 || height <= 20u16 || state.permission_fullscreen
     let dialog_width = if force { width } else {
         let ratio = ((width.to_u64() * 80u64) / 100u64).to_u16()
         if ratio > 180u16 { 180u16 } else { ratio }
@@ -3456,7 +3457,8 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
     let (diff_file_path, diff_old_content, diff_new_content) = permission_diff_parts(state.permission_arguments_json)
     let has_diff_view = (state.permission_tool == "write" || state.permission_tool == "edit" || state.permission_tool == "replace_symbol") && !diff_file_path.is_empty()
     let force = width <= 77u16 || height <= 20u16
-    let dialog_width = if force { width } else if has_diff_view {
+    let fullscreen = force || (state.permission_fullscreen && has_diff_view)
+    let dialog_width = if fullscreen { width } else if has_diff_view {
         let ratio = ((width.to_u64() * 80u64) / 100u64).to_u16()
         if ratio > 180u16 { 180u16 } else { ratio }
     } else {
@@ -3471,7 +3473,7 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
     }
     let warning_extra = if warning_lines.is_empty() { 0u16 } else { warning_lines.len().to_u16() + 1u16 }
     let dialog_height = if has_diff_view {
-        if force { height } else { ((height.to_u64() * 80u64) / 100u64).to_u16() }
+        if fullscreen { height } else { ((height.to_u64() * 80u64) / 100u64).to_u16() }
     } else {
         15u16 + warning_extra
     }
@@ -3516,7 +3518,7 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
             push_permission_panel_line(mut v, "", content_width, false)
             v.text("")
         }
-        push_permission_buttons(mut v, state, content_width, force)
+        push_permission_buttons(mut v, state, content_width, fullscreen)
         v.text("")
         push_permission_help(mut v, has_diff_view)
     }
@@ -4336,6 +4338,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             state.permission_arguments_json = arguments_json.clone()
             state.permission_diff_scroll = 0u64
             state.permission_diff_x_scroll = 0u64
+            state.permission_fullscreen = false
             replace_permission_prompt_with_tool_card(mut state, detail, description)
             if tui_latest_session_meta(state.data_dir) is .Some(latest) {
                 state.session_title = latest.title.clone()
@@ -6796,20 +6799,27 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
         if kind != terminal.KEY_RELEASE && state.permission_pending {
             let answer = ""
             let navigate = false
-            if (mods & terminal.MOD_SHIFT) != 0 && code == terminal.KEY_RIGHT {
+            if ((mods & terminal.MOD_SHIFT) != 0 && code == terminal.KEY_RIGHT) || ((mods & terminal.MOD_SHIFT) == 0 && code == 'L') {
                 state.permission_diff_x_scroll += 5u64
                 return .Redraw
             }
-            if (mods & terminal.MOD_SHIFT) != 0 && code == terminal.KEY_LEFT {
+            if ((mods & terminal.MOD_SHIFT) != 0 && code == terminal.KEY_LEFT) || ((mods & terminal.MOD_SHIFT) == 0 && code == 'H') {
                 if state.permission_diff_x_scroll >= 5u64 { state.permission_diff_x_scroll -= 5u64 } else { state.permission_diff_x_scroll = 0u64 }
                 return .Redraw
             }
-            if (mods & terminal.MOD_SHIFT) != 0 && (code == terminal.KEY_UP || code == terminal.KEY_DOWN) {
+            if (mods & terminal.MOD_SHIFT) == 0 && code == 'f' {
+                let (diff_file_path, _diff_old_content, _diff_new_content) = permission_diff_parts(state.permission_arguments_json)
+                if (state.permission_tool == "write" || state.permission_tool == "edit" || state.permission_tool == "replace_symbol") && !diff_file_path.is_empty() {
+                    state.permission_fullscreen = !state.permission_fullscreen
+                }
+                return .Redraw
+            }
+            if ((mods & terminal.MOD_SHIFT) != 0 && (code == terminal.KEY_UP || code == terminal.KEY_DOWN)) || ((mods & terminal.MOD_SHIFT) == 0 && (code == 'K' || code == 'J')) {
                 let (_, diff_old_content, diff_new_content) = permission_diff_parts(state.permission_arguments_json)
                 let row_count = permission_diff_rows(diff_old_content, diff_new_content).len()
                 let viewport_rows = permission_diff_viewport_rows(state, state.window_width, state.window_height)
                 let max_scroll = if row_count > viewport_rows { row_count - viewport_rows } else { 0u64 }
-                if code == terminal.KEY_UP {
+                if code == terminal.KEY_UP || code == 'K' {
                     if state.permission_diff_scroll > 0u64 { state.permission_diff_scroll -= 1u64 }
                 } else if state.permission_diff_scroll < max_scroll {
                     state.permission_diff_scroll += 1u64

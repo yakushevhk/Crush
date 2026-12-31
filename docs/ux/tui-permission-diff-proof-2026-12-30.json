@@ -1,5 +1,5 @@
 {
-  "blood_sha256": "87cf1a7faa835816892a4d47d69ae9806d0a44a83bf75ad42cba437d0f31e04d",
+  "blood_sha256": "4384d5c0aa3c2076fdd8592ba9a7efd699a33533445a26898bfea6b3577a2172",
   "cases": {
     "batch_hunks": {
       "blood": {
@@ -345,6 +345,10 @@
         ],
         "rows": 14
       },
+      "fullscreen_toggle": {
+        "cells": 0,
+        "rows": 0
+      },
       "hscroll": {
         "cells": 0,
         "details": [],
@@ -423,6 +427,10 @@
         ],
         "rows": 1
       },
+      "fullscreen_toggle": {
+        "cells": 0,
+        "rows": 0
+      },
       "hscroll": {
         "cells": 0,
         "details": [],
@@ -499,6 +507,10 @@
           }
         ],
         "rows": 1
+      },
+      "fullscreen_toggle": {
+        "cells": 0,
+        "rows": 0
       },
       "hscroll": {
         "cells": 0,
@@ -869,6 +881,10 @@
         ],
         "rows": 14
       },
+      "fullscreen_toggle": {
+        "cells": 0,
+        "rows": 0
+      },
       "hscroll": {
         "cells": 0,
         "details": [],
@@ -920,6 +936,7 @@
         "canonical_cell_sgr_exact": true,
         "filesystem_effect_exact": true,
         "final_transcript_cell_sgr_exact": true,
+        "fullscreen_cell_sgr_exact": true,
         "no_server_errors": true,
         "prompt_visible_exact": true,
         "provider_wire_exact": true
@@ -947,6 +964,11 @@
         ],
         "rows": 1
       },
+      "fullscreen_toggle": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
+      },
       "hscroll": {
         "cells": 0,
         "details": [],
@@ -972,7 +994,7 @@
     }
   },
   "date": "2026-12-30",
-  "method": "Paired real tmux captures at 80x24 with deterministic mock providers; concurrent title-request arrival order is normalized while the agent/tool sequence remains ordered. The measured acceptance gate is canonical cell+SGR equality inside the cropped 80x24 permission-dialog rectangle at initial plus vertical/horizontal-scrolled positions where exercised, plus rows 4..14 of the completed transcript. Full-screen comparison is retained only as informational evidence because the paired fixture paths necessarily differ and other transcript workflows remain partial.",
+  "method": "Paired real tmux captures at 80x24 with deterministic mock providers; concurrent title-request arrival order is normalized while the agent/tool sequence remains ordered. The measured acceptance gate is canonical cell+SGR equality inside the cropped 80x24 permission-dialog rectangle at initial/fullscreen plus vertical/horizontal-scrolled positions where exercised, plus rows 4..14 of the completed transcript. Full-screen comparison is retained only as informational evidence because the paired fixture paths necessarily differ and other transcript workflows remain partial.",
   "passed": true,
   "purpose": "Prove upstream-shaped write/edit permission diff dialogs, approval execution, filesystem effects, and provider wires against exact upstream revision b97e2cce1646ced0bcce9429ddc1ac8035cd56e9.",
   "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"

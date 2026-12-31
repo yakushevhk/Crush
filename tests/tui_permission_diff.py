@@ -107,6 +107,12 @@ def dialog_compare(out_dir, side_a, side_b, case):
     b_raw=(out_dir/f"{side_b}-{case}-prompt.sgr.txt").read_text(errors="replace").splitlines()
     return compare_sgr_lines(a_raw,b_raw,canonical=True,normalize_placeholders=True)
 
+
+def stage_compare(out_dir, side_a, side_b, case, stage):
+    a_raw=(out_dir/f"{side_a}-{case}-{stage}.sgr.txt").read_text(errors="replace").splitlines()
+    b_raw=(out_dir/f"{side_b}-{case}-{stage}.sgr.txt").read_text(errors="replace").splitlines()
+    return compare_sgr_lines(a_raw,b_raw,canonical=True,normalize_placeholders=True)
+
 def run_case(side, binary, case, fixture_root, out_dir, cols, rows):
     root=fixture_root/side/case
     project=root/"project"; data=root/"data"
@@ -152,6 +158,12 @@ def run_case(side, binary, case, fixture_root, out_dir, cols, rows):
             if "Permission Required" in prompt: break
         time.sleep(0.4)
         prompt=capture(session,out_dir/f"{side}-{case}-prompt.sgr.txt")
+        if case == "write_new" and "Permission Required" in prompt:
+            tmux("send-keys","-t",session,"f")
+            time.sleep(0.35)
+            capture(session,out_dir/f"{side}-{case}-fullscreen.sgr.txt")
+            tmux("send-keys","-t",session,"f")
+            time.sleep(0.25)
         if case in ("multi_hunk","batch_hunks") and "Permission Required" in prompt:
             tmux("send-keys","-t",session,"S-Down")
             time.sleep(0.35)
@@ -220,6 +232,7 @@ def main():
             up=run_case("upstream",upstream,case,fixture_root,out_dir,80,24)
             bl=run_case("blood",blood,case,fixture_root,out_dir,80,24)
             canonical=cropped_dialog_compare(out_dir,"upstream","blood",case)
+            fullscreen_toggle=stage_compare(out_dir,"upstream","blood",case,"fullscreen") if case=="write_new" else {"rows":0,"cells":0}
             scroll1=cropped_dialog_compare(out_dir,"upstream","blood",case,"scroll1") if case in ("multi_hunk","batch_hunks") else {"rows":0,"cells":0,"details":[]}
             bottom=cropped_dialog_compare(out_dir,"upstream","blood",case,"bottom") if case in ("multi_hunk","batch_hunks") else {"rows":0,"cells":0,"details":[]}
             hscroll=cropped_dialog_compare(out_dir,"upstream","blood",case,"hscroll") if case=="long_write" else {"rows":0,"cells":0,"details":[]}
@@ -241,15 +254,17 @@ def main():
                 "filesystem_effect_exact": up["file_content"]==expected_content and bl["file_content"]==expected_content,
                 "provider_wire_exact": wire_diff_summary(up,bl)["equal"],
             }
+            if case == "write_new":
+                comparisons["fullscreen_cell_sgr_exact"] = fullscreen_toggle["rows"]==0 and fullscreen_toggle["cells"]==0
             if case in ("multi_hunk","batch_hunks"):
                 comparisons["scrolled_cell_sgr_exact"] = scroll1["rows"]==0 and scroll1["cells"]==0 and bottom["rows"]==0 and bottom["cells"]==0
             if case == "long_write":
                 comparisons["horizontal_scroll_cell_sgr_exact"] = hscroll["rows"]==0 and hscroll["cells"]==0
             hidden={"plain","payloads","project"}
-            cases[case]={"upstream":{k:v for k,v in up.items() if k not in hidden},"blood":{k:v for k,v in bl.items() if k not in hidden},"canonical":canonical,"scroll1":scroll1,"bottom":bottom,"hscroll":hscroll,"final_transcript":final_transcript,"full_screen_informational":fullscreen,"wire_diff":wire_diff_summary(up,bl),"comparisons":comparisons,"passed":all(comparisons.values())}
+            cases[case]={"upstream":{k:v for k,v in up.items() if k not in hidden},"blood":{k:v for k,v in bl.items() if k not in hidden},"canonical":canonical,"fullscreen_toggle":fullscreen_toggle,"scroll1":scroll1,"bottom":bottom,"hscroll":hscroll,"final_transcript":final_transcript,"full_screen_informational":fullscreen,"wire_diff":wire_diff_summary(up,bl),"comparisons":comparisons,"passed":all(comparisons.values())}
     finally:
         shutil.rmtree(fixture_root,ignore_errors=True)
-    report={"date":"2026-12-30","purpose":"Prove upstream-shaped write/edit permission diff dialogs, approval execution, filesystem effects, and provider wires against exact upstream revision "+UPSTREAM_SHA+".","method":"Paired real tmux captures at 80x24 with deterministic mock providers; concurrent title-request arrival order is normalized while the agent/tool sequence remains ordered. The measured acceptance gate is canonical cell+SGR equality inside the cropped 80x24 permission-dialog rectangle at initial plus vertical/horizontal-scrolled positions where exercised, plus rows 4..14 of the completed transcript. Full-screen comparison is retained only as informational evidence because the paired fixture paths necessarily differ and other transcript workflows remain partial.","upstream_sha256":sha256(upstream),"blood_sha256":sha256(blood),"cases":cases,"passed":all(c["passed"] for c in cases.values())}
+    report={"date":"2026-12-30","purpose":"Prove upstream-shaped write/edit permission diff dialogs, approval execution, filesystem effects, and provider wires against exact upstream revision "+UPSTREAM_SHA+".","method":"Paired real tmux captures at 80x24 with deterministic mock providers; concurrent title-request arrival order is normalized while the agent/tool sequence remains ordered. The measured acceptance gate is canonical cell+SGR equality inside the cropped 80x24 permission-dialog rectangle at initial/fullscreen plus vertical/horizontal-scrolled positions where exercised, plus rows 4..14 of the completed transcript. Full-screen comparison is retained only as informational evidence because the paired fixture paths necessarily differ and other transcript workflows remain partial.","upstream_sha256":sha256(upstream),"blood_sha256":sha256(blood),"cases":cases,"passed":all(c["passed"] for c in cases.values())}
     artifact=pathlib.Path("docs/ux/tui-permission-diff-proof-2026-12-30.json"); artifact.write_text(json.dumps(report,indent=2,sort_keys=True)+"\n")
     print(json.dumps({"passed":report["passed"],"failed":[f"{n}.{k}" for n,c in cases.items() for k,v in c["comparisons"].items() if not v],"case_passed":{n:c["passed"] for n,c in cases.items()}}))
     return 0 if report["passed"] else 1
