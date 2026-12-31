@@ -2476,7 +2476,12 @@ priv fn permission_diff_rows_from_patch(patch: str) -> Vec<PermissionDiffRow> {
 /// six lines, matching go-udiff's DefaultContextLines behavior.
 priv fn permission_diff_rows(old_content: str, new_content: str) -> Vec<PermissionDiffRow> {
     let rows: Vec<PermissionDiffRow> = []
-    let ops = diff_line_operations(diff_content_lines(old_content), diff_content_lines(new_content))
+    let ops = diff_line_operations(diff_lines_keep_endings(old_content), diff_lines_keep_endings(new_content))
+    for i in 0u64..ops.len() {
+        if ops[i].content.ends_with("\n") {
+            ops[i].content = ops[i].content[..ops[i].content.len() - 1u64].clone()
+        }
+    }
     let change_positions: Vec<u64> = []
     for i in 0u64..ops.len() {
         if ops[i].kind != "equal" { change_positions.push(i) }
@@ -8199,4 +8204,21 @@ test "denied write result renders compact patch below permission warning" {
     assert rows[0] == "┃TOOLWARN┃Permission denied."
     assert rows[2].starts_with("┃TOOLDIFFN┃hunk┃")
     assert rows[3].starts_with("┃TOOLDIFFN┃insert┃")
+}
+
+test "permission diff rows preserve final-newline add and remove changes" {
+    let added = permission_diff_rows("alpha\nbeta", "alpha\nbeta\n")
+    assert added.len() == 4u64
+    assert added[0].kind == "hunk"
+    assert added[0].content == "@@ -1,2 +1,2 @@"
+    assert added[2].kind == "delete"
+    assert added[2].content == "beta"
+    assert added[3].kind == "insert"
+    assert added[3].content == "beta"
+    let removed = permission_diff_rows("alpha\nbeta\n", "alpha\nbeta")
+    assert removed.len() == 4u64
+    assert removed[2].kind == "delete"
+    assert removed[2].content == "beta"
+    assert removed[3].kind == "insert"
+    assert removed[3].content == "beta"
 }

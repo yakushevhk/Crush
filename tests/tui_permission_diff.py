@@ -39,7 +39,7 @@ def response_chunks(payload, case):
     tool_ids = {str(m.get("tool_call_id", "")) for m in payload.get("messages", []) if m.get("role") == "tool"}
     if "diffwrite" in tool_ids or "diffedit" in tool_ids:
         return final_chunks()
-    if case in ("edit_existing", "edit_deny", "multi_hunk", "batch_hunks", "write_overwrite_deny"):
+    if case in ("edit_existing", "edit_deny", "edit_add_newline", "edit_remove_newline", "multi_hunk", "batch_hunks", "write_overwrite_deny"):
         if "diffview" not in tool_ids:
             return tool_chunks("diffview", "view", {"file_path": "file.txt"})
         if case in ("multi_hunk", "batch_hunks", "write_overwrite_deny"):
@@ -49,6 +49,10 @@ def response_chunks(payload, case):
             if case == "batch_hunks":
                 return tool_chunks("diffedit", "edit", {"file_path": "file.txt", "edits": [{"old_string": "one", "new_string": "ONE"}, {"old_string": "eight", "new_string": "EIGHT"}]})
             return tool_chunks("diffedit", "edit", {"file_path": "file.txt", "old_string": "one\n"+context+"\neight", "new_string": "ONE\n"+context+"\nEIGHT"})
+        if case == "edit_add_newline":
+            return tool_chunks("diffedit", "edit", {"file_path": "file.txt", "old_string": "beta", "new_string": "beta\n"})
+        if case == "edit_remove_newline":
+            return tool_chunks("diffedit", "edit", {"file_path": "file.txt", "old_string": "beta\n", "new_string": "beta"})
         return tool_chunks("diffedit", "edit", {"file_path": "file.txt", "old_string": "beta", "new_string": "gamma"})
     if case == "long_write":
         return tool_chunks("diffwrite", "write", {"file_path": "new.txt", "content": "1234567890123456789012345678901234567890123456789012345678901234567890\nsecond\n"})
@@ -166,6 +170,8 @@ def run_case(side, binary, case, fixture_root, out_dir, cols, rows):
     if case in ("multi_hunk", "batch_hunks", "write_overwrite_deny"):
         context="\n".join(f"c{i}" for i in range(1,9))
         (project/"file.txt").write_text("alpha\none\n"+context+"\neight\nomega\n")
+    elif case == "edit_add_newline":
+        (project/"file.txt").write_text("alpha\nbeta")
     else:
         (project/"file.txt").write_text("alpha\nbeta\n")
     state={"requests":0,"errors":[],"payloads":[]}
@@ -292,7 +298,7 @@ def main():
     fixture_root=pathlib.Path("/tmp/crush-permission-diff-fixture"); shutil.rmtree(fixture_root,ignore_errors=True); fixture_root.mkdir(parents=True)
     cases={}
     try:
-        for case in ["write_new","write_deny","write_overwrite_deny","edit_existing","edit_deny","multi_hunk","batch_hunks","long_write"]:
+        for case in ["write_new","write_deny","write_overwrite_deny","edit_existing","edit_deny","edit_add_newline","edit_remove_newline","multi_hunk","batch_hunks","long_write"]:
             up=run_case("upstream",upstream,case,fixture_root,out_dir,80,24)
             bl=run_case("blood",blood,case,fixture_root,out_dir,80,24)
             canonical=cropped_dialog_compare(out_dir,"upstream","blood",case)
@@ -312,6 +318,10 @@ def main():
                 expected_content="alpha\nbeta\n" if case == "edit_deny" else "externally\nchanged\n"
             elif case == "long_write":
                 expected_content="1234567890123456789012345678901234567890123456789012345678901234567890\nsecond\n"
+            elif case == "edit_add_newline":
+                expected_content="alpha\nbeta\n"
+            elif case == "edit_remove_newline":
+                expected_content="alpha\nbeta"
             else:
                 expected_content="alpha\ngamma\n"
             comparisons={

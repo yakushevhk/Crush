@@ -1,5 +1,5 @@
 {
-  "blood_sha256": "8ff377eaed7b5a4bde051a7d0451e4f988bb6ca235ee4b77daef6be6a7d7b6f5",
+  "blood_sha256": "df216cf68ea6f3f136a09b0dc281aff843cb8ad7a6b13bd6f306a5a7949be831",
   "cases": {
     "batch_hunks": {
       "blood": {
@@ -404,6 +404,114 @@
         "equal": true
       }
     },
+    "edit_add_newline": {
+      "blood": {
+        "approved": true,
+        "errors": [],
+        "file_content": "alpha\nbeta\n",
+        "file_tool_metadata": [
+          {
+            "metadata": {
+              "additions": 1,
+              "diff": "--- a/file.txt\n+++ b/file.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n\\ No newline at end of file\n+beta\n",
+              "removals": 1
+            },
+            "metadata_raw": "{\"additions\":1,\"removals\":1,\"diff\":\"--- a/file.txt\\n+++ b/file.txt\\n@@ -1,2 +1,2 @@\\n alpha\\n-beta\\n\\\\ No newline at end of file\\n+beta\\n\"}",
+            "name": "edit"
+          }
+        ],
+        "final_visible": true,
+        "prompt_visible": true,
+        "requests": 4
+      },
+      "bottom": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
+      },
+      "canonical": {
+        "cells": 0,
+        "columns": "8..71",
+        "details": [],
+        "rows": 0,
+        "screen_rows": "4..22"
+      },
+      "comparisons": {
+        "approval_completes": true,
+        "canonical_cell_sgr_exact": true,
+        "file_tool_metadata_exact": true,
+        "filesystem_effect_exact": true,
+        "final_transcript_cell_sgr_exact": true,
+        "no_server_errors": true,
+        "prompt_visible_exact": true,
+        "provider_wire_exact": true
+      },
+      "final_transcript": {
+        "cells": 0,
+        "details": [],
+        "rows": 0,
+        "screen_rows": "4..14"
+      },
+      "full_screen_informational": {
+        "cells": 1,
+        "details": [
+          {
+            "cells": [
+              {
+                "blood": "('b', {'fg': 102, 'bg': None, 'bold': False, 'italic': False, 'underline': False, 'strike': False, 'reverse': False})",
+                "col": 52,
+                "upstream": "('u', {'fg': 102, 'bg': None, 'bold': False, 'italic': False, 'underline': False, 'strike': False, 'reverse': False})"
+              }
+            ],
+            "count": 1,
+            "row": 1
+          }
+        ],
+        "rows": 1
+      },
+      "fullscreen_toggle": {
+        "cells": 0,
+        "rows": 0
+      },
+      "hscroll": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
+      },
+      "passed": true,
+      "scroll1": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
+      },
+      "split_mode": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
+      },
+      "upstream": {
+        "approved": true,
+        "errors": [],
+        "file_content": "alpha\nbeta\n",
+        "file_tool_metadata": [
+          {
+            "metadata": {
+              "additions": 1,
+              "diff": "--- a/file.txt\n+++ b/file.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n\\ No newline at end of file\n+beta\n",
+              "removals": 1
+            },
+            "metadata_raw": "{\"additions\":1,\"removals\":1,\"diff\":\"--- a/file.txt\\n+++ b/file.txt\\n@@ -1,2 +1,2 @@\\n alpha\\n-beta\\n\\\\ No newline at end of file\\n+beta\\n\"}",
+            "name": "edit"
+          }
+        ],
+        "final_visible": true,
+        "prompt_visible": true,
+        "requests": 4
+      },
+      "wire_diff": {
+        "equal": true
+      }
+    },
     "edit_deny": {
       "blood": {
         "approved": false,
@@ -614,6 +722,114 @@
               "removals": 1
             },
             "metadata_raw": "{\"additions\":1,\"removals\":1,\"diff\":\"--- a/file.txt\\n+++ b/file.txt\\n@@ -1,2 +1,2 @@\\n alpha\\n-beta\\n+gamma\\n\"}",
+            "name": "edit"
+          }
+        ],
+        "final_visible": true,
+        "prompt_visible": true,
+        "requests": 4
+      },
+      "wire_diff": {
+        "equal": true
+      }
+    },
+    "edit_remove_newline": {
+      "blood": {
+        "approved": true,
+        "errors": [],
+        "file_content": "alpha\nbeta",
+        "file_tool_metadata": [
+          {
+            "metadata": {
+              "additions": 1,
+              "diff": "--- a/file.txt\n+++ b/file.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+beta\n\\ No newline at end of file\n",
+              "removals": 1
+            },
+            "metadata_raw": "{\"additions\":1,\"removals\":1,\"diff\":\"--- a/file.txt\\n+++ b/file.txt\\n@@ -1,2 +1,2 @@\\n alpha\\n-beta\\n+beta\\n\\\\ No newline at end of file\\n\"}",
+            "name": "edit"
+          }
+        ],
+        "final_visible": true,
+        "prompt_visible": true,
+        "requests": 4
+      },
+      "bottom": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
+      },
+      "canonical": {
+        "cells": 0,
+        "columns": "8..71",
+        "details": [],
+        "rows": 0,
+        "screen_rows": "4..22"
+      },
+      "comparisons": {
+        "approval_completes": true,
+        "canonical_cell_sgr_exact": true,
+        "file_tool_metadata_exact": true,
+        "filesystem_effect_exact": true,
+        "final_transcript_cell_sgr_exact": true,
+        "no_server_errors": true,
+        "prompt_visible_exact": true,
+        "provider_wire_exact": true
+      },
+      "final_transcript": {
+        "cells": 0,
+        "details": [],
+        "rows": 0,
+        "screen_rows": "4..14"
+      },
+      "full_screen_informational": {
+        "cells": 1,
+        "details": [
+          {
+            "cells": [
+              {
+                "blood": "('b', {'fg': 102, 'bg': None, 'bold': False, 'italic': False, 'underline': False, 'strike': False, 'reverse': False})",
+                "col": 52,
+                "upstream": "('u', {'fg': 102, 'bg': None, 'bold': False, 'italic': False, 'underline': False, 'strike': False, 'reverse': False})"
+              }
+            ],
+            "count": 1,
+            "row": 1
+          }
+        ],
+        "rows": 1
+      },
+      "fullscreen_toggle": {
+        "cells": 0,
+        "rows": 0
+      },
+      "hscroll": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
+      },
+      "passed": true,
+      "scroll1": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
+      },
+      "split_mode": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
+      },
+      "upstream": {
+        "approved": true,
+        "errors": [],
+        "file_content": "alpha\nbeta",
+        "file_tool_metadata": [
+          {
+            "metadata": {
+              "additions": 1,
+              "diff": "--- a/file.txt\n+++ b/file.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+beta\n\\ No newline at end of file\n",
+              "removals": 1
+            },
+            "metadata_raw": "{\"additions\":1,\"removals\":1,\"diff\":\"--- a/file.txt\\n+++ b/file.txt\\n@@ -1,2 +1,2 @@\\n alpha\\n-beta\\n+beta\\n\\\\ No newline at end of file\\n\"}",
             "name": "edit"
           }
         ],
@@ -1760,7 +1976,7 @@
     }
   },
   "date": "2026-12-30",
-  "method": "Paired real tmux captures at 80x24 with deterministic mock providers; concurrent title-request arrival order is normalized while the agent/tool sequence remains ordered. The measured acceptance gate is canonical cell+SGR equality inside the cropped 80x24 permission-dialog rectangle at initial/fullscreen/split plus vertical/horizontal-scrolled positions where exercised, plus rows 4..14 of the completed transcript and raw write/edit metadata JSON bytes. Full-screen comparison is retained only as informational evidence because the paired fixture paths necessarily differ and other transcript workflows remain partial.",
+  "method": "Paired real tmux captures at 80x24 with deterministic mock providers; concurrent title-request arrival order is normalized while the agent/tool sequence remains ordered. The measured acceptance gate is canonical cell+SGR equality inside the cropped 80x24 permission-dialog rectangle at initial/fullscreen/split plus vertical/horizontal-scrolled positions where exercised, plus rows 4..14 of the completed transcript and raw write/edit metadata JSON bytes. Final-newline added/removed edit cases prove EOF marker generation and newline-only visual row distinctions. Full-screen comparison is retained only as informational evidence because the paired fixture paths necessarily differ and other transcript workflows remain partial.",
   "passed": true,
   "purpose": "Prove upstream-shaped write/edit permission diff dialogs, compact success/denied metadata bytes, transcript cards, approval/denial execution, filesystem effects, and provider wires against exact upstream revision b97e2cce1646ced0bcce9429ddc1ac8035cd56e9.",
   "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
