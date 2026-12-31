@@ -83,6 +83,7 @@ priv struct TuiShellState {
     global_model_title: str = "",
     session_model_pins: Vec<SessionModelPin> = [],
     configured_models: Vec<ModelPickerItem> = [],
+    custom_tools: Vec<config.NamedCustomTool> = [],
     recent_large_models: Vec<ModelPickerItem> = [],
     recent_small_models: Vec<ModelPickerItem> = [],
     model_title: str = "",
@@ -3136,7 +3137,7 @@ priv fn push_permission_panel_line<Msg>(mut v: tui.View<Msg>, text: str, content
                 v.span(text[pos..end], tui.Style { foreground: ansi256(colors[pos]), background: ansi256(237u8) })
                 pos = end
             }
-            let visible = text.len() + 2u64
+            let visible = simple_display_width(text) + 2u64
             if content_width > visible { v.span(repeat_piece(" ", content_width - visible), tui.Style { background: ansi256(237u8) }) }
         } else {
             v.span(repeat_piece(" ", content_width), tui.Style { background: ansi256(237u8) })
@@ -3205,12 +3206,12 @@ priv fn push_permission_panel_scroll_line<Msg>(mut v: tui.View<Msg>, text: str, 
                 v.span(text[pos..end], tui.Style { foreground: ansi256(colors[pos]), background: ansi256(237u8) })
                 pos = end
             }
-            let visible = text.len() + 2u64
+            let visible = simple_display_width(text) + 2u64
             if content_width > visible { v.span(repeat_piece(" ", content_width - visible), tui.Style { background: ansi256(237u8) }) }
         } else if !text.is_empty() {
             v.span("  ", tui.Style { foreground: ansi256(255u8), background: ansi256(237u8) })
             v.span(text, tui.Style { foreground: ansi256(255u8), background: ansi256(237u8) })
-            let visible = text.len() + 2u64
+            let visible = simple_display_width(text) + 2u64
             if content_width > visible { v.span(repeat_piece(" ", content_width - visible), tui.Style { background: ansi256(237u8) }) }
         } else {
             v.span(repeat_piece(" ", content_width), tui.Style { background: ansi256(237u8) })
@@ -5190,7 +5191,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
             let marker_line = state.lines.len()
             let no_messages: Vec<session.Message> = []
-            tui_push_tool_card_lines(mut state.lines, no_messages, name, id, arguments_json, false)
+            tui_push_tool_card_lines(mut state.lines, no_messages, name, id, arguments_json, false, state.custom_tools)
             state.active_tool_call_id = id.clone()
             state.active_tool_name = name.clone()
             state.active_tool_arguments_json = arguments_json.clone()
@@ -5242,7 +5243,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
             let rebuilt_transcript = false
             if !failed && !cancelled && tui_latest_session_meta(state.data_dir) is .Some(latest) {
-                state.lines = tui_transcript_lines(state.data_dir, latest.id)
+                state.lines = tui_transcript_lines(state.data_dir, latest.id, state.custom_tools)
                 rebuilt_transcript = true
                 state.session_title = latest.title.clone()
                 state.prompt_tokens = latest.prompt_tokens
@@ -5680,7 +5681,7 @@ priv fn tui_switch_to_session(mut state: TuiShellState, id: str) needs { std.sys
     state.queued_prompts = []
     state.queue_expanded = false
     state.session = id.clone()
-    state.lines = tui_transcript_lines(state.data_dir, id)
+    state.lines = tui_transcript_lines(state.data_dir, id, state.custom_tools)
     state.compact_preview_pending = tui_compaction_preview_pending(state.data_dir, id)
     state.compact_preview_inline_open = state.compact_preview_pending
     state.compact_preview_focused = state.compact_preview_pending
@@ -5808,8 +5809,9 @@ priv fn push_tool_header_line<Msg>(mut v: tui.View<Msg>, status: str, tool_name:
         v.span("  ", tui.Style {})
         if status == "done" { v.span("✓", ansi_style(49u8)) } else if status == "error" { v.span("×", ansi_style(203u8)) } else { v.span("●", ansi_style(42u8)) }
         v.span(" ", tui.Style {})
-        let display_name = tool_display_name(tool_name)
-        if mcp_tool_display_name(tool_name).is_empty() {
+        let custom_display = tool_name.starts_with("crush-custom-display:")
+        let display_name = if custom_display { tool_name[21u64..tool_name.len()].clone() } else { tool_display_name(tool_name) }
+        if custom_display || mcp_tool_display_name(tool_name).is_empty() {
             v.span(display_name, ansi_style(39u8))
         } else {
             let rest = tool_name[5u64..tool_name.len()].clone()
@@ -5835,7 +5837,7 @@ priv fn push_tool_header_line<Msg>(mut v: tui.View<Msg>, status: str, tool_name:
     }
 }
 
-priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Message>, tool_name: str, tool_call_id: str, arguments_json: str, done: bool) {
+priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Message>, tool_name: str, tool_call_id: str, arguments_json: str, done: bool, custom_tools: Vec<config.NamedCustomTool>) {
     let args = std.json.Value.parse(arguments_json) ?? std.json.Value.Null
     let description = tools.string_field(args, "description") ?? tool_name.clone()
     let command = tools.string_field(args, "command") ?? ""
@@ -5849,8 +5851,18 @@ priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Mess
         lines.push("$marker$description")
     } else {
         let param = tool_header_param(tool_name, args)
+        let header_name = tool_name.clone()
+        for custom in custom_tools {
+            if custom.name == tool_name {
+                let (display_title, display_summary, has_display) = agent.custom_tool_display(custom, args)
+                if has_display {
+                    if !display_title.is_empty() { header_name = "crush-custom-display:${display_title}" }
+                    param = display_summary.clone()
+                }
+            }
+        }
         let marker = if done { if denied { "┃TOOLERRHEAD┃" } else { "┃TOOLFIN┃" } } else { "┃TOOLPEND┃" }
-        lines.push("$marker$tool_name┃$param")
+        lines.push("$marker$header_name┃$param")
     }
     lines.push("")
     if !command.is_empty() {
@@ -6053,7 +6065,7 @@ priv fn tui_apply_checkpoint_decision(mut state: TuiShellState, keep: bool) -> b
     state.compact_preview_inline_open = false
     state.compact_preview_focused = false
     state.has_checkpoint = tui_compaction_checkpoint_present(state.data_dir, state.session)
-    state.lines = tui_transcript_lines(state.data_dir, state.session)
+    state.lines = tui_transcript_lines(state.data_dir, state.session, state.custom_tools)
     let usage_synced = try {
         let meta = session.load_meta(tui_session_store(state.data_dir), state.session)?
         state.prompt_tokens = meta.prompt_tokens
@@ -6270,7 +6282,7 @@ priv fn live_elapsed_since(started_ns: i64, now_ns: i64) -> str {
     format_live_duration_seconds(((now_ns / 1_000_000_000i64) - (started_ns / 1_000_000_000i64)).to_u64())
 }
 
-priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys.Fs } {
+priv fn tui_transcript_lines(data_dir: str, id: str, custom_tools: Vec<config.NamedCustomTool>) -> Vec<str> needs { std.sys.Fs } {
     let lines: Vec<str> = []
     try {
         let store = tui_session_store(data_dir)
@@ -6297,7 +6309,7 @@ priv fn tui_transcript_lines(data_dir: str, id: str) -> Vec<str> needs { std.sys
             } else if msg.role == session.Role.Assistant {
                 let metadata = std.json.decode<agent.AssistantMetadata>(msg.metadata_json) ?? agent.AssistantMetadata {}
                 for call in metadata.tool_calls {
-                    tui_push_tool_card_lines(mut lines, messages, call.function.name, call.id, call.function.arguments, true)
+                    tui_push_tool_card_lines(mut lines, messages, call.function.name, call.id, call.function.arguments, true, custom_tools)
                 }
                 let has_assistant_content = !msg.content.trim().is_empty()
                 if has_assistant_content {
@@ -7010,7 +7022,7 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
     }
     if item.id == "restore" {
         if tui_restore_checkpoint(state.data_dir, state.session) {
-            state.lines = tui_transcript_lines(state.data_dir, state.session)
+            state.lines = tui_transcript_lines(state.data_dir, state.session, state.custom_tools)
             state.has_checkpoint = tui_compaction_checkpoint_present(state.data_dir, state.session)
             state.compact_preview_pending = tui_compaction_preview_pending(state.data_dir, state.session)
             state.compact_preview_inline_open = state.compact_preview_pending
@@ -8189,7 +8201,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
                         state.queued_prompts = []
                         state.queue_expanded = false
                         state.session = id.clone()
-                        state.lines = tui_transcript_lines(state.data_dir, id)
+                        state.lines = tui_transcript_lines(state.data_dir, id, state.custom_tools)
                         state.compact_preview_pending = tui_compaction_preview_pending(state.data_dir, id)
                         state.compact_preview_inline_open = state.compact_preview_pending
                         state.compact_preview_focused = state.compact_preview_pending
@@ -8253,6 +8265,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let small_provider = ""
     let small_model_id = ""
     let configured_models: Vec<ModelPickerItem> = []
+    let initial_custom_tools: Vec<config.NamedCustomTool> = []
     try {
         let cfg = config.load_project_config(options.root)?
         initial_force_compact_mode = if cfg.options.tui.compact_mode is .Some(enabled) { enabled } else { false }
@@ -8265,6 +8278,11 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         if cfg.models.lookup("small") is .Some(selected_small) {
             small_provider = selected_small.provider.clone()
             small_model_id = selected_small.model.clone()
+        }
+        for custom_name in cfg.custom_tools.keys_view() {
+            if cfg.custom_tools.lookup(custom_name) is .Some(custom_config) {
+                initial_custom_tools.push(config.NamedCustomTool { name: custom_name.clone(), config: custom_config.clone() })
+            }
         }
         for provider_name in cfg.providers.keys_view() {
             if cfg.providers.lookup(provider_name) is .Some(provider_cfg) {
@@ -8350,10 +8368,10 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let logo_step5 = logo_index
     let logo_step4 = try { std.rand.below(4)? } catch { std.os.Errno { .. } => 0u64 }
     let startup_mode = if options.mode == "normal" && initial_default_mode == "plan" { "plan" } else if options.mode == "normal" && !options.explicit_normal && (initial_default_mode == "yolo" || initial_default_mode == "sysadmin") { initial_default_mode.clone() } else { options.mode.clone() }
-    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: startup_mode, agent_enabled: true, binary, session: options.session, model: options.model, provider: provider.clone(), model_id: model_id.clone(), small_provider, small_model_id, small_model_title, global_provider: provider.clone(), global_model_id: model_id.clone(), global_model_title: model_title.clone(), configured_models, recent_large_models, recent_small_models, model_title, sidebar_model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), force_compact_mode: initial_force_compact_mode, transparent: initial_transparent, mouse_enabled: initial_mouse_enabled, api_key_config_path: config.global_data_config_path(), default_mode: initial_default_mode, project_default_mode: direct_project_default_mode(options.root), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") && !initial_transparent }
+    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: startup_mode, agent_enabled: true, binary, session: options.session, model: options.model, provider: provider.clone(), model_id: model_id.clone(), small_provider, small_model_id, small_model_title, global_provider: provider.clone(), global_model_id: model_id.clone(), global_model_title: model_title.clone(), configured_models, recent_large_models, recent_small_models, custom_tools: initial_custom_tools, model_title, sidebar_model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), force_compact_mode: initial_force_compact_mode, transparent: initial_transparent, mouse_enabled: initial_mouse_enabled, api_key_config_path: config.global_data_config_path(), default_mode: initial_default_mode, project_default_mode: direct_project_default_mode(options.root), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") && !initial_transparent }
     randomize_tui_placeholders(mut state)
     if !state.session.is_empty() && state.session != "-" {
-        state.lines = tui_transcript_lines(state.data_dir, state.session)
+        state.lines = tui_transcript_lines(state.data_dir, state.session, state.custom_tools)
         state.compact_preview_pending = tui_compaction_preview_pending(state.data_dir, state.session)
         state.compact_preview_inline_open = state.compact_preview_pending
         state.compact_preview_focused = state.compact_preview_pending
@@ -8643,7 +8661,7 @@ test "fullscreen session slash commands list switch and restore transcript" {
         assert listing.len() == 1
         assert listing[0].contains(session.hash_id(id)[..7])
         assert listing[0].contains("synthetic")
-        let transcript = tui_transcript_lines(data_dir, id)
+        let transcript = tui_transcript_lines(data_dir, id, [])
         assert transcript.len() == 5
         assert transcript[0] == "┃USER┃hello"
         assert transcript[1] == ""
@@ -8892,12 +8910,12 @@ test "compaction adoption keeps visible transcript rows like upstream" {
         let preview = session.make_message(id, session.Role.System, "summary\n\n<compaction_info replaced_messages=\"2\" replaced_tokens=\"8\" kept_messages=\"0\" kept_tokens=\"0\">\nThis checkpoint replaces 2 earlier messages (~8 tokens).\n</compaction_info>")?
         preview.metadata_json = r#"{"crush_compaction_preview":true,"format":"blood-bootstrap-v1","prompt_tokens":123}"#
         session.append_message(store, preview)?
-        let before = tui_transcript_lines(data_dir, id)
+        let before = tui_transcript_lines(data_dir, id, [])
         assert before.contains("┃USER┃before")
         assert before.contains("┃COMPACTHEAD┃Session Summary")
         assert tui_compaction_preview_pending(data_dir, id)
         assert tui_settle_compaction_preview(data_dir, id, true)
-        let after = tui_transcript_lines(data_dir, id)
+        let after = tui_transcript_lines(data_dir, id, [])
         assert after.contains("┃USER┃before")
         assert after.contains("reply")
         assert after.contains("┃COMPACTHEAD┃Session Summary")
@@ -9167,3 +9185,19 @@ test "mcp tool display uses server arrow title shape" {
     assert mcp_tool_display_name("mcp__permsrv__payload") == "Permsrv → Payload"
     assert tool_display_name("demo_deploy") == "Demo Deploy"
 }
+
+test "custom display templates shape transcript tool headers" {
+    let tool_config = config.CustomToolConfig { title: "Deploy {{.target}}", summary: "{{plural .count 2 \"replica\"}}" }
+    tool_config.params.insert("target", "Target")
+    tool_config.params.insert("count", "Count")
+    let custom = config.NamedCustomTool { name: "demo_deploy", config: tool_config }
+    let lines: Vec<str> = []
+    let messages: Vec<session.Message> = []
+    tui_push_tool_card_lines(mut lines, messages, "demo_deploy", "call1", r#"{"target":"staging","count":3}"#, true, [custom])
+    assert lines[0].starts_with("┃TOOLFIN┃crush-custom-display:Deploy staging┃")
+    assert lines[0].ends_with("3 replicas")
+    let (name, param) = tool_marker_parts(lines[0], "┃TOOLFIN┃")
+    assert name == "crush-custom-display:Deploy staging"
+    assert param == "3 replicas"
+}
+

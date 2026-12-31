@@ -19,12 +19,14 @@ CASES = {
     },
     "custom_allow": {
         "tool": "demo_deploy",
-        "arguments": {"target": "staging", "count": 3, "note": "line one\nline two"},
+        "arguments": {"target": "staging", "count": 3, "note": "First line\nsecond line"},
         "config": {"custom_tools": {"demo_deploy": {
             "description": "Deploy the synthetic build.",
             "command": "printf deployed",
-            "params": {"target": "Target environment", "count": "Replica count", "note": "Operator note"},
+            "params": {"target": "Target environment", "count": "Replica count", "note": "Operator note", "channel": "Release channel"},
             "required": ["target"],
+            "title": "Deploy {{.target}}",
+            "summary": "{{plural .count 2 \"replica\"}} on {{or .channel \"stable\"}}: \"{{truncate 20 .note}}\"",
         }}},
         "decision": "allow",
     },
@@ -37,12 +39,14 @@ CASES = {
     },
     "custom_deny": {
         "tool": "demo_deploy",
-        "arguments": {"target": "staging", "count": 3, "note": "line one\nline two"},
+        "arguments": {"target": "staging", "count": 3, "note": "First line\nsecond line"},
         "config": {"custom_tools": {"demo_deploy": {
             "description": "Deploy the synthetic build.",
             "command": "printf deployed",
-            "params": {"target": "Target environment", "count": "Replica count", "note": "Operator note"},
+            "params": {"target": "Target environment", "count": "Replica count", "note": "Operator note", "channel": "Release channel"},
             "required": ["target"],
+            "title": "Deploy {{.target}}",
+            "summary": "{{plural .count 2 \"replica\"}} on {{or .channel \"stable\"}}: \"{{truncate 20 .note}}\"",
         }}},
         "decision": "deny",
     },
@@ -55,12 +59,14 @@ CASES = {
     },
     "custom_session": {
         "tool": "demo_deploy",
-        "arguments": {"target": "staging", "count": 3, "note": "line one\nline two"},
+        "arguments": {"target": "staging", "count": 3, "note": "First line\nsecond line"},
         "config": {"custom_tools": {"demo_deploy": {
             "description": "Deploy the synthetic build.",
             "command": "printf deployed",
-            "params": {"target": "Target environment", "count": "Replica count", "note": "Operator note"},
+            "params": {"target": "Target environment", "count": "Replica count", "note": "Operator note", "channel": "Release channel"},
             "required": ["target"],
+            "title": "Deploy {{.target}}",
+            "summary": "{{plural .count 2 \"replica\"}} on {{or .channel \"stable\"}}: \"{{truncate 20 .note}}\"",
         }}},
         "decision": "session",
     },
@@ -222,8 +228,8 @@ def main():
         shutil.rmtree(fixture, ignore_errors=True)
     report = {
         "date": "2026-12-30",
-        "purpose": "Prove approval, denial, and session-grant execution lifecycles for MCP and custom tools after upstream-shaped default permission dialogs.",
-        "method": "Paired real tmux sessions at 110x30 against the same project path. Each deterministic provider emits one fixed MCP/custom tool call; Enter accepts, session-grants, or denies the pending permission dialog depending on the case; decoded agent payloads are compared exactly and canonical cell+SGR comparison covers both pending and final screens. Only process-random placeholders, clock digits, and elapsed digits are normalized by the shared comparator.",
+        "purpose": "Prove approval, denial, session-grant execution lifecycles, and custom display-template rendering for MCP/custom tools after upstream-shaped permission dialogs.",
+        "method": "Paired real tmux sessions at 110x30 against the same project path. Each deterministic provider emits one fixed MCP/custom tool call; Enter accepts, session-grants, or denies the pending permission dialog depending on the case. Custom cases configure upstream display title/summary templates using plural, or, and truncate helpers plus multiline model input, so pending permission headlines and final transcript headers exercise template rendering. Decoded agent payloads are compared exactly and canonical cell+SGR comparison covers both pending and final screens. Only process-random placeholders, clock digits, and elapsed digits are normalized by the shared comparator.",
         "upstream_sha256": runtime.hashlib.sha256(upstream.read_bytes()).hexdigest(),
         "blood_sha256": runtime.hashlib.sha256(blood.read_bytes()).hexdigest(),
         "cases": cases,

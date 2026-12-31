@@ -630,6 +630,310 @@ pub fn custom_tool_schema(tool: config.NamedCustomTool) -> std.json.Value {
     if (try std.json.Value.parse(text)) is .Ok(value) { value } else { std.json.Value.Null }
 }
 
+
+/// The display-template subset used by upstream's documented custom-tool
+/// examples. It intentionally has no shell/template execution power: values
+/// are immutable strings and unknown or malformed constructs render empty.
+priv fn template_tokens(expr: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let current = ""
+    let in_quote = false
+    let escaped = false
+    let index: u64 = 0
+    while index < expr.len() {
+        let part = expr[index..index + 1u64]
+        if in_quote {
+            if escaped {
+                if part == "n" { current.push("\n") } else if part == "t" { current.push("\t") } else { current.push(part) }
+                escaped = false
+            } else if part == "\\" {
+                escaped = true
+            } else if part == "\"" {
+                out.push(current.clone())
+                current = ""
+                in_quote = false
+            } else {
+                current.push(part)
+            }
+        } else if part == "\"" {
+            in_quote = true
+        } else if part == " " || part == "\t" || part == "\n" || part == "\r" {
+            if !current.is_empty() {
+                out.push(current.clone())
+                current = ""
+            }
+        } else {
+            current.push(part)
+        }
+        index += 1u64
+    }
+    if !current.is_empty() { out.push(current.clone()) }
+    out
+}
+
+priv fn template_lookup(data: Map<str, str>, token: str, dot: str) -> str {
+    if token == "." { return dot.clone() }
+    if token.starts_with(".") {
+        if data.lookup(token[1u64..token.len()].clone()) is .Some(value) { return value.clone() }
+        return ""
+    }
+    token.clone()
+}
+
+priv fn ascii_i64(text: str) -> Option<i64> {
+    if text.is_empty() { return .None }
+    let index: u64 = 0
+    let negative = false
+    if text[0..1] == "-" {
+        negative = true
+        index = 1
+    } else if text[0..1] == "+" {
+        index = 1
+    }
+    if index >= text.len() { return .None }
+    let value: i64 = 0
+    while index < text.len() {
+        let ch = text.byte(index)
+        if ch < '0' || ch > '9' { return .None }
+        value = value * 10i64 + (ch - '0').to_i64()
+        index += 1u64
+    }
+    .Some(if negative { -value } else { value })
+}
+
+priv fn template_whitespace_join(text: str) -> str {
+    let parts = std.text.split_whitespace(text)
+    let out = ""
+    for index in 0u64..parts.len() {
+        if index > 0u64 { out.push(" ") }
+        out.push(parts[index])
+    }
+    out
+}
+
+priv fn template_truncate(limit: i64, text: str) -> str {
+    let normalized = template_whitespace_join(text)
+    let max = if limit < 0i64 { 0u64 } else { limit.to_u64() }
+    let char_count: u64 = 0
+    for _ch in normalized.chars() { char_count += 1u64 }
+    if char_count <= max { return normalized }
+    let keep = if max == 0u64 { 0u64 } else { max - 1u64 }
+    let out = ""
+    let index: u64 = 0
+    for ch in normalized.chars() {
+        if index >= keep { break }
+        out.push_char(std.text.Char(ch))
+        index += 1u64
+    }
+    let trimmed = template_whitespace_join(out)
+    trimmed.push("…")
+    trimmed
+}
+
+priv fn template_eval(expr: str, data: Map<str, str>, dot: str) -> str {
+    let tokens = template_tokens(expr)
+    if tokens.len() == 0u64 { return "" }
+    if tokens.len() == 1u64 { return template_lookup(data, tokens[0], dot) }
+    let head = tokens[0]
+    if head == "or" {
+        for index in 1u64..tokens.len() {
+            let value = template_lookup(data, tokens[index], dot)
+            if !value.is_empty() { return value }
+        }
+        return ""
+    }
+    if head == "eq" && tokens.len() >= 3u64 {
+        return if template_lookup(data, tokens[1], dot) == template_lookup(data, tokens[2], dot) { "true" } else { "" }
+    }
+    if head == "plural" && tokens.len() >= 4u64 {
+        let fallback = ascii_i64(tokens[2]) ?? 0i64
+        let count = ascii_i64(template_lookup(data, tokens[1], dot)) ?? fallback
+        if count == 1i64 { return "1 ${tokens[3]}" }
+        return "$count ${tokens[3]}s"
+    }
+    if head == "truncate" && tokens.len() >= 3u64 {
+        let limit = ascii_i64(tokens[1]) ?? 0i64
+        return template_truncate(limit, template_lookup(data, tokens[2], dot))
+    }
+    ""
+}
+
+priv fn template_tag(text: str, open: u64, end: u64) -> Option<(str, u64)> {
+    let tail = text[open + 2u64..end].clone()
+    if (try tail.find("}}")) is .Ok(relative) {
+        let close = open + 2u64 + relative
+        return .Some((text[open + 2u64..close].trim(), close + 2u64))
+    }
+    .None
+}
+
+priv fn template_block_bounds(text: str, start: u64, end: u64) -> (u64, u64, bool) {
+    let depth: u64 = 0
+    let else_open: u64 = 0
+    let pos = start
+    while pos < end {
+        let tail = text[pos..end].clone()
+        let relative_open = if (try tail.find("{{")) is .Ok(found) { found } else { break }
+        let open = pos + relative_open
+        if template_tag(text, open, end) is .Some((tag, after)) {
+            let first = template_tokens(tag)
+            let head = if first.len() > 0u64 { first[0].clone() } else { "" }
+            if head == "if" || head == "with" || head == "range" {
+                depth += 1u64
+            } else if tag == "end" {
+                if depth == 0u64 { return (else_open, open, true) }
+                depth -= 1u64
+            } else if tag == "else" && depth == 0u64 && else_open == 0u64 {
+                else_open = open
+            }
+            pos = after
+        } else {
+            break
+        }
+    }
+    (else_open, end, false)
+}
+
+priv fn render_template_range(template: str, start: u64, end: u64, data: Map<str, str>, dot: str) -> str {
+    let out = ""
+    let pos = start
+    while pos < end {
+        let tail = template[pos..end].clone()
+        let relative_open: u64 = 0
+        let has_open = false
+        if (try tail.find("{{")) is .Ok(found_open) {
+            relative_open = found_open
+            has_open = true
+        }
+        if !has_open {
+            out.push(template[pos..end])
+            break
+        }
+        let open = pos + relative_open
+        out.push(template[pos..open])
+        let tag = ""
+        let after: u64 = 0
+        let has_tag = false
+        if template_tag(template, open, end) is .Some((found_tag, found_after)) {
+            tag = found_tag
+            after = found_after
+            has_tag = true
+        }
+        if !has_tag { break }
+        let tokens = template_tokens(tag)
+        let head = if tokens.len() > 0u64 { tokens[0].clone() } else { "" }
+        if head == "if" || head == "with" {
+            let (else_open, end_open, complete) = template_block_bounds(template, after, end)
+            if !complete { return out }
+            let else_after = end_open
+            if else_open > 0u64 {
+                if template_tag(template, else_open, end) is .Some((_else_tag, after_else)) {
+                    else_after = after_else
+                }
+            }
+            if head == "if" {
+                let condition_expr = tag[2u64..tag.len()].trim()
+                let truthy = !template_eval(condition_expr, data, dot).is_empty()
+                if truthy {
+                    let body_end = if else_open > 0u64 { else_open } else { end_open }
+                    out.push(render_template_range(template, after, body_end, data, dot))
+                } else if else_open > 0u64 {
+                    out.push(render_template_range(template, else_after, end_open, data, dot))
+                }
+            } else {
+                let value = template_eval(tag[4u64..tag.len()].trim(), data, dot)
+                if !value.is_empty() {
+                    let body_end = if else_open > 0u64 { else_open } else { end_open }
+                    out.push(render_template_range(template, after, body_end, data, value))
+                } else if else_open > 0u64 {
+                    out.push(render_template_range(template, else_after, end_open, data, dot))
+                }
+            }
+            if template_tag(template, end_open, end) is .Some((_end_tag, after_end)) {
+                pos = after_end
+            } else {
+                pos = end
+            }
+        } else if tag == "else" || tag == "end" {
+            pos = after
+        } else {
+            out.push(template_eval(tag, data, dot))
+            pos = after
+        }
+    }
+    out
+}
+
+priv fn canonical_template_json(value: std.json.Value) -> std.json.Value {
+    if value is .Object { keys, values } {
+        let names: Vec<str> = []
+        for index in 0u64..keys.len() { names.push(keys[index].clone()) }
+        names.sort()
+        let out_keys = std.buf.new<str>()
+        let out_values = std.buf.new<std.json.Value>()
+        for name in names {
+            for index in 0u64..keys.len() {
+                if keys[index] == name {
+                    out_keys.push(name.clone())
+                    out_values.push(canonical_template_json(values[index].clone()))
+                    break
+                }
+            }
+        }
+        return .Object { keys: out_keys, values: out_values }
+    }
+    if value is .List { items } {
+        let out = std.buf.new<std.json.Value>()
+        for item_index in 0u64..items.len() { out.push(canonical_template_json(items[item_index].clone())) }
+        return .List { items: out }
+    }
+    value.clone()
+}
+
+priv fn custom_template_data(tool: config.NamedCustomTool, args: std.json.Value) -> Map<str, str> {
+    let data = Map.new<str, str>()
+    if (try tool.config.schema.get("properties")) is .Ok(properties) {
+        if properties is .Object { keys, values } {
+            for key_index in 0u64..keys.len() { data.insert(keys[key_index].clone(), "") }
+        }
+    }
+    for name in tool.config.params.keys_view() { data.insert(name.clone(), "") }
+    if tool.config.actions.len() > 0 { data.insert("action", "") }
+    for action_name in tool.config.actions.keys_view() {
+        if tool.config.actions.lookup(action_name) is .Some(action) {
+            for name in action.params.keys_view() { data.insert(name.clone(), "") }
+        }
+    }
+    if args is .Object { keys, values } {
+        for index in 0u64..keys.len() {
+            if values[index] is .Null { continue }
+            let value = if values[index].as_str() is .Some(text) { text.clone() } else { std.json.encode(canonical_template_json(values[index])) }
+            data.insert(keys[index].clone(), value)
+        }
+    }
+    data
+}
+
+/// Render the upstream custom-tool display title/summary for a complete JSON
+/// tool input. Missing declared parameters are empty strings, exactly as
+/// upstream's text/template data map.
+pub fn custom_tool_display(tool: config.NamedCustomTool, args: std.json.Value) -> (str, str, bool) {
+    if !(args is .Object { .. }) { return ("", "", false) }
+    let title_template = tool.config.title.clone()
+    let summary_template = tool.config.summary.clone()
+    if tools.string_field(args, "action") is .Some(action_name) && !action_name.is_empty() {
+        if tool.config.actions.lookup(action_name) is .Some(action) {
+            if !action.title.is_empty() { title_template = action.title.clone() }
+            if !action.summary.is_empty() { summary_template = action.summary.clone() }
+        }
+    }
+    if title_template.is_empty() && summary_template.is_empty() { return ("", "", false) }
+    let data = custom_template_data(tool, args)
+    let title = template_whitespace_join(render_template_range(title_template, 0u64, title_template.len(), data, ""))
+    let summary = template_whitespace_join(render_template_range(summary_template, 0u64, summary_template.len(), data, ""))
+    (title, summary, !title.is_empty() || !summary.is_empty())
+}
+
 /// Build the model-facing custom tool description, including its action menu.
 pub fn custom_tool_description(tool: config.NamedCustomTool) -> str {
     let out = tool.config.description.clone()
@@ -885,6 +1189,22 @@ priv fn push_indented_permission_command(mut out: str, command: str) {
     }
 }
 
+/// Apply upstream's permission-prompt sanitization: ANSI is stripped first,
+/// newline/tab survive, and every other C0/C1 control character becomes the
+/// Unicode replacement character so model output cannot hide prompt text.
+pub fn printable_permission_text(text: str) -> str {
+    let stripped = tools.strip_ansi(text)
+    let out = ""
+    for ch in stripped.chars() {
+        if ch == 9u32 || ch == 10u32 || (ch >= 32u32 && (ch < 127u32 || ch > 159u32)) {
+            out.push_char(std.text.Char(ch))
+        } else {
+            out.push("�")
+        }
+    }
+    out
+}
+
 /// Build upstream's printable custom-tool permission details: required
 /// parameters first in declaration order, other keys alphabetically, long or
 /// multiline values indented, then the exact command being approved.
@@ -918,16 +1238,19 @@ priv fn custom_permission_details(tool: config.NamedCustomTool, resolved: Resolv
     }
     out.push("\nRuns:\n")
     push_indented_permission_command(mut out, resolved.command)
-    tools.strip_ansi(out)
+    printable_permission_text(out)
 }
 
-/// Build the leading custom-tool permission summary. Display-template
-/// rendering is still a documented gap; the no-template upstream shape is
-/// exact, including the action-specific description when present.
-priv fn custom_permission_summary(tool: config.NamedCustomTool, resolved: ResolvedCustomTool) -> str {
+/// Build the leading custom-tool permission summary, including upstream
+/// display-template headlines and the action-specific description when present.
+priv fn custom_permission_summary(tool: config.NamedCustomTool, resolved: ResolvedCustomTool, args: std.json.Value) -> str {
     let what = if tool.config.actions.lookup(resolved.action) is .Some(action) && !action.description.is_empty() { action.description.clone() } else { tool.config.description.clone() }
     let headline = if resolved.action == "execute" { tool.name.clone() } else { "${tool.name} ${resolved.action}" }
-    tools.strip_ansi("$headline\n\n$what")
+    let (display_title, display_summary, has_display) = custom_tool_display(tool, args)
+    if has_display {
+        headline = "$display_title\n$display_summary".trim()
+    }
+    printable_permission_text("$headline\n\n$what")
 }
 
 /// for one custom-tool invocation.
@@ -1845,7 +2168,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                         let action_allow_key = "${call.function.name}:${resolved_custom.action}"
                         if input.interactive && mode == "normal" && !resolved_custom.skip_permission && resolved_custom.problem.is_empty() && !hook_outcome.allow && !allowed_tools.contains(call.function.name) && !allowed_tools.contains(action_allow_key) {
                             let custom_permission_bridge = agent_events.AgentBridge.share(bridge)
-                            let custom_permission_description = custom_permission_summary(custom_tool, resolved_custom)
+                            let custom_permission_description = custom_permission_summary(custom_tool, resolved_custom, effective_arguments)
                             let custom_permission_details_text = custom_permission_details(custom_tool, resolved_custom, effective_arguments)
                             if tools.interactive_custom_permission_allowed(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, custom_permission_description, custom_permission_details_text, move custom_permission_bridge) {
                                 execute_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root, input.session_id, resolved_custom)
@@ -1938,6 +2261,83 @@ test "turn hook payloads omit tool fields and include the assistant reply" {
     }
 }
 
+
+test "custom display templates match upstream documented examples" {
+    let list_action = config.CustomToolAction {
+        description: "List",
+        title: "List PRs",
+        summary: r#"Latest {{plural .limit 20 "pull request"}}, {{if eq .state "all"}}open or closed{{else}}{{or .state "open"}}{{end}}{{with .repo}} in {{.}}{{end}}"#,
+    }
+    list_action.params.insert("limit", "Max")
+    list_action.params.insert("state", "State")
+    let view_action = config.CustomToolAction { description: "View" }
+    view_action.params.insert("number", "N")
+    let tool_config = config.CustomToolConfig { description: "GitHub", title: "GitHub" }
+    tool_config.params.insert("repo", "Repo")
+    tool_config.actions.insert("pr_list", list_action)
+    tool_config.actions.insert("pr_view", view_action)
+    let tool = config.NamedCustomTool { name: "GitHub", config: tool_config }
+
+    let first = std.json.Value.parse(r#"{"action":"pr_list","limit":"1","state":"all"}"#)?
+    let (title, summary, ok) = custom_tool_display(tool, first)
+    assert ok
+    assert title == "List PRs"
+    assert summary == "Latest 1 pull request, open or closed"
+
+    let second = std.json.Value.parse(r#"{"action":"pr_list","limit":5,"repo":"a/b"}"#)?
+    let (title2, summary2, ok2) = custom_tool_display(tool, second)
+    assert ok2
+    assert title2 == "List PRs"
+    assert summary2 == "Latest 5 pull requests, open in a/b"
+
+    let third = std.json.Value.parse(r#"{"action":"pr_list"}"#)?
+    let (_title3, summary3, ok3) = custom_tool_display(tool, third)
+    assert ok3
+    assert summary3 == "Latest 20 pull requests, open"
+
+    let fourth = std.json.Value.parse(r#"{"action":"pr_view","number":"3"}"#)?
+    let (title4, summary4, ok4) = custom_tool_display(tool, fourth)
+    assert ok4
+    assert title4 == "GitHub"
+    assert summary4 == ""
+
+    let schema_tool_config = config.CustomToolConfig { title: "{{.limit}}|{{.missing}}|{{.schema_only}}", schema: std.json.Value.parse(r#"{"type":"object","properties":{"schema_only":{"type":"string"}}}"#)? }
+    let schema_tool = config.NamedCustomTool { name: "Schema", config: schema_tool_config }
+    let schema_args = std.json.Value.parse(r#"{"limit":"7"}"#)?
+    let (schema_title, _schema_summary, schema_ok) = custom_tool_display(schema_tool, schema_args)
+    assert schema_ok
+    assert schema_title == "7||"
+
+    let object_tool = config.NamedCustomTool { name: "Object", config: config.CustomToolConfig { title: "{{.payload}}" } }
+    let object_args = std.json.Value.parse(r#"{"payload":{"z":1,"a":{"y":2,"b":3}}}"#)?
+    let (object_title, _object_summary, object_ok) = custom_tool_display(object_tool, object_args)
+    assert object_ok
+    assert object_title == r#"{"a":{"b":3,"y":2},"z":1}"#
+}
+
+test "custom display templates truncate multiline text and shape permission summaries" {
+    let action = config.CustomToolAction {
+        description: "Post a comment on a pull request.",
+        command: r#"gh pr comment "$number" -F -"#,
+        title: "Comment on PR #{{.number}}",
+        summary: r#""{{truncate 20 .body}}""#,
+    }
+    action.params.insert("number", "N")
+    action.params.insert("body", "B")
+    action.required.push("number")
+    action.required.push("body")
+    let tool_config = config.CustomToolConfig { description: "GitHub" }
+    tool_config.actions.insert("pr_comment", action)
+    let tool = config.NamedCustomTool { name: "GitHub", config: tool_config }
+    let args = std.json.Value.parse(r#"{"action":"pr_comment","number":"4052","body":"First line\nsecond line","repo":"a/b"}"#)?
+    let (title, summary, ok) = custom_tool_display(tool, args)
+    assert ok
+    assert title == "Comment on PR #4052"
+    assert summary == "\"First line second l…\""
+    let resolved = resolve_custom_tool(tool, args)
+    assert custom_permission_summary(tool, resolved, args) == "Comment on PR #4052\n\"First line second l…\"\n\nPost a comment on a pull request."
+    assert printable_permission_text("\x1b[31mred\x1b[0m\x00\x7f\n\tend") == "red��\n\tend"
+}
 
 test "custom action schemas expose action enum and action parameters" {
     let action = config.CustomToolAction { description: "Show a pull request" }
@@ -2182,6 +2582,6 @@ test "custom permission content uses upstream summary ordering and details" {
     let tool = config.NamedCustomTool { name: "demo", config: tool_config }
     let args = std.json.Value.parse(r#"{"action":"comment","body":"hi","number":"7","target":"staging","zeta":"z"}"#)?
     let resolved = resolve_custom_tool(tool, args)
-    assert custom_permission_summary(tool, resolved) == "demo comment\n\nComment on an item"
+    assert custom_permission_summary(tool, resolved, args) == "demo comment\n\nComment on an item"
     assert custom_permission_details(tool, resolved, args) == "target: staging\nnumber: 7\nbody: hi\nzeta: z\n\nRuns:\n  printf comment"
 }

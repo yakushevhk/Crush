@@ -247,6 +247,10 @@
           "name": "demo_deploy",
           "parameters": {
             "properties": {
+              "channel": {
+                "description": "Release channel",
+                "type": "string"
+              },
               "count": {
                 "description": "Replica count",
                 "type": "string"
@@ -815,7 +819,7 @@
         "tool_calls": [
           {
             "function": {
-              "arguments": "{\"target\":\"staging\",\"count\":3,\"note\":\"line one\\nline two\"}",
+              "arguments": "{\"target\":\"staging\",\"count\":3,\"note\":\"First line\\nsecond line\"}",
               "name": "demo_deploy"
             },
             "id": "custom_allow_call",
@@ -1044,6 +1048,10 @@
           "name": "demo_deploy",
           "parameters": {
             "properties": {
+              "channel": {
+                "description": "Release channel",
+                "type": "string"
+              },
               "count": {
                 "description": "Replica count",
                 "type": "string"

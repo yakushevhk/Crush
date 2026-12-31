@@ -1,5 +1,5 @@
 {
-  "blood_sha256": "924f8fcc6a9b3d1da5babac409ad608e1ce8ccbcf51d5135eae507e383d217b1",
+  "blood_sha256": "c84ec765ca22bf4a31c25f988121aec964e244c2861715ad9a027f9377878636",
   "cases": {
     "custom_allow": {
       "blood": {
@@ -56,14 +56,14 @@
         "final_permission_open": false,
         "payload_shapes": [
           {
-            "messages": 2,
-            "tool_messages": 0,
-            "tools": false
-          },
-          {
             "messages": 3,
             "tool_messages": 0,
             "tools": true
+          },
+          {
+            "messages": 2,
+            "tool_messages": 0,
+            "tools": false
           },
           {
             "messages": 5,
@@ -278,14 +278,14 @@
         "final_permission_open": false,
         "payload_shapes": [
           {
-            "messages": 2,
-            "tool_messages": 0,
-            "tools": false
-          },
-          {
             "messages": 3,
             "tool_messages": 0,
             "tools": true
+          },
+          {
+            "messages": 2,
+            "tool_messages": 0,
+            "tools": false
           },
           {
             "messages": 5,
@@ -447,8 +447,8 @@
     }
   },
   "date": "2026-12-30",
-  "method": "Paired real tmux sessions at 110x30 against the same project path. Each deterministic provider emits one fixed MCP/custom tool call; Enter accepts, session-grants, or denies the pending permission dialog depending on the case; decoded agent payloads are compared exactly and canonical cell+SGR comparison covers both pending and final screens. Only process-random placeholders, clock digits, and elapsed digits are normalized by the shared comparator.",
+  "method": "Paired real tmux sessions at 110x30 against the same project path. Each deterministic provider emits one fixed MCP/custom tool call; Enter accepts, session-grants, or denies the pending permission dialog depending on the case. Custom cases configure upstream display title/summary templates using plural, or, and truncate helpers plus multiline model input, so pending permission headlines and final transcript headers exercise template rendering. Decoded agent payloads are compared exactly and canonical cell+SGR comparison covers both pending and final screens. Only process-random placeholders, clock digits, and elapsed digits are normalized by the shared comparator.",
   "passed": true,
-  "purpose": "Prove approval, denial, and session-grant execution lifecycles for MCP and custom tools after upstream-shaped default permission dialogs.",
+  "purpose": "Prove approval, denial, session-grant execution lifecycles, and custom display-template rendering for MCP/custom tools after upstream-shaped permission dialogs.",
   "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
 }
