@@ -2567,10 +2567,12 @@ priv fn push_permission_diff_row<Msg>(mut v: tui.View<Msg>, row: PermissionDiffR
         let number_width = before_digits + after_digits + 4u64
         let code_capacity = if diff_width > number_width + 2u64 { diff_width - number_width - 2u64 } else { 0u64 }
         let scrolled_content = if row.kind == "hunk" {
+            let display_content = row.content.clone()
+            display_content.push(" ")
             if wide_cached {
-                truncate_display_cells_no_tail(truncate_display_cells(row.content, code_capacity + 3u64), code_capacity + 2u64)
+                truncate_display_cells_no_tail(truncate_display_cells(display_content, code_capacity + 3u64), code_capacity + 2u64)
             } else {
-                truncate_display_cells(row.content, code_capacity + 2u64)
+                truncate_display_cells(display_content, code_capacity + 2u64)
             }
         } else {
             horizontal_diff_content_cached(row.content, x_offset, code_capacity, wide_cached)
@@ -2720,6 +2722,7 @@ priv fn push_permission_split_row<Msg>(mut v: tui.View<Msg>, row: PermissionDiff
         if row.kind == "hunk" {
             let hunk_content = "  "
             hunk_content.push(row.content)
+            hunk_content.push(" ")
             push_split_half(mut v, "hunk", "", hunk_content, before_digits, code_width, before_full, x_offset)
             push_split_half(mut v, "hunk", "", " ", after_digits, code_width, after_full, x_offset)
         } else {
@@ -2894,18 +2897,22 @@ priv fn push_permission_panel_line<Msg>(mut v: tui.View<Msg>, text: str, content
     }
 }
 
-priv fn push_permission_button<Msg>(mut v: tui.View<Msg>, label: str, underline_at: u64, selected: bool, negative: bool) {
+priv fn push_permission_button_padded<Msg>(mut v: tui.View<Msg>, label: str, underline_at: u64, selected: bool, negative: bool, padding: u64) {
     let bg = if selected { if negative { 203u8 } else { 207u8 } } else { 237u8 }
     let fg = if selected { 231u8 } else { 255u8 }
     let style = tui.Style { foreground: ansi256(fg), background: ansi256(bg) }
-    v.span("  ", style)
+    v.span(repeat_piece(" ", padding), style)
     let pos: u64 = 0
     while pos < label.len() {
         let end = pos + 1
         v.span(label[pos..end], tui.Style { foreground: ansi256(fg), background: ansi256(bg), underline: pos == underline_at })
         pos = end
     }
-    v.span("  ", style)
+    v.span(repeat_piece(" ", padding), style)
+}
+
+priv fn push_permission_button<Msg>(mut v: tui.View<Msg>, label: str, underline_at: u64, selected: bool, negative: bool) {
+    push_permission_button_padded(mut v, label, underline_at, selected, negative, 2u64)
 }
 
 priv fn push_permission_button_centered<Msg>(mut v: tui.View<Msg>, label: str, underline_at: u64, selected: bool, negative: bool, content_width: u64) {
@@ -2918,11 +2925,24 @@ priv fn push_permission_button_centered<Msg>(mut v: tui.View<Msg>, label: str, u
     }
 }
 
-priv fn push_permission_buttons<Msg>(mut v: tui.View<Msg>, state: TuiShellState, content_width: u64, fullscreen: bool) {
+priv fn push_permission_buttons<Msg>(mut v: tui.View<Msg>, state: TuiShellState, content_width: u64, fullscreen: bool, compact: bool) {
     let program = state.permission_session_program.clone()
     let session_label = if program.is_empty() { "Allow for Session" } else { "Allow $program for Session" }
     let session_underline = if program.is_empty() { 10u64 } else { program.len() + 11u64 }
     let total = 9u64 + 2u64 + session_label.len() + 4u64 + 2u64 + 8u64
+    if compact {
+        let compact_total = if total > 8u64 { total - 8u64 } else { total }
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            let spare = if content_width > compact_total { content_width - compact_total } else { 0u64 }
+            if spare > 0u64 { v.span(repeat_piece(" ", spare / 2u64), tui.Style {}) }
+            push_permission_button_padded(mut v, "Allow", 0u64, state.permission_selected == 0u64, !state.permission_danger.is_empty(), 1u64)
+            v.span(" ", tui.Style {})
+            push_permission_button_padded(mut v, session_label, session_underline, state.permission_selected == 1u64, !state.permission_danger.is_empty(), 1u64)
+            v.span(" ", tui.Style {})
+            push_permission_button_padded(mut v, "Deny", 0u64, state.permission_selected == 2u64, false, 1u64)
+        }
+        return
+    }
     if total > content_width {
         push_permission_button_centered(mut v, "Allow", 0u64, state.permission_selected == 0u64, !state.permission_danger.is_empty(), content_width)
         push_permission_button_centered(mut v, session_label, session_underline, state.permission_selected == 1u64, !state.permission_danger.is_empty(), content_width)
@@ -3946,7 +3966,7 @@ priv fn render_permission_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState
             push_permission_panel_line(mut v, "", content_width, false)
             v.text("")
         }
-        push_permission_buttons(mut v, state, content_width, fullscreen)
+        push_permission_buttons(mut v, state, content_width, fullscreen, has_diff_view && chrome_layout.compact_buttons)
         if !has_diff_view || chrome_layout.help_gap {
             v.text("")
         }

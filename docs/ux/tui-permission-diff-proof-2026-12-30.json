@@ -1,5 +1,5 @@
 {
-  "blood_sha256": "df216cf68ea6f3f136a09b0dc281aff843cb8ad7a6b13bd6f306a5a7949be831",
+  "blood_sha256": "7c2cb55f9215d544d089ea517f3a4b5a0123fa02025958343a9582a1bd6c9089",
   "cases": {
     "batch_hunks": {
       "blood": {
@@ -672,7 +672,7 @@
         "screen_rows": "4..14"
       },
       "full_screen_informational": {
-        "cells": 1,
+        "cells": 5,
         "details": [
           {
             "cells": [
@@ -684,9 +684,35 @@
             ],
             "count": 1,
             "row": 1
+          },
+          {
+            "cells": [
+              {
+                "blood": "('e', {'fg': 59, 'bg': None, 'bold': False, 'italic': False, 'underline': False, 'strike': False, 'reverse': False})",
+                "col": 4,
+                "upstream": "('u', {'fg': 59, 'bg': None, 'bold': False, 'italic': False, 'underline': False, 'strike': False, 'reverse': False})"
+              },
+              {
+                "blood": "('q', {'fg': 59, 'bg': None, 'bold': False, 'italic': False, 'underline': False, 'strike': False, 'reverse': False})",
+                "col": 5,
+                "upstream": "('n', {'fg': 59, 'bg': None, 'bold': False, 'italic': False, 'underline': False, 'strike': False, 'reverse': False})"
+              },
+              {
+                "blood": "('u', {'fg': 59, 'bg': None, 'bold': False, 'italic': False, 'underline': False, 'strike': False, 'reverse': False})",
+                "col": 6,
+                "upstream": "('n', {'fg': 59, 'bg': None, 'bold': False, 'italic': False, 'underline': False, 'strike': False, 'reverse': False})"
+              },
+              {
+                "blood": "('e', {'fg': 59, 'bg': None, 'bold': False, 'italic': False, 'underline': False, 'strike': False, 'reverse': False})",
+                "col": 7,
+                "upstream": "('i', {'fg': 59, 'bg': None, 'bold': False, 'italic': False, 'underline': False, 'strike': False, 'reverse': False})"
+              }
+            ],
+            "count": 4,
+            "row": 12
           }
         ],
-        "rows": 1
+        "rows": 2
       },
       "fullscreen_toggle": {
         "cells": 0,
@@ -1976,7 +2002,7 @@
     }
   },
   "date": "2026-12-30",
-  "method": "Paired real tmux captures at 80x24 with deterministic mock providers; concurrent title-request arrival order is normalized while the agent/tool sequence remains ordered. The measured acceptance gate is canonical cell+SGR equality inside the cropped 80x24 permission-dialog rectangle at initial/fullscreen/split plus vertical/horizontal-scrolled positions where exercised, plus rows 4..14 of the completed transcript and raw write/edit metadata JSON bytes. Final-newline added/removed edit cases prove EOF marker generation and newline-only visual row distinctions. Full-screen comparison is retained only as informational evidence because the paired fixture paths necessarily differ and other transcript workflows remain partial.",
+  "method": "Paired real tmux captures at 80x24 with deterministic mock providers; concurrent title-request arrival order is normalized while the agent/tool sequence remains ordered. The measured acceptance gate is canonical cell+SGR equality inside the cropped 80x24 permission-dialog rectangle at initial/fullscreen/split plus vertical/horizontal-scrolled positions where exercised, plus rows 4..14 of the completed transcript and raw write/edit metadata JSON bytes. Full-screen comparison is retained only as informational evidence because the paired fixture paths necessarily differ and other transcript workflows remain partial.",
   "passed": true,
   "purpose": "Prove upstream-shaped write/edit permission diff dialogs, compact success/denied metadata bytes, transcript cards, approval/denial execution, filesystem effects, and provider wires against exact upstream revision b97e2cce1646ced0bcce9429ddc1ac8035cd56e9.",
   "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
