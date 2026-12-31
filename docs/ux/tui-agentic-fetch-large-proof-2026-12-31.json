@@ -1,5 +1,5 @@
 {
-  "blood_sha256": "d6324572268a616aef096a5b2226494831a75f2710273b1a92621815d5fee742",
+  "blood_sha256": "beb7fa01dc972f8f2de2e5a7be3f2a183cc64b33c4e3726eb699c2f848b18a59",
   "capture_final_canonical": {
     "cells": 0,
     "details": [],
@@ -8,15 +8,15 @@
   "comparisons": {
     "final_cell_sgr_exact": true,
     "final_complete_both": true,
+    "four_subagent_requests_each": true,
     "no_server_errors": true,
     "page_fetched_once_each": true,
     "request_counts_exact": true,
     "temporary_directories_removed": true,
-    "two_subagent_requests_each": true,
     "wire_exact": true
   },
   "date": "2026-12-31",
-  "method": "Paired real tmux sessions share one deterministic loopback text page larger than 50000 bytes. The web-analysis subagent is driven to view the saved spill path, then answer. Complete payloads are compared exactly after normalizing only the implementation-specific crush-fetch temporary path. Visual nested-tool tree parity is measured separately and intentionally not claimed here.",
+  "method": "Paired real tmux sessions share one deterministic loopback text page larger than 50000 bytes. The web-analysis subagent is driven to view the saved spill path, fetch small and large inner pages with web_fetch, then answer. Complete payloads are compared exactly after normalizing only the implementation-specific crush-fetch temporary path. Visual nested-tool tree parity is measured separately and intentionally not claimed here.",
   "page_bytes": 59400,
   "passed": true,
   "purpose": "Prove upstream-shaped large-page agentic_fetch spill-file delegation and nested view wire behavior.",
@@ -25,17 +25,21 @@
       "errors": [],
       "final_complete": true,
       "gets": [
-        "/large"
+        "/large",
+        "/inner",
+        "/large2"
       ],
-      "provider_requests": 5
+      "provider_requests": 7
     },
     "upstream": {
       "errors": [],
       "final_complete": true,
       "gets": [
-        "/large"
+        "/large",
+        "/inner",
+        "/large2"
       ],
-      "provider_requests": 5
+      "provider_requests": 7
     }
   },
   "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
@@ -43,6 +47,8 @@
     "outer_final": true,
     "outer_initial": true,
     "subagent_0": true,
-    "subagent_1": true
+    "subagent_1": true,
+    "subagent_2": true,
+    "subagent_3": true
   }
 }

@@ -1996,9 +1996,10 @@ priv fn push_agent_nested_row<Msg>(mut v: tui.View<Msg>, line: str, terminal_wid
     let status = if parts.len() > 3u64 { parts[3].clone() } else { "pending" }
     let tool_name = if parts.len() > 4u64 { parts[4].clone() } else { "tool" }
     let param = if parts.len() > 5u64 { parts[5].clone() } else { "" }
+    let branch = if parts.len() > 6u64 && parts[6] == "mid" { "├" } else { "╰" }
     let display_name = tool_display_name(tool_name)
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-        v.span("    ╰───── ", tui.Style {})
+        v.span("    $branch───── ", tui.Style {})
         if status == "done" { v.span("✓", ansi_style(49u8)) } else if status == "error" { v.span("×", ansi_style(203u8)) } else { v.span("●", ansi_style(42u8)) }
         v.span(" ", tui.Style {})
         v.span(display_name, ansi_style(39u8))
@@ -5304,6 +5305,21 @@ priv fn finish_active_tool_line(mut state: TuiShellState, marker: str, replaceme
     state.active_tool_call_id = ""
 }
 
+priv fn refresh_nested_tool_branches(mut state: TuiShellState) {
+    let indices: Vec<u64> = []
+    for i in 0u64..state.lines.len() {
+        if state.lines[i].starts_with("┃AGENTNEST┃") { indices.push(i) }
+    }
+    for pos in 0u64..indices.len() {
+        let index = indices[pos]
+        let parts = state.lines[index].split("┃")
+        if parts.len() > 5u64 {
+            let branch = if pos + 1u64 < indices.len() { "mid" } else { "last" }
+            state.lines[index] = "┃AGENTNEST┃${parts[2]}┃${parts[3]}┃${parts[4]}┃${parts[5]}┃$branch"
+        }
+    }
+}
+
 /// Reattach live nested-tool rows after the transcript is rebuilt from the
 /// journal. Nested subagent sessions are not independently persisted yet, so
 /// this preserves the current turn's visual hierarchy without claiming restart
@@ -5413,6 +5429,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 if index >= state.lines.len() { updated.push(nested_line.clone()) }
                 state.lines = updated
                 state.active_tool_wait_line += 1u64
+                refresh_nested_tool_branches(mut state)
             }
             .Redraw
         },
@@ -5426,6 +5443,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                         state.lines[i] = "┃AGENTNEST┃$id┃$status┃$name┃$param"
                     }
                 }
+                refresh_nested_tool_branches(mut state)
             }
             .Redraw
         },
@@ -6000,6 +6018,8 @@ priv fn mcp_tool_display_name(tool_name: str) -> str {
 
 priv fn tool_display_name(tool_name: str) -> str {
     if tool_name == "view" { return "View" }
+    if tool_name == "web_fetch" || tool_name == "fetch" { return "Fetch" }
+    if tool_name == "web_search" { return "Search" }
     if tool_name == "write" { return "Write" }
     if tool_name == "edit" { return "Edit" }
     if tool_name == "ls" { return "LS" }
@@ -6013,7 +6033,7 @@ priv fn tool_display_name(tool_name: str) -> str {
 }
 
 priv fn tool_header_param(tool_name: str, args: std.json.Value) -> str {
-    if tool_name == "agentic_fetch" { return tools.string_field(args, "url") ?? "" }
+    if tool_name == "agentic_fetch" || tool_name == "web_fetch" || tool_name == "fetch" { return tools.string_field(args, "url") ?? "" }
     if tool_name == "view" || tool_name == "write" || tool_name == "edit" || tool_name == "replace_symbol" {
         return tools.string_field(args, "file_path") ?? ""
     }

@@ -8,6 +8,7 @@ import tui_runtime_block_wire as runtime
 from cell_sgr_compare import compare_sgr_lines
 from tui_agentic_fetch_url import payload_classes, normalize_payload
 
+INNER_PAGE = "Inner synthetic alpha beta\n"
 PAGE = "".join(f"synthetic-line-{i:03d}-" + "x" * 79 + "\n" for i in range(600))
 
 
@@ -25,7 +26,23 @@ def run_side(side, binary, project, data, server_port, state):
                 {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}},
             ]
         if payload.get("tools") and "web content analysis agent" in system:
+            if "webfetch-large" in tool_results:
+                return [
+                    {"choices": [{"delta": {"role": "assistant", "content": "large analysis answer\n\n## Sources\n- http://example.test/large"}}]},
+                    {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 2, "completion_tokens": 2}},
+                ]
+            if "webfetch-inner" in tool_results:
+                args = {"url": f"http://127.0.0.1:{server_port}/large2"}
+                return [
+                    {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "webfetch-large", "type": "function", "function": {"name": "web_fetch", "arguments": json.dumps(args, separators=(",", ":"))}}]}}]},
+                    {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
+                ]
             if "view-large" in tool_results:
+                args = {"url": f"http://127.0.0.1:{server_port}/inner"}
+                return [
+                    {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "webfetch-inner", "type": "function", "function": {"name": "web_fetch", "arguments": json.dumps(args, separators=(",", ":"))}}]}}]},
+                    {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
+                ]
                 return [
                     {"choices": [{"delta": {"role": "assistant", "content": "large analysis answer\n\n## Sources\n- http://example.test/large"}}]},
                     {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 2, "completion_tokens": 2}},
@@ -124,7 +141,7 @@ def main():
             return
         def do_GET(self):
             state["gets"].append(self.path)
-            body = PAGE.encode()
+            body = (INNER_PAGE if self.path == "/inner" else PAGE).encode()
             self.send_response(200)
             self.send_header("content-type", "text/plain; charset=utf-8")
             self.send_header("content-length", str(len(body)))
@@ -185,8 +202,8 @@ def main():
 
     capture_final = compare_sgr_lines(normalized_capture(up["final_sgr"]), normalized_capture(bl["final_sgr"]), canonical=True, normalize_placeholders=True)
     comparisons = {
-        "page_fetched_once_each": up["gets"] == ["/large"] and bl["gets"] == ["/large"],
-        "two_subagent_requests_each": len(up["subagent_payloads"]) == 2 and len(bl["subagent_payloads"]) == 2,
+        "page_fetched_once_each": up["gets"] == ["/large", "/inner", "/large2"] and bl["gets"] == ["/large", "/inner", "/large2"],
+        "four_subagent_requests_each": len(up["subagent_payloads"]) == 4 and len(bl["subagent_payloads"]) == 4,
         "wire_exact": all(wire_equal.values()),
         "final_cell_sgr_exact": capture_final["rows"] == 0 and capture_final["cells"] == 0,
         "final_complete_both": up["final_complete"] and bl["final_complete"],
@@ -197,7 +214,7 @@ def main():
     report = {
         "date": "2026-12-31",
         "purpose": "Prove upstream-shaped large-page agentic_fetch spill-file delegation and nested view wire behavior.",
-        "method": "Paired real tmux sessions share one deterministic loopback text page larger than 50000 bytes. The web-analysis subagent is driven to view the saved spill path, then answer. Complete payloads are compared exactly after normalizing only the implementation-specific crush-fetch temporary path. Visual nested-tool tree parity is measured separately and intentionally not claimed here.",
+        "method": "Paired real tmux sessions share one deterministic loopback text page larger than 50000 bytes. The web-analysis subagent is driven to view the saved spill path, fetch small and large inner pages with web_fetch, then answer. Complete payloads are compared exactly after normalizing only the implementation-specific crush-fetch temporary path. Visual nested-tool tree parity is measured separately and intentionally not claimed here.",
         "page_bytes": len(PAGE.encode()),
         "upstream_sha256": runtime.hashlib.sha256(upstream.read_bytes()).hexdigest(),
         "blood_sha256": runtime.hashlib.sha256(blood.read_bytes()).hexdigest(),
