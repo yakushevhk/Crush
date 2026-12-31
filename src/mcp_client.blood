@@ -10,6 +10,49 @@ pub struct RemoteTool {
     pub input_schema: std.json.Value = std.json.Value.Null,
 }
 
+/// One declared MCP prompt argument projected for the command palette.
+@derive(std.Eq, std.Show)
+pub struct RemotePromptArgument {
+    pub name: str = "",
+    pub title: str = "",
+    pub description: str = "",
+    pub required: bool = false,
+}
+
+/// One MCP prompt projected for the fullscreen command palette. `id` uses
+/// upstream's `server:prompt` identity; `name` is the wire prompt ID shown in
+/// the MCP tab.
+@derive(std.Eq, std.Show)
+pub struct RemotePrompt {
+    pub id: str = "",
+    pub server: str = "",
+    pub name: str = "",
+    pub title: str = "",
+    pub description: str = "",
+    pub arguments: Vec<RemotePromptArgument> = [],
+}
+
+priv fn project_prompt(server_name: str, prompt: mcp.Prompt) -> RemotePrompt {
+    let arguments: Vec<RemotePromptArgument> = []
+    for argument in prompt.arguments {
+        let title = argument.name.clone()
+        arguments.push(RemotePromptArgument {
+            name: argument.name.clone(),
+            title,
+            description: if argument.description is .Some(description) { description.clone() } else { "" },
+            required: if argument.required is .Some(required) { required } else { false },
+        })
+    }
+    RemotePrompt {
+        id: "${server_name}:${prompt.name}",
+        server: server_name.clone(),
+        name: prompt.name.clone(),
+        title: if prompt.title is .Some(title) { title.clone() } else { "" },
+        description: if prompt.description is .Some(description) { description.clone() } else { "" },
+        arguments,
+    }
+}
+
 priv fn process_config(server: config.McpServerConfig) -> mcp.process.Config {
     let seconds = if server.timeout == 0 { 10 } else { server.timeout }
     mcp.process.Config {
@@ -167,6 +210,84 @@ pub fn discover_all(servers: Vec<config.NamedMcpServer>, root: str) -> Vec<Remot
     out
 }
 
+priv fn discover_prompts_http(server_name: str, server: config.McpServerConfig) -> Vec<RemotePrompt> needs { http.Client, std.sys.Clock } {
+    let out: Vec<RemotePrompt> = []
+    if server.disabled || server.type != "http" || server.url.trim().is_empty() { return out }
+    if (try mcp.http.Client.connect(http_config(server))) is .Ok(client) {
+        if (try client.list_prompts_page()) is .Ok(page) {
+            for prompt in page.prompts {
+                out.push(project_prompt(server_name, prompt))
+            }
+        }
+        client.close()
+    }
+    out
+}
+
+/// Discover prompts from one configured MCP server. Startup/protocol failures
+/// are non-fatal for the same reason as tool discovery. This first catalog
+/// slice intentionally reads one page; cursor pagination lands with the
+/// persistent MCP manager lifecycle.
+pub fn discover_prompts_one(server_name: str, server: config.McpServerConfig, root: str) -> Vec<RemotePrompt> needs { std.sys.Process, std.sys.Clock, http.Client } {
+    let out: Vec<RemotePrompt> = []
+    if server.disabled { return out }
+    if server.type == "http" { return discover_prompts_http(server_name, server) }
+    if server.type != "stdio" || server.command.trim().is_empty() { return out }
+    match connect_result(server, root) {
+        std.Result.Err { .. } => out,
+        std.Result.Ok { value } => {
+            let (child, client) = move value
+            if (try client.list_prompts_page()) is .Ok(list_call) {
+                let attempts: u64 = 0
+                let done = false
+                while !done && attempts < 40 {
+                    attempts += 1
+                    match try child.next(mut client, .Some(std.time.millis(500))) {
+                        std.Result.Ok { value: step } => {
+                            match step {
+                                mcp.process.Step.Event { event } => {
+                                    match event {
+                                        mcp.client.Event.Response { call, response } => {
+                                            if call == list_call {
+                                                if response is .Prompts { page } {
+                                                    for prompt in page.prompts {
+                                                        out.push(project_prompt(server_name, prompt))
+                                                    }
+                                                }
+                                                done = true
+                                            }
+                                        },
+                                        mcp.client.Event.Failed { call, .. } => {
+                                            if call == list_call { done = true }
+                                        },
+                                        _ => {},
+                                    }
+                                },
+                                mcp.process.Step.Closed { .. } => done = true,
+                                mcp.process.Step.Timeout => {},
+                            }
+                        },
+                        std.Result.Err { .. } => done = true,
+                    }
+                }
+            }
+            let _ = child.close(mut client)
+            out
+        },
+    }
+}
+
+/// Discover prompts from every configured MCP server.
+pub fn discover_prompts_all(servers: Vec<config.NamedMcpServer>, root: str) -> Vec<RemotePrompt> needs { std.sys.Process, std.sys.Clock, http.Client } {
+    let out: Vec<RemotePrompt> = []
+    for server in servers {
+        for prompt in discover_prompts_one(server.name, server.config, root) {
+            out.push(prompt.clone())
+        }
+    }
+    out
+}
+
 priv fn content_text(content: Vec<mcp.client.Content>) -> str {
     let out = ""
     for block in content {
@@ -261,6 +382,19 @@ priv fn prompt_content_text(content: mcp.client.Content) -> str {
         mcp.client.Content.Audio { mime_type, .. } => "[audio content omitted: $mime_type]",
         mcp.client.Content.Unknown { kind, .. } => "[unsupported prompt content omitted: $kind]",
     }
+}
+
+/// Join only user-role prompt messages exactly as upstream's command-palette
+/// path does (`strings.Join(messages, "\n\n")`). Assistant-role scaffolding is
+/// not inserted into the user's next prompt.
+priv fn prompt_result_user_text(result: mcp.client.PromptResult) -> str {
+    let parts: Vec<str> = []
+    for message in result.messages {
+        if message.role == mcp.Role.User {
+            parts.push(prompt_content_text(message.content))
+        }
+    }
+    std.text.join(parts, "\n\n")
 }
 
 priv fn prompt_result_text(result: mcp.client.PromptResult) -> str {
@@ -692,6 +826,93 @@ pub fn get_prompt(server: config.McpServerConfig, root: str, name: str, argument
         return tools.ToolResult { content: "MCP server is unavailable", is_error: true }
     }
     if server.type == "http" { get_prompt_http(server, name, arguments) } else { get_prompt_stdio(server, root, name, arguments) }
+}
+
+
+priv fn get_prompt_user_text_stdio(server: config.McpServerConfig, root: str, name: str, arguments: Vec<(str, str)>) -> tools.ToolResult needs { std.sys.Process, std.sys.Clock } {
+    match connect_result(server, root) {
+        std.Result.Err { error } => tools.ToolResult { content: "MCP server failed to start: ${error.message}", is_error: true },
+        std.Result.Ok { value } => {
+            let (child, client) = move value
+            let text = "MCP server did not return the prompt"
+            let failed = true
+            if (try client.get_prompt(name, arguments)) is .Ok(call_id) {
+                let attempts: u64 = 0
+                let done = false
+                while !done && attempts < 80 {
+                    attempts += 1
+                    match try child.next(mut client, .Some(std.time.millis(500))) {
+                        std.Result.Ok { value: step } => {
+                            match step {
+                                mcp.process.Step.Event { event } => {
+                                    match event {
+                                        mcp.client.Event.Response { call, response } => {
+                                            if call == call_id {
+                                                if response is .GetPrompt { result } {
+                                                    text = prompt_result_user_text(result)
+                                                    failed = false
+                                                }
+                                                done = true
+                                            }
+                                        },
+                                        mcp.client.Event.Failed { call, error } => {
+                                            if call == call_id {
+                                                text = "MCP prompts/get failed: ${error.message}"
+                                                failed = true
+                                                done = true
+                                            }
+                                        },
+                                        _ => {},
+                                    }
+                                },
+                                mcp.process.Step.Closed { .. } => done = true,
+                                mcp.process.Step.Timeout => {},
+                            }
+                        },
+                        std.Result.Err { error } => {
+                            text = "MCP transport failed: ${error.message}"
+                            failed = true
+                            done = true
+                        },
+                    }
+                }
+            }
+            let _ = child.close(mut client)
+            tools.ToolResult { content: text, is_error: failed }
+        },
+    }
+}
+
+priv fn get_prompt_user_text_http(server: config.McpServerConfig, name: str, arguments: Vec<(str, str)>) -> tools.ToolResult needs { http.Client, std.sys.Clock } {
+    let connected = try mcp.http.Client.connect(http_config(server))
+    match move connected {
+        std.Result.Ok { value: client } => {
+            let got = try client.get_prompt(name, arguments)
+            if got is .Ok(result) {
+                let text = prompt_result_user_text(result)
+                client.close()
+                tools.ToolResult { content: text, is_error: false }
+            } else if got is .Err(err) {
+                client.close()
+                tools.ToolResult { content: "MCP prompts/get failed: ${err.inner.message}", is_error: true }
+            } else {
+                client.close()
+                tools.ToolResult { content: "MCP server did not return the prompt", is_error: true }
+            }
+        },
+        std.Result.Err { error } => tools.ToolResult { content: "MCP server failed to connect: ${error.inner.message}", is_error: true },
+    }
+}
+
+/// Get one MCP prompt for the fullscreen command palette and join only its
+/// user-role messages as upstream does before sending them as the next user
+/// prompt. Rich content still uses the port's existing bounded placeholders;
+/// exact unsupported-content/resource-link wording remains a documented gap.
+pub fn get_prompt_user_text(server: config.McpServerConfig, root: str, name: str, arguments: Vec<(str, str)>) -> tools.ToolResult needs { std.sys.Process, std.sys.Clock, http.Client } {
+    if server.disabled || (server.type != "stdio" && server.type != "http") {
+        return tools.ToolResult { content: "MCP server is unavailable", is_error: true }
+    }
+    if server.type == "http" { get_prompt_user_text_http(server, name, arguments) } else { get_prompt_user_text_stdio(server, root, name, arguments) }
 }
 
 /// Invoke one remote tool over Streamable HTTP. The upstream-style persistent

@@ -30,6 +30,9 @@ pub struct TuiAgentJob {
     pub instructions: str = "",
     pub compaction_preview: bool = true,
     pub hidden_user: bool = false,
+    pub mcp_prompt_request: bool = false,
+    pub mcp_prompt_server: str = "",
+    pub mcp_prompt_name: str = "",
 }
 
 pub enum TuiShellMsg {
@@ -41,6 +44,7 @@ pub enum TuiShellMsg {
     ToolEnd { id: str, name: str, content: str, is_error: bool, metadata_json: str },
     NestedToolStart { parent_id: str, id: str, name: str, arguments_json: str },
     NestedToolEnd { parent_id: str, id: str, name: str, content: str, is_error: bool, metadata_json: str },
+    MCPPromptResult { text: str, error: str },
     Warning { text: str },
     AgentOutput { text: str, failed: bool, cancelled: bool, meta: bool = false, elapsed_seconds: u64 = 0, finished_hhmm: str = "", },
 }
@@ -97,6 +101,8 @@ priv struct TuiShellState {
     session_model_pins: Vec<SessionModelPin> = [],
     configured_models: Vec<ModelPickerItem> = [],
     custom_tools: Vec<config.NamedCustomTool> = [],
+    mcp_servers: Vec<config.NamedMcpServer> = [],
+    mcp_prompts: Vec<mcp_client.RemotePrompt> = [],
     recent_large_models: Vec<ModelPickerItem> = [],
     recent_small_models: Vec<ModelPickerItem> = [],
     model_title: str = "",
@@ -159,6 +165,7 @@ priv struct TuiShellState {
     commands_dialog_open: bool = false,
     commands_filter: str = "",
     commands_selected: u64 = 0,
+    commands_type: u64 = 0,
     sessions_dialog_open: bool = false,
     sessions_filter: str = "",
     sessions_selected: u64 = 0,
@@ -3875,6 +3882,12 @@ priv fn command_palette_item(spec: CommandPaletteSpec) -> CommandPaletteItem {
 
 priv fn command_palette_items(state: TuiShellState) -> Vec<CommandPaletteItem> {
     let items: Vec<CommandPaletteItem> = []
+    if state.commands_type == 2u64 {
+        for prompt in state.mcp_prompts {
+            items.push(command_palette_item(CommandPaletteSpec { id: "mcp_${prompt.id}", title: prompt.name.clone(), shortcut: "", extra_filter: "" }))
+        }
+        return items
+    }
     items.push(command_palette_item(CommandPaletteSpec { id: "new_session", title: "New Session", shortcut: "ctrl+n", extra_filter: "clear" }))
     items.push(command_palette_item(CommandPaletteSpec { id: "switch_session", title: "Sessions", shortcut: "ctrl+s", extra_filter: "" }))
     items.push(command_palette_item(CommandPaletteSpec { id: "switch_model", title: "Switch Model", shortcut: "ctrl+l", extra_filter: "" }))
@@ -3896,6 +3909,9 @@ priv fn command_palette_items(state: TuiShellState) -> Vec<CommandPaletteItem> {
         items.push(command_palette_item(CommandPaletteSpec { id: "toggle_sidebar", title: "Toggle Sidebar", shortcut: "ctrl+b", extra_filter: "" }))
     }
     items.push(command_palette_item(CommandPaletteSpec { id: "open_external_editor", title: "Open External Editor", shortcut: "ctrl+o", extra_filter: "" }))
+    if state.mcp_servers.len() > 0u64 {
+        items.push(command_palette_item(CommandPaletteSpec { id: "toggle_mcps", title: "Toggle MCPs", shortcut: "", extra_filter: "" }))
+    }
     items.push(command_palette_item(CommandPaletteSpec { id: "toggle_skills", title: "Toggle Skills", shortcut: "", extra_filter: "" }))
     if state.queued_prompts.len() > 0u64 {
         items.push(command_palette_item(CommandPaletteSpec { id: "toggle_pills", title: "Toggle Queue", shortcut: "ctrl+t", extra_filter: "" }))
@@ -3938,14 +3954,16 @@ priv fn render_command_palette_row<Msg>(mut v: tui.View<Msg>, title: str, shortc
     let trailing = if scrollbar_mode > 0u64 { 3u64 } else { 1u64 }
     let gap = if row_width > visible_title.len() + shortcut.len() + trailing { row_width - visible_title.len() - shortcut.len() - trailing } else { 1u64 }
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-        let style = if selected { tui.Style { foreground: ansi256(255u8), background: ansi256(237u8) } } else { tui.Style { foreground: ansi256(251u8) } }
-        v.span(" ", tui.Style {})
+        let style = if selected { tui.Style { foreground: ansi256(231u8), background: ansi256(63u8) } } else { tui.Style { foreground: ansi256(255u8) } }
+        v.span(" ", if selected { style } else { tui.Style {} })
         v.span(visible_title, style)
         v.span(repeat_piece(" ", gap), style)
         v.span(shortcut, if selected { style } else { ansi_style(59u8) })
         if scrollbar_mode > 0u64 {
             v.span("  ", style)
-            v.span(if scrollbar_mode == 1u64 { "┃" } else { "│" }, ansi_style(63u8))
+            v.span(if scrollbar_mode == 1u64 { "┃" } else { "│" }, ansi_style(if scrollbar_mode == 1u64 { 207u8 } else { 237u8 }))
+        } else {
+            v.span("  ", style)
         }
     }
 }
@@ -3965,13 +3983,37 @@ priv fn render_commands_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
         trap_focus: true,
     ) { mut v =>
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            let has_mcp_prompts = state.mcp_prompts.len() > 0u64
+            let radio_width = if has_mcp_prompts { 16u64 } else { 0u64 }
+            let fill_width = if content_width > 9u64 + radio_width { content_width - 9u64 - radio_width } else { 0u64 }
             v.span(" ", tui.Style {})
-            v.span("Commands ", tui.Style { foreground: ansi256(255u8), bold: true })
-            v.span(repeat_piece("╱", if content_width > 9u64 { content_width - 9u64 } else { 0u64 }), ansi_style(63u8))
+            v.span("Commands ", ansi_style(63u8))
+            let slash_index: u64 = 0
+            while slash_index < fill_width {
+                v.span("╱", ansi_style(permission_slash_gradient_color(slash_index, fill_width)))
+                slash_index += 1
+            }
+            if has_mcp_prompts {
+                let system_on = state.commands_type == 0u64
+                let mcp_on = state.commands_type == 2u64
+                v.span(if system_on { " ◉" } else { " ○" }, ansi_style(251u8))
+                v.span(" System", ansi_style(251u8))
+                v.span(" ", tui.Style {})
+                v.span(if mcp_on { " ◉" } else { " ○" }, ansi_style(251u8))
+                v.span(" MCP", ansi_style(251u8))
+            }
         }
         v.text("")
-        let input_line = if state.commands_filter.is_empty() { " > Type to filter" } else { " > ${state.commands_filter}" }
-        v.text_untrusted(input_line, foreground: if state.commands_filter.is_empty() { ansi256(59u8) } else { ansi256(251u8) })
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span(" ", tui.Style {})
+            v.span(">", ansi_style(86u8))
+            v.span(" ", tui.Style {})
+            if state.commands_filter.is_empty() {
+                v.span("Type to filter", ansi_style(59u8))
+            } else {
+                v.span(state.commands_filter, ansi_style(255u8))
+            }
+        }
         v.text("")
         let matches = filtered_command_palette_items(state)
         let shown = std.num.min(matches.len(), 14u64)
@@ -4003,11 +4045,22 @@ priv fn render_commands_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span(" ", tui.Style {})
             v.span("enter", ansi_style(102u8))
-            v.span(" confirm • ", ansi_style(59u8))
+            v.span(" confirm ", ansi_style(59u8))
+            v.span("•", ansi_style(237u8))
+            v.span(" ", ansi_style(59u8))
             v.span("esc", ansi_style(102u8))
-            v.span(" exit • ", ansi_style(59u8))
+            v.span(" exit ", ansi_style(59u8))
+            v.span("•", ansi_style(237u8))
+            v.span(" ", ansi_style(59u8))
             v.span("↑/↓", ansi_style(102u8))
             v.span(" choose", ansi_style(59u8))
+            if state.mcp_prompts.len() > 0u64 {
+                v.span(" ", ansi_style(59u8))
+                v.span("•", ansi_style(237u8))
+                v.span(" ", ansi_style(59u8))
+                v.span("tab", ansi_style(102u8))
+                v.span(" switch selection", ansi_style(59u8))
+            }
         }
     }
 }
@@ -5720,6 +5773,21 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 if state.session.is_empty() { state.session = latest.id.clone() }
             }
             state.status = "permission required: a allow, s session, d deny"
+            .Redraw
+        },
+        .MCPPromptResult { text, error } => {
+            if !error.is_empty() {
+                state.status = error.clone()
+                state.agent_busy = false
+                state.animation_active = false
+                return .Redraw
+            }
+            state.agent_busy = false
+            if !text.is_empty() {
+                let _ = tui_start_agent_prompt(mut state, text, "", true, job_sink, anim_sink)
+            } else {
+                state.status = "ready"
+            }
             .Redraw
         },
         .Warning { text } => {
@@ -7459,6 +7527,28 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
     defer std.sync.Shared.release_mutex<agent_events.WebSearchThrottle>(move websearch_throttle)
     loop {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+        if job.mcp_prompt_request {
+            let prompt_text = ""
+            let prompt_error = "MCP server is unavailable"
+            let loaded_cfg: Option<config.CrushConfig> = try config.load_project_config(job.root)
+            if loaded_cfg is .Some(cfg) {
+                if cfg.mcp.lookup(job.mcp_prompt_server) is .Some(server) {
+                    let result = mcp_client.get_prompt_user_text(server, job.root, job.mcp_prompt_name, [])
+                    if result.is_error {
+                        prompt_error = result.content.clone()
+                    } else {
+                        prompt_text = result.content.clone()
+                        prompt_error = ""
+                    }
+                }
+            }
+            if std.sync.Sink.send<TuiShellMsg>(out_sink, .MCPPromptResult { text: prompt_text, error: prompt_error }) is .Ok {
+                let _ = waker.wake()
+            } else {
+                break
+            }
+            continue
+        }
         if job.inprocess {
             let _ = try { std.sys.Fs.remove(job.cancel_file)?; true } catch { std.sys.IoError { .. } => false }
             let started_ns = std.time.wall_ns()
@@ -7710,6 +7800,45 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
     state.commands_dialog_open = false
     state.commands_filter = ""
     state.commands_selected = 0u64
+    state.commands_type = 0u64
+    if item.id.starts_with("mcp_") {
+        let wanted = item.id[4u64..item.id.len()].clone()
+        let selected_prompt: Option<mcp_client.RemotePrompt> = .None
+        for prompt in state.mcp_prompts {
+            if prompt.id == wanted { selected_prompt = .Some(prompt.clone()) }
+        }
+        if selected_prompt is .Some(prompt) {
+            if prompt.arguments.len() > 0u64 {
+                state.status = "MCP prompt arguments parity pending"
+                return .Redraw
+            }
+            let server_config: Option<config.McpServerConfig> = .None
+            for server in state.mcp_servers {
+                if server.name == prompt.server { server_config = .Some(server.config.clone()) }
+            }
+            if server_config is .Some(_server) {
+                state.status = "loading MCP prompt"
+                state.agent_busy = true
+                let _sent = std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob {
+                    root: state.root.clone(),
+                    cancel_file: state.cancel_file.clone(),
+                    meta: true,
+                    prompt: "",
+                    data_dir: state.data_dir.clone(),
+                    requested_session: state.session.clone(),
+                    model: tui_large_model_override(state),
+                    small_model: tui_small_model_override(state),
+                    mode: state.mode.clone(),
+                    mcp_prompt_request: true,
+                    mcp_prompt_server: prompt.server.clone(),
+                    mcp_prompt_name: prompt.name.clone(),
+                })
+            } else {
+                state.status = "MCP server is unavailable"
+            }
+        }
+        return .Redraw
+    }
     if item.id == "compact" || item.id == "compact-preview" {
         state.compact_dialog_open = true
         state.compact_dialog_preview = item.id == "compact-preview"
@@ -8049,11 +8178,19 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, _rx: [u8],
             state.commands_dialog_open = true
             state.commands_filter = ""
             state.commands_selected = 0u64
+            state.commands_type = 0u64
             return .Redraw
         }
         if kind != terminal.KEY_RELEASE && state.commands_dialog_open {
             if code == terminal.KEY_ESCAPE {
                 state.commands_dialog_open = false
+                state.commands_filter = ""
+                state.commands_selected = 0u64
+                state.commands_type = 0u64
+                return .Redraw
+            }
+            if code == terminal.KEY_TAB && state.mcp_prompts.len() > 0u64 {
+                state.commands_type = if state.commands_type == 0u64 { 2u64 } else { 0u64 }
                 state.commands_filter = ""
                 state.commands_selected = 0u64
                 return .Redraw
@@ -8971,6 +9108,8 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let small_model_id = ""
     let configured_models: Vec<ModelPickerItem> = []
     let initial_custom_tools: Vec<config.NamedCustomTool> = []
+    let initial_mcp_servers: Vec<config.NamedMcpServer> = []
+    let initial_mcp_prompts: Vec<mcp_client.RemotePrompt> = []
     try {
         let cfg = config.load_project_config(options.root)?
         initial_force_compact_mode = if cfg.options.tui.compact_mode is .Some(enabled) { enabled } else { false }
@@ -8989,6 +9128,12 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
                 initial_custom_tools.push(config.NamedCustomTool { name: custom_name.clone(), config: custom_config.clone() })
             }
         }
+        for mcp_name in cfg.mcp.keys_view() {
+            if cfg.mcp.lookup(mcp_name) is .Some(mcp_config) {
+                initial_mcp_servers.push(config.NamedMcpServer { name: mcp_name.clone(), config: mcp_config.clone() })
+            }
+        }
+        initial_mcp_prompts = mcp_client.discover_prompts_all(initial_mcp_servers, options.root)
         for provider_name in cfg.providers.keys_view() {
             if cfg.providers.lookup(provider_name) is .Some(provider_cfg) {
                 if provider_cfg.disable { continue }
@@ -9073,7 +9218,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let logo_step5 = logo_index
     let logo_step4 = try { std.rand.below(4)? } catch { std.os.Errno { .. } => 0u64 }
     let startup_mode = if options.mode == "normal" && initial_default_mode == "plan" { "plan" } else if options.mode == "normal" && !options.explicit_normal && (initial_default_mode == "yolo" || initial_default_mode == "sysadmin") { initial_default_mode.clone() } else { options.mode.clone() }
-    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: startup_mode, agent_enabled: true, binary, session: options.session, model: options.model, provider: provider.clone(), model_id: model_id.clone(), small_provider, small_model_id, small_model_title, global_provider: provider.clone(), global_model_id: model_id.clone(), global_model_title: model_title.clone(), configured_models, recent_large_models, recent_small_models, custom_tools: initial_custom_tools, model_title, sidebar_model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), force_compact_mode: initial_force_compact_mode, transparent: initial_transparent, mouse_enabled: initial_mouse_enabled, api_key_config_path: config.global_data_config_path(), default_mode: initial_default_mode, project_default_mode: direct_project_default_mode(options.root), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") && !initial_transparent }
+    let state = TuiShellState { input: tui.TextInputState.single_line(), root: options.root, data_dir: options.data_dir, mode: startup_mode, agent_enabled: true, binary, session: options.session, model: options.model, provider: provider.clone(), model_id: model_id.clone(), small_provider, small_model_id, small_model_title, global_provider: provider.clone(), global_model_id: model_id.clone(), global_model_title: model_title.clone(), configured_models, recent_large_models, recent_small_models, custom_tools: initial_custom_tools, mcp_servers: initial_mcp_servers, mcp_prompts: initial_mcp_prompts, model_title, sidebar_model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), force_compact_mode: initial_force_compact_mode, transparent: initial_transparent, mouse_enabled: initial_mouse_enabled, api_key_config_path: config.global_data_config_path(), default_mode: initial_default_mode, project_default_mode: direct_project_default_mode(options.root), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") && !initial_transparent }
     randomize_tui_placeholders(mut state)
     if !state.session.is_empty() && state.session != "-" {
         state.lines = tui_transcript_lines(state.data_dir, state.session, state.custom_tools)
@@ -9660,6 +9805,17 @@ test "commands palette inventory includes upstream bottom entries" {
     assert matches[16].id == "quit"
     assert matches[16].shortcut == "ctrl+c"
     assert matches[16].filter_text.contains("exit")
+}
+
+test "commands palette exposes Toggle MCPs only when servers are configured" {
+    let empty_state = TuiShellState { input: tui.TextInputState.single_line() }
+    for item in filtered_command_palette_items(empty_state) {
+        assert item.id != "toggle_mcps"
+    }
+    let mcp_state = TuiShellState { input: tui.TextInputState.single_line(), mcp_servers: [config.NamedMcpServer { name: "promptsrv" }] }
+    let matches = filtered_command_palette_items(mcp_state)
+    assert matches.len() == 18u64
+    assert matches[4].id == "toggle_mcps"
 }
 
 test "queue pill gradient uses upstream xterm 256 ramp" {
