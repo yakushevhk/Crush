@@ -636,7 +636,14 @@ pub fn create_file_with_edits(root: str, path: str, edits: std.json.Value) -> To
             .Err(message) => return err("edit ${i + 1}: $message; no changes written"),
         }
     }
-    write_created_file(full, path, content, edits.len())
+    let result = write_created_file(full, path, content, edits.len())
+    if !result.is_error {
+        result.metadata_json = std.json.encode(permission_json_object([
+            ("old_content", std.json.Value.Str { value: "" }),
+            ("new_content", std.json.Value.Str { value: content.clone() }),
+        ]))
+    }
+    result
 }
 
 /// Create one missing file through upstream's empty-old_string edit form.
@@ -674,11 +681,17 @@ pub fn multiedit_file(root: str, path: str, edits: std.json.Value) -> ToolResult
                 .Err(message) => return err("edit ${i + 1}: $message; no changes written"),
             }
         }
-        if text == normalize_line_endings(raw) { return err("new content is the same as old content. No changes made.") }
+        let old_content = normalize_line_endings(raw)
+        if text == old_content { return err("new content is the same as old content. No changes made.") }
         std.sys.write_text(full, restore_line_endings(raw, text))?
         let message = "Applied ${edits.len()} edits to file: $full"
         if corrected_any { message.push("\n"); message.push(whitespace_corrected_note()) }
-        ok("<result>\n$message\n</result>\n")
+        let result = ok("<result>\n$message\n</result>\n")
+        result.metadata_json = std.json.encode(permission_json_object([
+            ("old_content", std.json.Value.Str { value: old_content }),
+            ("new_content", std.json.Value.Str { value: text.clone() }),
+        ]))
+        result
     } catch {
         std.sys.IoError { .. } => io_error_text("edit", path),
         std.Malformed { .. } => err("file is not valid UTF-8: $path"),
@@ -2032,11 +2045,26 @@ priv fn permission_file_text(root: str, path: str) -> Option<str> needs { std.sy
     }
 }
 
+priv fn apply_edit_batch_preview(move content: str, edits: std.json.Value, start: u64) -> Option<str> {
+    if !edits.is_array() { return .None }
+    for i in start..edits.len() {
+        let item = edits.at(i) ?? std.json.Value.Null
+        let .Some(old) = string_field(item, "old_string") else { return .None }
+        let .Some(new) = string_field(item, "new_string") else { return .None }
+        if old.is_empty() { return .None }
+        match apply_edit_text(content, old, new, bool_field(item, "replace_all") ?? false) {
+            .Ok((updated, _count, _corrected)) => content = updated,
+            .Err(_message) => return .None,
+        }
+    }
+    .Some(content)
+}
+
 /// Build the tool-specific permission parameter object upstream's dialog
 /// consumes. Raw write/edit arguments do not contain the full before/after
 /// file contents, so the permission boundary computes them before approval.
-/// Batch edit combinations not representable as one contiguous result fall
-/// back to the raw argument object and remain a documented partial area.
+/// Valid batch edit combinations are applied in memory first so the dialog
+/// receives the same whole-file before/after object as upstream.
 priv fn permission_params_json(name: str, args: std.json.Value, root: str) -> str needs { std.sys.Fs } {
     if name == "write" {
         if file_path_field(args) is .Some(path) {
@@ -2052,21 +2080,36 @@ priv fn permission_params_json(name: str, args: std.json.Value, root: str) -> st
     if name == "edit" {
         if file_path_field(args) is .Some(path) {
             let old_content = permission_file_text(root, path) ?? ""
-            let old = string_field(args, "old_string") ?? ""
-            let new = string_field(args, "new_string") ?? ""
-            let new_content = if old.is_empty() {
-                new.clone()
+            let batch = args.get("edits") ?? std.json.Value.Null
+            let computed_new: Option<str> = .None
+            if batch.is_array() && batch.len() > 0 {
+                let first = batch.at(0) ?? std.json.Value.Null
+                if (string_field(first, "old_string") ?? "").is_empty() {
+                    if string_field(first, "new_string") is .Some(first_new) {
+                        computed_new = apply_edit_batch_preview(first_new.clone(), batch, 1u64)
+                    }
+                } else {
+                    computed_new = apply_edit_batch_preview(normalize_line_endings(old_content), batch, 0u64)
+                }
             } else {
-                match apply_edit_text(normalize_line_endings(old_content), old, new, bool_field(args, "replace_all") ?? false) {
-                    .Ok((updated, _count, _corrected)) => updated,
-                    .Err(_message) => old_content.clone(),
+                let old = string_field(args, "old_string") ?? ""
+                let new = string_field(args, "new_string") ?? ""
+                if old.is_empty() {
+                    computed_new = .Some(new.clone())
+                } else {
+                    match apply_edit_text(normalize_line_endings(old_content), old, new, bool_field(args, "replace_all") ?? false) {
+                        .Ok((updated, _count, _corrected)) => computed_new = .Some(updated),
+                        .Err(_message) => computed_new = .Some(old_content.clone()),
+                    }
                 }
             }
-            return std.json.encode(permission_json_object([
-                ("file_path", std.json.Value.Str { value: path.clone() }),
-                ("old_content", std.json.Value.Str { value: old_content }),
-                ("new_content", std.json.Value.Str { value: new_content }),
-            ]))
+            if computed_new is .Some(new_content) {
+                return std.json.encode(permission_json_object([
+                    ("file_path", std.json.Value.Str { value: path.clone() }),
+                    ("old_content", std.json.Value.Str { value: old_content }),
+                    ("new_content", std.json.Value.Str { value: new_content }),
+                ]))
+            }
         }
     }
     std.json.encode(args)
