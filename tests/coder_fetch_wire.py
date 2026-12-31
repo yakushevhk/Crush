@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import json
 import pathlib
+import random
 import shutil
 import subprocess
 import sys
@@ -65,6 +66,22 @@ class FetchHandler(filewire.FileToolHandler):
             self.send_response(200)
             self.send_header("content-type", "text/plain; charset=utf-8")
             self.send_header("content-encoding", "gzip")
+        elif self.path.startswith("/secrets"):
+            body = b"""anthropic sk-ant-abcdefghijklmnopqrstuvwxyz
+openai sk-abcdefghijklmnopqrstuvwxyz
+github ghp_abcdefghijklmnopqrstuvwxyzabcdefghij
+gitlab glpat-abcdefghijklmnopqrst
+slack xoxb-1234567890-abcdefghij
+google AIzaSyabcdefghijklmnopqrstuvwxyz123456789
+stripe sk_live_abcdefghijklmnop
+huggingface hf_abcdefghijklmnopqrstuvwxyzabcd
+jwt eyJabcdefghijkl.eyJabcdefghijkl.abcdefghijkl
+url https://user:password123@example.com/path
+bearer Authorization: Bearer abcdefghijklmnop
+generic api_key=supersecret123
+"""
+            self.send_response(200)
+            self.send_header("content-type", "text/plain; charset=utf-8")
         elif self.path.startswith("/gzipbig"):
             rnd = random.Random(377)
             raw = bytes(33 + rnd.randrange(94) for _ in range(160000))
@@ -163,6 +180,7 @@ def main():
         {"name": "gzip_truncated", "args": {"url": url("/trungzip"), "format": "markdown"}},
         {"name": "gzip_bad_crc", "args": {"url": url("/badcrc"), "format": "markdown"}},
         {"name": "gzip_big_cap", "args": {"url": url("/gzipbig"), "format": "markdown"}},
+        {"name": "secret_redaction", "args": {"url": url("/secrets"), "format": "markdown"}},
     ]
     results = {}
     try:

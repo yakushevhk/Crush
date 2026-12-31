@@ -2,6 +2,7 @@
 """Paired physical wire proof for successful local file tool continuations."""
 import hashlib
 import json
+import re
 import os
 import pathlib
 import shutil
@@ -53,6 +54,7 @@ class FileToolHandler(bp.BenchHandler):
 def normalize_json(value, project, data):
     text = json.dumps(value, sort_keys=True, separators=(",", ":"))
     text = text.replace(str(project), "<PROJECT>").replace(str(data), "<DATA>")
+    text = re.sub(r"\[REDACTED:([a-z-]+)#[0-9a-f]{6}\]", r"[REDACTED:\1#ID]", text)
     return json.loads(text)
 
 
