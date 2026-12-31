@@ -1,0 +1,224 @@
+{
+  "blood_hits": [
+    {
+      "accept_encoding": "gzip",
+      "content_type": "application/json",
+      "path": "/.api/graphql",
+      "query": "context probe <&> \u03b2",
+      "raw_body": "{\"query\":\"query Search($query: String!) { search(query: $query, version: V2, patternType: keyword ) { results { matchCount, limitHit, resultCount, approximateResultCount, missing { name }, timedout { name }, indexUnavailable, results { __typename, ... on FileMatch { repository { name }, file { path, url, content }, lineMatches { preview, lineNumber, offsetAndLengths } } } } } }\",\"variables\":{\"query\":\"context probe \\u003c\\u0026\\u003e \u03b2\"}}",
+      "user_agent": "crush/1.0"
+    },
+    {
+      "accept_encoding": "gzip",
+      "content_type": "application/json",
+      "path": "/.api/graphql",
+      "query": "cap probe",
+      "raw_body": "{\"query\":\"query Search($query: String!) { search(query: $query, version: V2, patternType: keyword ) { results { matchCount, limitHit, resultCount, approximateResultCount, missing { name }, timedout { name }, indexUnavailable, results { __typename, ... on FileMatch { repository { name }, file { path, url, content }, lineMatches { preview, lineNumber, offsetAndLengths } } } } } }\",\"variables\":{\"query\":\"cap probe\"}}",
+      "user_agent": "crush/1.0"
+    },
+    {
+      "accept_encoding": "gzip",
+      "content_type": "application/json",
+      "path": "/.api/graphql",
+      "query": "api error probe",
+      "raw_body": "{\"query\":\"query Search($query: String!) { search(query: $query, version: V2, patternType: keyword ) { results { matchCount, limitHit, resultCount, approximateResultCount, missing { name }, timedout { name }, indexUnavailable, results { __typename, ... on FileMatch { repository { name }, file { path, url, content }, lineMatches { preview, lineNumber, offsetAndLengths } } } } } }\",\"variables\":{\"query\":\"api error probe\"}}",
+      "user_agent": "crush/1.0"
+    },
+    {
+      "accept_encoding": "gzip",
+      "content_type": "application/json",
+      "path": "/.api/graphql",
+      "query": "empty probe",
+      "raw_body": "{\"query\":\"query Search($query: String!) { search(query: $query, version: V2, patternType: keyword ) { results { matchCount, limitHit, resultCount, approximateResultCount, missing { name }, timedout { name }, indexUnavailable, results { __typename, ... on FileMatch { repository { name }, file { path, url, content }, lineMatches { preview, lineNumber, offsetAndLengths } } } } } }\",\"variables\":{\"query\":\"empty probe\"}}",
+      "user_agent": "crush/1.0"
+    },
+    {
+      "accept_encoding": "gzip",
+      "content_type": "application/json",
+      "path": "/.api/graphql",
+      "query": "broken probe",
+      "raw_body": "{\"query\":\"query Search($query: String!) { search(query: $query, version: V2, patternType: keyword ) { results { matchCount, limitHit, resultCount, approximateResultCount, missing { name }, timedout { name }, indexUnavailable, results { __typename, ... on FileMatch { repository { name }, file { path, url, content }, lineMatches { preview, lineNumber, offsetAndLengths } } } } } }\",\"variables\":{\"query\":\"broken probe\"}}",
+      "user_agent": "crush/1.0"
+    },
+    {
+      "accept_encoding": "gzip",
+      "content_type": "application/json",
+      "path": "/.api/graphql",
+      "query": "malformed probe",
+      "raw_body": "{\"query\":\"query Search($query: String!) { search(query: $query, version: V2, patternType: keyword ) { results { matchCount, limitHit, resultCount, approximateResultCount, missing { name }, timedout { name }, indexUnavailable, results { __typename, ... on FileMatch { repository { name }, file { path, url, content }, lineMatches { preview, lineNumber, offsetAndLengths } } } } } }\",\"variables\":{\"query\":\"malformed probe\"}}",
+      "user_agent": "crush/1.0"
+    },
+    {
+      "accept_encoding": "gzip",
+      "content_type": "application/json",
+      "path": "/.api/graphql",
+      "query": "invalid json probe",
+      "raw_body": "{\"query\":\"query Search($query: String!) { search(query: $query, version: V2, patternType: keyword ) { results { matchCount, limitHit, resultCount, approximateResultCount, missing { name }, timedout { name }, indexUnavailable, results { __typename, ... on FileMatch { repository { name }, file { path, url, content }, lineMatches { preview, lineNumber, offsetAndLengths } } } } } }\",\"variables\":{\"query\":\"invalid json probe\"}}",
+      "user_agent": "crush/1.0"
+    },
+    {
+      "accept_encoding": "gzip",
+      "content_type": "application/json",
+      "path": "/.api/graphql",
+      "query": "corrupt gzip probe",
+      "raw_body": "{\"query\":\"query Search($query: String!) { search(query: $query, version: V2, patternType: keyword ) { results { matchCount, limitHit, resultCount, approximateResultCount, missing { name }, timedout { name }, indexUnavailable, results { __typename, ... on FileMatch { repository { name }, file { path, url, content }, lineMatches { preview, lineNumber, offsetAndLengths } } } } } }\",\"variables\":{\"query\":\"corrupt gzip probe\"}}",
+      "user_agent": "crush/1.0"
+    },
+    {
+      "accept_encoding": "gzip",
+      "content_type": "application/json",
+      "path": "/.api/graphql",
+      "query": "timeout probe",
+      "raw_body": "{\"query\":\"query Search($query: String!) { search(query: $query, version: V2, patternType: keyword ) { results { matchCount, limitHit, resultCount, approximateResultCount, missing { name }, timedout { name }, indexUnavailable, results { __typename, ... on FileMatch { repository { name }, file { path, url, content }, lineMatches { preview, lineNumber, offsetAndLengths } } } } } }\",\"variables\":{\"query\":\"timeout probe\"}}",
+      "user_agent": "crush/1.0"
+    }
+  ],
+  "blood_sha256": "739e7536d40f4f528aa12ac50234f8eddab9e8658ab1b25d8aa1cc4140f13b83",
+  "comparisons": {
+    "formatted_and_error_outputs_exact": true,
+    "graphql_paths_exact": true,
+    "graphql_raw_bodies_exact": true,
+    "provider_wire_exact": true,
+    "required_headers_exact": true,
+    "result_cardinalities_exact": true,
+    "returncodes_equal_zero": true,
+    "sourcegraph_hit_count_exact": true,
+    "sourcegraph_queries_exact": true,
+    "stderr_empty": true,
+    "stdout_exact": true,
+    "title_wire_exact": true
+  },
+  "date": "2026-12-31",
+  "method": "Isolated user+mount+network namespace maps sourcegraph.com to loopback and uses a synthetic CA only inside that namespace. Deterministic provider drives nine calls covering exact POST body bytes/Go HTML JSON escaping, headers, context formatting, count 25 clamp to 20, GraphQL errors, gzip-decoded empty results, HTTP 500 wording, malformed structure classification, initial invalid-JSON wording, corrupt gzip wording, explicit one-second timeout behavior, and provider-wire equality.",
+  "output_facts": {
+    "blood_outputs": [
+      "# Sourcegraph Search Results\n\nFound 2 matches across 1 results\n(Result limit reached, try a more specific query)\n\n## Result 1: owner/repo/main.go\n\nURL: https://example.com/owner/repo/main.go\n\n```\n3| func main() {\n4|  \tprintln(\"match\")\n5| }\n```\n\n",
+      "# Sourcegraph Search Results\n\nFound 21 matches across 21 results\n\n## Result 1: owner/repo/file1.go\n\n## Result 2: owner/repo/file2.go\n\n## Result 3: owner/repo/file3.go\n\n## Result 4: owner/repo/file4.go\n\n## Result 5: owner/repo/file5.go\n\n## Result 6: owner/repo/file6.go\n\n## Result 7: owner/repo/file7.go\n\n## Result 8: owner/repo/file8.go\n\n## Result 9: owner/repo/file9.go\n\n## Result 10: owner/repo/file10.go\n\n## Result 11: owner/repo/file11.go\n\n## Result 12: owner/repo/file12.go\n\n## Result 13: owner/repo/file13.go\n\n## Result 14: owner/repo/file14.go\n\n## Result 15: owner/repo/file15.go\n\n## Result 16: owner/repo/file16.go\n\n## Result 17: owner/repo/file17.go\n\n## Result 18: owner/repo/file18.go\n\n## Result 19: owner/repo/file19.go\n\n## Result 20: owner/repo/file20.go\n\n",
+      "## Sourcegraph API Error\n\n- bad query\n- timeout\n",
+      "# Sourcegraph Search Results\n\nFound 0 matches across 0 results\n\nNo results found. Try a different query.\n",
+      "Request failed with status code: 500, response: sourcegraph backend broken",
+      "Failed to format results: invalid response format: missing search field",
+      "Failed to parse Sourcegraph response: invalid character 'o' in literal null (expecting 'u')",
+      "Failed to read response body: gzip: invalid header",
+      "Failed to read response body: context deadline exceeded"
+    ],
+    "blood_result_counts": [
+      1,
+      20,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "upstream_outputs": [
+      "# Sourcegraph Search Results\n\nFound 2 matches across 1 results\n(Result limit reached, try a more specific query)\n\n## Result 1: owner/repo/main.go\n\nURL: https://example.com/owner/repo/main.go\n\n```\n3| func main() {\n4|  \tprintln(\"match\")\n5| }\n```\n\n",
+      "# Sourcegraph Search Results\n\nFound 21 matches across 21 results\n\n## Result 1: owner/repo/file1.go\n\n## Result 2: owner/repo/file2.go\n\n## Result 3: owner/repo/file3.go\n\n## Result 4: owner/repo/file4.go\n\n## Result 5: owner/repo/file5.go\n\n## Result 6: owner/repo/file6.go\n\n## Result 7: owner/repo/file7.go\n\n## Result 8: owner/repo/file8.go\n\n## Result 9: owner/repo/file9.go\n\n## Result 10: owner/repo/file10.go\n\n## Result 11: owner/repo/file11.go\n\n## Result 12: owner/repo/file12.go\n\n## Result 13: owner/repo/file13.go\n\n## Result 14: owner/repo/file14.go\n\n## Result 15: owner/repo/file15.go\n\n## Result 16: owner/repo/file16.go\n\n## Result 17: owner/repo/file17.go\n\n## Result 18: owner/repo/file18.go\n\n## Result 19: owner/repo/file19.go\n\n## Result 20: owner/repo/file20.go\n\n",
+      "## Sourcegraph API Error\n\n- bad query\n- timeout\n",
+      "# Sourcegraph Search Results\n\nFound 0 matches across 0 results\n\nNo results found. Try a different query.\n",
+      "Request failed with status code: 500, response: sourcegraph backend broken",
+      "Failed to format results: invalid response format: missing search field",
+      "Failed to parse Sourcegraph response: invalid character 'o' in literal null (expecting 'u')",
+      "Failed to read response body: gzip: invalid header",
+      "Failed to read response body: context deadline exceeded"
+    ],
+    "upstream_result_counts": [
+      1,
+      20,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "passed": true,
+  "purpose": "Prove real Sourcegraph GraphQL execution against the exact upstream binary without external network access.",
+  "stderr": {
+    "blood": "",
+    "upstream": ""
+  },
+  "stdout": {
+    "blood": "sourcegraph-complete\n",
+    "upstream": "sourcegraph-complete\n"
+  },
+  "upstream_hits": [
+    {
+      "accept_encoding": "gzip",
+      "content_type": "application/json",
+      "path": "/.api/graphql",
+      "query": "context probe <&> \u03b2",
+      "raw_body": "{\"query\":\"query Search($query: String!) { search(query: $query, version: V2, patternType: keyword ) { results { matchCount, limitHit, resultCount, approximateResultCount, missing { name }, timedout { name }, indexUnavailable, results { __typename, ... on FileMatch { repository { name }, file { path, url, content }, lineMatches { preview, lineNumber, offsetAndLengths } } } } } }\",\"variables\":{\"query\":\"context probe \\u003c\\u0026\\u003e \u03b2\"}}",
+      "user_agent": "crush/1.0"
+    },
+    {
+      "accept_encoding": "gzip",
+      "content_type": "application/json",
+      "path": "/.api/graphql",
+      "query": "cap probe",
+      "raw_body": "{\"query\":\"query Search($query: String!) { search(query: $query, version: V2, patternType: keyword ) { results { matchCount, limitHit, resultCount, approximateResultCount, missing { name }, timedout { name }, indexUnavailable, results { __typename, ... on FileMatch { repository { name }, file { path, url, content }, lineMatches { preview, lineNumber, offsetAndLengths } } } } } }\",\"variables\":{\"query\":\"cap probe\"}}",
+      "user_agent": "crush/1.0"
+    },
+    {
+      "accept_encoding": "gzip",
+      "content_type": "application/json",
+      "path": "/.api/graphql",
+      "query": "api error probe",
+      "raw_body": "{\"query\":\"query Search($query: String!) { search(query: $query, version: V2, patternType: keyword ) { results { matchCount, limitHit, resultCount, approximateResultCount, missing { name }, timedout { name }, indexUnavailable, results { __typename, ... on FileMatch { repository { name }, file { path, url, content }, lineMatches { preview, lineNumber, offsetAndLengths } } } } } }\",\"variables\":{\"query\":\"api error probe\"}}",
+      "user_agent": "crush/1.0"
+    },
+    {
+      "accept_encoding": "gzip",
+      "content_type": "application/json",
+      "path": "/.api/graphql",
+      "query": "empty probe",
+      "raw_body": "{\"query\":\"query Search($query: String!) { search(query: $query, version: V2, patternType: keyword ) { results { matchCount, limitHit, resultCount, approximateResultCount, missing { name }, timedout { name }, indexUnavailable, results { __typename, ... on FileMatch { repository { name }, file { path, url, content }, lineMatches { preview, lineNumber, offsetAndLengths } } } } } }\",\"variables\":{\"query\":\"empty probe\"}}",
+      "user_agent": "crush/1.0"
+    },
+    {
+      "accept_encoding": "gzip",
+      "content_type": "application/json",
+      "path": "/.api/graphql",
+      "query": "broken probe",
+      "raw_body": "{\"query\":\"query Search($query: String!) { search(query: $query, version: V2, patternType: keyword ) { results { matchCount, limitHit, resultCount, approximateResultCount, missing { name }, timedout { name }, indexUnavailable, results { __typename, ... on FileMatch { repository { name }, file { path, url, content }, lineMatches { preview, lineNumber, offsetAndLengths } } } } } }\",\"variables\":{\"query\":\"broken probe\"}}",
+      "user_agent": "crush/1.0"
+    },
+    {
+      "accept_encoding": "gzip",
+      "content_type": "application/json",
+      "path": "/.api/graphql",
+      "query": "malformed probe",
+      "raw_body": "{\"query\":\"query Search($query: String!) { search(query: $query, version: V2, patternType: keyword ) { results { matchCount, limitHit, resultCount, approximateResultCount, missing { name }, timedout { name }, indexUnavailable, results { __typename, ... on FileMatch { repository { name }, file { path, url, content }, lineMatches { preview, lineNumber, offsetAndLengths } } } } } }\",\"variables\":{\"query\":\"malformed probe\"}}",
+      "user_agent": "crush/1.0"
+    },
+    {
+      "accept_encoding": "gzip",
+      "content_type": "application/json",
+      "path": "/.api/graphql",
+      "query": "invalid json probe",
+      "raw_body": "{\"query\":\"query Search($query: String!) { search(query: $query, version: V2, patternType: keyword ) { results { matchCount, limitHit, resultCount, approximateResultCount, missing { name }, timedout { name }, indexUnavailable, results { __typename, ... on FileMatch { repository { name }, file { path, url, content }, lineMatches { preview, lineNumber, offsetAndLengths } } } } } }\",\"variables\":{\"query\":\"invalid json probe\"}}",
+      "user_agent": "crush/1.0"
+    },
+    {
+      "accept_encoding": "gzip",
+      "content_type": "application/json",
+      "path": "/.api/graphql",
+      "query": "corrupt gzip probe",
+      "raw_body": "{\"query\":\"query Search($query: String!) { search(query: $query, version: V2, patternType: keyword ) { results { matchCount, limitHit, resultCount, approximateResultCount, missing { name }, timedout { name }, indexUnavailable, results { __typename, ... on FileMatch { repository { name }, file { path, url, content }, lineMatches { preview, lineNumber, offsetAndLengths } } } } } }\",\"variables\":{\"query\":\"corrupt gzip probe\"}}",
+      "user_agent": "crush/1.0"
+    },
+    {
+      "accept_encoding": "gzip",
+      "content_type": "application/json",
+      "path": "/.api/graphql",
+      "query": "timeout probe",
+      "raw_body": "{\"query\":\"query Search($query: String!) { search(query: $query, version: V2, patternType: keyword ) { results { matchCount, limitHit, resultCount, approximateResultCount, missing { name }, timedout { name }, indexUnavailable, results { __typename, ... on FileMatch { repository { name }, file { path, url, content }, lineMatches { preview, lineNumber, offsetAndLengths } } } } } }\",\"variables\":{\"query\":\"timeout probe\"}}",
+      "user_agent": "crush/1.0"
+    }
+  ],
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+}

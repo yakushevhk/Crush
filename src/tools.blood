@@ -2975,6 +2975,281 @@ pub fn web_search(query: str, max_results_input: u64) -> ToolResult needs { http
     ok(result_text)
 }
 
+/// Quote a JSON string with Go encoding/json's HTML-safe escaping. Go escapes
+/// controls, `<`, `>`, `&`, U+2028, and U+2029 while leaving other UTF-8 text
+/// intact.
+priv fn go_json_quote(text: str) -> str {
+    let out = "\""
+    for c: u32 in text.chars() {
+        if c == '"' { out.push("\\\"")
+        } else if c == '\\' { out.push("\\\\")
+        } else if c == 0x08 { out.push("\\b")
+        } else if c == 0x0c { out.push("\\f")
+        } else if c == '\n' { out.push("\\n")
+        } else if c == '\r' { out.push("\\r")
+        } else if c == '\t' { out.push("\\t")
+        } else if c < 0x20 {
+            let digits = "0123456789abcdef"
+            out.push("\\u00")
+            out.push(digits[(c / 16u32).to_u64()..(c / 16u32).to_u64() + 1u64].clone())
+            out.push(digits[(c % 16u32).to_u64()..(c % 16u32).to_u64() + 1u64].clone())
+        } else if c == '<' { out.push("\\u003c")
+        } else if c == '>' { out.push("\\u003e")
+        } else if c == '&' { out.push("\\u0026")
+        } else if c == 0x2028 { out.push("\\u2028")
+        } else if c == 0x2029 { out.push("\\u2029")
+        } else {
+            let encoded = ""
+            encoded.push_char(std.text.Char(c))
+            out.push(encoded)
+        }
+    }
+    out.push("\"")
+    out
+}
+
+priv fn json_child(value: std.json.Value, key: str) -> Option<std.json.Value> {
+    if (try value.get(key)) is .Ok(child) { .Some(child) } else { .None }
+}
+
+priv fn json_array_item(value: std.json.Value, index: u64) -> Option<std.json.Value> {
+    if !value.is_array() || index >= value.len() { return .None }
+    .Some(value.at(index) ?? std.json.Value.Null)
+}
+
+priv fn json_text(value: std.json.Value) -> str {
+    value.as_str() ?? ""
+}
+
+priv fn json_int_text(value: std.json.Value) -> str {
+    if value.as_f64() is .Some(number) {
+        let out = ""
+        out.push_i64(number.to_i64())
+        return out
+    }
+    "0"
+}
+
+priv fn sourcegraph_error_text(result: std.json.Value) -> str {
+    if json_child(result, "errors") is .Some(errors) && errors.is_array() && errors.len() > 0u64 {
+        let out = "## Sourcegraph API Error\n\n"
+        for i in 0u64..errors.len() {
+            if json_array_item(errors, i) is .Some(item) {
+                if json_child(item, "message") is .Some(message_value) {
+                    if message_value.as_str() is .Some(message) {
+                        out.push("- $message\n")
+                    }
+                }
+            }
+        }
+        return out
+    }
+    ""
+}
+
+/// Format the upstream Sourcegraph GraphQL response. The deliberately small
+/// dynamic-JSON accessors mirror Go's type assertions: wrong-shaped optional
+/// values are zero values, while missing data/search/results structure is an
+/// error returned by the caller.
+pub fn format_sourcegraph_results(result: std.json.Value, context_window: u64, max_results: u64) -> str fails { std.Malformed } {
+    let api_errors = sourcegraph_error_text(result)
+    if !api_errors.is_empty() { return api_errors }
+    let .Some(data) = json_child(result, "data") else { fail Malformed { at: 1 } }
+    if !data.is_object() { fail Malformed { at: 1 } }
+    let .Some(search) = json_child(data, "search") else { fail Malformed { at: 2 } }
+    if !search.is_object() { fail Malformed { at: 2 } }
+    let .Some(search_results) = json_child(search, "results") else { fail Malformed { at: 3 } }
+    if !search_results.is_object() { fail Malformed { at: 3 } }
+    let match_count = if json_child(search_results, "matchCount") is .Some(value) { json_int_text(value) } else { "0" }
+    let result_count = if json_child(search_results, "resultCount") is .Some(value) { json_int_text(value) } else { "0" }
+    let limit_hit = if json_child(search_results, "limitHit") is .Some(value) { value.as_bool() ?? false } else { false }
+    let out = "# Sourcegraph Search Results\n\nFound $match_count matches across $result_count results\n"
+    if limit_hit { out.push("(Result limit reached, try a more specific query)\n") }
+    out.push("\n")
+    let .Some(results_value) = json_child(search_results, "results") else {
+        out.push("No results found. Try a different query.\n")
+        return out
+    }
+    if !results_value.is_array() || results_value.len() == 0u64 {
+        out.push("No results found. Try a different query.\n")
+        return out
+    }
+    let shown = std.num.min(results_value.len(), max_results)
+    for result_index in 0u64..shown {
+        if json_array_item(results_value, result_index) is .Some(file_match) {
+            if (json_child(file_match, "__typename") ?? std.json.Value.Null).as_str() != .Some("FileMatch") { continue }
+            let .Some(repo) = json_child(file_match, "repository") else { continue }
+            let .Some(file) = json_child(file_match, "file") else { continue }
+            if !repo.is_object() || !file.is_object() { continue }
+            let repo_name = json_text(json_child(repo, "name") ?? std.json.Value.Null)
+            let file_path = json_text(json_child(file, "path") ?? std.json.Value.Null)
+            let file_url = json_text(json_child(file, "url") ?? std.json.Value.Null)
+            let file_content = json_text(json_child(file, "content") ?? std.json.Value.Null)
+            out.push("## Result ${result_index + 1u64}: $repo_name/$file_path\n\n")
+            if !file_url.is_empty() { out.push("URL: $file_url\n\n") }
+            let lines: Vec<str> = []
+            let has_lines = !file_content.is_empty()
+            if has_lines { lines = lines_preserving_final_newline(file_content) }
+            if json_child(file_match, "lineMatches") is .Some(line_matches) && line_matches.is_array() {
+                for match_index in 0u64..line_matches.len() {
+                    if json_array_item(line_matches, match_index) is .Some(line_match) {
+                        if !line_match.is_object() { continue }
+                        let line_number = if json_child(line_match, "lineNumber") is .Some(number_value) {
+                            if number_value.as_f64() is .Some(number) { number.to_i64() } else { 0i64 }
+                        } else { 0i64 }
+                        let preview = json_text(json_child(line_match, "preview") ?? std.json.Value.Null)
+                        out.push("```\n")
+                        if !has_lines {
+                            out.push("$line_number| $preview\n")
+                        } else {
+                            let before_count = context_window.to_i64()
+                            let start_line = if line_number - before_count > 1i64 { line_number - before_count } else { 1i64 }
+                            let j = start_line - 1i64
+                            while j < line_number - 1i64 && j < lines.len().to_i64() {
+                                if j >= 0i64 {
+                                    out.push_i64(j + 1i64)
+                                    out.push("| ")
+                                    out.push(lines[j.to_u64()])
+                                    out.push("\n")
+                                }
+                                j += 1i64
+                            }
+                            out.push_i64(line_number)
+                            out.push("|  $preview\n")
+                            let end_line = line_number + context_window.to_i64()
+                            let k = line_number
+                            while k < end_line && k < lines.len().to_i64() {
+                                out.push_i64(k + 1i64)
+                                out.push("| ")
+                                out.push(lines[k.to_u64()])
+                                out.push("\n")
+                                k += 1i64
+                            }
+                        }
+                        out.push("```\n\n")
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn json_ascii_at(text: str, at: u64) -> str {
+    if at >= text.len() { return "" }
+    text[at..at + 1u64].clone()
+}
+
+/// Go encoding/json's initial literal/beginning-of-value error wording. This
+/// intentionally covers the lexical failures that can be classified without a
+/// second JSON parser; deeper syntax failures remain documented as approximate.
+priv fn go_json_initial_error(text: str) -> str {
+    let pos: u64 = 0
+    while pos < text.len() {
+        let b = text.byte(pos)
+        if b != ' ' && b != '\t' && b != '\n' && b != '\r' { break }
+        pos += 1u64
+    }
+    if pos >= text.len() { return "unexpected end of JSON input" }
+    let first = text.byte(pos)
+    let literal = if first == 'n' { "null" } else if first == 't' { "true" } else if first == 'f' { "false" } else { "" }
+    if literal.is_empty() {
+        return "invalid character '${json_ascii_at(text, pos)}' looking for beginning of value"
+    }
+    let i: u64 = 0
+    while i < literal.len() {
+        let at = pos + i
+        if at >= text.len() { return "unexpected end of JSON input" }
+        if text.byte(at) != literal.byte(i) {
+            return "invalid character '${json_ascii_at(text, at)}' in literal ${literal[..1]}${literal[1..literal.len()]} (expecting '${literal[i..i + 1u64]}')"
+        }
+        i += 1u64
+    }
+    "invalid JSON response"
+}
+
+priv fn sourcegraph_missing_field_error(at: u64) -> str {
+    if at == 1u64 { return "invalid response format: missing data field" }
+    if at == 2u64 { return "invalid response format: missing search field" }
+    "invalid response format: missing results field"
+}
+
+/// Execute upstream's public Sourcegraph GraphQL search tool. The endpoint,
+/// GraphQL document, headers, count/context defaults and caps, error text
+/// shape, and result formatter mirror internal/agent/tools/sourcegraph.go.
+pub fn sourcegraph_search(query: str, count_input: u64, context_window_input: u64, timeout_input: u64) -> ToolResult needs { http.Client } {
+    if query.is_empty() { return err("Query parameter is required") }
+    let count = if count_input == 0u64 { 10u64 } else { std.num.min(count_input, 20u64) }
+    let context_window = if context_window_input == 0u64 { 10u64 } else { context_window_input }
+    let clamped_timeout = if timeout_input > 120u64 { 120u64 } else { timeout_input }
+    let effective_timeout_seconds = if clamped_timeout > 0u64 && clamped_timeout < 30u64 { clamped_timeout } else { 30u64 }
+    let timeout_ms = effective_timeout_seconds * 1_000u64
+    let graphql_query = "query Search($$query: String!) { search(query: $$query, version: V2, patternType: keyword ) { results { matchCount, limitHit, resultCount, approximateResultCount, missing { name }, timedout { name }, indexUnavailable, results { __typename, ... on FileMatch { repository { name }, file { path, url, content }, lineMatches { preview, lineNumber, offsetAndLengths } } } } } }"
+    let payload = "{\"query\":${go_json_quote(graphql_query)},\"variables\":{\"query\":${go_json_quote(query)}}}"
+    let response_text = try {
+        let options = http.RequestOptions {
+            headers: [("Content-Type", "application/json"), ("User-Agent", "crush/1.0"), ("Accept-Encoding", "gzip")],
+            timeout: .Some(http.ClientTimeout { connect_ms: timeout_ms, headers_ms: timeout_ms, total_ms: timeout_ms, idle_ms: 0 }),
+        }
+        let req0 = http.ClientRequest.post("https://sourcegraph.com/.api/graphql").with_json_body(payload)
+        let req = try { req0.with_options(options)? } catch {
+            http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => return err("Failed to create request"),
+        }
+        let opened = http.Client.open(req)?
+        let (status, headers, body) = http.OpenedResponse.into_parts(move opened)
+        defer http.Client.close_body_quiet(move body)
+        let wire_bytes: Vec<u8> = []
+        loop {
+            let chunk = try { http.Client.read_body(mut body, 65_536u64)? } catch {
+                http.ClientError.Request { kind: http.RequestError.Timeout { .. }, .. } => {
+                    if status == 200u16 { return err("Failed to read response body: context deadline exceeded") }
+                    return err("Request failed with status code: $status")
+                },
+                failure => fail failure,
+            }
+            let http.ClientBodyChunk { data, done } = move chunk
+            if data.len() > 0u64 { wire_bytes.push_bytes(data.view_of()) }
+            if done { break }
+        }
+        let is_gzip = (headers.get("content-encoding") ?? "").contains("gzip")
+        let decoded_bytes: Vec<u8> = []
+        if is_gzip {
+            let inflated = try { std.compress.gzip.decompress(wire_bytes.view_of(), 512u64 * 1024u64 * 1024u64)? } catch {
+                e => return err("Failed to read response body: ${gzip_error_text(e, wire_bytes.len())}"),
+            }
+            decoded_bytes = move inflated
+        } else {
+            decoded_bytes = move wire_bytes
+        }
+        let text = std.text.from_utf8_lossy(decoded_bytes.view_of())
+        if status != 200u16 {
+            if !text.is_empty() { return err("Request failed with status code: $status, response: $text") }
+            return err("Request failed with status code: $status")
+        }
+        text
+    } catch {
+        http.ClientError.Request { url: failed_url, kind, .. } => match kind {
+            http.RequestError.Connect { detail } => return err("Failed to fetch URL: Post \"$failed_url\": ${go_connect_error(failed_url, detail)}"),
+            http.RequestError.Dns { detail, .. } => return err("Failed to fetch URL: Post \"$failed_url\": $detail"),
+            http.RequestError.Timeout { phase, .. } => match phase {
+                http.TimeoutPhase.Header | http.TimeoutPhase.Total => return err("Failed to fetch URL: Post \"$failed_url\": context deadline exceeded (Client.Timeout exceeded while awaiting headers)"),
+                _ => return err("Failed to fetch URL: Post \"$failed_url\": context deadline exceeded"),
+            },
+            http.RequestError.InvalidUrl { detail } => return err("Failed to fetch URL: Post \"$failed_url\": $detail"),
+            http.RequestError.Transport { detail } => return err("Failed to fetch URL: Post \"$failed_url\": $detail"),
+            _ => return err("Failed to fetch URL"),
+        },
+        http.ClientError.Response { .. } => return err("Failed to read response body"),
+    }
+    let parsed = try { std.json.Value.parse(response_text)? } catch {
+        std.json.Bad { .. } => return err("Failed to parse Sourcegraph response: ${go_json_initial_error(response_text)}"),
+    }
+    let formatted = try { format_sourcegraph_results(parsed, context_window, count)? } catch {
+        std.Malformed { at } => return err("Failed to format results: ${sourcegraph_missing_field_error(at)}"),
+    }
+    ok(formatted)
+}
+
 /// Fetch and convert one page using the upstream agentic-fetch browser-shaped
 /// request and simple content conversion. Returned tool errors use the same
 /// outer wording the agentic tool wraps in `Failed to fetch URL:`.
@@ -5266,4 +5541,36 @@ test "canonical ipv6 literal compression" {
     assert canonical_ipv6_literal("fd20:ce:0000:0000:0000:0000:0000:0254").text == "fd20:ce::254"
     assert canonical_ipv6_literal("2001:0db8:0000:0000:0000:ff00:0042:8329").text == "2001:db8::ff00:42:8329"
     assert !canonical_ipv6_literal("fd00:ec2:::254").ok
+}
+
+test "sourcegraph formatter matches upstream context windows and result caps" {
+    let result = std.json.Value.parse(r#"{"data":{"search":{"results":{"matchCount":2,"resultCount":1,"limitHit":true,"results":[{"__typename":"FileMatch","repository":{"name":"owner/repo"},"file":{"path":"main.go","url":"https://example.com/owner/repo/main.go","content":"package main\n\nfunc main() {\n\tprintln(\"match\")\n}\n"},"lineMatches":[{"lineNumber":4,"preview":"\tprintln(\"match\")"}]}]}}}}"#)?
+    let formatted = format_sourcegraph_results(result, 1u64, 10u64)?
+    assert formatted.contains("# Sourcegraph Search Results")
+    assert formatted.contains("Found 2 matches across 1 results\n")
+    assert formatted.contains("(Result limit reached, try a more specific query)\n")
+    assert formatted.contains("## Result 1: owner/repo/main.go\n\n")
+    assert formatted.contains("URL: https://example.com/owner/repo/main.go\n\n")
+    assert formatted.contains("3| func main() {\n")
+    assert formatted.contains("4|  \tprintln(\"match\")\n")
+    assert formatted.contains("5| }\n")
+    let capped = std.json.Value.parse(r#"{"data":{"search":{"results":{"results":[{"__typename":"FileMatch","repository":{"name":"owner/repo"},"file":{"path":"first.go"}},{"__typename":"FileMatch","repository":{"name":"owner/repo"},"file":{"path":"second.go"}}]}}}}"#)?
+    let capped_text = format_sourcegraph_results(capped, 1u64, 1u64)?
+    assert capped_text.contains("owner/repo/first.go")
+    assert !capped_text.contains("owner/repo/second.go")
+}
+
+test "sourcegraph formatter matches upstream errors empty and shared file context" {
+    let errors = std.json.Value.parse(r#"{"errors":[{"message":"bad query"},{"message":"timeout"}]}"#)?
+    assert format_sourcegraph_results(errors, 1u64, 10u64)? == "## Sourcegraph API Error\n\n- bad query\n- timeout\n"
+    let empty = std.json.Value.parse(r#"{"data":{"search":{"results":{"matchCount":0,"resultCount":0,"results":[]}}}}"#)?
+    assert format_sourcegraph_results(empty, 1u64, 10u64)?.ends_with("No results found. Try a different query.\n")
+    let contextual = std.json.Value.parse(r#"{"data":{"search":{"results":{"results":[{"__typename":"FileMatch","repository":{"name":"owner/repo"},"file":{"path":"main.go","content":"one\ntwo\nthree\nfour\nfive"},"lineMatches":[{"lineNumber":2,"preview":"two"},{"lineNumber":5,"preview":"five"}]}]}}}}"#)?
+    assert format_sourcegraph_results(contextual, 1u64, 10u64)?.contains("```\n1| one\n2|  two\n3| three\n```\n\n```\n4| four\n5|  five\n```\n\n")
+    let no_content = std.json.Value.parse(r#"{"data":{"search":{"results":{"results":[{"__typename":"FileMatch","repository":{"name":"owner/repo"},"file":{"path":"main.go"},"lineMatches":[{"lineNumber":2,"preview":"two"},{"lineNumber":5,"preview":"five"}]}]}}}}"#)?
+    assert format_sourcegraph_results(no_content, 1u64, 10u64)?.contains("```\n2| two\n```\n\n```\n5| five\n```\n\n")
+}
+
+test "sourcegraph Go JSON quoting escapes HTML-sensitive characters exactly" {
+    assert go_json_quote("a<b>&c\"\\\n\t\u{2028}β") == "\"a\\u003cb\\u003e\\u0026c\\\"\\\\\\n\\t\\u2028β\""
 }
