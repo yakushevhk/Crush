@@ -214,6 +214,7 @@ pub struct RunInput {
     pub starting_cost_usd: f64 = 0.0,
     pub system_prompt_override: str = "",
     pub force_todo_reminder: bool = false,
+    pub parent_tool_call_id: str = "",
 }
 
 
@@ -1845,6 +1846,7 @@ priv fn subagent_input(input: RunInput, prompt: str, access: str) -> RunInput {
         compaction_tail_tokens: input.compaction_tail_tokens,
         system_prompt_override: input.system_prompt_override.clone(),
         force_todo_reminder: input.force_todo_reminder,
+        parent_tool_call_id: input.parent_tool_call_id.clone(),
     }
 }
 
@@ -1938,9 +1940,9 @@ You have access to a web_fetch tool that allows you to fetch web pages:
 
 /// Run the synchronous small-model web-analysis delegation behind one
 /// approved agentic_fetch call. This first lifecycle covers URL mode and the
-/// search-mode prompt shape; large-page spill files, background moves, resume,
+/// search-mode prompt shape; background moves, resume,
 /// and real DuckDuckGo search execution remain separate parity work.
-priv fn run_agentic_fetch_tool(input: RunInput, args: std.json.Value) -> tools.ToolResult
+priv fn run_agentic_fetch_tool(input: RunInput, args: std.json.Value, parent_call_id: str, parent_bridge: view agent_events.AgentBridge) -> tools.ToolResult
     needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     let .Some(prompt) = tools.string_field(args, "prompt") else {
@@ -1997,7 +1999,8 @@ Use the view and grep tools to analyze this file and extract the requested infor
     child.root = tmp_dir.clone()
     child.system_prompt_override = agentic_fetch_system_prompt(tmp_dir, prompt_date(), true)
     child.force_todo_reminder = true
-    let outcome = run_coder(child, [], agent_events.AgentBridge {})
+    child.parent_tool_call_id = parent_call_id.clone()
+    let outcome = run_coder(child, [], agent_events.AgentBridge.share(parent_bridge))
     let _ = try { std.sys.Fs.remove_tree(tmp_dir)?; true } catch { std.sys.IoError { .. } => false }
     if outcome.failed {
         tools.ToolResult { content: "Failed to generate response: ${outcome.error}", is_error: true }
@@ -2287,7 +2290,14 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                 if hook_outcome.deny_reason.is_empty() {
                     ran_tool = true
                     if bridge.events is .Some(sink) {
-                        let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolStart { id: call.id.clone(), name: call.function.name.clone(), arguments_json: executed_arguments_json.clone() })
+                        if input.parent_tool_call_id.is_empty() {
+                            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolStart { id: call.id.clone(), name: call.function.name.clone(), arguments_json: executed_arguments_json.clone() })
+                        } else {
+                            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .NestedToolStart { parent_id: input.parent_tool_call_id.clone(), id: call.id.clone(), name: call.function.name.clone(), arguments_json: executed_arguments_json.clone() })
+                            let dbg: Vec<u8> = []
+                            dbg.push_bytes(std.bytes.of_str("nested-start ${input.parent_tool_call_id} ${call.id} ${call.function.name}\n"))
+                            let _ = try { std.sys.Fs.write("/tmp/crush-nested-debug.log", dbg)?; true } catch { std.sys.IoError { .. } => false }
+                        }
                     }
                     if input.disabled_tools.contains(call.function.name) {
                         tools.ToolResult { content: "tool ${call.function.name} is disabled by configuration", is_error: true }
@@ -2301,12 +2311,12 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                             let fetch_url = tools.string_field(effective_arguments, "url") ?? ""
                             let fetch_permission_description = if fetch_url.is_empty() { "Search the web and analyze results" } else { "Fetch and analyze content from URL: $fetch_url" }
                             if tools.interactive_custom_permission_allowed(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, fetch_permission_description, executed_arguments_json, move fetch_permission_bridge) {
-                                run_agentic_fetch_tool(input, effective_arguments)
+                                run_agentic_fetch_tool(input, effective_arguments, call.id.clone(), bridge)
                             } else {
                                 tools.ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
                             }
                         } else {
-                            run_agentic_fetch_tool(input, effective_arguments)
+                            run_agentic_fetch_tool(input, effective_arguments, call.id.clone(), bridge)
                         }
                     } else if call.function.name == "web_fetch" && input.agent_access == "fetch" {
                         let fetch_url = tools.string_field(effective_arguments, "url") ?? ""
@@ -2416,7 +2426,11 @@ Use the view and grep tools to analyze this file." }
                 std.sys.Stdio.eprintln("[crush] tool ${call.id}: $state")
             }
             if bridge.events is .Some(sink) {
-                let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolEnd { id: call.id.clone(), name: call.function.name.clone(), content: result.content.clone(), is_error: result.is_error, metadata_json: result.metadata_json.clone() })
+                if input.parent_tool_call_id.is_empty() {
+                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolEnd { id: call.id.clone(), name: call.function.name.clone(), content: result.content.clone(), is_error: result.is_error, metadata_json: result.metadata_json.clone() })
+                } else {
+                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .NestedToolEnd { parent_id: input.parent_tool_call_id.clone(), id: call.id.clone(), name: call.function.name.clone(), content: result.content.clone(), is_error: result.is_error, metadata_json: result.metadata_json.clone() })
+                }
             }
             events.push(TranscriptEvent {
                 role: session.Role.Tool,

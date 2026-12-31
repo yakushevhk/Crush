@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import tui_runtime_block_wire as runtime
+from cell_sgr_compare import compare_sgr_lines
 from tui_agentic_fetch_url import payload_classes, normalize_payload
 
 PAGE = "".join(f"synthetic-line-{i:03d}-" + "x" * 79 + "\n" for i in range(600))
@@ -91,9 +92,11 @@ def run_side(side, binary, project, data, server_port, state):
         deadline = time.time() + 20
         while time.time() < deadline:
             time.sleep(0.2)
-            final = runtime.capture(session, pathlib.Path("/tmp") / f"{session}-final.sgr.txt")
+            final_path = pathlib.Path("/tmp") / f"{session}-final.sgr.txt"
+            final = runtime.capture(session, final_path)
             if "large-outer-complete" in final and " in " in final:
                 break
+        final_sgr = final_path.read_text() if final_path.exists() else ""
         classes = payload_classes(state["payloads"])
         # The large flow has two subagent payloads; payload_classes keeps the last one.
         subagent_payloads = [p for p in state["payloads"] if p.get("tools") and p.get("messages") and "web content analysis agent" in p["messages"][0].get("content", "")]
@@ -105,6 +108,7 @@ def run_side(side, binary, project, data, server_port, state):
             "outer_final": classes["outer_final"],
             "subagent_payloads": subagent_payloads,
             "errors": state["errors"],
+            "final_sgr": final_sgr,
         }
     finally:
         subprocess.run(["tmux", "kill-session", "-t", session], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -174,10 +178,17 @@ def main():
     wire_equal = {}
     for name, (left, right) in wire_pairs.items():
         wire_equal[name] = left is not None and right is not None and norm(left, "upstream") == norm(right, "blood")
+    def normalized_capture(text):
+        text = re.sub(r"data-(?:upstream|blood)", "data-SIDE", text)
+        text = re.sub(r"crush-fetch-[^\x1b\s]*", "crush-fetch-NORMALIZED", text)
+        return text.splitlines()
+
+    capture_final = compare_sgr_lines(normalized_capture(up["final_sgr"]), normalized_capture(bl["final_sgr"]), canonical=True, normalize_placeholders=True)
     comparisons = {
         "page_fetched_once_each": up["gets"] == ["/large"] and bl["gets"] == ["/large"],
         "two_subagent_requests_each": len(up["subagent_payloads"]) == 2 and len(bl["subagent_payloads"]) == 2,
         "wire_exact": all(wire_equal.values()),
+        "final_cell_sgr_exact": capture_final["rows"] == 0 and capture_final["cells"] == 0,
         "final_complete_both": up["final_complete"] and bl["final_complete"],
         "request_counts_exact": up["provider_requests"] == bl["provider_requests"],
         "temporary_directories_removed": not list((fixture / "data-upstream").glob("crush-fetch-*")) and not list((fixture / "data-blood").glob("crush-fetch-*")),
@@ -191,7 +202,8 @@ def main():
         "upstream_sha256": runtime.hashlib.sha256(upstream.read_bytes()).hexdigest(),
         "blood_sha256": runtime.hashlib.sha256(blood.read_bytes()).hexdigest(),
         "wire_equal": wire_equal,
-        "results": {side: {key: value for key, value in result.items() if key not in ("outer_initial", "outer_final", "subagent_payloads")} for side, result in results.items()},
+        "capture_final_canonical": capture_final,
+        "results": {side: {key: value for key, value in result.items() if key not in ("outer_initial", "outer_final", "subagent_payloads", "final_sgr")} for side, result in results.items()},
         "comparisons": comparisons,
         "passed": all(comparisons.values()),
     }

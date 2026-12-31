@@ -39,6 +39,8 @@ pub enum TuiShellMsg {
     PermissionPrompt { tool: str, detail: str, description: str, session_program: str, danger: str, arguments_json: str },
     ToolStart { id: str, name: str, arguments_json: str },
     ToolEnd { id: str, name: str, content: str, is_error: bool, metadata_json: str },
+    NestedToolStart { parent_id: str, id: str, name: str, arguments_json: str },
+    NestedToolEnd { parent_id: str, id: str, name: str, content: str, is_error: bool, metadata_json: str },
     Warning { text: str },
     AgentOutput { text: str, failed: bool, cancelled: bool, meta: bool = false, elapsed_seconds: u64 = 0, finished_hhmm: str = "", },
 }
@@ -1953,6 +1955,64 @@ priv fn push_agent_markdown_row<Msg>(mut v: tui.View<Msg>, kind: str, text: str,
     }
 }
 
+priv fn nested_tool_param(tool_name: str, args: std.json.Value) -> str {
+    let main = tool_header_param(tool_name, args)
+    let pairs: Vec<str> = []
+    if tool_name == "view" {
+        if tools.u64_field(args, "limit") is .Some(limit) && limit != 0u64 {
+            pairs.push("limit")
+            let text = ""
+            text.push_u64(limit)
+            pairs.push(text)
+        }
+        if tools.u64_field(args, "offset") is .Some(offset) && offset != 0u64 {
+            pairs.push("offset")
+            let text = ""
+            text.push_u64(offset)
+            pairs.push(text)
+        }
+    }
+    if pairs.len() >= 2u64 {
+        let suffix = " ("
+        let index: u64 = 0
+        while index + 1u64 < pairs.len() {
+            if index > 0u64 { suffix.push(", ") }
+            suffix.push(pairs[index])
+            suffix.push("=")
+            suffix.push(pairs[index + 1u64])
+            index += 2u64
+        }
+        suffix.push(")")
+        if main.is_empty() {
+            return suffix.trim()
+        }
+        main.push(suffix)
+    }
+    main
+}
+
+priv fn push_agent_nested_row<Msg>(mut v: tui.View<Msg>, line: str, terminal_width: u16) {
+    let parts = line.split("┃")
+    let status = if parts.len() > 3u64 { parts[3].clone() } else { "pending" }
+    let tool_name = if parts.len() > 4u64 { parts[4].clone() } else { "tool" }
+    let param = if parts.len() > 5u64 { parts[5].clone() } else { "" }
+    let display_name = tool_display_name(tool_name)
+    v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+        v.span("    ╰───── ", tui.Style {})
+        if status == "done" { v.span("✓", ansi_style(49u8)) } else if status == "error" { v.span("×", ansi_style(203u8)) } else { v.span("●", ansi_style(42u8)) }
+        v.span(" ", tui.Style {})
+        v.span(display_name, ansi_style(39u8))
+        if !param.is_empty() {
+            v.span(" ", tui.Style {})
+            let box_width = agent_markdown_box_width(terminal_width)
+            let content_width = if box_width > 15u64 { box_width - 15u64 } else { 1u64 }
+            let fixed = 1u64 + 1u64 + ui.tokens.str_width_with(display_name, .Wcwidth) + 1u64
+            let param_width = if content_width > fixed { content_width - fixed } else { 0u64 }
+            v.span(queue_truncate_cells(param, param_width), ansi_style(59u8))
+        }
+    }
+}
+
 priv fn push_agent_prompt_row<Msg>(mut v: tui.View<Msg>, prompt: str, wrap_width: u64) {
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         v.span("    ", tui.Style {})
@@ -2053,6 +2113,8 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
         let kind = if parts.len() > 2u64 { parts[2].clone() } else { "" }
         let hidden = if parts.len() > 3u64 { parts[3].clone() } else { "0" }
         push_tool_truncation_row(mut v, kind, hidden, terminal_width, if narrow_write_width { 2u64 } else { 0u64 })
+    } else if line.starts_with("┃AGENTNEST┃") {
+        push_agent_nested_row(mut v, line, terminal_width)
     } else if line.starts_with("┃AGENTPROMPT┃") {
         push_agent_prompt_row(mut v, line["┃AGENTPROMPT┃".len()..line.len()].clone(), wrap_width)
     } else if line.starts_with("┃AGENTWAIT┃") {
@@ -5031,7 +5093,7 @@ priv fn replace_permission_prompt_with_tool_card(mut state: TuiShellState, detai
 priv fn tool_wait_line(lines: Vec<str>, marker_line: u64) -> u64 {
     let at = marker_line
     while at < lines.len() {
-        if lines[at].starts_with("┃TOOLWAIT┃") { return at }
+        if lines[at].starts_with("┃TOOLWAIT┃") || lines[at].starts_with("┃AGENTWAIT┃") { return at }
         at += 1u64
     }
     marker_line
@@ -5242,6 +5304,25 @@ priv fn finish_active_tool_line(mut state: TuiShellState, marker: str, replaceme
     state.active_tool_call_id = ""
 }
 
+/// Reattach live nested-tool rows after the transcript is rebuilt from the
+/// journal. Nested subagent sessions are not independently persisted yet, so
+/// this preserves the current turn's visual hierarchy without claiming restart
+/// restoration parity.
+priv fn restore_nested_tool_rows(lines: Vec<str>, nested_rows: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let inserted = false
+    for i in 0u64..lines.len() {
+        if !inserted && lines[i].is_empty() && i > 0u64 && lines[i - 1u64].starts_with("┃AGENTPROMPT┃") {
+            for row in nested_rows { out.push(row.clone()) }
+            out.push(lines[i].clone())
+            inserted = true
+        } else {
+            out.push(lines[i].clone())
+        }
+    }
+    out
+}
+
 priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
     match msg {
         .AnimTick => {
@@ -5303,7 +5384,48 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
         },
         .ToolEnd { id, name, content, is_error, metadata_json } => {
             if state.active_tool_call_id == id {
+                if name == "agentic_fetch" {
+                    let dbg: Vec<u8> = []
+                    dbg.push_bytes(std.bytes.of_str("finish wait=${state.active_tool_wait_line} marker=${state.active_tool_marker_line} len=${state.lines.len()}\n"))
+                    for line in state.lines {
+                        dbg.push_bytes(std.bytes.of_str("$line\n"))
+                    }
+                    let _ = try { std.sys.Fs.write("/tmp/crush-tui-finish-debug.log", dbg)?; true } catch { std.sys.IoError { .. } => false }
+                }
                 finish_active_tool_line(mut state, if is_error { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" }, tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: name.clone(), arguments_json: state.active_tool_arguments_json.clone(), content: content.clone(), metadata_json: metadata_json.clone(), is_error }))
+            }
+            .Redraw
+        },
+        .NestedToolStart { parent_id, id, name, arguments_json } => {
+            let dbg: Vec<u8> = []
+            dbg.push_bytes(std.bytes.of_str("nested-ui parent=$parent_id active=${state.active_tool_call_id} name=${state.active_tool_name} wait=${state.active_tool_wait_line} lines=${state.lines.len()}\n"))
+            let _ = try { std.sys.Fs.write("/tmp/crush-tui-nested-debug.log", dbg)?; true } catch { std.sys.IoError { .. } => false }
+            if parent_id == state.active_tool_call_id && (state.active_tool_name == "agentic_fetch" || state.active_tool_name == "agent") {
+                let args = std.json.Value.parse(arguments_json) ?? std.json.Value.Null
+                let nested_line = "┃AGENTNEST┃$id┃pending┃$name┃${nested_tool_param(name, args)}"
+                let index = state.active_tool_wait_line
+                let insert_at = if index > 0u64 && state.lines[index - 1u64].is_empty() { index - 1u64 } else { index }
+                let updated: Vec<str> = []
+                for i in 0u64..state.lines.len() {
+                    if i == insert_at { updated.push(nested_line.clone()) }
+                    updated.push(state.lines[i].clone())
+                }
+                if index >= state.lines.len() { updated.push(nested_line.clone()) }
+                state.lines = updated
+                state.active_tool_wait_line += 1u64
+            }
+            .Redraw
+        },
+        .NestedToolEnd { parent_id, id, name, content, is_error, metadata_json } => {
+            if parent_id == state.active_tool_call_id {
+                for i in 0u64..state.lines.len() {
+                    if state.lines[i].starts_with("┃AGENTNEST┃$id┃") {
+                        let parts = state.lines[i].split("┃")
+                        let param = if parts.len() > 5u64 { parts[5].clone() } else { "" }
+                        let status = if is_error { "error" } else { "done" }
+                        state.lines[i] = "┃AGENTNEST┃$id┃$status┃$name┃$param"
+                    }
+                }
             }
             .Redraw
         },
@@ -5338,6 +5460,10 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             .Redraw
         },
         .AgentOutput { text, failed, cancelled, meta, elapsed_seconds, finished_hhmm } => {
+            let live_nested_rows: Vec<str> = []
+            for line in state.lines {
+                if line.starts_with("┃AGENTNEST┃") { live_nested_rows.push(line.clone()) }
+            }
             let cancelling_turn = cancelled || (failed && state.cancel_requested)
             let had_active_tool_call = !state.active_tool_call_id.is_empty()
             if cancelling_turn && had_active_tool_call {
@@ -5345,7 +5471,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
             let rebuilt_transcript = false
             if !failed && !cancelled && tui_latest_session_meta(state.data_dir) is .Some(latest) {
-                state.lines = tui_transcript_lines(state.data_dir, latest.id, state.custom_tools)
+                state.lines = restore_nested_tool_rows(tui_transcript_lines(state.data_dir, latest.id, state.custom_tools), live_nested_rows)
                 rebuilt_transcript = true
                 state.session_title = latest.title.clone()
                 state.prompt_tokens = latest.prompt_tokens
@@ -6870,6 +6996,8 @@ priv fn agent_event_to_forwarded(move ev: agent_events.AgentEvent) -> ForwardedA
         .Warning { text } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.Warning { text: move text } },
         .ToolStart { id, name, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolStart { id: move id, name: move name, arguments_json: move arguments_json } },
         .ToolEnd { id, name, content, is_error, metadata_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolEnd { id: move id, name: move name, content: move content, is_error, metadata_json: move metadata_json } },
+        .NestedToolStart { parent_id, id, name, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.NestedToolStart { parent_id: move parent_id, id: move id, name: move name, arguments_json: move arguments_json } },
+        .NestedToolEnd { parent_id, id, name, content, is_error, metadata_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.NestedToolEnd { parent_id: move parent_id, id: move id, name: move name, content: move content, is_error, metadata_json: move metadata_json } },
     }
 }
 
