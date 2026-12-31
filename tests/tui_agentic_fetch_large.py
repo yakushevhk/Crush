@@ -43,10 +43,26 @@ def run_side(side, binary, project, data, server_port, state):
                     {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "webfetch-badutf", "type": "function", "function": {"name": "web_fetch", "arguments": json.dumps(args, separators=(",", ":"))}}]}}]},
                     {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
                 ]
-            if "webfetch-large" in tool_results:
+            if "view-overflow" in tool_results:
                 args = {"url": f"http://127.0.0.1:{server_port}/missing"}
                 return [
                     {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "webfetch-missing", "type": "function", "function": {"name": "web_fetch", "arguments": json.dumps(args, separators=(",", ":"))}}]}}]},
+                    {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
+                ]
+            if "webfetch-overflow" in tool_results:
+                content = next((m.get("content", "") for m in messages if m.get("role") == "tool" and m.get("tool_call_id") == "webfetch-overflow"), "")
+                match = re.search(r"saved to: (\S+)", content)
+                if not match:
+                    raise RuntimeError("overflow result did not contain a spill path")
+                args = {"file_path": match.group(1), "limit": 10, "offset": 52425}
+                return [
+                    {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "view-overflow", "type": "function", "function": {"name": "view", "arguments": json.dumps(args, separators=(",", ":"))}}]}}]},
+                    {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
+                ]
+            if "webfetch-large" in tool_results:
+                args = {"url": f"http://127.0.0.1:{server_port}/overflow"}
+                return [
+                    {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "webfetch-overflow", "type": "function", "function": {"name": "web_fetch", "arguments": json.dumps(args, separators=(",", ":"))}}]}}]},
                     {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
                 ]
             if "webfetch-inner" in tool_results:
@@ -133,7 +149,7 @@ def run_side(side, binary, project, data, server_port, state):
                 break
         final_sgr = final_path.read_text() if final_path.exists() else ""
         classes = payload_classes(state["payloads"])
-        # The large flow has two subagent payloads; payload_classes keeps the last one.
+        # payload_classes keeps one subagent payload; collect every round separately.
         subagent_payloads = [p for p in state["payloads"] if p.get("tools") and p.get("messages") and "web content analysis agent" in p["messages"][0].get("content", "")]
         return {
             "final_complete": "large-outer-complete" in final,
@@ -159,7 +175,7 @@ def main():
             return
         def do_GET(self):
             state["gets"].append(self.path)
-            body = b"bad\xffutf" if self.path == "/badutf" else (INNER_PAGE if self.path == "/inner" else PAGE).encode()
+            body = b"bad\xffutf" if self.path == "/badutf" else ((b"x" * 98 + b"\n") * 52430 + b"too much") if self.path == "/overflow" else (INNER_PAGE if self.path == "/inner" else PAGE).encode()
             self.send_response(500 if self.path == "/missing" else 200)
             self.send_header("content-type", "application/json" if self.path == "/inner" else "text/plain; charset=utf-8")
             self.send_header("content-length", str(len(body)))
@@ -218,10 +234,15 @@ def main():
         text = re.sub(r"crush-fetch-[^\x1b\s]*", "crush-fetch-NORMALIZED", text)
         return text.splitlines()
 
+    def final_duration(text):
+        plain = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)
+        match = re.search(r" in (\d+)s •", plain)
+        return int(match.group(1)) if match else None
+
     capture_final = compare_sgr_lines(normalized_capture(up["final_sgr"]), normalized_capture(bl["final_sgr"]), canonical=True, normalize_placeholders=True)
     comparisons = {
-        "page_fetched_once_each": up["gets"] == ["/large", "/inner", "/large2", "/missing", "/badutf"] and bl["gets"] == ["/large", "/inner", "/large2", "/missing", "/badutf"],
-        "seven_subagent_requests_each": len(up["subagent_payloads"]) == 7 and len(bl["subagent_payloads"]) == 7,
+        "page_fetched_once_each": up["gets"] == ["/large", "/inner", "/large2", "/overflow", "/missing", "/badutf"] and bl["gets"] == ["/large", "/inner", "/large2", "/overflow", "/missing", "/badutf"],
+        "nine_subagent_requests_each": len(up["subagent_payloads"]) == 9 and len(bl["subagent_payloads"]) == 9,
         "wire_exact": all(wire_equal.values()),
         "final_cell_sgr_exact": capture_final["rows"] == 0 and capture_final["cells"] == 0,
         "final_complete_both": up["final_complete"] and bl["final_complete"],
@@ -232,8 +253,12 @@ def main():
     report = {
         "date": "2026-12-31",
         "purpose": "Prove upstream-shaped large-page agentic_fetch spill-file delegation and nested view wire behavior.",
-        "method": "Paired real tmux sessions share one deterministic loopback text page larger than 50000 bytes. The web-analysis subagent is driven to view the saved spill path, fetch precise-number JSON, large, and HTTP-500, invalid-UTF8, and connection-refused inner pages with web_fetch, then answer. Complete payloads are compared exactly after normalizing only the implementation-specific crush-fetch temporary path. Visual nested-tool tree parity is measured separately and intentionally not claimed here.",
+        "method": "Paired real tmux sessions share one deterministic loopback text page larger than 50000 bytes. The web-analysis subagent is driven to view the saved spill path, fetch precise-number JSON, large, and HTTP-500, 5MiB-overflow, invalid-UTF8, and connection-refused inner pages with web_fetch, then answer. Complete payloads are compared exactly after normalizing only the implementation-specific crush-fetch temporary path. Canonical cell+SGR visual parity includes the resulting eight nested-tool tree rows; wall-clock duration is reported separately rather than normalized away.",
         "page_bytes": len(PAGE.encode()),
+        "overflow_response_bytes": 52430 * 100 + 8,
+        "upstream_fetch_read_limit_bytes": 5 * 1024 * 1024,
+        "upstream_final_turn_duration_seconds": final_duration(up["final_sgr"]),
+        "blood_final_turn_duration_seconds": final_duration(bl["final_sgr"]),
         "upstream_sha256": runtime.hashlib.sha256(upstream.read_bytes()).hexdigest(),
         "blood_sha256": runtime.hashlib.sha256(blood.read_bytes()).hexdigest(),
         "wire_equal": wire_equal,

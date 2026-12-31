@@ -187,14 +187,10 @@ priv fn lines_preserving_final_newline(text: str) -> Vec<str> {
     let out: Vec<str> = []
     let start: u64 = 0
     while start < text.len() {
-        let rest = text[start..text.len()].clone()
-        if (try rest.find("\n")) is .Ok(pos) {
-            out.push(text[start..start + pos].clone())
-            start += pos + 1
-        } else {
-            out.push(rest)
-            start = text.len()
-        }
+        let end = start
+        while end < text.len() && text.byte(end) != '\n' { end += 1u64 }
+        out.push(text[start..end].clone())
+        start = if end < text.len() { end + 1u64 } else { text.len() }
     }
     if text[text.len() - 1..text.len()] == "\n" { out.push("") }
     out
@@ -1689,25 +1685,44 @@ pub fn fetch_page_content(url: str) -> ToolResult needs { http.Client } {
             timeout: .Some(http.ClientTimeout.streaming()),
             max_response_bytes: .Some(5_242_880u64),
         }
-        let response = http.Client.get(url, options)?
-        if response.status != 200 {
-            return err("request failed with status code: ${response.status}")
+        let req0 = http.ClientRequest.get(url)
+        let req = try { req0.with_options(options)? } catch {
+            http.InvalidHeader.EmptyName => return err("failed to create request"),
+            http.InvalidHeader.BadNameByte { .. } => return err("failed to create request"),
+            http.InvalidHeader.BadValueByte { .. } => return err("failed to create request"),
+            http.InvalidHeader.EmptyBearerToken => return err("failed to create request"),
         }
-        let text = response.text()?
-        let content = if response.headers.get("content-type") is .Some(content_type) && content_type.contains("text/html") {
+        let opened = http.Client.open(req)?
+        let (status, headers, body) = http.OpenedResponse.into_parts(move opened)
+        defer http.Client.close_body_quiet(move body)
+        if status != 200 {
+            return err("request failed with status code: $status")
+        }
+        let bytes: Vec<u8> = []
+        while bytes.len() < 5_242_880u64 {
+            let remaining = 5_242_880u64 - bytes.len()
+            let chunk = http.Client.read_body(mut body, remaining)?
+            let http.ClientBodyChunk { data, done } = move chunk
+            if data.len() > 0u64 { bytes.push_bytes(data.view_of()) }
+            if done { break }
+        }
+        let text = try { std.text.from_utf8_slice(bytes.view_of())? } catch {
+            std.Malformed { .. } => return err("response content is not valid UTF-8"),
+        }
+        let content = if headers.get("content-type") is .Some(content_type) && content_type.contains("text/html") {
             html_text_simple(text)
-        } else if response.headers.get("content-type") is .Some(content_type) && (content_type.contains("application/json") || content_type.contains("text/json")) {
+        } else if headers.get("content-type") is .Some(content_type) && (content_type.contains("application/json") || content_type.contains("text/json")) {
             format_json_preserving_lexemes(text)
         } else {
             text.clone()
         }
         ok(content)
     } catch {
-        http.ClientError.Request { url, kind, .. } => match kind {
-            http.RequestError.Connect { detail } => err("failed to fetch URL: Get \"$url\": ${go_connect_error(url, detail)}"),
-            http.RequestError.Dns { detail, .. } => err("failed to fetch URL: Get \"$url\": $detail"),
-            http.RequestError.Timeout { .. } => err("failed to fetch URL: Get \"$url\": context deadline exceeded"),
-            http.RequestError.InvalidUrl { detail } => err("failed to fetch URL: Get \"$url\": $detail"),
+        http.ClientError.Request { url: failed_url, kind, .. } => match kind {
+            http.RequestError.Connect { detail } => err("failed to fetch URL: Get \"$failed_url\": ${go_connect_error(failed_url, detail)}"),
+            http.RequestError.Dns { detail, .. } => err("failed to fetch URL: Get \"$failed_url\": $detail"),
+            http.RequestError.Timeout { .. } => err("failed to fetch URL: Get \"$failed_url\": context deadline exceeded"),
+            http.RequestError.InvalidUrl { detail } => err("failed to fetch URL: Get \"$failed_url\": $detail"),
             _ => err("failed to fetch URL"),
         },
         http.ClientError.Response { kind, .. } => match kind {

@@ -1938,6 +1938,15 @@ You have access to a web_fetch tool that allows you to fetch web pages:
     template
 }
 
+priv fn spill_file_stem(text: str) -> str {
+    let out = ""
+    for i in 0u64..text.len() {
+        let b = text.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' { out.push_byte(b) } else { out.push("-") }
+    }
+    if out.is_empty() { "tool" } else { out.clone() }
+}
+
 /// Run the synchronous small-model web-analysis delegation behind one
 /// approved agentic_fetch call. This first lifecycle covers URL mode and the
 /// search-mode prompt shape; background moves, resume,
@@ -2331,7 +2340,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
 
 ${page.content}" }
                             } else {
-                                let spill_path = std.path.join(root, "page-large.md")
+                                let spill_path = std.path.join(root, "page-${spill_file_stem(call.id)}.md")
                                 let spill_bytes: Vec<u8> = []
                                 spill_bytes.push_bytes(std.bytes.of_str(page.content))
                                 let wrote = try { std.sys.Fs.write(spill_path, spill_bytes)?; true } catch { std.sys.IoError { .. } => false }
