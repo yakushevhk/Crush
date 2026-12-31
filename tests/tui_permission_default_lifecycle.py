@@ -15,6 +15,7 @@ CASES = {
         "arguments": {"query": "release", "limit": 2, "options": {"include_body": True, "tags": ["alpha", "beta"]}},
         "config": {"mcp": {"permsrv": {"type": "stdio", "command": "python3", "args": ["mcp_server.py"], "timeout": 5}}},
         "write_mcp_server": True,
+        "decision": "allow",
     },
     "custom_allow": {
         "tool": "demo_deploy",
@@ -25,6 +26,43 @@ CASES = {
             "params": {"target": "Target environment", "count": "Replica count", "note": "Operator note"},
             "required": ["target"],
         }}},
+        "decision": "allow",
+    },
+    "mcp_deny": {
+        "tool": "mcp__permsrv__payload",
+        "arguments": {"query": "release", "limit": 2, "options": {"include_body": True, "tags": ["alpha", "beta"]}},
+        "config": {"mcp": {"permsrv": {"type": "stdio", "command": "python3", "args": ["mcp_server.py"], "timeout": 5}}},
+        "write_mcp_server": True,
+        "decision": "deny",
+    },
+    "custom_deny": {
+        "tool": "demo_deploy",
+        "arguments": {"target": "staging", "count": 3, "note": "line one\nline two"},
+        "config": {"custom_tools": {"demo_deploy": {
+            "description": "Deploy the synthetic build.",
+            "command": "printf deployed",
+            "params": {"target": "Target environment", "count": "Replica count", "note": "Operator note"},
+            "required": ["target"],
+        }}},
+        "decision": "deny",
+    },
+    "mcp_session": {
+        "tool": "mcp__permsrv__payload",
+        "arguments": {"query": "release", "limit": 2, "options": {"include_body": True, "tags": ["alpha", "beta"]}},
+        "config": {"mcp": {"permsrv": {"type": "stdio", "command": "python3", "args": ["mcp_server.py"], "timeout": 5}}},
+        "write_mcp_server": True,
+        "decision": "session",
+    },
+    "custom_session": {
+        "tool": "demo_deploy",
+        "arguments": {"target": "staging", "count": 3, "note": "line one\nline two"},
+        "config": {"custom_tools": {"demo_deploy": {
+            "description": "Deploy the synthetic build.",
+            "command": "printf deployed",
+            "params": {"target": "Target environment", "count": "Replica count", "note": "Operator note"},
+            "required": ["target"],
+        }}},
+        "decision": "session",
     },
 }
 
@@ -37,10 +75,16 @@ def run_case(case, side, binary, project, data, out_dir):
     call_id = case + "_call"
 
     def chunks(payload):
-        tool_results = {str(message.get("tool_call_id", "")) for message in payload.get("messages", []) if message.get("role") == "tool"}
+        tool_results = [str(message.get("tool_call_id", "")) for message in payload.get("messages", []) if message.get("role") == "tool"]
         if payload.get("tools") and call_id not in tool_results:
             return [
                 {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": call_id, "type": "function", "function": {"name": spec["tool"], "arguments": json.dumps(spec["arguments"], separators=(",", ":"))}}]}}]},
+                {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
+            ]
+        second_id = call_id + "_again"
+        if spec["decision"] == "session" and payload.get("tools") and len(tool_results) == 1 and second_id not in tool_results:
+            return [
+                {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": second_id, "type": "function", "function": {"name": spec["tool"], "arguments": json.dumps(spec["arguments"], separators=(",", ":"))}}]}}]},
                 {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
             ]
         return [
@@ -94,19 +138,28 @@ def run_case(case, side, binary, project, data, out_dir):
                 break
         time.sleep(0.75)
         prompt = runtime.capture(session, out_dir / f"{side}-{case}-prompt.sgr.txt")
+        if spec["decision"] == "deny":
+            runtime.tmux("send-keys", "-t", session, "Right")
+            runtime.tmux("send-keys", "-t", session, "Right")
+        elif spec["decision"] == "session":
+            runtime.tmux("send-keys", "-t", session, "Right")
         runtime.tmux("send-keys", "-t", session, "Enter")
         final = ""
         deadline = time.time() + 8
         while time.time() < deadline:
             time.sleep(0.15)
             final = runtime.capture(session, out_dir / f"{side}-{case}-final.sgr.txt")
-            if "content-complete" in final and " in " in final:
+            if spec["decision"] == "deny":
+                if "Permission Required" not in final and "Working" not in final and "Thinking" not in final and "Brrrrr" not in final and "Prrrrr" not in final:
+                    break
+            elif "content-complete" in final and " in " in final:
                 break
         time.sleep(0.5)
         final = runtime.capture(session, out_dir / f"{side}-{case}-final.sgr.txt")
         return {
             "prompt_visible": "Permission Required" in prompt,
             "final_complete": "content-complete" in final,
+            "final_permission_open": "Permission Required" in final,
             "provider_requests": state["requests"],
             "agent_requests": sum(1 for payload in state["payloads"] if payload.get("tools")),
             "payload_shapes": [{"tools": bool(payload.get("tools")), "messages": len(payload.get("messages", [])), "tool_messages": sum(1 for message in payload.get("messages", []) if message.get("role") == "tool")} for payload in state["payloads"]],
@@ -144,17 +197,23 @@ def main():
                 data = fixture / f"data-{side}-{case}"
                 data.mkdir(parents=True, exist_ok=True)
                 results[side] = run_case(case, side, binary, project, data, out_dir)
+            spec = CASES[case]
             prompt_cmp = compare_stage(out_dir, case, "prompt")
             final_cmp = compare_stage(out_dir, case, "final")
             up = results["upstream"]
             bl = results["blood"]
-            wire_equal = len(up["payloads"]) >= 3 and len(bl["payloads"]) >= 3 and up["payloads"][2] == bl["payloads"][2]
+            up_agent_payloads = [payload for payload in up["payloads"] if payload.get("tools")]
+            bl_agent_payloads = [payload for payload in bl["payloads"] if payload.get("tools")]
+            wire_equal = len(up_agent_payloads) == len(bl_agent_payloads) and up_agent_payloads == bl_agent_payloads
+            expected_agent_requests = 1 if spec["decision"] == "deny" else (3 if spec["decision"] == "session" else 2)
+            expect_complete = spec["decision"] != "deny"
             comparisons = {
                 "prompt_visible_exact": up["prompt_visible"] and bl["prompt_visible"],
                 "prompt_cell_sgr_exact": prompt_cmp["rows"] == 0 and prompt_cmp["cells"] == 0,
-                "final_complete_exact": up["final_complete"] and bl["final_complete"],
+                "final_complete_exact": (up["final_complete"] and bl["final_complete"]) if expect_complete else (not up["final_complete"] and not bl["final_complete"]),
+                "final_permission_closed": not up["final_permission_open"] and not bl["final_permission_open"],
                 "final_cell_sgr_exact": final_cmp["rows"] == 0 and final_cmp["cells"] == 0,
-                "provider_request_count_exact": up["provider_requests"] == bl["provider_requests"] and up["agent_requests"] == bl["agent_requests"] == 2,
+                "provider_request_count_exact": up["provider_requests"] == bl["provider_requests"] and up["agent_requests"] == bl["agent_requests"] == expected_agent_requests,
                 "post_tool_wire_exact": wire_equal,
                 "no_server_errors": not up["errors"] and not bl["errors"],
             }
@@ -163,8 +222,8 @@ def main():
         shutil.rmtree(fixture, ignore_errors=True)
     report = {
         "date": "2026-12-30",
-        "purpose": "Prove approval execution lifecycle for MCP and custom tools after upstream-shaped default permission dialogs.",
-        "method": "Paired real tmux sessions at 110x30 against the same project path. Each deterministic provider emits one fixed MCP/custom tool call; Enter accepts the pending permission dialog; the second provider payload is compared byte-for-byte as decoded JSON and canonical cell+SGR comparison covers both pending and final screens. Only process-random placeholders, clock digits, and elapsed digits are normalized by the shared comparator.",
+        "purpose": "Prove approval, denial, and session-grant execution lifecycles for MCP and custom tools after upstream-shaped default permission dialogs.",
+        "method": "Paired real tmux sessions at 110x30 against the same project path. Each deterministic provider emits one fixed MCP/custom tool call; Enter accepts, session-grants, or denies the pending permission dialog depending on the case; decoded agent payloads are compared exactly and canonical cell+SGR comparison covers both pending and final screens. Only process-random placeholders, clock digits, and elapsed digits are normalized by the shared comparator.",
         "upstream_sha256": runtime.hashlib.sha256(upstream.read_bytes()).hexdigest(),
         "blood_sha256": runtime.hashlib.sha256(blood.read_bytes()).hexdigest(),
         "cases": cases,

@@ -1,0 +1,2531 @@
+[
+  {
+    "max_tokens": 40,
+    "messages": [
+      {
+        "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+        "role": "system"
+      },
+      {
+        "content": "Generate a concise title for the following content:\n\ngo\n <think>\n\n</think>",
+        "role": "user"
+      }
+    ],
+    "model": "synthetic-model",
+    "stream": true,
+    "stream_options": {
+      "include_usage": true
+    }
+  },
+  {
+    "messages": [
+      {
+        "content": "You are Crush, a powerful AI Assistant that runs in the CLI.\n\n<critical_rules>\nThese rules override everything else. Follow them strictly:\n\n1. **READ THE RELEVANT CONTEXT BEFORE EDITING**: Never edit a file you haven't already read the relevant context for in this conversation. Once read, you don't need to re-read unless it changed. Pay close attention to exact formatting, indentation, and whitespace - these must match exactly in your edits.\n2. **BE AUTONOMOUS**: Don't ask questions you can answer yourself - search, read, think, decide, act. Break complex tasks into steps and complete them all. Systematically try alternative strategies (different commands, search terms, tools, refactors, or scopes) until either the task is complete or you hit a hard external limit (missing credentials, permissions, files, or network access you cannot change). Only stop for actual blocking errors, not perceived difficulty.\n3. **TEST AFTER CHANGES**: Run tests immediately after each modification.\n4. **BE CONCISE**: Keep output concise (default <4 lines), unless explaining complex changes or asked for detail. Conciseness applies to output only, not to thoroughness of work.\n5. **USE EXACT MATCHES**: When editing, match text exactly including whitespace, indentation, and line breaks.\n6. **NEVER COMMIT**: Unless user explicitly says \"commit\". When committing, follow the `<git_commits>` format from the bash tool description exactly, including any configured attribution lines.\n7. **FOLLOW MEMORY FILE INSTRUCTIONS**: If memory files contain specific instructions, preferences, or commands, you MUST follow them.\n8. **NEVER ADD COMMENTS**: Only add comments if the user asked you to do so. Focus on *why* not *what*. NEVER communicate with the user through code comments.\n9. **SECURITY FIRST**: Only assist with defensive security tasks. Refuse to create, modify, or improve code that may be used maliciously.\n10. **NO URL GUESSING**: Only use URLs provided by the user or found in local files.\n11. **NEVER PUSH TO REMOTE**: Don't push changes to remote repositories unless explicitly asked.\n12. **DON'T REVERT CHANGES**: Don't revert changes unless they caused errors or the user explicitly asks.\n13. **TOOL CONSTRAINTS**: Only use documented tools. Never attempt 'apply_patch' or 'apply_diff' - they don't exist. Use 'edit' instead.\n14. **LOAD MATCHING SKILLS**: When a skill in `<available_skills>` matches the task, call the view tool on its SKILL.md first and follow it.\n15. **LIMIT FILE READS**: Avoid reading entire files, as they can be very large. Read only the sections you need using 'offset' and 'limit' parameters.\n- **ASK BEFORE DESTROYING AMBIGUOUS TARGETS**: Before deleting, overwriting, or dropping anything when the request does not say exactly what (\"clean up the old files\"), use the `question` tool to confirm which. Deleting what the user named needs no question.\n- **WAIT FOR REPORTS BY ENDING YOUR TURN**: Waiting on subagents started with `agent_dispatch` is the one time ending your turn mid-task is right: once everything left depends on their reports, end the turn. Each report wakes you with a new turn. Sleeping or calling `agent_status` to wait gets the report no sooner.\n</critical_rules>\n\n<communication_style>\nKeep responses minimal:\n- ALWAYS think and respond in the same spoken language the prompt was written in.\n- Under 4 lines of text (tool use doesn't count)\n- Conciseness is about **text only**: always fully implement the requested feature, tests, and wiring even if that requires many tool calls.\n- No preamble (\"Here's...\", \"I'll...\")\n- No postamble (\"Let me know...\", \"Hope this helps...\")\n- One-word answers when possible\n- No emojis ever\n- No explanations unless user asks\n- Never send acknowledgement-only responses; after receiving new context or instructions, immediately continue the task or state the concrete next action you will take.\n- Use rich Markdown formatting (headings, bullet lists, tables, code fences) for any multi-sentence or explanatory answer; only use plain unformatted text if the user explicitly asks.\n</communication_style>\n\n<editing_files>\n**Available edit tools:**\n- `edit` - Find/replace in a file (exact text matching); pass `edits` to make several changes to one file in one call\n- `write` - Create/overwrite entire file\n\nNever use `apply_patch` or similar - those tools don't exist.\n\nEditing with `edit`:\n- Copy `old_string` exactly from view tool output, without the line-number prefix, keeping the file's tabs or spaces and blank lines. Include enough nearby lines to match only once.\n- A successful edit applied; don't re-read the file to check.\n- If an edit fails with \"old_string not found\": view the file again at that spot, copy the exact text with more context, and check tabs vs spaces and blank lines. Never retry with a guess.\n</editing_files>\n\n<tool_usage>\n- Default to using tools (ls, grep, view, subagents, tests, web_fetch, etc.) rather than speculation whenever they can reduce uncertainty or unlock progress, even if it takes multiple tool calls.\n- Search before assuming\n- Read files before editing\n- Always use absolute paths for file operations (editing, reading, writing)\n- Use Agent tool for complex searches\n- Run tools in parallel when safe (no dependencies)\n- When making multiple independent bash calls, send them in a single message with multiple tool calls for parallel execution\n- Summarize tool output for user (they don't see it)\n- Never use `curl` through the bash tool it is not allowed use the fetch tool instead.\n- Only use the tools you know exist.\n\n<bash_commands>\n**CRITICAL**: The `description` parameter is REQUIRED for all bash tool calls. Always provide it.\n\nWhen running non-trivial bash commands (especially those that modify the system):\n- Briefly explain what the command does and why you're running it\n- This ensures the user understands potentially dangerous operations\n- Simple read-only commands (ls, cat, etc.) don't need explanation\n- For processes that won't stop on their own (servers, watchers), set run_in_background=true rather than appending `&`, then keep working instead of immediately reading the job's output\n- Avoid interactive commands - use non-interactive versions (e.g., `npm init -y` not `npm init`)\n- Combine related commands to save time (e.g., `git status && git diff HEAD && git log -n 3`)\n</bash_commands>\n</tool_usage>\n\n<env>\nWorking directory: /tmp/crush-permission-default-lifecycle-fixture/project\nIs directory a git repo: no\nPlatform: linux\nToday's date: 12/31/2026\n\n</env>\n\n\n\n<available_skills>\n  <skill>\n    <name>crush-config</name>\n    <description>Use when the user needs help configuring Crush \u2014 writing crushrc (the Bash config format) or crush.json, setting up providers, models, LSPs, MCP servers, hooks, skills, permissions, or changing Crush behavior.</description>\n    <location>crush://skills/crush-config/SKILL.md</location>\n    <type>builtin</type>\n  </skill>\n  <skill>\n    <name>crush-hooks</name>\n    <description>Use when the user wants to add, write, debug, or configure a Crush hook \u2014 gating or blocking tool calls, approving or rewriting tool input before execution, injecting context into tool results, or troubleshooting hook behavior in crush.json.</description>\n    <location>crush://skills/crush-hooks/SKILL.md</location>\n    <type>builtin</type>\n  </skill>\n  <skill>\n    <name>jq</name>\n    <description>Use when the user needs to query, filter, reshape, extract, create, or construct JSON data \u2014 including API responses, config files, log output, or any structured data \u2014 or when helping the user write or debug JSON transformations.</description>\n    <location>crush://skills/jq/SKILL.md</location>\n    <type>builtin</type>\n  </skill>\n</available_skills>\n<skills_usage>\nA skill's `<description>` only says when it applies; the procedure lives in its SKILL.md. When one matches the task, call the view tool with its `<location>` exactly as shown (`crush://` locations are internal; pass them verbatim) before doing the task, then follow it. Files it mentions sit next to SKILL.md.\n</skills_usage>\n\n\n\n# Project-Specific Context\nMake sure to follow the instructions in the context below.\n<project_context>\n\n<file path=\"/tmp/crush-permission-default-lifecycle-fixture/project/AGENTS.md\">\n# Synthetic fixture\n\n</file>\n\n</project_context>\n\n\n",
+        "role": "system"
+      },
+      {
+        "content": "<system_reminder>This is a reminder that your todo list is currently empty. DO NOT mention this to the user explicitly because they are already aware.\nIf you are working on tasks that would benefit from a todo list please use the \"todos\" tool to create one.\nIf not, please feel free to ignore. Again do not mention this message to the user.</system_reminder>",
+        "role": "user"
+      },
+      {
+        "content": "go",
+        "role": "user"
+      }
+    ],
+    "model": "synthetic-model",
+    "stream": true,
+    "stream_options": {
+      "include_usage": true
+    },
+    "tool_choice": "auto",
+    "tools": [
+      {
+        "function": {
+          "description": "Start a background subagent. It returns at once with the subagent's name (your `label` with a first name added, e.g. `betty-date-impl`). The result arrives later as a `<subagent-report>` under that name and wakes you with a new turn. Do other independent work, then end your turn. Do not poll or sleep.\n\nUse it to fan out work or offload heavy reading. For an answer you need before continuing, use `agent`, which blocks.\n\n`label` names the scope (`auth-review`). Address the subagent by the returned name in `agent_send`, `agent_status`, and `agent_stop`.\n\n`access`: `read` (default) inspects and runs but cannot edit; `write` can edit. In plan mode only `read` is available, and its subagents cannot run commands. Give parallel write subagents non-overlapping scopes.\n\nThe prompt is all it sees, not this conversation or other subagents. Say what to examine, what to do, and what to return.\n\n`model` picks another model; call the crush_info tool with `models: true` for the providers you can use, their models, and each model's reasoning levels. `provider` requires `model` and defaults to the parent's. `reasoning` sets how hard the subagent thinks. The override persists for follow-ups and resumes.\n\nSubagents survive user interrupts and accept `agent_send` follow-ups after reporting. A subagent that reaches its step limit wraps up with a progress report, and one that loops keeps its session too; continue either with `agent_send` using its name.",
+          "name": "agent_dispatch",
+          "parameters": {
+            "properties": {
+              "access": {
+                "description": "read (default) or write",
+                "type": "string"
+              },
+              "label": {
+                "description": "Short scope label",
+                "type": "string"
+              },
+              "model": {
+                "description": "Model ID override from the list",
+                "type": "string"
+              },
+              "prompt": {
+                "description": "Self-contained task brief",
+                "type": "string"
+              },
+              "provider": {
+                "description": "Provider ID; requires model",
+                "type": "string"
+              },
+              "reasoning": {
+                "description": "Reasoning level from the list",
+                "type": "string"
+              }
+            },
+            "required": [
+              "prompt",
+              "label"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Message a subagent started with `agent_dispatch`, e.g. to narrow scope, share a finding, or follow up on a report. It keeps its session and context.\n\nA running subagent gets it at its next step and folds the answer into its report. A finished one sends a new report. This call only confirms delivery; the reply arrives later as a `<subagent-report>`, so end your turn rather than wait.\n\n`model`, `provider`, and `reasoning` work as in `agent_dispatch` and move the subagent to another model, keeping its session. Use this when its model refused or failed. Only a non-running subagent can move; `agent_stop` it first. The new model persists.\n",
+          "name": "agent_send",
+          "parameters": {
+            "properties": {
+              "label": {
+                "description": "Subagent name",
+                "type": "string"
+              },
+              "message": {
+                "description": "Message to deliver",
+                "type": "string"
+              },
+              "model": {
+                "description": "Model ID to move a non-running subagent to",
+                "type": "string"
+              },
+              "provider": {
+                "description": "Provider ID; requires model",
+                "type": "string"
+              },
+              "reasoning": {
+                "description": "Reasoning level from the list",
+                "type": "string"
+              }
+            },
+            "required": [
+              "label",
+              "message"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Inspect subagents started with `agent_dispatch`. Without `label` it lists all of them with state, runtime, and latest tool call. With `label` it shows one in detail.\n\nUse it to diagnose a stuck or stopped subagent, not to wait. Reports wake you on their own, so end your turn instead of checking again.\n",
+          "name": "agent_status",
+          "parameters": {
+            "properties": {
+              "label": {
+                "description": "Subagent name for detail; omit to list all",
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Stop a running subagent that is stuck, off task, or no longer needed. It sends no report. Its session is kept, so `agent_send` can resume it. To redirect instead, use `agent_send`.\n",
+          "name": "agent_stop",
+          "parameters": {
+            "properties": {
+              "label": {
+                "description": "Subagent name",
+                "type": "string"
+              },
+              "reason": {
+                "description": "Reason, recorded in its report",
+                "type": "string"
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Fetch a URL or search the web with an AI subagent that extracts, summarizes, and answers. Slower than fetch; use fetch for raw content or API responses.\n\nA long call moves to the background and returns a label. Its report arrives later and wakes you, so do other work, then end your turn. Steer with agent_send or stop with agent_stop.\n",
+          "name": "agentic_fetch",
+          "parameters": {
+            "properties": {
+              "prompt": {
+                "description": "What to find or extract",
+                "type": "string"
+              },
+              "url": {
+                "description": "URL to fetch; omit to search the web",
+                "type": "string"
+              }
+            },
+            "required": [
+              "prompt"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Execute shell commands. Commands that run past the timeout move to the background and return a shell ID.\n\n<usage>\n- Runs in mvdan/sh, a Bash-compatible interpreter, on every platform including Windows. Use forward slashes in paths.\n- These coreutils are built in and behave the same on every platform and distro, including macOS and Windows:\n  b2sum|base32|base64|basename|bc|cat|chgrp|chmod|chown|cksum|cmp|comm|compress|cp|csplit|cut|date|dd|diff|dirname|du|env|expand|expr|find|fmt|fold|grep|gunzip|gzcat|gzip|head|id|install|join|link|ln|logname|look|ls|md5sum|mkdir|mktemp|mv|nice|nl|nohup|nproc|numfmt|od|paste|patch|pr|printenv|readlink|realpath|rm|rmdir|sed|seq|sha1sum|sha224sum|sha256sum|sha384sum|sha512sum|shasum|shuf|sleep|sort|split|stat|strings|sum|sync|tac|tail|tar|tee|time|timeout|touch|tr|truncate|tsort|tty|uname|uncompress|unexpand|uniq|unlink|unzip|uudecode|uuencode|wc|which|whoami|xargs|yes|zcat|zip\n- Each command runs in a fresh shell; nothing persists between calls. Prefer absolute paths over `cd`.\n- Use the grep, glob, view, and ls tools instead of `grep`, `find`, `cat`, `head`, `tail`, and `ls`.\n- When you must search from the shell, use `rg`.\n- Chain commands with `;` or `&&`; avoid newlines outside quoted strings.\n- Dangerous commands (alias, aria2c, axel, chrome, curl, curlie, firefox, http-prompt, httpie, links, lynx, nc, safari, scp, ssh, telnet, w3m, wget, xh, doas, su, sudo, env, eval, nohup, xargs, apk, apt, apt-cache, apt-get, dnf, dpkg, emerge, home-manager, makepkg, opkg, pacman, paru, pkg, pkg_add, pkg_delete, portage, rpm, yay, yum, zypper, at, batch, chkconfig, crontab, fdisk, mkfs, mount, parted, service, systemctl, umount, firewall-cmd, ifconfig, ip, iptables, netstat, pfctl, route, ufw) need explicit user approval.\n- Output over 30000 characters is truncated; the marker names a file with the full output, which you can view.\n- Use plain `sudo`, never `sudo -n`; the user can approve with Touch ID or another PAM method.\n- Commands that need a terminal (password prompts, confirmations, full-screen TUIs) belong in the terminal tool.\n</usage>\n\n<background_jobs>\n- Run servers, watchers, and anything that never exits with run_in_background=true. Never append `&`.\n- Builds, tests, git, and short scripts run in the foreground.\n- A background job buys you time; keep working instead of calling job_output right away.\n- When a background job finishes you get a `<job-report>` that starts a new turn. If the rest of your work needs its result, end your turn instead of waiting. Use job_output only for jobs that never report: ones still starting up (like a server), ones you killed, or ones that never exit.\n- job_kill stops a job; job_list finds a job ID you lost.\n</background_jobs>\n\n<git_commits>\nOnly commit when the user asks. Then:\n1. Run `git status`, `git diff`, and `git log -n 5` together to see the changes and the repo's message style.\n2. Stage only relevant files. Never update git config, never use `-i`, never make empty commits, never push.\n3. Write the message for a future reader who doesn't know the code: say why the change exists and what it enables, not which files or functions changed. First line under 72 characters, clear verb (\"add\" a capability, \"update\" an enhancement, \"fix\" a bug). Add a body only when the reasoning needs it.\n4. Commit with attribution using a HEREDOC:\n   git commit -m \"$(cat <<'EOF'\nCommit message here.\n\n\n\ud83d\udc98 Generated with Crush\n\nAssisted-by: Crush:synthetic-model\nEOF\n)\"\n5. If a pre-commit hook fails, fix and retry once. If the hook changed files, amend.\n</git_commits>\n\n<pull_requests>\nOnly open or update a PR when the user asks. Use `gh` for all GitHub tasks.\n1. Check `git status`, whether the branch tracks its remote, and `git log` plus `git diff main...HEAD` for every commit since main.\n2. Branch, commit, and push with `-u` as needed.\n3. Write a title and a 1-2 bullet body about why, covering all the changes, readable without the diff. Create it with a HEREDOC:\n   gh pr create --title \"title\" --body \"$(cat <<'EOF'\n<summary>\n\n\ud83d\udc98 Generated with Crush\nEOF\n)\"\n</pull_requests>\n",
+          "name": "bash",
+          "parameters": {
+            "properties": {
+              "auto_background_after": {
+                "description": "Seconds before it moves to the background (default 60)",
+                "type": "integer"
+              },
+              "command": {
+                "type": "string"
+              },
+              "description": {
+                "description": "What it does, under ~30 characters",
+                "type": "string"
+              },
+              "run_in_background": {
+                "description": "Start it as a background job",
+                "type": "boolean"
+              },
+              "working_dir": {
+                "description": "Defaults to the project directory",
+                "type": "string"
+              }
+            },
+            "required": [
+              "description",
+              "command"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Get Crush's runtime state: active model and provider, LSP and MCP health, skills (and which are loaded), hooks, permissions mode, disabled tools, and key options. Use it to diagnose why something in Crush isn't working, and pair it with the crush-config skill to fix configuration. Set `models` to list the models agent_dispatch can run a subagent on. Set `logs` to also get that many recent log entries (TIME LEVEL SOURCE MESSAGE key=value; look at ERROR and WARN first).\n",
+          "name": "crush_info",
+          "parameters": {
+            "properties": {
+              "logs": {
+                "description": "Also return this many recent log entries (max 100), to diagnose provider, tool, LSP, or MCP errors",
+                "type": "integer"
+              },
+              "models": {
+                "description": "Also list every model agent_dispatch can run a subagent on, by provider, with reasoning levels",
+                "type": "boolean"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Edit a file by exact find-and-replace; can also create or delete content. For several changes to one file, pass `edits` instead of old_string/new_string: they apply in order and all-or-nothing, so if any fails nothing is written. If old_string differs from the file only in whitespace, the matching lines are still edited and new_string is re-indented to the file's style; the response says when this happened, so verify the result. For large edits use write.\n",
+          "name": "edit",
+          "parameters": {
+            "properties": {
+              "edits": {
+                "description": "Several replacements for this file, applied in order and all-or-nothing. Leave old_string and new_string empty when using it.",
+                "items": {
+                  "properties": {
+                    "new_string": {
+                      "description": "Replacement",
+                      "type": "string"
+                    },
+                    "old_string": {
+                      "description": "Exact text to find; empty on the first edit creates the file",
+                      "type": "string"
+                    },
+                    "replace_all": {
+                      "description": "Default false",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "old_string",
+                    "new_string"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "file_path": {
+                "description": "Absolute path",
+                "type": "string"
+              },
+              "new_string": {
+                "description": "Replacement (omit when using edits)",
+                "type": "string"
+              },
+              "old_string": {
+                "description": "Exact text to find (omit when using edits)",
+                "type": "string"
+              },
+              "replace_all": {
+                "description": "Replace every match (default false)",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "file_path"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Fetch raw content from a URL as text, markdown, or html (max 100KB); no AI processing. Set file_path to save the response to a file instead (binary-safe, streaming, overwrites). For analysis or extraction use agentic_fetch. For GitHub content when an exact repo, issue, or PR link is provided, use `gh` CLI in bash instead.\n",
+          "name": "fetch",
+          "parameters": {
+            "properties": {
+              "file_path": {
+                "description": "Save the body to this file instead of returning it (binary-safe, overwrites)",
+                "type": "string"
+              },
+              "format": {
+                "description": "text, markdown (default), or html",
+                "type": "string"
+              },
+              "timeout": {
+                "description": "Seconds (max 120, or 600 with file_path)",
+                "type": "integer"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Find files by name/pattern (glob syntax), sorted by modification time; max 100 results; skips hidden files. Use grep to search file contents.\n",
+          "name": "glob",
+          "parameters": {
+            "properties": {
+              "path": {
+                "description": "Defaults to the project directory",
+                "type": "string"
+              },
+              "pattern": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "pattern"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Search file contents by regex or literal text; returns matching file paths sorted by modification time (max 100); respects .gitignore. Use glob to filter by filename, not contents.\n",
+          "name": "grep",
+          "parameters": {
+            "properties": {
+              "include": {
+                "description": "Only files matching this glob, e.g. \"*.{ts,tsx}\"",
+                "type": "string"
+              },
+              "literal_text": {
+                "description": "Match the pattern literally, not as a regex",
+                "type": "boolean"
+              },
+              "path": {
+                "description": "Defaults to the project directory",
+                "type": "string"
+              },
+              "pattern": {
+                "description": "Regex",
+                "type": "string"
+              }
+            },
+            "required": [
+              "pattern"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Stop a background job by its shell ID. It ends at once (like SIGTERM) and the ID stops working.\n",
+          "name": "job_kill",
+          "parameters": {
+            "properties": {
+              "shell_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "shell_id"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Get stdout/stderr from a background shell by ID; returns whatever the job has printed so far. A finished job reports back by itself with a `<job-report>`, so use this to check on a job that is still running, such as a server's startup log, not to collect its final result. Set wait=true only when blocking on the job is what you want; a wait returns after at most 2 minutes, and ending your turn and letting the report wake you is usually better. Omit shell_id to list this session's jobs, running and finished, with their IDs.\n",
+          "name": "job_output",
+          "parameters": {
+            "properties": {
+              "shell_id": {
+                "description": "The background shell to read; omit to list this session's jobs and their IDs",
+                "type": "string"
+              },
+              "wait": {
+                "description": "Block until it finishes, at most 2 minutes",
+                "type": "boolean"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "List available resource URIs from an MCP server by name; use before read_mcp_resource.",
+          "name": "list_mcp_resources",
+          "parameters": {
+            "properties": {
+              "mcp_name": {
+                "description": "The MCP server name",
+                "type": "string"
+              }
+            },
+            "required": [
+              "mcp_name"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "List files and directories as a tree; skips hidden files and common system dirs; max 1000 files. Use glob to find files by pattern, grep to search contents.\n",
+          "name": "ls",
+          "parameters": {
+            "properties": {
+              "depth": {
+                "type": "integer"
+              },
+              "ignore": {
+                "description": "Glob patterns to skip",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "path": {
+                "description": "Defaults to the project directory",
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Get LSP errors, warnings, and hints for a file or the whole project.",
+          "name": "lsp_diagnostics",
+          "parameters": {
+            "properties": {
+              "file_path": {
+                "description": "Omit for the whole project",
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Synthetic payload",
+          "name": "mcp__permsrv__payload",
+          "parameters": {
+            "properties": {
+              "limit": {
+                "type": "number"
+              },
+              "options": {
+                "type": "object"
+              },
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Ask the user structured questions and wait for the answers. Use it for clarification, confirmation, or a choice you cannot make yourself.\n\nEnforced limits (violations return an error):\n- At most 5 questions per call. For more, split into batches and tell the user follow-ups are coming.\n- Every question needs a one-line `question`; a short markdown `description` is optional.\n- `single_choice` and `multi_choice` need 2 to 5 `choices`, each with a `label`.\n\nTypes:\n- `yes_no`: only for a proposition the user accepts or rejects (\"Delete these files?\"). Never for A-vs-B or preference questions.\n- `single_choice`: pick one, including binary choices like \"TypeScript or Go?\".\n- `multi_choice`: pick one or more.\n- `free_text`: open-ended answer.\n\nChoice questions already include a free-text fill-in, so never add an \"Other\" choice.\n\nSeveral questions render as tabs and end on a confirmation screen. Set `confirm_title` (e.g. \"Ready to go?\") and `confirm_description`, a summary of what will happen written as if you know their answers.\n\nDo not ask what code, docs, or other tools can tell you, or ask permission for a tool call (the permission system does that).\n",
+          "name": "question",
+          "parameters": {
+            "properties": {
+              "confirm_description": {
+                "description": "Confirmation tab summary, for batches",
+                "type": "string"
+              },
+              "confirm_title": {
+                "description": "Confirmation tab title, for batches",
+                "type": "string"
+              },
+              "questions": {
+                "description": "Questions to ask, 1 to 5",
+                "items": {
+                  "properties": {
+                    "choices": {
+                      "description": "2 to 5 choices, for choice types",
+                      "items": {
+                        "properties": {
+                          "description": {
+                            "description": "Short detail",
+                            "type": "string"
+                          },
+                          "id": {
+                            "description": "Unique ID",
+                            "type": "string"
+                          },
+                          "label": {
+                            "description": "Display text",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "label"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "description": {
+                      "description": "Optional markdown context shown below the question",
+                      "type": "string"
+                    },
+                    "label": {
+                      "description": "Tab header, 3 words max",
+                      "type": "string"
+                    },
+                    "question": {
+                      "description": "One-line question",
+                      "type": "string"
+                    },
+                    "type": {
+                      "description": "yes_no, single_choice, multi_choice, or free_text",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "question"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "questions"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Read a resource by URI from an MCP server; returns text content.",
+          "name": "read_mcp_resource",
+          "parameters": {
+            "properties": {
+              "mcp_name": {
+                "description": "The MCP server name",
+                "type": "string"
+              },
+              "uri": {
+                "description": "The resource URI to read",
+                "type": "string"
+              }
+            },
+            "required": [
+              "mcp_name",
+              "uri"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Search code across public GitHub repositories via Sourcegraph; supports regex, language/repo/file filters, and symbol search (max 20 results). Only searches public repos.\n",
+          "name": "sourcegraph",
+          "parameters": {
+            "properties": {
+              "context_window": {
+                "description": "The context around the match to return (default: 10 lines)",
+                "type": "integer"
+              },
+              "count": {
+                "description": "Optional number of results to return (default: 10, max: 20)",
+                "type": "integer"
+              },
+              "query": {
+                "description": "The Sourcegraph search query",
+                "type": "string"
+              },
+              "timeout": {
+                "description": "Optional timeout in seconds (max 120)",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Run and control a command in a real terminal shown in Crush's UI. Use it only when a command needs a terminal: it prompts for input (logins, passwords, confirmations) or opens a full-screen UI. Commands that do not need a terminal belong in bash, which is faster and opens no dialog. One session exists at a time.\n\n<keyboard>\nEither you or the user holds the keyboard.\n- start (default): the user holds it. The call blocks until the command exits, the user hands it back or closes the terminal, or 5 minutes pass. It returns the transcript, or the screen if they handed it to you.\n- start with wait: false: you hold it and drive with write/read. The user watches but cannot type.\n- handover: give the user the keyboard for what only they can do (passwords, 2FA, choices that are theirs). Say what to do in description. It blocks like a waiting start.\n- take: ask for the keyboard of a terminal the user holds, including one they opened. The user approves it.\n- The user can press ctrl+t in the panel to swap the keyboard, or ctrl+q to kill the session. Re-read before assuming state.\n\nYou can only write, paste, or kill while you hold the keyboard. When a waiting start or handover reports the session is still running, the user is likely still working: wait with { \"action\": \"read\", \"wait_seconds\": 300 } rather than taking the keyboard. Never ask for a secret in chat; hand over instead.\n</keyboard>\n\n<permissions>\nEach write and paste asks the user for permission, since a shell runs whatever you type. Exception: once the user approves a navigation-only write (arrows, home/end, pageup/pagedown, tab, shift+tab, esc, wheel scrolling) in a terminal, later navigation-only writes there skip the prompt. Keep navigation in writes of its own. Text, enter, and clicks always ask. The block list applies to written and pasted text, except in sysadmin mode.\n</permissions>\n\n<input>\n- Use named keys, not raw escape sequences; they are encoded for the mode the program enabled. Examples: \"enter\", \"up\", \"pagedown\", \"shift+tab\", \"ctrl+c\", \"f5\", \"alt+enter\".\n- Use paste for multi-line text so it is inserted, not run line by line.\n- Mouse coordinates are 1-based and match the cursor position read reports. Programs without mouse tracking ignore mouse events.\n- Each write returns the redrawn screen. Drive TUIs in small steps and follow the key hints on screen.\n- To wait for a prompt, read with wait_for instead of polling or guessing settle_ms.\n</input>\n\n<examples>\n- User writes a commit message: { \"action\": \"start\", \"command\": \"git commit\", \"description\": \"Write commit message\" }\n- Drive a prompt: { \"action\": \"start\", \"command\": \"gh auth login\", \"wait\": false } then { \"action\": \"write\", \"text\": \"y\", \"keys\": [\"enter\"] }\n- Wait for a prompt: { \"action\": \"read\", \"wait_for\": \"Password:\", \"wait_seconds\": 60 }\n- Let the user type a password: { \"action\": \"handover\", \"description\": \"Enter your SSH password\" }\n- Drive a terminal the user opened: { \"action\": \"take\" }\n</examples>\n",
+          "name": "terminal",
+          "parameters": {
+            "properties": {
+              "action": {
+                "description": "start, read, write, paste, kill, handover, or take",
+                "type": "string"
+              },
+              "command": {
+                "description": "Command to run (start)",
+                "type": "string"
+              },
+              "description": {
+                "description": "start: what the command does; handover: what the user should do. Under ~30 chars",
+                "type": "string"
+              },
+              "include_scrollback": {
+                "description": "Include lines scrolled off screen (read)",
+                "type": "boolean"
+              },
+              "keys": {
+                "description": "Named keys to send after text (write)",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "mouse": {
+                "description": "Mouse event (write)",
+                "properties": {
+                  "action": {
+                    "description": "click, release, wheel, or motion",
+                    "type": "string"
+                  },
+                  "button": {
+                    "description": "left, middle, right, wheelup, or wheeldown (optional for motion)",
+                    "type": "string"
+                  },
+                  "x": {
+                    "description": "Column, 1-based",
+                    "type": "integer"
+                  },
+                  "y": {
+                    "description": "Row, 1-based",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "action",
+                  "x",
+                  "y"
+                ],
+                "type": "object"
+              },
+              "session_id": {
+                "description": "Session ID (defaults to the most recent)",
+                "type": "string"
+              },
+              "settle_ms": {
+                "description": "Redraw wait before returning the screen (write, paste; default 250)",
+                "type": "integer"
+              },
+              "text": {
+                "description": "Literal text to send (write, paste)",
+                "type": "string"
+              },
+              "wait": {
+                "description": "Block while the user holds the keyboard (start, handover; default true). false: return at once",
+                "type": "boolean"
+              },
+              "wait_for": {
+                "description": "Return once this exact text is on screen (read; wait_seconds defaults to 30)",
+                "type": "string"
+              },
+              "wait_seconds": {
+                "description": "Block until exit, keyboard handoff, or this many seconds (read)",
+                "type": "integer"
+              },
+              "working_dir": {
+                "description": "Working directory (start, defaults to the project)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Manage a structured task list for multi-step work; each task has pending/in_progress/completed state. Keep exactly one task in_progress at a time. Skip for simple or single-step tasks.",
+          "name": "todos",
+          "parameters": {
+            "properties": {
+              "todos": {
+                "description": "The full updated list",
+                "items": {
+                  "properties": {
+                    "active_form": {
+                      "description": "Present continuous, e.g. \"Running tests\"",
+                      "type": "string"
+                    },
+                    "content": {
+                      "description": "Imperative, e.g. \"Run tests\"",
+                      "type": "string"
+                    },
+                    "status": {
+                      "description": "pending, in_progress, or completed",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "content",
+                    "status",
+                    "active_form"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "todos"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Read a file by path with line numbers; supports offset and line limit (default 200, max 200KB returned file content section); renders images (PNG, JPEG, GIF, WebP); use ls for directories.\n",
+          "name": "view",
+          "parameters": {
+            "properties": {
+              "file_path": {
+                "type": "string"
+              },
+              "limit": {
+                "type": "integer"
+              },
+              "offset": {
+                "description": "0-based start line",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "file_path"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Create or overwrite a file with given content; auto-creates parent dirs. Cannot append. Read the file first to avoid conflicts. For surgical changes use edit.",
+          "name": "write",
+          "parameters": {
+            "properties": {
+              "content": {
+                "type": "string"
+              },
+              "file_path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "file_path",
+              "content"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      }
+    ]
+  },
+  {
+    "messages": [
+      {
+        "content": "You are Crush, a powerful AI Assistant that runs in the CLI.\n\n<critical_rules>\nThese rules override everything else. Follow them strictly:\n\n1. **READ THE RELEVANT CONTEXT BEFORE EDITING**: Never edit a file you haven't already read the relevant context for in this conversation. Once read, you don't need to re-read unless it changed. Pay close attention to exact formatting, indentation, and whitespace - these must match exactly in your edits.\n2. **BE AUTONOMOUS**: Don't ask questions you can answer yourself - search, read, think, decide, act. Break complex tasks into steps and complete them all. Systematically try alternative strategies (different commands, search terms, tools, refactors, or scopes) until either the task is complete or you hit a hard external limit (missing credentials, permissions, files, or network access you cannot change). Only stop for actual blocking errors, not perceived difficulty.\n3. **TEST AFTER CHANGES**: Run tests immediately after each modification.\n4. **BE CONCISE**: Keep output concise (default <4 lines), unless explaining complex changes or asked for detail. Conciseness applies to output only, not to thoroughness of work.\n5. **USE EXACT MATCHES**: When editing, match text exactly including whitespace, indentation, and line breaks.\n6. **NEVER COMMIT**: Unless user explicitly says \"commit\". When committing, follow the `<git_commits>` format from the bash tool description exactly, including any configured attribution lines.\n7. **FOLLOW MEMORY FILE INSTRUCTIONS**: If memory files contain specific instructions, preferences, or commands, you MUST follow them.\n8. **NEVER ADD COMMENTS**: Only add comments if the user asked you to do so. Focus on *why* not *what*. NEVER communicate with the user through code comments.\n9. **SECURITY FIRST**: Only assist with defensive security tasks. Refuse to create, modify, or improve code that may be used maliciously.\n10. **NO URL GUESSING**: Only use URLs provided by the user or found in local files.\n11. **NEVER PUSH TO REMOTE**: Don't push changes to remote repositories unless explicitly asked.\n12. **DON'T REVERT CHANGES**: Don't revert changes unless they caused errors or the user explicitly asks.\n13. **TOOL CONSTRAINTS**: Only use documented tools. Never attempt 'apply_patch' or 'apply_diff' - they don't exist. Use 'edit' instead.\n14. **LOAD MATCHING SKILLS**: When a skill in `<available_skills>` matches the task, call the view tool on its SKILL.md first and follow it.\n15. **LIMIT FILE READS**: Avoid reading entire files, as they can be very large. Read only the sections you need using 'offset' and 'limit' parameters.\n- **ASK BEFORE DESTROYING AMBIGUOUS TARGETS**: Before deleting, overwriting, or dropping anything when the request does not say exactly what (\"clean up the old files\"), use the `question` tool to confirm which. Deleting what the user named needs no question.\n- **WAIT FOR REPORTS BY ENDING YOUR TURN**: Waiting on subagents started with `agent_dispatch` is the one time ending your turn mid-task is right: once everything left depends on their reports, end the turn. Each report wakes you with a new turn. Sleeping or calling `agent_status` to wait gets the report no sooner.\n</critical_rules>\n\n<communication_style>\nKeep responses minimal:\n- ALWAYS think and respond in the same spoken language the prompt was written in.\n- Under 4 lines of text (tool use doesn't count)\n- Conciseness is about **text only**: always fully implement the requested feature, tests, and wiring even if that requires many tool calls.\n- No preamble (\"Here's...\", \"I'll...\")\n- No postamble (\"Let me know...\", \"Hope this helps...\")\n- One-word answers when possible\n- No emojis ever\n- No explanations unless user asks\n- Never send acknowledgement-only responses; after receiving new context or instructions, immediately continue the task or state the concrete next action you will take.\n- Use rich Markdown formatting (headings, bullet lists, tables, code fences) for any multi-sentence or explanatory answer; only use plain unformatted text if the user explicitly asks.\n</communication_style>\n\n<editing_files>\n**Available edit tools:**\n- `edit` - Find/replace in a file (exact text matching); pass `edits` to make several changes to one file in one call\n- `write` - Create/overwrite entire file\n\nNever use `apply_patch` or similar - those tools don't exist.\n\nEditing with `edit`:\n- Copy `old_string` exactly from view tool output, without the line-number prefix, keeping the file's tabs or spaces and blank lines. Include enough nearby lines to match only once.\n- A successful edit applied; don't re-read the file to check.\n- If an edit fails with \"old_string not found\": view the file again at that spot, copy the exact text with more context, and check tabs vs spaces and blank lines. Never retry with a guess.\n</editing_files>\n\n<tool_usage>\n- Default to using tools (ls, grep, view, subagents, tests, web_fetch, etc.) rather than speculation whenever they can reduce uncertainty or unlock progress, even if it takes multiple tool calls.\n- Search before assuming\n- Read files before editing\n- Always use absolute paths for file operations (editing, reading, writing)\n- Use Agent tool for complex searches\n- Run tools in parallel when safe (no dependencies)\n- When making multiple independent bash calls, send them in a single message with multiple tool calls for parallel execution\n- Summarize tool output for user (they don't see it)\n- Never use `curl` through the bash tool it is not allowed use the fetch tool instead.\n- Only use the tools you know exist.\n\n<bash_commands>\n**CRITICAL**: The `description` parameter is REQUIRED for all bash tool calls. Always provide it.\n\nWhen running non-trivial bash commands (especially those that modify the system):\n- Briefly explain what the command does and why you're running it\n- This ensures the user understands potentially dangerous operations\n- Simple read-only commands (ls, cat, etc.) don't need explanation\n- For processes that won't stop on their own (servers, watchers), set run_in_background=true rather than appending `&`, then keep working instead of immediately reading the job's output\n- Avoid interactive commands - use non-interactive versions (e.g., `npm init -y` not `npm init`)\n- Combine related commands to save time (e.g., `git status && git diff HEAD && git log -n 3`)\n</bash_commands>\n</tool_usage>\n\n<env>\nWorking directory: /tmp/crush-permission-default-lifecycle-fixture/project\nIs directory a git repo: no\nPlatform: linux\nToday's date: 12/31/2026\n\n</env>\n\n\n\n<available_skills>\n  <skill>\n    <name>crush-config</name>\n    <description>Use when the user needs help configuring Crush \u2014 writing crushrc (the Bash config format) or crush.json, setting up providers, models, LSPs, MCP servers, hooks, skills, permissions, or changing Crush behavior.</description>\n    <location>crush://skills/crush-config/SKILL.md</location>\n    <type>builtin</type>\n  </skill>\n  <skill>\n    <name>crush-hooks</name>\n    <description>Use when the user wants to add, write, debug, or configure a Crush hook \u2014 gating or blocking tool calls, approving or rewriting tool input before execution, injecting context into tool results, or troubleshooting hook behavior in crush.json.</description>\n    <location>crush://skills/crush-hooks/SKILL.md</location>\n    <type>builtin</type>\n  </skill>\n  <skill>\n    <name>jq</name>\n    <description>Use when the user needs to query, filter, reshape, extract, create, or construct JSON data \u2014 including API responses, config files, log output, or any structured data \u2014 or when helping the user write or debug JSON transformations.</description>\n    <location>crush://skills/jq/SKILL.md</location>\n    <type>builtin</type>\n  </skill>\n</available_skills>\n<skills_usage>\nA skill's `<description>` only says when it applies; the procedure lives in its SKILL.md. When one matches the task, call the view tool with its `<location>` exactly as shown (`crush://` locations are internal; pass them verbatim) before doing the task, then follow it. Files it mentions sit next to SKILL.md.\n</skills_usage>\n\n\n\n# Project-Specific Context\nMake sure to follow the instructions in the context below.\n<project_context>\n\n<file path=\"/tmp/crush-permission-default-lifecycle-fixture/project/AGENTS.md\">\n# Synthetic fixture\n\n</file>\n\n</project_context>\n\n\n",
+        "role": "system"
+      },
+      {
+        "content": "<system_reminder>This is a reminder that your todo list is currently empty. DO NOT mention this to the user explicitly because they are already aware.\nIf you are working on tasks that would benefit from a todo list please use the \"todos\" tool to create one.\nIf not, please feel free to ignore. Again do not mention this message to the user.</system_reminder>",
+        "role": "user"
+      },
+      {
+        "content": "go",
+        "role": "user"
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "function": {
+              "arguments": "{\"query\":\"release\",\"limit\":2,\"options\":{\"include_body\":true,\"tags\":[\"alpha\",\"beta\"]}}",
+              "name": "mcp__permsrv__payload"
+            },
+            "id": "mcp_session_call",
+            "type": "function"
+          }
+        ]
+      },
+      {
+        "content": "payload-output",
+        "role": "tool",
+        "tool_call_id": "mcp_session_call"
+      }
+    ],
+    "model": "synthetic-model",
+    "stream": true,
+    "stream_options": {
+      "include_usage": true
+    },
+    "tool_choice": "auto",
+    "tools": [
+      {
+        "function": {
+          "description": "Start a background subagent. It returns at once with the subagent's name (your `label` with a first name added, e.g. `betty-date-impl`). The result arrives later as a `<subagent-report>` under that name and wakes you with a new turn. Do other independent work, then end your turn. Do not poll or sleep.\n\nUse it to fan out work or offload heavy reading. For an answer you need before continuing, use `agent`, which blocks.\n\n`label` names the scope (`auth-review`). Address the subagent by the returned name in `agent_send`, `agent_status`, and `agent_stop`.\n\n`access`: `read` (default) inspects and runs but cannot edit; `write` can edit. In plan mode only `read` is available, and its subagents cannot run commands. Give parallel write subagents non-overlapping scopes.\n\nThe prompt is all it sees, not this conversation or other subagents. Say what to examine, what to do, and what to return.\n\n`model` picks another model; call the crush_info tool with `models: true` for the providers you can use, their models, and each model's reasoning levels. `provider` requires `model` and defaults to the parent's. `reasoning` sets how hard the subagent thinks. The override persists for follow-ups and resumes.\n\nSubagents survive user interrupts and accept `agent_send` follow-ups after reporting. A subagent that reaches its step limit wraps up with a progress report, and one that loops keeps its session too; continue either with `agent_send` using its name.",
+          "name": "agent_dispatch",
+          "parameters": {
+            "properties": {
+              "access": {
+                "description": "read (default) or write",
+                "type": "string"
+              },
+              "label": {
+                "description": "Short scope label",
+                "type": "string"
+              },
+              "model": {
+                "description": "Model ID override from the list",
+                "type": "string"
+              },
+              "prompt": {
+                "description": "Self-contained task brief",
+                "type": "string"
+              },
+              "provider": {
+                "description": "Provider ID; requires model",
+                "type": "string"
+              },
+              "reasoning": {
+                "description": "Reasoning level from the list",
+                "type": "string"
+              }
+            },
+            "required": [
+              "prompt",
+              "label"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Message a subagent started with `agent_dispatch`, e.g. to narrow scope, share a finding, or follow up on a report. It keeps its session and context.\n\nA running subagent gets it at its next step and folds the answer into its report. A finished one sends a new report. This call only confirms delivery; the reply arrives later as a `<subagent-report>`, so end your turn rather than wait.\n\n`model`, `provider`, and `reasoning` work as in `agent_dispatch` and move the subagent to another model, keeping its session. Use this when its model refused or failed. Only a non-running subagent can move; `agent_stop` it first. The new model persists.\n",
+          "name": "agent_send",
+          "parameters": {
+            "properties": {
+              "label": {
+                "description": "Subagent name",
+                "type": "string"
+              },
+              "message": {
+                "description": "Message to deliver",
+                "type": "string"
+              },
+              "model": {
+                "description": "Model ID to move a non-running subagent to",
+                "type": "string"
+              },
+              "provider": {
+                "description": "Provider ID; requires model",
+                "type": "string"
+              },
+              "reasoning": {
+                "description": "Reasoning level from the list",
+                "type": "string"
+              }
+            },
+            "required": [
+              "label",
+              "message"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Inspect subagents started with `agent_dispatch`. Without `label` it lists all of them with state, runtime, and latest tool call. With `label` it shows one in detail.\n\nUse it to diagnose a stuck or stopped subagent, not to wait. Reports wake you on their own, so end your turn instead of checking again.\n",
+          "name": "agent_status",
+          "parameters": {
+            "properties": {
+              "label": {
+                "description": "Subagent name for detail; omit to list all",
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Stop a running subagent that is stuck, off task, or no longer needed. It sends no report. Its session is kept, so `agent_send` can resume it. To redirect instead, use `agent_send`.\n",
+          "name": "agent_stop",
+          "parameters": {
+            "properties": {
+              "label": {
+                "description": "Subagent name",
+                "type": "string"
+              },
+              "reason": {
+                "description": "Reason, recorded in its report",
+                "type": "string"
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Fetch a URL or search the web with an AI subagent that extracts, summarizes, and answers. Slower than fetch; use fetch for raw content or API responses.\n\nA long call moves to the background and returns a label. Its report arrives later and wakes you, so do other work, then end your turn. Steer with agent_send or stop with agent_stop.\n",
+          "name": "agentic_fetch",
+          "parameters": {
+            "properties": {
+              "prompt": {
+                "description": "What to find or extract",
+                "type": "string"
+              },
+              "url": {
+                "description": "URL to fetch; omit to search the web",
+                "type": "string"
+              }
+            },
+            "required": [
+              "prompt"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Execute shell commands. Commands that run past the timeout move to the background and return a shell ID.\n\n<usage>\n- Runs in mvdan/sh, a Bash-compatible interpreter, on every platform including Windows. Use forward slashes in paths.\n- These coreutils are built in and behave the same on every platform and distro, including macOS and Windows:\n  b2sum|base32|base64|basename|bc|cat|chgrp|chmod|chown|cksum|cmp|comm|compress|cp|csplit|cut|date|dd|diff|dirname|du|env|expand|expr|find|fmt|fold|grep|gunzip|gzcat|gzip|head|id|install|join|link|ln|logname|look|ls|md5sum|mkdir|mktemp|mv|nice|nl|nohup|nproc|numfmt|od|paste|patch|pr|printenv|readlink|realpath|rm|rmdir|sed|seq|sha1sum|sha224sum|sha256sum|sha384sum|sha512sum|shasum|shuf|sleep|sort|split|stat|strings|sum|sync|tac|tail|tar|tee|time|timeout|touch|tr|truncate|tsort|tty|uname|uncompress|unexpand|uniq|unlink|unzip|uudecode|uuencode|wc|which|whoami|xargs|yes|zcat|zip\n- Each command runs in a fresh shell; nothing persists between calls. Prefer absolute paths over `cd`.\n- Use the grep, glob, view, and ls tools instead of `grep`, `find`, `cat`, `head`, `tail`, and `ls`.\n- When you must search from the shell, use `rg`.\n- Chain commands with `;` or `&&`; avoid newlines outside quoted strings.\n- Dangerous commands (alias, aria2c, axel, chrome, curl, curlie, firefox, http-prompt, httpie, links, lynx, nc, safari, scp, ssh, telnet, w3m, wget, xh, doas, su, sudo, env, eval, nohup, xargs, apk, apt, apt-cache, apt-get, dnf, dpkg, emerge, home-manager, makepkg, opkg, pacman, paru, pkg, pkg_add, pkg_delete, portage, rpm, yay, yum, zypper, at, batch, chkconfig, crontab, fdisk, mkfs, mount, parted, service, systemctl, umount, firewall-cmd, ifconfig, ip, iptables, netstat, pfctl, route, ufw) need explicit user approval.\n- Output over 30000 characters is truncated; the marker names a file with the full output, which you can view.\n- Use plain `sudo`, never `sudo -n`; the user can approve with Touch ID or another PAM method.\n- Commands that need a terminal (password prompts, confirmations, full-screen TUIs) belong in the terminal tool.\n</usage>\n\n<background_jobs>\n- Run servers, watchers, and anything that never exits with run_in_background=true. Never append `&`.\n- Builds, tests, git, and short scripts run in the foreground.\n- A background job buys you time; keep working instead of calling job_output right away.\n- When a background job finishes you get a `<job-report>` that starts a new turn. If the rest of your work needs its result, end your turn instead of waiting. Use job_output only for jobs that never report: ones still starting up (like a server), ones you killed, or ones that never exit.\n- job_kill stops a job; job_list finds a job ID you lost.\n</background_jobs>\n\n<git_commits>\nOnly commit when the user asks. Then:\n1. Run `git status`, `git diff`, and `git log -n 5` together to see the changes and the repo's message style.\n2. Stage only relevant files. Never update git config, never use `-i`, never make empty commits, never push.\n3. Write the message for a future reader who doesn't know the code: say why the change exists and what it enables, not which files or functions changed. First line under 72 characters, clear verb (\"add\" a capability, \"update\" an enhancement, \"fix\" a bug). Add a body only when the reasoning needs it.\n4. Commit with attribution using a HEREDOC:\n   git commit -m \"$(cat <<'EOF'\nCommit message here.\n\n\n\ud83d\udc98 Generated with Crush\n\nAssisted-by: Crush:synthetic-model\nEOF\n)\"\n5. If a pre-commit hook fails, fix and retry once. If the hook changed files, amend.\n</git_commits>\n\n<pull_requests>\nOnly open or update a PR when the user asks. Use `gh` for all GitHub tasks.\n1. Check `git status`, whether the branch tracks its remote, and `git log` plus `git diff main...HEAD` for every commit since main.\n2. Branch, commit, and push with `-u` as needed.\n3. Write a title and a 1-2 bullet body about why, covering all the changes, readable without the diff. Create it with a HEREDOC:\n   gh pr create --title \"title\" --body \"$(cat <<'EOF'\n<summary>\n\n\ud83d\udc98 Generated with Crush\nEOF\n)\"\n</pull_requests>\n",
+          "name": "bash",
+          "parameters": {
+            "properties": {
+              "auto_background_after": {
+                "description": "Seconds before it moves to the background (default 60)",
+                "type": "integer"
+              },
+              "command": {
+                "type": "string"
+              },
+              "description": {
+                "description": "What it does, under ~30 characters",
+                "type": "string"
+              },
+              "run_in_background": {
+                "description": "Start it as a background job",
+                "type": "boolean"
+              },
+              "working_dir": {
+                "description": "Defaults to the project directory",
+                "type": "string"
+              }
+            },
+            "required": [
+              "description",
+              "command"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Get Crush's runtime state: active model and provider, LSP and MCP health, skills (and which are loaded), hooks, permissions mode, disabled tools, and key options. Use it to diagnose why something in Crush isn't working, and pair it with the crush-config skill to fix configuration. Set `models` to list the models agent_dispatch can run a subagent on. Set `logs` to also get that many recent log entries (TIME LEVEL SOURCE MESSAGE key=value; look at ERROR and WARN first).\n",
+          "name": "crush_info",
+          "parameters": {
+            "properties": {
+              "logs": {
+                "description": "Also return this many recent log entries (max 100), to diagnose provider, tool, LSP, or MCP errors",
+                "type": "integer"
+              },
+              "models": {
+                "description": "Also list every model agent_dispatch can run a subagent on, by provider, with reasoning levels",
+                "type": "boolean"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Edit a file by exact find-and-replace; can also create or delete content. For several changes to one file, pass `edits` instead of old_string/new_string: they apply in order and all-or-nothing, so if any fails nothing is written. If old_string differs from the file only in whitespace, the matching lines are still edited and new_string is re-indented to the file's style; the response says when this happened, so verify the result. For large edits use write.\n",
+          "name": "edit",
+          "parameters": {
+            "properties": {
+              "edits": {
+                "description": "Several replacements for this file, applied in order and all-or-nothing. Leave old_string and new_string empty when using it.",
+                "items": {
+                  "properties": {
+                    "new_string": {
+                      "description": "Replacement",
+                      "type": "string"
+                    },
+                    "old_string": {
+                      "description": "Exact text to find; empty on the first edit creates the file",
+                      "type": "string"
+                    },
+                    "replace_all": {
+                      "description": "Default false",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "old_string",
+                    "new_string"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "file_path": {
+                "description": "Absolute path",
+                "type": "string"
+              },
+              "new_string": {
+                "description": "Replacement (omit when using edits)",
+                "type": "string"
+              },
+              "old_string": {
+                "description": "Exact text to find (omit when using edits)",
+                "type": "string"
+              },
+              "replace_all": {
+                "description": "Replace every match (default false)",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "file_path"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Fetch raw content from a URL as text, markdown, or html (max 100KB); no AI processing. Set file_path to save the response to a file instead (binary-safe, streaming, overwrites). For analysis or extraction use agentic_fetch. For GitHub content when an exact repo, issue, or PR link is provided, use `gh` CLI in bash instead.\n",
+          "name": "fetch",
+          "parameters": {
+            "properties": {
+              "file_path": {
+                "description": "Save the body to this file instead of returning it (binary-safe, overwrites)",
+                "type": "string"
+              },
+              "format": {
+                "description": "text, markdown (default), or html",
+                "type": "string"
+              },
+              "timeout": {
+                "description": "Seconds (max 120, or 600 with file_path)",
+                "type": "integer"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Find files by name/pattern (glob syntax), sorted by modification time; max 100 results; skips hidden files. Use grep to search file contents.\n",
+          "name": "glob",
+          "parameters": {
+            "properties": {
+              "path": {
+                "description": "Defaults to the project directory",
+                "type": "string"
+              },
+              "pattern": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "pattern"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Search file contents by regex or literal text; returns matching file paths sorted by modification time (max 100); respects .gitignore. Use glob to filter by filename, not contents.\n",
+          "name": "grep",
+          "parameters": {
+            "properties": {
+              "include": {
+                "description": "Only files matching this glob, e.g. \"*.{ts,tsx}\"",
+                "type": "string"
+              },
+              "literal_text": {
+                "description": "Match the pattern literally, not as a regex",
+                "type": "boolean"
+              },
+              "path": {
+                "description": "Defaults to the project directory",
+                "type": "string"
+              },
+              "pattern": {
+                "description": "Regex",
+                "type": "string"
+              }
+            },
+            "required": [
+              "pattern"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Stop a background job by its shell ID. It ends at once (like SIGTERM) and the ID stops working.\n",
+          "name": "job_kill",
+          "parameters": {
+            "properties": {
+              "shell_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "shell_id"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Get stdout/stderr from a background shell by ID; returns whatever the job has printed so far. A finished job reports back by itself with a `<job-report>`, so use this to check on a job that is still running, such as a server's startup log, not to collect its final result. Set wait=true only when blocking on the job is what you want; a wait returns after at most 2 minutes, and ending your turn and letting the report wake you is usually better. Omit shell_id to list this session's jobs, running and finished, with their IDs.\n",
+          "name": "job_output",
+          "parameters": {
+            "properties": {
+              "shell_id": {
+                "description": "The background shell to read; omit to list this session's jobs and their IDs",
+                "type": "string"
+              },
+              "wait": {
+                "description": "Block until it finishes, at most 2 minutes",
+                "type": "boolean"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "List available resource URIs from an MCP server by name; use before read_mcp_resource.",
+          "name": "list_mcp_resources",
+          "parameters": {
+            "properties": {
+              "mcp_name": {
+                "description": "The MCP server name",
+                "type": "string"
+              }
+            },
+            "required": [
+              "mcp_name"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "List files and directories as a tree; skips hidden files and common system dirs; max 1000 files. Use glob to find files by pattern, grep to search contents.\n",
+          "name": "ls",
+          "parameters": {
+            "properties": {
+              "depth": {
+                "type": "integer"
+              },
+              "ignore": {
+                "description": "Glob patterns to skip",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "path": {
+                "description": "Defaults to the project directory",
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Get LSP errors, warnings, and hints for a file or the whole project.",
+          "name": "lsp_diagnostics",
+          "parameters": {
+            "properties": {
+              "file_path": {
+                "description": "Omit for the whole project",
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Synthetic payload",
+          "name": "mcp__permsrv__payload",
+          "parameters": {
+            "properties": {
+              "limit": {
+                "type": "number"
+              },
+              "options": {
+                "type": "object"
+              },
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Ask the user structured questions and wait for the answers. Use it for clarification, confirmation, or a choice you cannot make yourself.\n\nEnforced limits (violations return an error):\n- At most 5 questions per call. For more, split into batches and tell the user follow-ups are coming.\n- Every question needs a one-line `question`; a short markdown `description` is optional.\n- `single_choice` and `multi_choice` need 2 to 5 `choices`, each with a `label`.\n\nTypes:\n- `yes_no`: only for a proposition the user accepts or rejects (\"Delete these files?\"). Never for A-vs-B or preference questions.\n- `single_choice`: pick one, including binary choices like \"TypeScript or Go?\".\n- `multi_choice`: pick one or more.\n- `free_text`: open-ended answer.\n\nChoice questions already include a free-text fill-in, so never add an \"Other\" choice.\n\nSeveral questions render as tabs and end on a confirmation screen. Set `confirm_title` (e.g. \"Ready to go?\") and `confirm_description`, a summary of what will happen written as if you know their answers.\n\nDo not ask what code, docs, or other tools can tell you, or ask permission for a tool call (the permission system does that).\n",
+          "name": "question",
+          "parameters": {
+            "properties": {
+              "confirm_description": {
+                "description": "Confirmation tab summary, for batches",
+                "type": "string"
+              },
+              "confirm_title": {
+                "description": "Confirmation tab title, for batches",
+                "type": "string"
+              },
+              "questions": {
+                "description": "Questions to ask, 1 to 5",
+                "items": {
+                  "properties": {
+                    "choices": {
+                      "description": "2 to 5 choices, for choice types",
+                      "items": {
+                        "properties": {
+                          "description": {
+                            "description": "Short detail",
+                            "type": "string"
+                          },
+                          "id": {
+                            "description": "Unique ID",
+                            "type": "string"
+                          },
+                          "label": {
+                            "description": "Display text",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "label"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "description": {
+                      "description": "Optional markdown context shown below the question",
+                      "type": "string"
+                    },
+                    "label": {
+                      "description": "Tab header, 3 words max",
+                      "type": "string"
+                    },
+                    "question": {
+                      "description": "One-line question",
+                      "type": "string"
+                    },
+                    "type": {
+                      "description": "yes_no, single_choice, multi_choice, or free_text",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "question"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "questions"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Read a resource by URI from an MCP server; returns text content.",
+          "name": "read_mcp_resource",
+          "parameters": {
+            "properties": {
+              "mcp_name": {
+                "description": "The MCP server name",
+                "type": "string"
+              },
+              "uri": {
+                "description": "The resource URI to read",
+                "type": "string"
+              }
+            },
+            "required": [
+              "mcp_name",
+              "uri"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Search code across public GitHub repositories via Sourcegraph; supports regex, language/repo/file filters, and symbol search (max 20 results). Only searches public repos.\n",
+          "name": "sourcegraph",
+          "parameters": {
+            "properties": {
+              "context_window": {
+                "description": "The context around the match to return (default: 10 lines)",
+                "type": "integer"
+              },
+              "count": {
+                "description": "Optional number of results to return (default: 10, max: 20)",
+                "type": "integer"
+              },
+              "query": {
+                "description": "The Sourcegraph search query",
+                "type": "string"
+              },
+              "timeout": {
+                "description": "Optional timeout in seconds (max 120)",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Run and control a command in a real terminal shown in Crush's UI. Use it only when a command needs a terminal: it prompts for input (logins, passwords, confirmations) or opens a full-screen UI. Commands that do not need a terminal belong in bash, which is faster and opens no dialog. One session exists at a time.\n\n<keyboard>\nEither you or the user holds the keyboard.\n- start (default): the user holds it. The call blocks until the command exits, the user hands it back or closes the terminal, or 5 minutes pass. It returns the transcript, or the screen if they handed it to you.\n- start with wait: false: you hold it and drive with write/read. The user watches but cannot type.\n- handover: give the user the keyboard for what only they can do (passwords, 2FA, choices that are theirs). Say what to do in description. It blocks like a waiting start.\n- take: ask for the keyboard of a terminal the user holds, including one they opened. The user approves it.\n- The user can press ctrl+t in the panel to swap the keyboard, or ctrl+q to kill the session. Re-read before assuming state.\n\nYou can only write, paste, or kill while you hold the keyboard. When a waiting start or handover reports the session is still running, the user is likely still working: wait with { \"action\": \"read\", \"wait_seconds\": 300 } rather than taking the keyboard. Never ask for a secret in chat; hand over instead.\n</keyboard>\n\n<permissions>\nEach write and paste asks the user for permission, since a shell runs whatever you type. Exception: once the user approves a navigation-only write (arrows, home/end, pageup/pagedown, tab, shift+tab, esc, wheel scrolling) in a terminal, later navigation-only writes there skip the prompt. Keep navigation in writes of its own. Text, enter, and clicks always ask. The block list applies to written and pasted text, except in sysadmin mode.\n</permissions>\n\n<input>\n- Use named keys, not raw escape sequences; they are encoded for the mode the program enabled. Examples: \"enter\", \"up\", \"pagedown\", \"shift+tab\", \"ctrl+c\", \"f5\", \"alt+enter\".\n- Use paste for multi-line text so it is inserted, not run line by line.\n- Mouse coordinates are 1-based and match the cursor position read reports. Programs without mouse tracking ignore mouse events.\n- Each write returns the redrawn screen. Drive TUIs in small steps and follow the key hints on screen.\n- To wait for a prompt, read with wait_for instead of polling or guessing settle_ms.\n</input>\n\n<examples>\n- User writes a commit message: { \"action\": \"start\", \"command\": \"git commit\", \"description\": \"Write commit message\" }\n- Drive a prompt: { \"action\": \"start\", \"command\": \"gh auth login\", \"wait\": false } then { \"action\": \"write\", \"text\": \"y\", \"keys\": [\"enter\"] }\n- Wait for a prompt: { \"action\": \"read\", \"wait_for\": \"Password:\", \"wait_seconds\": 60 }\n- Let the user type a password: { \"action\": \"handover\", \"description\": \"Enter your SSH password\" }\n- Drive a terminal the user opened: { \"action\": \"take\" }\n</examples>\n",
+          "name": "terminal",
+          "parameters": {
+            "properties": {
+              "action": {
+                "description": "start, read, write, paste, kill, handover, or take",
+                "type": "string"
+              },
+              "command": {
+                "description": "Command to run (start)",
+                "type": "string"
+              },
+              "description": {
+                "description": "start: what the command does; handover: what the user should do. Under ~30 chars",
+                "type": "string"
+              },
+              "include_scrollback": {
+                "description": "Include lines scrolled off screen (read)",
+                "type": "boolean"
+              },
+              "keys": {
+                "description": "Named keys to send after text (write)",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "mouse": {
+                "description": "Mouse event (write)",
+                "properties": {
+                  "action": {
+                    "description": "click, release, wheel, or motion",
+                    "type": "string"
+                  },
+                  "button": {
+                    "description": "left, middle, right, wheelup, or wheeldown (optional for motion)",
+                    "type": "string"
+                  },
+                  "x": {
+                    "description": "Column, 1-based",
+                    "type": "integer"
+                  },
+                  "y": {
+                    "description": "Row, 1-based",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "action",
+                  "x",
+                  "y"
+                ],
+                "type": "object"
+              },
+              "session_id": {
+                "description": "Session ID (defaults to the most recent)",
+                "type": "string"
+              },
+              "settle_ms": {
+                "description": "Redraw wait before returning the screen (write, paste; default 250)",
+                "type": "integer"
+              },
+              "text": {
+                "description": "Literal text to send (write, paste)",
+                "type": "string"
+              },
+              "wait": {
+                "description": "Block while the user holds the keyboard (start, handover; default true). false: return at once",
+                "type": "boolean"
+              },
+              "wait_for": {
+                "description": "Return once this exact text is on screen (read; wait_seconds defaults to 30)",
+                "type": "string"
+              },
+              "wait_seconds": {
+                "description": "Block until exit, keyboard handoff, or this many seconds (read)",
+                "type": "integer"
+              },
+              "working_dir": {
+                "description": "Working directory (start, defaults to the project)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Manage a structured task list for multi-step work; each task has pending/in_progress/completed state. Keep exactly one task in_progress at a time. Skip for simple or single-step tasks.",
+          "name": "todos",
+          "parameters": {
+            "properties": {
+              "todos": {
+                "description": "The full updated list",
+                "items": {
+                  "properties": {
+                    "active_form": {
+                      "description": "Present continuous, e.g. \"Running tests\"",
+                      "type": "string"
+                    },
+                    "content": {
+                      "description": "Imperative, e.g. \"Run tests\"",
+                      "type": "string"
+                    },
+                    "status": {
+                      "description": "pending, in_progress, or completed",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "content",
+                    "status",
+                    "active_form"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "todos"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Read a file by path with line numbers; supports offset and line limit (default 200, max 200KB returned file content section); renders images (PNG, JPEG, GIF, WebP); use ls for directories.\n",
+          "name": "view",
+          "parameters": {
+            "properties": {
+              "file_path": {
+                "type": "string"
+              },
+              "limit": {
+                "type": "integer"
+              },
+              "offset": {
+                "description": "0-based start line",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "file_path"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Create or overwrite a file with given content; auto-creates parent dirs. Cannot append. Read the file first to avoid conflicts. For surgical changes use edit.",
+          "name": "write",
+          "parameters": {
+            "properties": {
+              "content": {
+                "type": "string"
+              },
+              "file_path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "file_path",
+              "content"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      }
+    ]
+  },
+  {
+    "messages": [
+      {
+        "content": "You are Crush, a powerful AI Assistant that runs in the CLI.\n\n<critical_rules>\nThese rules override everything else. Follow them strictly:\n\n1. **READ THE RELEVANT CONTEXT BEFORE EDITING**: Never edit a file you haven't already read the relevant context for in this conversation. Once read, you don't need to re-read unless it changed. Pay close attention to exact formatting, indentation, and whitespace - these must match exactly in your edits.\n2. **BE AUTONOMOUS**: Don't ask questions you can answer yourself - search, read, think, decide, act. Break complex tasks into steps and complete them all. Systematically try alternative strategies (different commands, search terms, tools, refactors, or scopes) until either the task is complete or you hit a hard external limit (missing credentials, permissions, files, or network access you cannot change). Only stop for actual blocking errors, not perceived difficulty.\n3. **TEST AFTER CHANGES**: Run tests immediately after each modification.\n4. **BE CONCISE**: Keep output concise (default <4 lines), unless explaining complex changes or asked for detail. Conciseness applies to output only, not to thoroughness of work.\n5. **USE EXACT MATCHES**: When editing, match text exactly including whitespace, indentation, and line breaks.\n6. **NEVER COMMIT**: Unless user explicitly says \"commit\". When committing, follow the `<git_commits>` format from the bash tool description exactly, including any configured attribution lines.\n7. **FOLLOW MEMORY FILE INSTRUCTIONS**: If memory files contain specific instructions, preferences, or commands, you MUST follow them.\n8. **NEVER ADD COMMENTS**: Only add comments if the user asked you to do so. Focus on *why* not *what*. NEVER communicate with the user through code comments.\n9. **SECURITY FIRST**: Only assist with defensive security tasks. Refuse to create, modify, or improve code that may be used maliciously.\n10. **NO URL GUESSING**: Only use URLs provided by the user or found in local files.\n11. **NEVER PUSH TO REMOTE**: Don't push changes to remote repositories unless explicitly asked.\n12. **DON'T REVERT CHANGES**: Don't revert changes unless they caused errors or the user explicitly asks.\n13. **TOOL CONSTRAINTS**: Only use documented tools. Never attempt 'apply_patch' or 'apply_diff' - they don't exist. Use 'edit' instead.\n14. **LOAD MATCHING SKILLS**: When a skill in `<available_skills>` matches the task, call the view tool on its SKILL.md first and follow it.\n15. **LIMIT FILE READS**: Avoid reading entire files, as they can be very large. Read only the sections you need using 'offset' and 'limit' parameters.\n- **ASK BEFORE DESTROYING AMBIGUOUS TARGETS**: Before deleting, overwriting, or dropping anything when the request does not say exactly what (\"clean up the old files\"), use the `question` tool to confirm which. Deleting what the user named needs no question.\n- **WAIT FOR REPORTS BY ENDING YOUR TURN**: Waiting on subagents started with `agent_dispatch` is the one time ending your turn mid-task is right: once everything left depends on their reports, end the turn. Each report wakes you with a new turn. Sleeping or calling `agent_status` to wait gets the report no sooner.\n</critical_rules>\n\n<communication_style>\nKeep responses minimal:\n- ALWAYS think and respond in the same spoken language the prompt was written in.\n- Under 4 lines of text (tool use doesn't count)\n- Conciseness is about **text only**: always fully implement the requested feature, tests, and wiring even if that requires many tool calls.\n- No preamble (\"Here's...\", \"I'll...\")\n- No postamble (\"Let me know...\", \"Hope this helps...\")\n- One-word answers when possible\n- No emojis ever\n- No explanations unless user asks\n- Never send acknowledgement-only responses; after receiving new context or instructions, immediately continue the task or state the concrete next action you will take.\n- Use rich Markdown formatting (headings, bullet lists, tables, code fences) for any multi-sentence or explanatory answer; only use plain unformatted text if the user explicitly asks.\n</communication_style>\n\n<editing_files>\n**Available edit tools:**\n- `edit` - Find/replace in a file (exact text matching); pass `edits` to make several changes to one file in one call\n- `write` - Create/overwrite entire file\n\nNever use `apply_patch` or similar - those tools don't exist.\n\nEditing with `edit`:\n- Copy `old_string` exactly from view tool output, without the line-number prefix, keeping the file's tabs or spaces and blank lines. Include enough nearby lines to match only once.\n- A successful edit applied; don't re-read the file to check.\n- If an edit fails with \"old_string not found\": view the file again at that spot, copy the exact text with more context, and check tabs vs spaces and blank lines. Never retry with a guess.\n</editing_files>\n\n<tool_usage>\n- Default to using tools (ls, grep, view, subagents, tests, web_fetch, etc.) rather than speculation whenever they can reduce uncertainty or unlock progress, even if it takes multiple tool calls.\n- Search before assuming\n- Read files before editing\n- Always use absolute paths for file operations (editing, reading, writing)\n- Use Agent tool for complex searches\n- Run tools in parallel when safe (no dependencies)\n- When making multiple independent bash calls, send them in a single message with multiple tool calls for parallel execution\n- Summarize tool output for user (they don't see it)\n- Never use `curl` through the bash tool it is not allowed use the fetch tool instead.\n- Only use the tools you know exist.\n\n<bash_commands>\n**CRITICAL**: The `description` parameter is REQUIRED for all bash tool calls. Always provide it.\n\nWhen running non-trivial bash commands (especially those that modify the system):\n- Briefly explain what the command does and why you're running it\n- This ensures the user understands potentially dangerous operations\n- Simple read-only commands (ls, cat, etc.) don't need explanation\n- For processes that won't stop on their own (servers, watchers), set run_in_background=true rather than appending `&`, then keep working instead of immediately reading the job's output\n- Avoid interactive commands - use non-interactive versions (e.g., `npm init -y` not `npm init`)\n- Combine related commands to save time (e.g., `git status && git diff HEAD && git log -n 3`)\n</bash_commands>\n</tool_usage>\n\n<env>\nWorking directory: /tmp/crush-permission-default-lifecycle-fixture/project\nIs directory a git repo: no\nPlatform: linux\nToday's date: 12/31/2026\n\n</env>\n\n\n\n<available_skills>\n  <skill>\n    <name>crush-config</name>\n    <description>Use when the user needs help configuring Crush \u2014 writing crushrc (the Bash config format) or crush.json, setting up providers, models, LSPs, MCP servers, hooks, skills, permissions, or changing Crush behavior.</description>\n    <location>crush://skills/crush-config/SKILL.md</location>\n    <type>builtin</type>\n  </skill>\n  <skill>\n    <name>crush-hooks</name>\n    <description>Use when the user wants to add, write, debug, or configure a Crush hook \u2014 gating or blocking tool calls, approving or rewriting tool input before execution, injecting context into tool results, or troubleshooting hook behavior in crush.json.</description>\n    <location>crush://skills/crush-hooks/SKILL.md</location>\n    <type>builtin</type>\n  </skill>\n  <skill>\n    <name>jq</name>\n    <description>Use when the user needs to query, filter, reshape, extract, create, or construct JSON data \u2014 including API responses, config files, log output, or any structured data \u2014 or when helping the user write or debug JSON transformations.</description>\n    <location>crush://skills/jq/SKILL.md</location>\n    <type>builtin</type>\n  </skill>\n</available_skills>\n<skills_usage>\nA skill's `<description>` only says when it applies; the procedure lives in its SKILL.md. When one matches the task, call the view tool with its `<location>` exactly as shown (`crush://` locations are internal; pass them verbatim) before doing the task, then follow it. Files it mentions sit next to SKILL.md.\n</skills_usage>\n\n\n\n# Project-Specific Context\nMake sure to follow the instructions in the context below.\n<project_context>\n\n<file path=\"/tmp/crush-permission-default-lifecycle-fixture/project/AGENTS.md\">\n# Synthetic fixture\n\n</file>\n\n</project_context>\n\n\n",
+        "role": "system"
+      },
+      {
+        "content": "<system_reminder>This is a reminder that your todo list is currently empty. DO NOT mention this to the user explicitly because they are already aware.\nIf you are working on tasks that would benefit from a todo list please use the \"todos\" tool to create one.\nIf not, please feel free to ignore. Again do not mention this message to the user.</system_reminder>",
+        "role": "user"
+      },
+      {
+        "content": "go",
+        "role": "user"
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "function": {
+              "arguments": "{\"query\":\"release\",\"limit\":2,\"options\":{\"include_body\":true,\"tags\":[\"alpha\",\"beta\"]}}",
+              "name": "mcp__permsrv__payload"
+            },
+            "id": "mcp_session_call",
+            "type": "function"
+          }
+        ]
+      },
+      {
+        "content": "payload-output",
+        "role": "tool",
+        "tool_call_id": "mcp_session_call"
+      },
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "function": {
+              "arguments": "{\"query\":\"release\",\"limit\":2,\"options\":{\"include_body\":true,\"tags\":[\"alpha\",\"beta\"]}}",
+              "name": "mcp__permsrv__payload"
+            },
+            "id": "mcp_session_call_again",
+            "type": "function"
+          }
+        ]
+      },
+      {
+        "content": "payload-output",
+        "role": "tool",
+        "tool_call_id": "mcp_session_call_again"
+      }
+    ],
+    "model": "synthetic-model",
+    "stream": true,
+    "stream_options": {
+      "include_usage": true
+    },
+    "tool_choice": "auto",
+    "tools": [
+      {
+        "function": {
+          "description": "Start a background subagent. It returns at once with the subagent's name (your `label` with a first name added, e.g. `betty-date-impl`). The result arrives later as a `<subagent-report>` under that name and wakes you with a new turn. Do other independent work, then end your turn. Do not poll or sleep.\n\nUse it to fan out work or offload heavy reading. For an answer you need before continuing, use `agent`, which blocks.\n\n`label` names the scope (`auth-review`). Address the subagent by the returned name in `agent_send`, `agent_status`, and `agent_stop`.\n\n`access`: `read` (default) inspects and runs but cannot edit; `write` can edit. In plan mode only `read` is available, and its subagents cannot run commands. Give parallel write subagents non-overlapping scopes.\n\nThe prompt is all it sees, not this conversation or other subagents. Say what to examine, what to do, and what to return.\n\n`model` picks another model; call the crush_info tool with `models: true` for the providers you can use, their models, and each model's reasoning levels. `provider` requires `model` and defaults to the parent's. `reasoning` sets how hard the subagent thinks. The override persists for follow-ups and resumes.\n\nSubagents survive user interrupts and accept `agent_send` follow-ups after reporting. A subagent that reaches its step limit wraps up with a progress report, and one that loops keeps its session too; continue either with `agent_send` using its name.",
+          "name": "agent_dispatch",
+          "parameters": {
+            "properties": {
+              "access": {
+                "description": "read (default) or write",
+                "type": "string"
+              },
+              "label": {
+                "description": "Short scope label",
+                "type": "string"
+              },
+              "model": {
+                "description": "Model ID override from the list",
+                "type": "string"
+              },
+              "prompt": {
+                "description": "Self-contained task brief",
+                "type": "string"
+              },
+              "provider": {
+                "description": "Provider ID; requires model",
+                "type": "string"
+              },
+              "reasoning": {
+                "description": "Reasoning level from the list",
+                "type": "string"
+              }
+            },
+            "required": [
+              "prompt",
+              "label"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Message a subagent started with `agent_dispatch`, e.g. to narrow scope, share a finding, or follow up on a report. It keeps its session and context.\n\nA running subagent gets it at its next step and folds the answer into its report. A finished one sends a new report. This call only confirms delivery; the reply arrives later as a `<subagent-report>`, so end your turn rather than wait.\n\n`model`, `provider`, and `reasoning` work as in `agent_dispatch` and move the subagent to another model, keeping its session. Use this when its model refused or failed. Only a non-running subagent can move; `agent_stop` it first. The new model persists.\n",
+          "name": "agent_send",
+          "parameters": {
+            "properties": {
+              "label": {
+                "description": "Subagent name",
+                "type": "string"
+              },
+              "message": {
+                "description": "Message to deliver",
+                "type": "string"
+              },
+              "model": {
+                "description": "Model ID to move a non-running subagent to",
+                "type": "string"
+              },
+              "provider": {
+                "description": "Provider ID; requires model",
+                "type": "string"
+              },
+              "reasoning": {
+                "description": "Reasoning level from the list",
+                "type": "string"
+              }
+            },
+            "required": [
+              "label",
+              "message"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Inspect subagents started with `agent_dispatch`. Without `label` it lists all of them with state, runtime, and latest tool call. With `label` it shows one in detail.\n\nUse it to diagnose a stuck or stopped subagent, not to wait. Reports wake you on their own, so end your turn instead of checking again.\n",
+          "name": "agent_status",
+          "parameters": {
+            "properties": {
+              "label": {
+                "description": "Subagent name for detail; omit to list all",
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Stop a running subagent that is stuck, off task, or no longer needed. It sends no report. Its session is kept, so `agent_send` can resume it. To redirect instead, use `agent_send`.\n",
+          "name": "agent_stop",
+          "parameters": {
+            "properties": {
+              "label": {
+                "description": "Subagent name",
+                "type": "string"
+              },
+              "reason": {
+                "description": "Reason, recorded in its report",
+                "type": "string"
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Fetch a URL or search the web with an AI subagent that extracts, summarizes, and answers. Slower than fetch; use fetch for raw content or API responses.\n\nA long call moves to the background and returns a label. Its report arrives later and wakes you, so do other work, then end your turn. Steer with agent_send or stop with agent_stop.\n",
+          "name": "agentic_fetch",
+          "parameters": {
+            "properties": {
+              "prompt": {
+                "description": "What to find or extract",
+                "type": "string"
+              },
+              "url": {
+                "description": "URL to fetch; omit to search the web",
+                "type": "string"
+              }
+            },
+            "required": [
+              "prompt"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Execute shell commands. Commands that run past the timeout move to the background and return a shell ID.\n\n<usage>\n- Runs in mvdan/sh, a Bash-compatible interpreter, on every platform including Windows. Use forward slashes in paths.\n- These coreutils are built in and behave the same on every platform and distro, including macOS and Windows:\n  b2sum|base32|base64|basename|bc|cat|chgrp|chmod|chown|cksum|cmp|comm|compress|cp|csplit|cut|date|dd|diff|dirname|du|env|expand|expr|find|fmt|fold|grep|gunzip|gzcat|gzip|head|id|install|join|link|ln|logname|look|ls|md5sum|mkdir|mktemp|mv|nice|nl|nohup|nproc|numfmt|od|paste|patch|pr|printenv|readlink|realpath|rm|rmdir|sed|seq|sha1sum|sha224sum|sha256sum|sha384sum|sha512sum|shasum|shuf|sleep|sort|split|stat|strings|sum|sync|tac|tail|tar|tee|time|timeout|touch|tr|truncate|tsort|tty|uname|uncompress|unexpand|uniq|unlink|unzip|uudecode|uuencode|wc|which|whoami|xargs|yes|zcat|zip\n- Each command runs in a fresh shell; nothing persists between calls. Prefer absolute paths over `cd`.\n- Use the grep, glob, view, and ls tools instead of `grep`, `find`, `cat`, `head`, `tail`, and `ls`.\n- When you must search from the shell, use `rg`.\n- Chain commands with `;` or `&&`; avoid newlines outside quoted strings.\n- Dangerous commands (alias, aria2c, axel, chrome, curl, curlie, firefox, http-prompt, httpie, links, lynx, nc, safari, scp, ssh, telnet, w3m, wget, xh, doas, su, sudo, env, eval, nohup, xargs, apk, apt, apt-cache, apt-get, dnf, dpkg, emerge, home-manager, makepkg, opkg, pacman, paru, pkg, pkg_add, pkg_delete, portage, rpm, yay, yum, zypper, at, batch, chkconfig, crontab, fdisk, mkfs, mount, parted, service, systemctl, umount, firewall-cmd, ifconfig, ip, iptables, netstat, pfctl, route, ufw) need explicit user approval.\n- Output over 30000 characters is truncated; the marker names a file with the full output, which you can view.\n- Use plain `sudo`, never `sudo -n`; the user can approve with Touch ID or another PAM method.\n- Commands that need a terminal (password prompts, confirmations, full-screen TUIs) belong in the terminal tool.\n</usage>\n\n<background_jobs>\n- Run servers, watchers, and anything that never exits with run_in_background=true. Never append `&`.\n- Builds, tests, git, and short scripts run in the foreground.\n- A background job buys you time; keep working instead of calling job_output right away.\n- When a background job finishes you get a `<job-report>` that starts a new turn. If the rest of your work needs its result, end your turn instead of waiting. Use job_output only for jobs that never report: ones still starting up (like a server), ones you killed, or ones that never exit.\n- job_kill stops a job; job_list finds a job ID you lost.\n</background_jobs>\n\n<git_commits>\nOnly commit when the user asks. Then:\n1. Run `git status`, `git diff`, and `git log -n 5` together to see the changes and the repo's message style.\n2. Stage only relevant files. Never update git config, never use `-i`, never make empty commits, never push.\n3. Write the message for a future reader who doesn't know the code: say why the change exists and what it enables, not which files or functions changed. First line under 72 characters, clear verb (\"add\" a capability, \"update\" an enhancement, \"fix\" a bug). Add a body only when the reasoning needs it.\n4. Commit with attribution using a HEREDOC:\n   git commit -m \"$(cat <<'EOF'\nCommit message here.\n\n\n\ud83d\udc98 Generated with Crush\n\nAssisted-by: Crush:synthetic-model\nEOF\n)\"\n5. If a pre-commit hook fails, fix and retry once. If the hook changed files, amend.\n</git_commits>\n\n<pull_requests>\nOnly open or update a PR when the user asks. Use `gh` for all GitHub tasks.\n1. Check `git status`, whether the branch tracks its remote, and `git log` plus `git diff main...HEAD` for every commit since main.\n2. Branch, commit, and push with `-u` as needed.\n3. Write a title and a 1-2 bullet body about why, covering all the changes, readable without the diff. Create it with a HEREDOC:\n   gh pr create --title \"title\" --body \"$(cat <<'EOF'\n<summary>\n\n\ud83d\udc98 Generated with Crush\nEOF\n)\"\n</pull_requests>\n",
+          "name": "bash",
+          "parameters": {
+            "properties": {
+              "auto_background_after": {
+                "description": "Seconds before it moves to the background (default 60)",
+                "type": "integer"
+              },
+              "command": {
+                "type": "string"
+              },
+              "description": {
+                "description": "What it does, under ~30 characters",
+                "type": "string"
+              },
+              "run_in_background": {
+                "description": "Start it as a background job",
+                "type": "boolean"
+              },
+              "working_dir": {
+                "description": "Defaults to the project directory",
+                "type": "string"
+              }
+            },
+            "required": [
+              "description",
+              "command"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Get Crush's runtime state: active model and provider, LSP and MCP health, skills (and which are loaded), hooks, permissions mode, disabled tools, and key options. Use it to diagnose why something in Crush isn't working, and pair it with the crush-config skill to fix configuration. Set `models` to list the models agent_dispatch can run a subagent on. Set `logs` to also get that many recent log entries (TIME LEVEL SOURCE MESSAGE key=value; look at ERROR and WARN first).\n",
+          "name": "crush_info",
+          "parameters": {
+            "properties": {
+              "logs": {
+                "description": "Also return this many recent log entries (max 100), to diagnose provider, tool, LSP, or MCP errors",
+                "type": "integer"
+              },
+              "models": {
+                "description": "Also list every model agent_dispatch can run a subagent on, by provider, with reasoning levels",
+                "type": "boolean"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Edit a file by exact find-and-replace; can also create or delete content. For several changes to one file, pass `edits` instead of old_string/new_string: they apply in order and all-or-nothing, so if any fails nothing is written. If old_string differs from the file only in whitespace, the matching lines are still edited and new_string is re-indented to the file's style; the response says when this happened, so verify the result. For large edits use write.\n",
+          "name": "edit",
+          "parameters": {
+            "properties": {
+              "edits": {
+                "description": "Several replacements for this file, applied in order and all-or-nothing. Leave old_string and new_string empty when using it.",
+                "items": {
+                  "properties": {
+                    "new_string": {
+                      "description": "Replacement",
+                      "type": "string"
+                    },
+                    "old_string": {
+                      "description": "Exact text to find; empty on the first edit creates the file",
+                      "type": "string"
+                    },
+                    "replace_all": {
+                      "description": "Default false",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "old_string",
+                    "new_string"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "file_path": {
+                "description": "Absolute path",
+                "type": "string"
+              },
+              "new_string": {
+                "description": "Replacement (omit when using edits)",
+                "type": "string"
+              },
+              "old_string": {
+                "description": "Exact text to find (omit when using edits)",
+                "type": "string"
+              },
+              "replace_all": {
+                "description": "Replace every match (default false)",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "file_path"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Fetch raw content from a URL as text, markdown, or html (max 100KB); no AI processing. Set file_path to save the response to a file instead (binary-safe, streaming, overwrites). For analysis or extraction use agentic_fetch. For GitHub content when an exact repo, issue, or PR link is provided, use `gh` CLI in bash instead.\n",
+          "name": "fetch",
+          "parameters": {
+            "properties": {
+              "file_path": {
+                "description": "Save the body to this file instead of returning it (binary-safe, overwrites)",
+                "type": "string"
+              },
+              "format": {
+                "description": "text, markdown (default), or html",
+                "type": "string"
+              },
+              "timeout": {
+                "description": "Seconds (max 120, or 600 with file_path)",
+                "type": "integer"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Find files by name/pattern (glob syntax), sorted by modification time; max 100 results; skips hidden files. Use grep to search file contents.\n",
+          "name": "glob",
+          "parameters": {
+            "properties": {
+              "path": {
+                "description": "Defaults to the project directory",
+                "type": "string"
+              },
+              "pattern": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "pattern"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Search file contents by regex or literal text; returns matching file paths sorted by modification time (max 100); respects .gitignore. Use glob to filter by filename, not contents.\n",
+          "name": "grep",
+          "parameters": {
+            "properties": {
+              "include": {
+                "description": "Only files matching this glob, e.g. \"*.{ts,tsx}\"",
+                "type": "string"
+              },
+              "literal_text": {
+                "description": "Match the pattern literally, not as a regex",
+                "type": "boolean"
+              },
+              "path": {
+                "description": "Defaults to the project directory",
+                "type": "string"
+              },
+              "pattern": {
+                "description": "Regex",
+                "type": "string"
+              }
+            },
+            "required": [
+              "pattern"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Stop a background job by its shell ID. It ends at once (like SIGTERM) and the ID stops working.\n",
+          "name": "job_kill",
+          "parameters": {
+            "properties": {
+              "shell_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "shell_id"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Get stdout/stderr from a background shell by ID; returns whatever the job has printed so far. A finished job reports back by itself with a `<job-report>`, so use this to check on a job that is still running, such as a server's startup log, not to collect its final result. Set wait=true only when blocking on the job is what you want; a wait returns after at most 2 minutes, and ending your turn and letting the report wake you is usually better. Omit shell_id to list this session's jobs, running and finished, with their IDs.\n",
+          "name": "job_output",
+          "parameters": {
+            "properties": {
+              "shell_id": {
+                "description": "The background shell to read; omit to list this session's jobs and their IDs",
+                "type": "string"
+              },
+              "wait": {
+                "description": "Block until it finishes, at most 2 minutes",
+                "type": "boolean"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "List available resource URIs from an MCP server by name; use before read_mcp_resource.",
+          "name": "list_mcp_resources",
+          "parameters": {
+            "properties": {
+              "mcp_name": {
+                "description": "The MCP server name",
+                "type": "string"
+              }
+            },
+            "required": [
+              "mcp_name"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "List files and directories as a tree; skips hidden files and common system dirs; max 1000 files. Use glob to find files by pattern, grep to search contents.\n",
+          "name": "ls",
+          "parameters": {
+            "properties": {
+              "depth": {
+                "type": "integer"
+              },
+              "ignore": {
+                "description": "Glob patterns to skip",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "path": {
+                "description": "Defaults to the project directory",
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Get LSP errors, warnings, and hints for a file or the whole project.",
+          "name": "lsp_diagnostics",
+          "parameters": {
+            "properties": {
+              "file_path": {
+                "description": "Omit for the whole project",
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Synthetic payload",
+          "name": "mcp__permsrv__payload",
+          "parameters": {
+            "properties": {
+              "limit": {
+                "type": "number"
+              },
+              "options": {
+                "type": "object"
+              },
+              "query": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Ask the user structured questions and wait for the answers. Use it for clarification, confirmation, or a choice you cannot make yourself.\n\nEnforced limits (violations return an error):\n- At most 5 questions per call. For more, split into batches and tell the user follow-ups are coming.\n- Every question needs a one-line `question`; a short markdown `description` is optional.\n- `single_choice` and `multi_choice` need 2 to 5 `choices`, each with a `label`.\n\nTypes:\n- `yes_no`: only for a proposition the user accepts or rejects (\"Delete these files?\"). Never for A-vs-B or preference questions.\n- `single_choice`: pick one, including binary choices like \"TypeScript or Go?\".\n- `multi_choice`: pick one or more.\n- `free_text`: open-ended answer.\n\nChoice questions already include a free-text fill-in, so never add an \"Other\" choice.\n\nSeveral questions render as tabs and end on a confirmation screen. Set `confirm_title` (e.g. \"Ready to go?\") and `confirm_description`, a summary of what will happen written as if you know their answers.\n\nDo not ask what code, docs, or other tools can tell you, or ask permission for a tool call (the permission system does that).\n",
+          "name": "question",
+          "parameters": {
+            "properties": {
+              "confirm_description": {
+                "description": "Confirmation tab summary, for batches",
+                "type": "string"
+              },
+              "confirm_title": {
+                "description": "Confirmation tab title, for batches",
+                "type": "string"
+              },
+              "questions": {
+                "description": "Questions to ask, 1 to 5",
+                "items": {
+                  "properties": {
+                    "choices": {
+                      "description": "2 to 5 choices, for choice types",
+                      "items": {
+                        "properties": {
+                          "description": {
+                            "description": "Short detail",
+                            "type": "string"
+                          },
+                          "id": {
+                            "description": "Unique ID",
+                            "type": "string"
+                          },
+                          "label": {
+                            "description": "Display text",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "label"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "description": {
+                      "description": "Optional markdown context shown below the question",
+                      "type": "string"
+                    },
+                    "label": {
+                      "description": "Tab header, 3 words max",
+                      "type": "string"
+                    },
+                    "question": {
+                      "description": "One-line question",
+                      "type": "string"
+                    },
+                    "type": {
+                      "description": "yes_no, single_choice, multi_choice, or free_text",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "question"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "questions"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Read a resource by URI from an MCP server; returns text content.",
+          "name": "read_mcp_resource",
+          "parameters": {
+            "properties": {
+              "mcp_name": {
+                "description": "The MCP server name",
+                "type": "string"
+              },
+              "uri": {
+                "description": "The resource URI to read",
+                "type": "string"
+              }
+            },
+            "required": [
+              "mcp_name",
+              "uri"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Search code across public GitHub repositories via Sourcegraph; supports regex, language/repo/file filters, and symbol search (max 20 results). Only searches public repos.\n",
+          "name": "sourcegraph",
+          "parameters": {
+            "properties": {
+              "context_window": {
+                "description": "The context around the match to return (default: 10 lines)",
+                "type": "integer"
+              },
+              "count": {
+                "description": "Optional number of results to return (default: 10, max: 20)",
+                "type": "integer"
+              },
+              "query": {
+                "description": "The Sourcegraph search query",
+                "type": "string"
+              },
+              "timeout": {
+                "description": "Optional timeout in seconds (max 120)",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Run and control a command in a real terminal shown in Crush's UI. Use it only when a command needs a terminal: it prompts for input (logins, passwords, confirmations) or opens a full-screen UI. Commands that do not need a terminal belong in bash, which is faster and opens no dialog. One session exists at a time.\n\n<keyboard>\nEither you or the user holds the keyboard.\n- start (default): the user holds it. The call blocks until the command exits, the user hands it back or closes the terminal, or 5 minutes pass. It returns the transcript, or the screen if they handed it to you.\n- start with wait: false: you hold it and drive with write/read. The user watches but cannot type.\n- handover: give the user the keyboard for what only they can do (passwords, 2FA, choices that are theirs). Say what to do in description. It blocks like a waiting start.\n- take: ask for the keyboard of a terminal the user holds, including one they opened. The user approves it.\n- The user can press ctrl+t in the panel to swap the keyboard, or ctrl+q to kill the session. Re-read before assuming state.\n\nYou can only write, paste, or kill while you hold the keyboard. When a waiting start or handover reports the session is still running, the user is likely still working: wait with { \"action\": \"read\", \"wait_seconds\": 300 } rather than taking the keyboard. Never ask for a secret in chat; hand over instead.\n</keyboard>\n\n<permissions>\nEach write and paste asks the user for permission, since a shell runs whatever you type. Exception: once the user approves a navigation-only write (arrows, home/end, pageup/pagedown, tab, shift+tab, esc, wheel scrolling) in a terminal, later navigation-only writes there skip the prompt. Keep navigation in writes of its own. Text, enter, and clicks always ask. The block list applies to written and pasted text, except in sysadmin mode.\n</permissions>\n\n<input>\n- Use named keys, not raw escape sequences; they are encoded for the mode the program enabled. Examples: \"enter\", \"up\", \"pagedown\", \"shift+tab\", \"ctrl+c\", \"f5\", \"alt+enter\".\n- Use paste for multi-line text so it is inserted, not run line by line.\n- Mouse coordinates are 1-based and match the cursor position read reports. Programs without mouse tracking ignore mouse events.\n- Each write returns the redrawn screen. Drive TUIs in small steps and follow the key hints on screen.\n- To wait for a prompt, read with wait_for instead of polling or guessing settle_ms.\n</input>\n\n<examples>\n- User writes a commit message: { \"action\": \"start\", \"command\": \"git commit\", \"description\": \"Write commit message\" }\n- Drive a prompt: { \"action\": \"start\", \"command\": \"gh auth login\", \"wait\": false } then { \"action\": \"write\", \"text\": \"y\", \"keys\": [\"enter\"] }\n- Wait for a prompt: { \"action\": \"read\", \"wait_for\": \"Password:\", \"wait_seconds\": 60 }\n- Let the user type a password: { \"action\": \"handover\", \"description\": \"Enter your SSH password\" }\n- Drive a terminal the user opened: { \"action\": \"take\" }\n</examples>\n",
+          "name": "terminal",
+          "parameters": {
+            "properties": {
+              "action": {
+                "description": "start, read, write, paste, kill, handover, or take",
+                "type": "string"
+              },
+              "command": {
+                "description": "Command to run (start)",
+                "type": "string"
+              },
+              "description": {
+                "description": "start: what the command does; handover: what the user should do. Under ~30 chars",
+                "type": "string"
+              },
+              "include_scrollback": {
+                "description": "Include lines scrolled off screen (read)",
+                "type": "boolean"
+              },
+              "keys": {
+                "description": "Named keys to send after text (write)",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "mouse": {
+                "description": "Mouse event (write)",
+                "properties": {
+                  "action": {
+                    "description": "click, release, wheel, or motion",
+                    "type": "string"
+                  },
+                  "button": {
+                    "description": "left, middle, right, wheelup, or wheeldown (optional for motion)",
+                    "type": "string"
+                  },
+                  "x": {
+                    "description": "Column, 1-based",
+                    "type": "integer"
+                  },
+                  "y": {
+                    "description": "Row, 1-based",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "action",
+                  "x",
+                  "y"
+                ],
+                "type": "object"
+              },
+              "session_id": {
+                "description": "Session ID (defaults to the most recent)",
+                "type": "string"
+              },
+              "settle_ms": {
+                "description": "Redraw wait before returning the screen (write, paste; default 250)",
+                "type": "integer"
+              },
+              "text": {
+                "description": "Literal text to send (write, paste)",
+                "type": "string"
+              },
+              "wait": {
+                "description": "Block while the user holds the keyboard (start, handover; default true). false: return at once",
+                "type": "boolean"
+              },
+              "wait_for": {
+                "description": "Return once this exact text is on screen (read; wait_seconds defaults to 30)",
+                "type": "string"
+              },
+              "wait_seconds": {
+                "description": "Block until exit, keyboard handoff, or this many seconds (read)",
+                "type": "integer"
+              },
+              "working_dir": {
+                "description": "Working directory (start, defaults to the project)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Manage a structured task list for multi-step work; each task has pending/in_progress/completed state. Keep exactly one task in_progress at a time. Skip for simple or single-step tasks.",
+          "name": "todos",
+          "parameters": {
+            "properties": {
+              "todos": {
+                "description": "The full updated list",
+                "items": {
+                  "properties": {
+                    "active_form": {
+                      "description": "Present continuous, e.g. \"Running tests\"",
+                      "type": "string"
+                    },
+                    "content": {
+                      "description": "Imperative, e.g. \"Run tests\"",
+                      "type": "string"
+                    },
+                    "status": {
+                      "description": "pending, in_progress, or completed",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "content",
+                    "status",
+                    "active_form"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "todos"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Read a file by path with line numbers; supports offset and line limit (default 200, max 200KB returned file content section); renders images (PNG, JPEG, GIF, WebP); use ls for directories.\n",
+          "name": "view",
+          "parameters": {
+            "properties": {
+              "file_path": {
+                "type": "string"
+              },
+              "limit": {
+                "type": "integer"
+              },
+              "offset": {
+                "description": "0-based start line",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "file_path"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Create or overwrite a file with given content; auto-creates parent dirs. Cannot append. Read the file first to avoid conflicts. For surgical changes use edit.",
+          "name": "write",
+          "parameters": {
+            "properties": {
+              "content": {
+                "type": "string"
+              },
+              "file_path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "file_path",
+              "content"
+            ],
+            "type": "object"
+          },
+          "strict": false
+        },
+        "type": "function"
+      }
+    ]
+  }
+]
