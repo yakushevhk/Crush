@@ -1258,6 +1258,35 @@ priv fn redact_alnum_run(text: str, start: u64) -> u64 {
     end
 }
 
+priv fn redact_alnum_strict_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+priv fn redact_lower_hex_byte(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')
+}
+
+priv fn redact_base64_byte(b: u8) -> bool {
+    redact_word_byte(b) || b == '+' || b == '/' || b == '='
+}
+
+priv fn redact_exact_run(text: str, start: u64, count: u64, hex_only: bool) -> bool {
+    if start + count > text.len() { return false }
+    for i in start..start + count {
+        let b = text.byte(i)
+        if if hex_only { !redact_lower_hex_byte(b) } else { !redact_alnum_strict_byte(b) } { return false }
+    }
+    true
+}
+
+priv fn redact_exact_alnum_token(text: str, pos: u64, prefix: str, count: u64) -> u64 {
+    if !text[pos..text.len()].starts_with(prefix) || !redact_boundary_before(text, pos) { return pos }
+    let end = pos + prefix.len() + count
+    if !redact_exact_run(text, pos + prefix.len(), count, false) { return pos }
+    if end < text.len() && redact_word_byte(text.byte(end)) { return pos }
+    end
+}
+
 priv fn redact_boundary_before(text: str, pos: u64) -> bool {
     pos == 0u64 || !redact_word_byte(text.byte(pos - 1u64))
 }
@@ -1311,6 +1340,30 @@ priv fn redact_secrets(text: str) -> str {
         let matched = false
         let end = pos
 
+        if text[pos..text.len()].starts_with("-----BEGIN") {
+            let begin_line_end = match std.text.find_sub_in(text, pos, text.len(), "\n") {
+                .Some(at) => at,
+                .None => text.len(),
+            }
+            let begin_has_key = std.text.find_sub_in(text, pos, begin_line_end, "PRIVATE KEY") is .Some(_)
+            if begin_has_key {
+                let end_marker_at = match std.text.find_sub_in(text, begin_line_end, text.len(), "-----END") {
+                    .Some(at) => at,
+                    .None => 0u64,
+                }
+                if end_marker_at > 0u64 {
+                    let end_line_end = match std.text.find_sub_in(text, end_marker_at, text.len(), "\n") {
+                        .Some(at) => at,
+                        .None => text.len(),
+                    }
+                    if std.text.find_sub_in(text, end_marker_at, end_line_end, "PRIVATE KEY") is .Some(_) {
+                        redact_push(mut out, "private-key", text[pos..end_line_end])
+                        pos = end_line_end
+                        continue
+                    }
+                }
+            }
+        }
         end = redact_match_token(text, pos, "sk-ant-", 20u64)
         if end > pos {
             redact_push(mut out, "anthropic-key", text[pos..end])
@@ -1385,6 +1438,75 @@ priv fn redact_secrets(text: str) -> str {
             pos = end
             continue
         }
+        if redact_boundary_before(text, pos) && (text[pos..text.len()].starts_with("AKIA") || text[pos..text.len()].starts_with("ASIA") || text[pos..text.len()].starts_with("ABIA") || text[pos..text.len()].starts_with("ACCA")) {
+            end = pos + 20u64
+            if end <= text.len() && redact_exact_run(text, pos + 4u64, 16u64, false) && (end == text.len() || !redact_word_byte(text.byte(end))) {
+                redact_push(mut out, "aws-access-key", text[pos..end])
+                pos = end
+                continue
+            }
+        }
+        end = redact_exact_alnum_token(text, pos, "npm_", 36u64)
+        if end > pos {
+            redact_push(mut out, "npm-token", text[pos..end])
+            pos = end
+            continue
+        }
+        end = redact_match_token(text, pos, "pypi-AgEIcHlwaS5vcmc", 50u64)
+        if end > pos {
+            redact_push(mut out, "pypi-token", text[pos..end])
+            pos = end
+            continue
+        }
+        if redact_boundary_before(text, pos) && text[pos..text.len()].starts_with("SG.") {
+            let first_end = pos + 25u64
+            if first_end < text.len() && redact_exact_run(text, pos + 3u64, 22u64, false) && text.byte(first_end) == '.' && redact_exact_run(text, first_end + 1u64, 43u64, false) {
+                end = first_end + 44u64
+                redact_push(mut out, "sendgrid-key", text[pos..end])
+                pos = end
+                continue
+            }
+        }
+        if redact_boundary_before(text, pos) && pos + 7u64 <= text.len() && text[pos..pos + 2u64] == "do" && (text.byte(pos + 2u64) == 'p' || text.byte(pos + 2u64) == 'o' || text.byte(pos + 2u64) == 'r') && text[pos + 3u64..text.len()].starts_with("_v1_") {
+            end = pos + 71u64
+            if end <= text.len() && redact_exact_run(text, pos + 7u64, 64u64, true) && (end == text.len() || !redact_word_byte(text.byte(end))) {
+                redact_push(mut out, "digitalocean-token", text[pos..end])
+                pos = end
+                continue
+            }
+        }
+        end = redact_match_token(text, pos, "gsk_", 40u64)
+        if end > pos {
+            redact_push(mut out, "groq-key", text[pos..end])
+            pos = end
+            continue
+        }
+        end = redact_match_token(text, pos, "xai-", 40u64)
+        if end > pos {
+            redact_push(mut out, "xai-key", text[pos..end])
+            pos = end
+            continue
+        }
+        end = redact_match_token(text, pos, "r8_", 30u64)
+        if end > pos {
+            redact_push(mut out, "replicate-token", text[pos..end])
+            pos = end
+            continue
+        }
+        if redact_boundary_before(text, pos) && pos + 6u64 <= text.len() && text[pos..pos + 3u64] == "shp" && (text[pos + 3u64..text.len()].starts_with("at_") || text[pos + 3u64..text.len()].starts_with("ca_") || text[pos + 3u64..text.len()].starts_with("pa_") || text[pos + 3u64..text.len()].starts_with("ss_")) {
+            end = pos + 38u64
+            if end <= text.len() && redact_exact_run(text, pos + 6u64, 32u64, true) && (end == text.len() || !redact_word_byte(text.byte(end))) {
+                redact_push(mut out, "shopify-token", text[pos..end])
+                pos = end
+                continue
+            }
+        }
+        end = redact_exact_alnum_token(text, pos, "lin_api_", 40u64)
+        if end > pos {
+            redact_push(mut out, "linear-key", text[pos..end])
+            pos = end
+            continue
+        }
         if redact_boundary_before(text, pos) && text[pos..text.len()].starts_with("eyJ") {
             let first_end = redact_run(text, pos, false)
             if first_end - pos >= 13u64 && first_end < text.len() && text.byte(first_end) == '.' && first_end + 4u64 < text.len() && text[first_end + 1u64..text.len()].starts_with("eyJ") {
@@ -1409,6 +1531,108 @@ priv fn redact_secrets(text: str) -> str {
                     redact_push(mut out, "bearer-token", text[cursor..end])
                     pos = end
                     continue
+                }
+            }
+        }
+        if redact_boundary_before(text, pos) {
+            let b0 = text.byte(pos)
+            if (b0 >= 'a' && b0 <= 'z') || (b0 >= 'A' && b0 <= 'Z') {
+                let scheme_end = pos + 1u64
+                while scheme_end < text.len() {
+                    let b = text.byte(scheme_end)
+                    if !redact_alnum_strict_byte(b) && b != '+' && b != '.' && b != '-' { break }
+                    scheme_end += 1u64
+                }
+                if scheme_end + 3u64 <= text.len() && text[scheme_end..scheme_end + 3u64] == "://" {
+                    let auth_start = scheme_end + 3u64
+                    let auth_end = auth_start
+                    while auth_end < text.len() {
+                        let b = text.byte(auth_end)
+                        if b <= ' ' || b == '/' || b == '?' || b == '#' || b == '"' || b == '\'' || b == '<' || b == '>' { break }
+                        auth_end += 1u64
+                    }
+                    let at_sign = 0u64
+                    for i in auth_start..auth_end {
+                        if text.byte(i) == '@' { at_sign = i }
+                    }
+                    if at_sign > auth_start {
+                        let colon = 0u64
+                        for i in auth_start..at_sign {
+                            if text.byte(i) == ':' && colon == 0u64 { colon = i }
+                        }
+                        if colon > auth_start && colon + 1u64 < at_sign {
+                            let host_end = at_sign + 1u64
+                            while host_end < auth_end && text.byte(host_end) != ':' { host_end += 1u64 }
+                            let host_lower = std.text.ascii_lower_str(text[at_sign + 1u64..host_end].clone())
+                            let reserved = host_lower == "example.com" || host_lower == "example.org" || host_lower == "example.net" || host_lower.ends_with(".example.com") || host_lower.ends_with(".example.org") || host_lower.ends_with(".example.net")
+                            if !reserved {
+                                out.push(text[pos..colon + 1u64])
+                                redact_push(mut out, "url-password", text[colon + 1u64..at_sign])
+                                pos = at_sign
+                                continue
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if redact_boundary_before(text, pos) && pos + 5u64 <= text.len() && std.text.ascii_lower_str(text[pos..pos + 5u64].clone()) == "basic" {
+            let line_start = pos
+            while line_start > 0u64 && text.byte(line_start - 1u64) != '\n' { line_start -= 1u64 }
+            let prefix_lower = std.text.ascii_lower_str(text[line_start..pos].clone())
+            if prefix_lower.contains("authorization:") {
+                let cursor = pos + 5u64
+                while cursor < text.len() && (text.byte(cursor) == ' ' || text.byte(cursor) == '\t') { cursor += 1u64 }
+                if cursor > pos + 5u64 {
+                    end = cursor
+                    while end < text.len() && redact_base64_byte(text.byte(end)) { end += 1u64 }
+                    if end - cursor >= 8u64 {
+                        out.push(text[pos..cursor])
+                        redact_push(mut out, "basic-auth", text[cursor..end])
+                        pos = end
+                        continue
+                    }
+                }
+            }
+        }
+        if text[pos..text.len()].starts_with("\"auth\"") {
+            let cursor = pos + 6u64
+            while cursor < text.len() && (text.byte(cursor) == ' ' || text.byte(cursor) == '\t') { cursor += 1u64 }
+            if cursor < text.len() && text.byte(cursor) == ':' {
+                cursor += 1u64
+                while cursor < text.len() && (text.byte(cursor) == ' ' || text.byte(cursor) == '\t') { cursor += 1u64 }
+                if cursor < text.len() && (text.byte(cursor) == '"' || text.byte(cursor) == '\\') {
+                    if text.byte(cursor) == '\\' && cursor + 1u64 < text.len() && text.byte(cursor + 1u64) == '"' { cursor += 1u64 }
+                    if text.byte(cursor) == '"' {
+                        let value_start = cursor + 1u64
+                        end = value_start
+                        while end < text.len() && redact_base64_byte(text.byte(end)) { end += 1u64 }
+                        if end - value_start >= 8u64 {
+                            out.push(text[pos..value_start])
+                            redact_push(mut out, "docker-auth", text[value_start..end])
+                            pos = end
+                            continue
+                        }
+                    }
+                }
+            }
+        }
+        if redact_boundary_before(text, pos) && pos + 8u64 <= text.len() && std.text.ascii_lower_str(text[pos..pos + 8u64].clone()) == "password" {
+            let line_start = pos
+            while line_start > 0u64 && text.byte(line_start - 1u64) != '\n' { line_start -= 1u64 }
+            let prefix_lower = std.text.ascii_lower_str(text[line_start..pos].clone())
+            if prefix_lower.contains("login") {
+                let cursor = pos + 8u64
+                while cursor < text.len() && (text.byte(cursor) == ' ' || text.byte(cursor) == '\t') { cursor += 1u64 }
+                if cursor > pos + 8u64 {
+                    end = cursor
+                    while end < text.len() && text.byte(end) > ' ' { end += 1u64 }
+                    if end > cursor {
+                        out.push(text[pos..cursor])
+                        redact_push(mut out, "netrc-password", text[cursor..end])
+                        pos = end
+                        continue
+                    }
                 }
             }
         }

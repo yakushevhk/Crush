@@ -79,7 +79,25 @@ jwt eyJabcdefghijkl.eyJabcdefghijkl.abcdefghijkl
 url https://user:password123@example.com/path
 bearer Authorization: Bearer abcdefghijklmnop
 generic api_key=supersecret123
-"""
+""" + (
+                "aws AKIA" + "ABCDEFGHIJKLMNOP" + "\n"
+                + "npm npm_" + "abcdefghijklmnopqrstuvwxyzabcdefghij" + "\n"
+                + "pypi pypi-AgEIcHlwaS5vcmc" + "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx" + "\n"
+                + "sendgrid SG." + "abcdefghijklmnopqrstuv" + "." + "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopq" + "\n"
+                + "digitalocean dop_v1_" + "0123456789abcdef" * 4 + "\n"
+                + "groq gsk_" + "abcdefghijklmnopqrstuvwxyzabcdefghijklmn" + "\n"
+                + "xai xai-" + "abcdefghijklmnopqrstuvwxyzabcdefghijklmn" + "\n"
+                + "replicate r8_" + "abcdefghijklmnopqrstuvwxyzabcd" + "\n"
+                + "shopify shpat_" + "0123456789abcdef" * 2 + "\n"
+                + "linear lin_api_" + "abcdefghijklmnopqrstuvwxyzabcdefghijklmn" + "\n"
+                + "basic Authorization: Basic YWJjZGVmZ2hpams=\n"
+                + "docker {\"auth\":\"YWJjZGVmZ2hpams=\"}\n"
+                + "netrc machine service.test login user password netrcpass123\n"
+                + "url2 https://user:password123@service.test/path\n"
+                + "pem -----BEGIN PRIVATE KEY-----\n"
+                + "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/=\n"
+                + "-----END PRIVATE KEY-----\n"
+            ).encode()
             self.send_response(200)
             self.send_header("content-type", "text/plain; charset=utf-8")
         elif self.path.startswith("/gzipbig"):
