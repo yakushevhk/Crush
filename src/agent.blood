@@ -938,7 +938,7 @@ priv fn merge_hook_metadata(existing_json: str, pre: view PreToolHookOutcome, po
 /// Close one hook child while watching the interactive turn's cancellation
 /// file. Short wait slices drain hook output without deadlocking a verbose
 /// child; cancellation aborts and reaps the whole hook process group.
-priv fn close_hook_process(move child_process: std.sys.IoChild, exec: view HookExecution, cancel_file: str) -> HookDecision needs { std.sys.Fs, std.sys.Process } {
+priv fn close_hook_process(move child_process: std.sys.IoChild, exec: view HookExecution, cancel_file: view str) -> HookDecision needs { std.sys.Fs, std.sys.Process } {
     if !cancel_file.is_empty() {
         loop {
             let wait_result = try {
@@ -1022,7 +1022,7 @@ priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { st
                     child_process.abort()
                     failure
                 } else {
-                    close_hook_process(move child_process, exec, input.cancel_file.clone())
+                    close_hook_process(move child_process, exec, input.cancel_file)
                 }
             },
             .None => if failed { failure } else { hook_failure(exec) },
