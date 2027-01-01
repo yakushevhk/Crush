@@ -1,5 +1,5 @@
 {
-  "blood_sha256": "22d26c930b9c37fe520c00109c16ad55a8f454e1437e78c8d89a8b115e19ace6",
+  "blood_sha256": "a0f204fbc729d527233befe81ae935292862bd08f86137fb1601b3c692d0054c",
   "comparisons": {
     "ack_after_cancel_blood": true,
     "ack_after_cancel_upstream": true,
@@ -118,12 +118,12 @@
         "env_command": "python3 hook_probe.py bash",
         "env_event": "PreToolUse",
         "env_tool": "bash",
-        "event": "beta-started",
+        "event": "alpha-started",
         "payload": {
-          "cwd": "/tmp/hook-cancel-parallel-proof-vqurd350/project",
+          "cwd": "/tmp/hook-cancel-parallel-proof-eocelx88/project",
           "event": "PreToolUse",
           "hook_event_name": "PreToolUse",
-          "session_id": "01a2d0c9-8f79-7bb2-9dac-e40d359194cc",
+          "session_id": "01a2d0db-a4c3-7703-82a1-dda36c173e72",
           "tool_input": {
             "command": "python3 hook_probe.py bash",
             "description": "Parallel cancel hook tool"
@@ -131,18 +131,18 @@
           "tool_name": "bash",
           "tool_use_id": "hook-cancel-bash"
         },
-        "pid": 2427163
+        "pid": 2461193
       },
       {
         "env_command": "python3 hook_probe.py bash",
         "env_event": "PreToolUse",
         "env_tool": "bash",
-        "event": "alpha-started",
+        "event": "beta-started",
         "payload": {
-          "cwd": "/tmp/hook-cancel-parallel-proof-vqurd350/project",
+          "cwd": "/tmp/hook-cancel-parallel-proof-eocelx88/project",
           "event": "PreToolUse",
           "hook_event_name": "PreToolUse",
-          "session_id": "01a2d0c9-8f79-7bb2-9dac-e40d359194cc",
+          "session_id": "01a2d0db-a4c3-7703-82a1-dda36c173e72",
           "tool_input": {
             "command": "python3 hook_probe.py bash",
             "description": "Parallel cancel hook tool"
@@ -150,7 +150,7 @@
           "tool_name": "bash",
           "tool_use_id": "hook-cancel-bash"
         },
-        "pid": 2427162
+        "pid": 2461194
       }
     ],
     "upstream": [
@@ -158,12 +158,12 @@
         "env_command": "python3 hook_probe.py bash",
         "env_event": "PreToolUse",
         "env_tool": "bash",
-        "event": "alpha-started",
+        "event": "beta-started",
         "payload": {
-          "cwd": "/tmp/hook-cancel-parallel-proof-vqurd350/project",
+          "cwd": "/tmp/hook-cancel-parallel-proof-eocelx88/project",
           "event": "PreToolUse",
           "hook_event_name": "PreToolUse",
-          "session_id": "d1e10737-880a-49b3-afe0-f5cf76a0ea48",
+          "session_id": "5c2e68c0-10b2-4535-a491-3ab4ef0c4fca",
           "tool_input": {
             "command": "python3 hook_probe.py bash",
             "description": "Parallel cancel hook tool"
@@ -171,18 +171,18 @@
           "tool_name": "bash",
           "tool_use_id": "hook-cancel-bash"
         },
-        "pid": 2427077
+        "pid": 2461086
       },
       {
         "env_command": "python3 hook_probe.py bash",
         "env_event": "PreToolUse",
         "env_tool": "bash",
-        "event": "beta-started",
+        "event": "alpha-started",
         "payload": {
-          "cwd": "/tmp/hook-cancel-parallel-proof-vqurd350/project",
+          "cwd": "/tmp/hook-cancel-parallel-proof-eocelx88/project",
           "event": "PreToolUse",
           "hook_event_name": "PreToolUse",
-          "session_id": "d1e10737-880a-49b3-afe0-f5cf76a0ea48",
+          "session_id": "5c2e68c0-10b2-4535-a491-3ab4ef0c4fca",
           "tool_input": {
             "command": "python3 hook_probe.py bash",
             "description": "Parallel cancel hook tool"
@@ -190,14 +190,14 @@
           "tool_name": "bash",
           "tool_use_id": "hook-cancel-bash"
         },
-        "pid": 2427078
+        "pid": 2461085
       }
     ]
   },
   "hook_payloads": {
     "blood": [
       {
-        "cwd": "/tmp/hook-cancel-parallel-proof-vqurd350/project",
+        "cwd": "/tmp/hook-cancel-parallel-proof-eocelx88/project",
         "event": "PreToolUse",
         "hook_event_name": "PreToolUse",
         "session_id": "<session>",
@@ -209,7 +209,7 @@
         "tool_use_id": "hook-cancel-bash"
       },
       {
-        "cwd": "/tmp/hook-cancel-parallel-proof-vqurd350/project",
+        "cwd": "/tmp/hook-cancel-parallel-proof-eocelx88/project",
         "event": "PreToolUse",
         "hook_event_name": "PreToolUse",
         "session_id": "<session>",
@@ -223,7 +223,7 @@
     ],
     "upstream": [
       {
-        "cwd": "/tmp/hook-cancel-parallel-proof-vqurd350/project",
+        "cwd": "/tmp/hook-cancel-parallel-proof-eocelx88/project",
         "event": "PreToolUse",
         "hook_event_name": "PreToolUse",
         "session_id": "<session>",
@@ -235,7 +235,7 @@
         "tool_use_id": "hook-cancel-bash"
       },
       {
-        "cwd": "/tmp/hook-cancel-parallel-proof-vqurd350/project",
+        "cwd": "/tmp/hook-cancel-parallel-proof-eocelx88/project",
         "event": "PreToolUse",
         "hook_event_name": "PreToolUse",
         "session_id": "<session>",
@@ -251,20 +251,20 @@
   "method": "Paired real tmux sessions at 100x30 use one deterministic loopback provider. A safe bash call is gated by two parallel fail-closed PreToolUse hooks that records its payload/environment/PID then sleeps ten seconds. Escape is armed and confirmed while the hook is sleeping. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized; payload keys, environment, process lifetime, wires, cancellation latency, and terminal rows are verified exactly where deterministic.",
   "metrics": {
     "blood": {
-      "ack_wait_seconds": 0.011477978026960045,
-      "alpha_pid": 2427162,
+      "ack_wait_seconds": 0.010032641992438585,
+      "alpha_pid": 2461193,
       "alpha_pid_alive_after": false,
-      "beta_pid": 2427163,
+      "beta_pid": 2461194,
       "beta_pid_alive_after": false,
-      "cancel_wait_seconds": 0.03534368998953141
+      "cancel_wait_seconds": 0.03684354099095799
     },
     "upstream": {
-      "ack_wait_seconds": 0.020434310019481927,
-      "alpha_pid": 2427077,
+      "ack_wait_seconds": 0.01973395299864933,
+      "alpha_pid": 2461085,
       "alpha_pid_alive_after": false,
-      "beta_pid": 2427078,
+      "beta_pid": 2461086,
       "beta_pid_alive_after": false,
-      "cancel_wait_seconds": 0.07228215201757848
+      "cancel_wait_seconds": 0.06252894300268963
     }
   },
   "passed": true,

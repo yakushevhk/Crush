@@ -1,5 +1,5 @@
 {
-  "blood_sha256": "5b7b0309c2318c1b7e7cdb707e04d80c0ee78338845d7cf59bc2f1aa5853105a",
+  "blood_sha256": "a0f204fbc729d527233befe81ae935292862bd08f86137fb1601b3c692d0054c",
   "comparisons": {
     "bash_not_run_blood": true,
     "bash_not_run_upstream": true,
@@ -85,41 +85,41 @@
   "hook_events": {
     "blood": [
       {
-        "end": 1798797890.8049424,
+        "end": 1798800445.2461522,
         "event": "continue-alpha",
-        "start": 1798797890.8049421
+        "start": 1798800445.2461517
       },
       {
-        "end": 1798797890.805402,
+        "end": 1798800445.2464457,
         "event": "deny-beta",
-        "start": 1798797890.8054016
+        "start": 1798800445.246445
       }
     ],
     "upstream": [
       {
-        "end": 1798797887.6958485,
-        "event": "continue-alpha",
-        "start": 1798797887.695848
+        "end": 1798800442.1453295,
+        "event": "deny-beta",
+        "start": 1798800442.1453292
       },
       {
-        "end": 1798797887.6978655,
-        "event": "deny-beta",
-        "start": 1798797887.6978648
+        "end": 1798800442.1458452,
+        "event": "continue-alpha",
+        "start": 1798800442.1458447
       }
     ]
   },
   "hook_metrics": {
     "blood": {
-      "continue-alpha_duration": 2.384185791015625e-07,
-      "deny-beta_duration": 4.76837158203125e-07,
-      "pre_overlap": -0.0004591941833496094,
-      "pre_span": 0.00045990943908691406
+      "continue-alpha_duration": 4.76837158203125e-07,
+      "deny-beta_duration": 7.152557373046875e-07,
+      "pre_overlap": -0.00029277801513671875,
+      "pre_span": 0.00029397010803222656
     },
     "upstream": {
       "continue-alpha_duration": 4.76837158203125e-07,
-      "deny-beta_duration": 7.152557373046875e-07,
-      "pre_overlap": -0.002016305923461914,
-      "pre_span": 0.002017498016357422
+      "deny-beta_duration": 2.384185791015625e-07,
+      "pre_overlap": -0.0005152225494384766,
+      "pre_span": 0.0005159378051757812
     }
   },
   "method": "Paired real tmux sessions at 100x30 use one deterministic loopback provider. A safe bash command itself exits immediately, while one matching PreToolUse hook emits valid continue:false/stopReason JSON with exit 0 and a second exits 2; a PostToolUse hook is configured but must not run because the tool is blocked. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized; hook execution, aggregate reason order, stop-turn provider behavior, and terminal rows are verified exactly where deterministic.",

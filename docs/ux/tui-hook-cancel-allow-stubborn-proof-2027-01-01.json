@@ -1,5 +1,5 @@
 {
-  "blood_sha256": "22d26c930b9c37fe520c00109c16ad55a8f454e1437e78c8d89a8b115e19ace6",
+  "blood_sha256": "a0f204fbc729d527233befe81ae935292862bd08f86137fb1601b3c692d0054c",
   "comparisons": {
     "ack_after_cancel_blood": true,
     "ack_after_cancel_upstream": true,
@@ -124,10 +124,10 @@
         "env_tool": "bash",
         "event": "pre-started",
         "payload": {
-          "cwd": "/tmp/hook-cancel-allow-stubborn-proof-vvb6f7cg/project",
+          "cwd": "/tmp/hook-cancel-allow-stubborn-proof-_xgvjy9t/project",
           "event": "PreToolUse",
           "hook_event_name": "PreToolUse",
-          "session_id": "01a2d0cd-b3a5-70fe-983d-7a7c61449f3e",
+          "session_id": "01a2d0db-5764-7c2f-bacc-01e5b90c1792",
           "tool_input": {
             "command": "python3 hook_probe.py bash",
             "description": "Allow-stubborn hook tool"
@@ -135,7 +135,7 @@
           "tool_name": "bash",
           "tool_use_id": "hook-cancel-bash"
         },
-        "pid": 2433957
+        "pid": 2459922
       }
     ],
     "upstream": [
@@ -145,10 +145,10 @@
         "env_tool": "bash",
         "event": "pre-started",
         "payload": {
-          "cwd": "/tmp/hook-cancel-allow-stubborn-proof-vvb6f7cg/project",
+          "cwd": "/tmp/hook-cancel-allow-stubborn-proof-_xgvjy9t/project",
           "event": "PreToolUse",
           "hook_event_name": "PreToolUse",
-          "session_id": "84b2e376-407c-4ee4-9610-340e37a40c24",
+          "session_id": "b330e1fa-22b6-42dc-af29-a84d796964e4",
           "tool_input": {
             "command": "python3 hook_probe.py bash",
             "description": "Allow-stubborn hook tool"
@@ -156,14 +156,14 @@
           "tool_name": "bash",
           "tool_use_id": "hook-cancel-bash"
         },
-        "pid": 2433663
+        "pid": 2459549
       }
     ]
   },
   "hook_payloads": {
     "blood": [
       {
-        "cwd": "/tmp/hook-cancel-allow-stubborn-proof-vvb6f7cg/project",
+        "cwd": "/tmp/hook-cancel-allow-stubborn-proof-_xgvjy9t/project",
         "event": "PreToolUse",
         "hook_event_name": "PreToolUse",
         "session_id": "<session>",
@@ -177,7 +177,7 @@
     ],
     "upstream": [
       {
-        "cwd": "/tmp/hook-cancel-allow-stubborn-proof-vvb6f7cg/project",
+        "cwd": "/tmp/hook-cancel-allow-stubborn-proof-_xgvjy9t/project",
         "event": "PreToolUse",
         "hook_event_name": "PreToolUse",
         "session_id": "<session>",
@@ -193,20 +193,20 @@
   "method": "Paired real tmux sessions at 100x30 use one deterministic loopback provider. A safe bash call is gated by a fail-open PreToolUse hook that ignores SIGINT, records its payload/environment/PID, then sleeps ten seconds. Escape is armed and confirmed after a deterministic two-second delay; the proof verifies the one-second abandon boundary, survivor lifetime, escalation cleanup, exact fail-open row, and asynchronous Blood leader reaping. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized; payload keys, environment, process lifetime, wires, cancellation latency, and terminal rows are verified exactly where deterministic.",
   "metrics": {
     "blood": {
-      "ack_wait_seconds": 0.024978314992040396,
+      "ack_wait_seconds": 0.07550101997912861,
       "bash_pid": 0,
       "bash_pid_alive_after": false,
-      "cancel_wait_seconds": 1.0459992029936984,
-      "pre_pid": 2433957,
+      "cancel_wait_seconds": 1.1896503239986487,
+      "pre_pid": 2459922,
       "pre_pid_alive_after": false,
       "reaper_markers": []
     },
     "upstream": {
-      "ack_wait_seconds": 0.021267358999466524,
+      "ack_wait_seconds": 0.019550869008526206,
       "bash_pid": 0,
       "bash_pid_alive_after": false,
-      "cancel_wait_seconds": 1.0573828670021612,
-      "pre_pid": 2433663,
+      "cancel_wait_seconds": 1.0553886859852355,
+      "pre_pid": 2459549,
       "pre_pid_alive_after": false
     }
   },

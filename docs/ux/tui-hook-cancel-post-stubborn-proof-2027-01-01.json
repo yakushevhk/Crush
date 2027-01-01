@@ -1,5 +1,5 @@
 {
-  "blood_sha256": "22d26c930b9c37fe520c00109c16ad55a8f454e1437e78c8d89a8b115e19ace6",
+  "blood_sha256": "a0f204fbc729d527233befe81ae935292862bd08f86137fb1601b3c692d0054c",
   "comparisons": {
     "ack_after_cancel_blood": true,
     "ack_after_cancel_upstream": true,
@@ -123,11 +123,11 @@
     "blood": [
       {
         "event": "bash-started",
-        "pid": 2431138
+        "pid": 2462642
       },
       {
         "event": "bash-finished",
-        "pid": 2431138
+        "pid": 2462642
       },
       {
         "env_command": "python3 hook_probe.py bash",
@@ -135,29 +135,29 @@
         "env_tool": "bash",
         "event": "post-started",
         "payload": {
-          "cwd": "/tmp/hook-cancel-post-stubborn-proof-qvcnelyz/project",
+          "cwd": "/tmp/hook-cancel-post-stubborn-proof-otel6uca/project",
           "event": "PostToolUse",
           "hook_event_name": "PostToolUse",
-          "session_id": "01a2d0cc-c9d2-70a9-bf7d-203d79a441de",
+          "session_id": "01a2d0db-f7a8-78b1-96d2-02292fe182ff",
           "tool_input": {
             "command": "python3 hook_probe.py bash",
             "description": "Post-stubborn hook tool"
           },
           "tool_name": "bash",
-          "tool_response": "post cancel bash output\n\n\n<cwd>/tmp/hook-cancel-post-stubborn-proof-qvcnelyz/project</cwd>",
+          "tool_response": "post cancel bash output\n\n\n<cwd>/tmp/hook-cancel-post-stubborn-proof-otel6uca/project</cwd>",
           "tool_use_id": "hook-cancel-bash"
         },
-        "pid": 2431144
+        "pid": 2462648
       }
     ],
     "upstream": [
       {
         "event": "bash-started",
-        "pid": 2430784
+        "pid": 2462277
       },
       {
         "event": "bash-finished",
-        "pid": 2430784
+        "pid": 2462277
       },
       {
         "env_command": "python3 hook_probe.py bash",
@@ -165,26 +165,26 @@
         "env_tool": "bash",
         "event": "post-started",
         "payload": {
-          "cwd": "/tmp/hook-cancel-post-stubborn-proof-qvcnelyz/project",
+          "cwd": "/tmp/hook-cancel-post-stubborn-proof-otel6uca/project",
           "event": "PostToolUse",
           "hook_event_name": "PostToolUse",
-          "session_id": "9c2219cf-488f-4061-89bf-6c58cc666210",
+          "session_id": "3279d3f0-c5f4-4074-8aa0-3a5e82be01e4",
           "tool_input": {
             "command": "python3 hook_probe.py bash",
             "description": "Post-stubborn hook tool"
           },
           "tool_name": "bash",
-          "tool_response": "post cancel bash output\n\n\n<cwd>/tmp/hook-cancel-post-stubborn-proof-qvcnelyz/project</cwd>",
+          "tool_response": "post cancel bash output\n\n\n<cwd>/tmp/hook-cancel-post-stubborn-proof-otel6uca/project</cwd>",
           "tool_use_id": "hook-cancel-bash"
         },
-        "pid": 2430789
+        "pid": 2462280
       }
     ]
   },
   "hook_payloads": {
     "blood": [
       {
-        "cwd": "/tmp/hook-cancel-post-stubborn-proof-qvcnelyz/project",
+        "cwd": "/tmp/hook-cancel-post-stubborn-proof-otel6uca/project",
         "event": "PostToolUse",
         "hook_event_name": "PostToolUse",
         "session_id": "<session>",
@@ -193,13 +193,13 @@
           "description": "Post-stubborn hook tool"
         },
         "tool_name": "bash",
-        "tool_response": "post cancel bash output\n\n\n<cwd>/tmp/hook-cancel-post-stubborn-proof-qvcnelyz/project</cwd>",
+        "tool_response": "post cancel bash output\n\n\n<cwd>/tmp/hook-cancel-post-stubborn-proof-otel6uca/project</cwd>",
         "tool_use_id": "hook-cancel-bash"
       }
     ],
     "upstream": [
       {
-        "cwd": "/tmp/hook-cancel-post-stubborn-proof-qvcnelyz/project",
+        "cwd": "/tmp/hook-cancel-post-stubborn-proof-otel6uca/project",
         "event": "PostToolUse",
         "hook_event_name": "PostToolUse",
         "session_id": "<session>",
@@ -208,7 +208,7 @@
           "description": "Post-stubborn hook tool"
         },
         "tool_name": "bash",
-        "tool_response": "post cancel bash output\n\n\n<cwd>/tmp/hook-cancel-post-stubborn-proof-qvcnelyz/project</cwd>",
+        "tool_response": "post cancel bash output\n\n\n<cwd>/tmp/hook-cancel-post-stubborn-proof-otel6uca/project</cwd>",
         "tool_use_id": "hook-cancel-bash"
       }
     ]
@@ -216,16 +216,16 @@
   "method": "Paired real tmux sessions at 100x30 use one deterministic loopback provider. A safe Bash call is followed by a PostToolUse hook that ignores SIGINT, records its payload/environment/PID, then sleeps ten seconds. Escape is armed and confirmed after a deterministic two-second delay; the proof verifies the one-second abandon boundary, survivor lifetime, escalation cleanup, exact successful Bash output preservation, and asynchronous Blood leader reaping. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized; payload keys, environment, process lifetime, wires, cancellation latency, and terminal rows are verified exactly where deterministic.",
   "metrics": {
     "blood": {
-      "ack_wait_seconds": 0.011119267001049593,
-      "cancel_wait_seconds": 1.036018865997903,
-      "post_pid": 2431144,
+      "ack_wait_seconds": 0.010926810995442793,
+      "cancel_wait_seconds": 1.0459864859876689,
+      "post_pid": 2462648,
       "post_pid_alive_after": false,
       "reaper_markers": []
     },
     "upstream": {
-      "ack_wait_seconds": 0.019075891003012657,
-      "cancel_wait_seconds": 1.0559454869944602,
-      "post_pid": 2430789,
+      "ack_wait_seconds": 0.01818941198871471,
+      "cancel_wait_seconds": 1.054742256004829,
+      "post_pid": 2462280,
       "post_pid_alive_after": false
     }
   },

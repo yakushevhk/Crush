@@ -1,5 +1,5 @@
 {
-  "blood_sha256": "5b7b0309c2318c1b7e7cdb707e04d80c0ee78338845d7cf59bc2f1aa5853105a",
+  "blood_sha256": "a0f204fbc729d527233befe81ae935292862bd08f86137fb1601b3c692d0054c",
   "comparisons": {
     "bash_not_run_blood": true,
     "bash_not_run_upstream": true,
@@ -83,26 +83,26 @@
   "hook_events": {
     "blood": [
       {
-        "end": 1798797924.348468,
-        "event": "deny-beta",
-        "start": 1798797924.3484674
+        "end": 1798800463.9735458,
+        "event": "halt-alpha",
+        "start": 1798800463.973545
       },
       {
-        "end": 1798797924.3688765,
-        "event": "halt-alpha",
-        "start": 1798797924.3688757
+        "end": 1798800463.986095,
+        "event": "deny-beta",
+        "start": 1798800463.9860942
       }
     ],
     "upstream": [
       {
-        "end": 1798797921.202524,
+        "end": 1798800460.8528326,
         "event": "deny-beta",
-        "start": 1798797921.2025235
+        "start": 1798800460.852832
       },
       {
-        "end": 1798797921.224093,
+        "end": 1798800460.8528378,
         "event": "halt-alpha",
-        "start": 1798797921.2240925
+        "start": 1798800460.8528373
       }
     ]
   },
@@ -110,14 +110,14 @@
     "blood": {
       "deny-beta_duration": 7.152557373046875e-07,
       "halt-alpha_duration": 7.152557373046875e-07,
-      "pre_overlap": -0.020407676696777344,
-      "pre_span": 0.020409107208251953
+      "pre_overlap": -0.012548446655273438,
+      "pre_span": 0.012549877166748047
     },
     "upstream": {
       "deny-beta_duration": 4.76837158203125e-07,
       "halt-alpha_duration": 4.76837158203125e-07,
-      "pre_overlap": -0.02156853675842285,
-      "pre_span": 0.021569490432739258
+      "pre_overlap": -4.76837158203125e-06,
+      "pre_span": 5.7220458984375e-06
     }
   },
   "method": "Paired real tmux sessions at 100x30 use one deterministic loopback provider. A safe bash command itself exits immediately, while one matching PreToolUse hook exits 49 to halt the turn and a second exits 2; a PostToolUse hook is configured but must not run because the tool is blocked. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized; hook execution, aggregate reason order, stop-turn provider behavior, and terminal rows are verified exactly where deterministic.",

@@ -719,20 +719,94 @@ priv struct RunningHookProcess {
     exec: HookExecution = HookExecution {},
     child: Option<std.sys.IoChild> = .None,
     pid: u32 = 0u32,
+    capture_dir: str = "",
+    stdout_path: str = "",
+    stderr_path: str = "",
     failure: HookDecision = HookDecision {},
     failed: bool = false,
+}
+
+/// Create a private capture directory for one hook. Hook output is redirected
+/// here rather than only to parent-owned pipes so a detached hook can keep
+/// writing after upstream's abandon boundary, matching the upstream shell
+/// goroutine that continues draining into memory. Atomic creation avoids
+/// predictable-path reuse in the shared temporary directory.
+priv fn create_hook_capture_dir() -> str needs { std.sys.Fs, std.sys.Clock } {
+    if std.os.target() is .Windows || std.os.target() is .Wasm { return "" }
+    let nonce = std.sys.Clock.now()
+    let pid = std.os.current_pid()
+    for attempt in 0u64..64u64 {
+        let path = "/tmp/.crush-hook-capture-$pid-$nonce-$attempt"
+        let made = try {
+            std.sys.Fs.create_dir_mode(path, 448u32)?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+        if made { return path }
+    }
+    ""
+}
+
+/// Best-effort removal of one private hook capture directory. The output
+/// files are opened during process launch before the hook body executes, so
+/// removal after detach does not interrupt writes to the already-open
+/// unlinked files on POSIX; it only prevents abandoned capture data from
+/// accumulating.
+priv fn discard_hook_capture(capture_dir: view str) needs { std.sys.Fs } {
+    if capture_dir.is_empty() { return }
+    let _ = try {
+        std.sys.Fs.remove_tree(capture_dir)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn read_capture_file(path: view str, fallback: view str) -> str needs { std.sys.Fs } {
+    if path.is_empty() { return fallback.to_owned() }
+    try {
+        std.sys.Fs.read_text(path.to_owned())?
+    } catch {
+        std.sys.IoError { .. } => fallback.to_owned(),
+        std.Malformed { .. } => fallback.to_owned(),
+    }
+}
+
+/// Replace the empty wrapper-pipe capture with the redirection files. Pipe
+/// output is retained only as a fallback for shell/process setup errors that
+/// happen before the output files can be opened.
+priv fn hook_decision_from_captured_output(exec: view HookExecution, output: std.sys.Output, capture_dir: view str, stdout_path: view str, stderr_path: view str) -> HookDecision needs { std.sys.Fs } {
+    if capture_dir.is_empty() { return hook_decision_from_output(exec, output) }
+    let stdout = if (try { std.sys.Fs.exists(stdout_path)? } catch { std.sys.IoError { .. } => false }) { read_capture_file(stdout_path, output.stdout) } else { output.stdout.clone() }
+    let stderr = if (try { std.sys.Fs.exists(stderr_path)? } catch { std.sys.IoError { .. } => false }) { read_capture_file(stderr_path, output.stderr) } else { output.stderr.clone() }
+    discard_hook_capture(capture_dir)
+    hook_decision_from_output(exec, std.sys.Output { status: output.status, stdout, stderr, timed_out: output.timed_out, elapsed_ms: output.elapsed_ms })
 }
 
 /// Spawn one hook process without waiting for it. Matching hooks are spawned
 /// before any close wait, so their shell commands execute concurrently like
 /// upstream's parallel hook runner while results remain aggregated in config
 /// order.
-priv fn start_hook_process(exec: view HookExecution) -> RunningHookProcess needs { std.sys.Env, std.sys.Process } {
+priv fn start_hook_process(exec: view HookExecution) -> RunningHookProcess needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let capture_dir = create_hook_capture_dir()
+    let stdout_path = if capture_dir.is_empty() { "" } else { std.path.join(capture_dir, "stdout") }
+    let stderr_path = if capture_dir.is_empty() { "" } else { std.path.join(capture_dir, "stderr") }
     try {
         let cmd = std.sys.shell_command("${exec.env_prefix}; ${exec.command}")
         cmd.cwd = exec.root.clone()
         cmd.timeout_ns = (if exec.timeout_seconds == 0 { 30 } else { exec.timeout_seconds }) * 1_000_000_000
-        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        let options = std.sys.SpawnOptions.piped()
+        if !capture_dir.is_empty() {
+            // Direct process-level redirection preserves the shell's simple-
+            // command exec behavior, unlike wrapping the hook in a shell
+            // group. Descendants inherit these file descriptors, so abandoned
+            // output remains writable even after the capture directory is
+            // removed and there is no parent pipe whose closure causes EPIPE.
+            options.stdout = std.sys.Stream.File { path: stdout_path.clone() }
+            options.stderr = std.sys.Stream.File { path: stderr_path.clone() }
+        }
+        let child = std.sys.spawn_io(cmd, options)?
         let write_failed = try {
             child.write_all(exec.payload)?
             false
@@ -741,19 +815,23 @@ priv fn start_hook_process(exec: view HookExecution) -> RunningHookProcess needs
         }
         if write_failed {
             child.abort()
+            discard_hook_capture(capture_dir)
             return RunningHookProcess { failed: true, failure: hook_failure(exec) }
         }
         child.close_stdin()
         let pid = child.pid()
-        RunningHookProcess { child: .Some(child), pid }
+        RunningHookProcess { child: .Some(child), pid, capture_dir, stdout_path, stderr_path }
     } catch {
-        std.sys.IoError { .. } => RunningHookProcess { failed: true, failure: hook_failure(exec) },
+        std.sys.IoError { .. } => {
+            discard_hook_capture(capture_dir)
+            RunningHookProcess { failed: true, failure: hook_failure(exec) }
+        },
     }
 }
 
-priv fn run_hook(exec: HookExecution) -> HookDecision needs { std.sys.Env, std.sys.Process } {
+priv fn run_hook(exec: HookExecution) -> HookDecision needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let running = start_hook_process(exec)
-    let RunningHookProcess { child, failure, failed, .. } = move running
+    let RunningHookProcess { child, failure, failed, capture_dir, stdout_path, stderr_path, .. } = move running
     let decision = match move child {
         .Some(child_process) => {
             if failed {
@@ -974,7 +1052,7 @@ priv fn interrupt_hook_process_group(pid: u32) needs { std.sys.ProcSys } {
 /// aggregation. A stubborn survivor is detached at that boundary; an
 /// independent watchdog performs the remaining upstream SIGINT-to-SIGKILL
 /// escalation, and the TUI reaps the direct leader asynchronously.
-priv fn close_hook_process(move child_process: std.sys.IoChild, exec: view HookExecution, cancel_file: view str, all_pids: view Vec<u32>, mut cancel_started_ns: u64) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock } {
+priv fn close_hook_process(move child_process: std.sys.IoChild, exec: view HookExecution, cancel_file: view str, all_pids: view Vec<u32>, mut cancel_started_ns: u64, capture_dir: view str, stdout_path: view str, stderr_path: view str) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock } {
     if !cancel_file.is_empty() {
         loop {
             let wait_result = try {
@@ -992,6 +1070,7 @@ priv fn close_hook_process(move child_process: std.sys.IoChild, exec: view HookE
                 } catch {
                     std.sys.IoError { .. } => std.sys.Exit.Unknown,
                 }
+                discard_hook_capture(capture_dir)
                 return hook_failure(exec, "cancelled")
             }
             if (try { std.sys.Fs.exists(cancel_file)? } catch { std.sys.IoError { .. } => false }) {
@@ -1011,8 +1090,10 @@ priv fn close_hook_process(move child_process: std.sys.IoChild, exec: view HookE
                         } catch {
                             std.sys.IoError { .. } => 0u32,
                         }
+                        discard_hook_capture(capture_dir)
                     } else {
                         child_process.abort()
+                        discard_hook_capture(capture_dir)
                     }
                     return hook_failure(exec, "cancelled")
                 }
@@ -1021,9 +1102,12 @@ priv fn close_hook_process(move child_process: std.sys.IoChild, exec: view HookE
     }
     try {
         let output = child_process.close()?
-        hook_decision_from_output(exec, output)
+        hook_decision_from_captured_output(exec, output, capture_dir, stdout_path, stderr_path)
     } catch {
-        std.sys.IoError { kind, .. } => hook_close_failure(exec, kind),
+        std.sys.IoError { kind, .. } => {
+            discard_hook_capture(capture_dir)
+            hook_close_failure(exec, kind)
+        },
     }
 }
 
@@ -1085,14 +1169,15 @@ priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { st
     }
     let cancel_started_ns = 0u64
     for running in move running_hooks {
-        let RunningHookProcess { hook, exec, child, failure, failed } = move running
+        let RunningHookProcess { hook, exec, child, failure, failed, capture_dir, stdout_path, stderr_path, .. } = move running
         let decision = match move child {
             .Some(child_process) => {
                 if failed {
                     child_process.abort()
+                    discard_hook_capture(capture_dir)
                     failure
                 } else {
-                    close_hook_process(move child_process, exec, input.cancel_file, hook_pids, mut cancel_started_ns)
+                    close_hook_process(move child_process, exec, input.cancel_file, hook_pids, mut cancel_started_ns, capture_dir, stdout_path, stderr_path)
                 }
             },
             .None => if failed { failure } else { hook_failure(exec) },
