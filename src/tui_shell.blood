@@ -160,6 +160,7 @@ priv struct TuiShellState {
     stream_start_index: u64 = 0,
     stream_plan_card: bool = false,
     stream_compaction_card: bool = false,
+    tool_running: bool = false,
     cancel_file: str = "",
     cancel_armed: bool = false,
     cancel_requested: bool = false,
@@ -3961,7 +3962,7 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             v.span(" ", tui.Style {})
             v.span("Bash", ansi_style(39u8))
             v.span(" ", tui.Style {})
-            v.span(line[14u64..line.len()], ansi_style(255u8))
+            push_bash_description_with_took(mut v, line[14u64..line.len()].clone())
         }
     } else if line.starts_with("┃TOOLCMDERR┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -3980,6 +3981,11 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
                 v.span(command[pos..end], ansi_style(colors[pos]))
                 pos = end
             }
+        }
+    } else if line.starts_with("┃TOOLRUNNING┃") {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("  ", tui.Style {})
+            v.span("Running $animation_elapsed...", ansi_style(59u8))
         }
     } else if line.starts_with("┃TOOLWAIT┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -4538,6 +4544,9 @@ priv fn shell_command_colors(text: str) -> Vec<u8> {
         let word = text[start..end]
         if word == "if" || word == "then" || word == "else" || word == "elif" || word == "fi" || word == "for" || word == "in" || word == "do" || word == "done" || word == "case" || word == "esac" || word == "while" || word == "until" || word == "function" || word == "select" || word == "time" || word == "coproc" {
             for pos in start..end { if !quoted[pos] { colors[pos] = 39u8 } }
+        }
+        if ascii_digits_only(word) && (end == text.len() || text.byte(end) == ' ' || text.byte(end) == '\t') {
+            for pos in start..end { if !quoted[pos] { colors[pos] = 49u8 } }
         }
         if command_position && (word == "echo" || word == "printf") {
             for pos in start..end { if !quoted[pos] { colors[pos] = 86u8 } }
@@ -7570,7 +7579,7 @@ priv fn replace_permission_prompt_with_tool_card(mut state: TuiShellState, detai
 priv fn tool_wait_line(lines: Vec<str>, marker_line: u64) -> u64 {
     let at = marker_line
     while at < lines.len() {
-        if lines[at].starts_with("┃TOOLWAIT┃") || lines[at].starts_with("┃AGENTWAIT┃") { return at }
+        if lines[at].starts_with("┃TOOLWAIT┃") || lines[at].starts_with("┃TOOLRUNNING┃") || lines[at].starts_with("┃AGENTWAIT┃") { return at }
         at += 1u64
     }
     marker_line
@@ -7715,6 +7724,11 @@ priv fn tool_result_sentinel_lines_for(input: ToolResultRenderInput) -> Vec<str>
     let content = input.content.clone()
     let metadata_json = input.metadata_json.clone()
     let is_error = input.is_error
+    if tool_name == "bash" && !is_error {
+        let metadata_output = metadata_text(metadata_json, "output")
+        if !metadata_output.is_empty() { content = metadata_output.clone() }
+        if content == "no output" { return [] }
+    }
     if is_error {
         let patch = metadata_text(metadata_json, "diff")
         if (tool_name == "write" || tool_name == "edit") && !patch.is_empty() {
@@ -7780,9 +7794,15 @@ priv fn tool_result_sentinel_lines_for(input: ToolResultRenderInput) -> Vec<str>
 
 priv fn replace_tool_wait_lines(lines: Vec<str>, wait_line: u64, replacement: Vec<str>) -> Vec<str> {
     let out: Vec<str> = []
+    let skip_next_empty = false
     for i in 0u64..lines.len() {
         if i == wait_line {
             for line in replacement { out.push(line.clone()) }
+            if replacement.len() == 0u64 && out.len() > 0u64 && out[out.len() - 1u64].is_empty() {
+                skip_next_empty = true
+            }
+        } else if skip_next_empty && lines[i].is_empty() {
+            skip_next_empty = false
         } else {
             out.push(lines[i].clone())
         }
@@ -7916,10 +7936,33 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 state.permission_reopen_frames -= 1u64
                 return .Redraw
             }
-            if state.animation_active || state.api_key_state == 1u64 {
+            if state.animation_active || state.api_key_state == 1u64 || state.tool_running {
                 state.animation_frame += 1u64
-                if state.animation_active {
-                    state.animation_elapsed = live_elapsed_since(state.turn_started_ns, std.time.wall_ns())
+                if state.animation_active || state.tool_running {
+                    let next_elapsed = live_elapsed_since(state.turn_started_ns, std.time.wall_ns())
+                    let timer_changed = next_elapsed != state.animation_elapsed
+                    state.animation_elapsed = next_elapsed.clone()
+                    let tool_timer_changed = false
+                    if state.tool_running && state.active_tool_started_ns > 0 && state.active_tool_marker_line < state.lines.len() {
+                        let tool_elapsed_seconds = wall_truncated_elapsed_seconds(state.active_tool_started_ns)
+                        if tool_elapsed_seconds >= 2u64 && state.lines[state.active_tool_marker_line].starts_with("┃TOOLBASH┃") {
+                            let current = state.lines[state.active_tool_marker_line][14u64..state.lines[state.active_tool_marker_line].len()].clone()
+                            let base = current.clone()
+                            if current.ends_with(")") && (try current.rfind(" (took=")) is .Ok(took_at) {
+                                base = current[..took_at].clone()
+                            }
+                            let label = format_go_duration_seconds(tool_elapsed_seconds)
+                            let updated = "$base (took=$label)"
+                            if updated != current {
+                                state.lines[state.active_tool_marker_line] = "┃TOOLBASH┃$updated"
+                                tool_timer_changed = true
+                            }
+                        }
+                    }
+                    if state.tool_running && !state.animation_active {
+                        if timer_changed || tool_timer_changed { return .Redraw }
+                        return .None
+                    }
                 }
             }
             if state.api_key_state == 1u64 {
@@ -7931,7 +7974,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 }
                 return .Redraw
             }
-            if state.animation_active { .Redraw } else { .None }
+            if state.animation_active || state.tool_running { .Redraw } else { .None }
         },
         .AgentDelta { text } => {
             if compaction_in_progress(state) {
@@ -8025,6 +8068,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 state.active_tool_started_ns = std.time.wall_ns()
                 state.active_tool_marker_line = marker_line
                 state.active_tool_wait_line = tool_wait_line(state.lines, marker_line)
+                state.tool_running = name != "agentic_fetch" && name != "agent"
                 .Redraw
             } else {
             if state.lines.len() > 0 && !state.lines[state.lines.len() - 1].is_empty() {
@@ -8039,10 +8083,12 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             state.active_tool_started_ns = std.time.wall_ns()
             state.active_tool_marker_line = marker_line
             state.active_tool_wait_line = tool_wait_line(state.lines, marker_line)
+            state.tool_running = name != "agentic_fetch" && name != "agent"
             .Redraw
             }
         },
         .ToolEnd { id, name, content, is_error, metadata_json } => {
+            state.tool_running = false
             if state.active_tool_call_id == id {
                 if state.active_tool_started_ns > 0 {
                     let elapsed_seconds = wall_truncated_elapsed_seconds(state.active_tool_started_ns)
@@ -8058,6 +8104,9 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                             }
                         } else if state.lines[state.active_tool_marker_line].starts_with("┃TOOLBASH┃") {
                             let description = state.lines[state.active_tool_marker_line][14u64..state.lines[state.active_tool_marker_line].len()].clone()
+                            if description.ends_with(")") && (try description.rfind(" (took=")) is .Ok(took_at) {
+                                description = description[..took_at].clone()
+                            }
                             let duration = format_go_duration_seconds(elapsed_seconds)
                             description.push(" (took=$duration)")
                             state.lines[state.active_tool_marker_line] = "┃TOOLBASH┃$description"
@@ -8136,6 +8185,10 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             state.permission_split_override = false
             state.permission_split_enabled = false
             state.permission_reopen_frames = 0u64
+            state.tool_running = false
+            if state.active_tool_wait_line < state.lines.len() && state.lines[state.active_tool_wait_line].starts_with("┃TOOLRUNNING┃") {
+                state.lines[state.active_tool_wait_line] = "┃TOOLWAIT┃Requesting permission..."
+            }
             replace_permission_prompt_with_tool_card(mut state, detail, description)
             if tui_latest_session_meta(state.data_dir) is .Some(latest) {
                 state.session_title = latest.title.clone()
@@ -8164,6 +8217,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             .Redraw
         },
         .AgentOutput { text, failed, cancelled, meta, elapsed_seconds, finished_hhmm } => {
+            state.tool_running = false
             let live_nested_rows: Vec<str> = []
             for line in state.lines {
                 if line.starts_with("┃AGENTNEST┃") { live_nested_rows.push(line.clone()) }
@@ -9013,9 +9067,11 @@ priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Mess
     } else if tool_name == "agentic_fetch" {
         lines.push("┃AGENTWAIT┃")
     } else {
-        lines.push("┃TOOLWAIT┃Requesting permission...")
+        lines.push("┃TOOLRUNNING┃")
     }
-    lines.push("")
+    if lines.len() == 0u64 || !lines[lines.len() - 1u64].is_empty() {
+        lines.push("")
+    }
 }
 
 priv fn compaction_card_body(content: str) -> str {
@@ -10251,6 +10307,12 @@ priv fn tui_send_permission_answer(mut state: TuiShellState, move answer: str, a
         }
         if approved {
             state.active_tool_started_ns = std.time.wall_ns()
+            state.tool_running = state.active_tool_name != "agentic_fetch" && state.active_tool_name != "agent"
+            if state.active_tool_wait_line < state.lines.len() && state.lines[state.active_tool_wait_line].starts_with("┃TOOLWAIT┃") {
+                state.lines[state.active_tool_wait_line] = "┃TOOLRUNNING┃"
+            }
+        } else {
+            state.tool_running = false
         }
         std.sync.Sink.send<agent_events.PermissionDecision>(decision_sink, decision) is .Ok
     } else {
@@ -13350,6 +13412,18 @@ test "permission shell command colors follow upstream bash syntax classes" {
     assert transcript[9] == 192u8
     assert transcript[11] == 86u8
     assert transcript[18] == 39u8
+    let integer = shell_command_colors("sleep 4")
+    assert integer[6] == 49u8
+    let terminated = shell_command_colors("echo 4;")
+    assert terminated[5] == 251u8
+}
+
+test "bash no-output result is suppressed like upstream display output" {
+    let rows = tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: "bash", content: "no output" })
+    assert rows.len() == 0u64
+    let output_rows = tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: "bash", content: "no output", metadata_json: "{\"output\":\"kept\"}" })
+    assert output_rows.len() == 1u64
+    assert output_rows[0] == "┃TOOLOUT┃kept"
 }
 
 test "permission danger warning wraps on display-width word boundaries" {
