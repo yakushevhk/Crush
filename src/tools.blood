@@ -5481,7 +5481,7 @@ pub fn interactive_custom_permission_outcome(name: str, args: std.json.Value, jo
 }
 
 /// Execute one built-in tool call by name with a JSON object argument.
-pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, blocked_commands: Vec<str>, safe_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>, tool_call_id: str, move bridge: agent_events.AgentBridge, max_background_jobs: u64 = 0, dispatch_started_unix_ms: i64 = 0, parent_tool_call_id: str = "") -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, http.Client } {
+pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, blocked_commands: Vec<str>, safe_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>, tool_call_id: str, move bridge: agent_events.AgentBridge, max_background_jobs: u64 = 0, dispatch_started_unix_ms: i64 = 0, parent_tool_call_id: str = "", view_read_limit: u64 = 200) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, http.Client } {
     defer agent_events.AgentBridge.release(move bridge)
     let cancel_file = bridge.cancel_file.clone()
     let execution_started_unix_ms = if dispatch_started_unix_ms > 0 { dispatch_started_unix_ms } else { std.time.wall_ns() / 1_000_000 }
@@ -5540,7 +5540,8 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
         "view" => {
             let .Some(path) = file_path_field(args) else { return err("view requires file_path") }
             if path.is_empty() { return err("file_path is required") }
-            let result = view_file(root, path, (u64_field(args, "offset") ?? 0) + 1, u64_field(args, "limit") ?? 0)
+            let explicit_limit = u64_field(args, "limit") ?? 0
+            let result = view_file(root, path, (u64_field(args, "offset") ?? 0) + 1, if explicit_limit == 0u64 { view_read_limit } else { explicit_limit })
             if !result.is_error {
                 let full = try { project_path(root, path)? } catch {
                     std.Malformed { .. } => path.clone(),

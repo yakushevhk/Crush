@@ -295,6 +295,7 @@ priv struct CompactionWriteResult {
 /// Generate and append one checkpoint for an already resolved session id. The
 /// journal remains append-only; the checkpoint is a provider-view boundary.
 priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Store, session_id: str, options: CompactionWriteOptions, bridge: view agent_events.AgentBridge) -> CompactionWriteResult needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, http.Client } {
+    discard_pending_previews_for_session(store, session_id, bridge)
     let maybe_opened: Option<session.Opened> = try {
         if session.get_upstream_session_store(store, session_id)? is .Some(sql_row) {
             // Compaction planning must not depend on the transitional JSONL
@@ -493,6 +494,9 @@ When you need an exact quote, error message, or file body from before this check
         } catch {
             std.sys.IoError { .. } => 0u64,
         }
+    }
+    if options.preview && bridge.pending_previews is .Some(previews) {
+        agent_events.register_pending_preview(previews, session_id, message.id)
     }
     CompactionWriteResult { hidden_count }
 }
@@ -858,6 +862,24 @@ priv fn run_elapsed_parts(started_ns: i64) -> (u64, str) needs { std.sys.Clock }
     (elapsed_seconds, if finished_rfc.len() >= 16u64 { finished_rfc[11u64..16u64].clone() } else { "00:00" })
 }
 
+/// Synchronously abandon this process's staged previews for one session
+/// before a new turn or replacement compaction reads provider history.
+/// Deletion is best-effort like upstream; the registry entry is still consumed
+/// so a failed cleanup cannot be retried forever.
+priv fn discard_pending_previews_for_session(store: session.Store, session_id: str, bridge: view agent_events.AgentBridge) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if bridge.pending_previews is .Some(previews) {
+        for registration in agent_events.take_pending_previews_for_session(previews, session_id) {
+            let _discarded = try {
+                session.discard_compaction_preview(store, registration.session_id, registration.checkpoint_id)?
+            } catch {
+                std.sys.IoError { .. } => false,
+                std.Malformed { .. } => false,
+                std.json.Bad { .. } => false,
+            }
+        }
+    }
+}
+
 priv fn bridge_cancel_requested(bridge: view agent_events.AgentBridge) -> bool needs { std.sys.Fs } {
     if bridge.cancel_file.is_empty() { return false }
     try { std.sys.Fs.exists(bridge.cancel_file)? } catch { std.sys.IoError { .. } => false }
@@ -1077,6 +1099,7 @@ $arg_prompt" }
             std.sys.IoError { .. } => return 1,
         }
     }
+    discard_pending_previews_for_session(store, session_id, bridge)
     if !resumed {
         session_id = try { session.new_session_id()? } catch {
             e => {
@@ -2306,7 +2329,7 @@ priv fn plugin_cmd(args: Vec<str>, cwd: str, project_scope: bool, global_scope: 
     usage_error("unknown plugin command: $subcommand")
 }
 
-priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, http.Client, std.sys.Dns } {
+priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, http.Client, std.sys.Dns, std.sys.Signals } {
     let parsed = try { cli_parse.parse(args)? } catch {
         e => {
             print_err("crush: ${e.message}")
@@ -2381,7 +2404,7 @@ pub fn main() -> u8 needs { std.sys.Host, std.sys.ProcSys } {
             .with_allow_http(true)
             .with_allow_private_ips(true)
         provide { http.Client.Reactor(client_config) } {
-            provide { std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys } {
+            provide { std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.sys.Signals.Live } {
                 dispatch(args)
             }
         }

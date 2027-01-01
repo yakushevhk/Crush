@@ -66,6 +66,50 @@ pub struct WebSearchThrottle {
     pub last_unix_ms: i64 = 0i64,
 }
 
+/// One staged, unaccepted compaction checkpoint owned by this process.
+/// Upstream keeps these registrations in the session agent's process-local
+/// pending-preview map; they are deliberately not durable session state.
+pub struct PendingPreviewRegistration {
+    pub session_id: str = "",
+    pub checkpoint_id: str = "",
+}
+
+/// Add one process-owned staged preview registration. Registrations are
+/// process-memory ownership records only; the checkpoint row itself remains
+/// the durable preview until accepted or discarded.
+pub fn register_pending_preview(previews: view std.sync.Shared<std.sync.Mutex<Vec<PendingPreviewRegistration>>>, session_id: str, checkpoint_id: str) {
+    std.sync.Shared.with_mutex<Vec<PendingPreviewRegistration>, ()>(previews, |mut entries: Vec<PendingPreviewRegistration>| -> () {
+        entries.push(PendingPreviewRegistration { session_id: session_id.clone(), checkpoint_id: checkpoint_id.clone() })
+    })
+}
+
+/// Take and remove every staged preview registration for one session. A new
+/// agent turn uses this before reading provider history, matching upstream's
+/// synchronous abandonment of an unanswered preview.
+pub fn take_pending_previews_for_session(previews: view std.sync.Shared<std.sync.Mutex<Vec<PendingPreviewRegistration>>>, session_id: str) -> Vec<PendingPreviewRegistration> {
+    std.sync.Shared.with_mutex<Vec<PendingPreviewRegistration>, Vec<PendingPreviewRegistration>>(previews, |mut entries: Vec<PendingPreviewRegistration>| -> Vec<PendingPreviewRegistration> {
+        let all = std.mem.take(mut entries)
+        let kept: Vec<PendingPreviewRegistration> = []
+        let taken: Vec<PendingPreviewRegistration> = []
+        for entry in all {
+            if entry.session_id == session_id { taken.push(entry.clone()) } else { kept.push(entry.clone()) }
+        }
+        for entry in kept { entries.push(entry.clone()) }
+        taken
+    })
+}
+
+/// Snapshot every process-owned staged preview registration for shutdown
+/// cleanup. Shutdown does not need to mutate the registry because the process
+/// is exiting; accepted checkpoints are filtered by their persisted metadata.
+pub fn pending_preview_snapshot(previews: view std.sync.Shared<std.sync.Mutex<Vec<PendingPreviewRegistration>>>) -> Vec<PendingPreviewRegistration> {
+    std.sync.Shared.with_mutex<Vec<PendingPreviewRegistration>, Vec<PendingPreviewRegistration>>(previews, |mut entries: Vec<PendingPreviewRegistration>| -> Vec<PendingPreviewRegistration> {
+        let out: Vec<PendingPreviewRegistration> = []
+        for entry in entries { out.push(entry.clone()) }
+        out
+    })
+}
+
 /// Linear runtime bridges owned by one in-process agent turn. The fullscreen
 /// shell keeps its own sender/receiver handles; these moved handles are the
 /// agent-side endpoints and are released exactly once when the turn ends.
@@ -76,6 +120,7 @@ pub struct AgentBridge {
     pub websearch_throttle: Option<std.sync.Shared<std.sync.Mutex<WebSearchThrottle>>> = .None,
     pub queued_user_prompts: Option<std.sync.Shared<std.sync.Mutex<Vec<QueuedUserPrompt>>>> = .None,
     pub permission_turn_lock: Option<std.sync.Shared<std.sync.Mutex<Vec<str>>>> = .None,
+    pub pending_previews: Option<std.sync.Shared<std.sync.Mutex<Vec<PendingPreviewRegistration>>>> = .None,
 }
 
 
@@ -90,13 +135,14 @@ pub fn AgentBridge.share(bridge: view AgentBridge) -> AgentBridge {
         websearch_throttle: if bridge.websearch_throttle is .Some(throttle) { .Some(throttle.share()) } else { .None },
         queued_user_prompts: if bridge.queued_user_prompts is .Some(queue) { .Some(queue.share()) } else { .None },
         permission_turn_lock: if bridge.permission_turn_lock is .Some(lock) { .Some(lock.share()) } else { .None },
+        pending_previews: if bridge.pending_previews is .Some(previews) { .Some(previews.share()) } else { .None },
     }
 }
 
 /// Consume the agent-side bridge endpoints without closing the UI-side
 /// channel handles they were shared from.
 pub fn AgentBridge.release(move bridge: AgentBridge) {
-    let AgentBridge { events, permission_decisions, websearch_throttle, queued_user_prompts, permission_turn_lock, .. } = move bridge
+    let AgentBridge { events, permission_decisions, websearch_throttle, queued_user_prompts, permission_turn_lock, pending_previews, .. } = move bridge
     match move events {
         .Some(sink) => std.sync.Sink.release<agent_events.AgentEvent>(move sink),
         .None => {},
@@ -115,6 +161,10 @@ pub fn AgentBridge.release(move bridge: AgentBridge) {
     }
     match move permission_turn_lock {
         .Some(lock) => std.sync.Shared.release_mutex<Vec<str>>(move lock),
+        .None => {},
+    }
+    match move pending_previews {
+        .Some(previews) => std.sync.Shared.release_mutex<Vec<agent_events.PendingPreviewRegistration>>(move previews),
         .None => {},
     }
 }

@@ -226,6 +226,27 @@ pub fn is_compaction_preview(message: Message) -> bool {
     compaction_metadata(message).crush_compaction_preview || message.metadata_json.contains("\"crush_compaction_preview\":true")
 }
 
+/// Discard one process-owned staged compaction preview. Adoption rewrites the
+/// row from preview to checkpoint before this can run, so the metadata check is
+/// also the upstream ownership guard that keeps an accepted checkpoint alive.
+pub fn discard_compaction_preview(store: Store, session_id: str, checkpoint_id: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    if session_id.is_empty() || checkpoint_id.is_empty() { return false }
+    let messages = load_messages(store, session_id)?
+    let kept: Vec<Message> = []
+    let found = false
+    for message in messages {
+        if message.id == checkpoint_id && is_compaction_preview(message) {
+            found = true
+        } else {
+            kept.push(message.clone())
+        }
+    }
+    if !found { return false }
+    save_messages(store, session_id, kept)?
+    sync_meta(store, session_id)?
+    true
+}
+
 /// Rebuild the active provider-view order without deleting journal history.
 /// A checkpoint is logically first, followed by the verbatim tail selected by
 /// its cut message id, then turns written after adoption. Inactive preview and

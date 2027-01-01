@@ -2169,6 +2169,13 @@ priv fn agent_tool_specs(custom_tools: Vec<config.NamedCustomTool>, include_agen
             if default_list != effective_list {
                 tool.function.description = tool.function.description.replace("- Dangerous commands ($default_list) need explicit user approval.", "- Dangerous commands ($effective_list) need explicit user approval.")
             }
+            let terminal_available = interactive && !read_only && !plan_mode && !(context_window > 0u64 && context_window <= 65536u64) && !disabled_tools.contains("terminal")
+            if !terminal_available {
+                tool.function.description = tool.function.description.replace("- Commands that need a terminal (password prompts, confirmations, full-screen TUIs) belong in the terminal tool.", "- Commands that need a terminal (password prompts, confirmations, full-screen TUIs) cannot run here; ask the user to run them.")
+            }
+        }
+        if tool.function.name == "view" && context_window > 0u64 && context_window <= 16_384u64 {
+            tool.function.description = tool.function.description.replace("default 200,", "default 100,")
         }
         specs.push(tool)
     }
@@ -3594,7 +3601,7 @@ Use the $nested_readers $nested_noun to analyze this file." }
                 }
             } else {
                 let tool_bridge = agent_events.AgentBridge.share(bridge)
-                provide { std.sys.ProcSys } { tools.execute(call.function.name, effective_arguments, root, if input.agent_access == "fetch" || ((hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal") { "sysadmin" } else { mode }, allowed_commands, blocked_commands, safe_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, input.lsp_servers, call.id.clone(), move tool_bridge, input.max_background_jobs, dispatch_started_unix_ms, input.parent_tool_call_id) }
+                provide { std.sys.ProcSys } { tools.execute(call.function.name, effective_arguments, root, if input.agent_access == "fetch" || ((hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal") { "sysadmin" } else { mode }, allowed_commands, blocked_commands, safe_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, input.lsp_servers, call.id.clone(), move tool_bridge, input.max_background_jobs, dispatch_started_unix_ms, input.parent_tool_call_id, if input.selection.context_window > 0u64 && input.selection.context_window <= 16_384u64 { 100u64 } else { 200u64 }) }
             }
         } else {
             if hook_outcome.halt {

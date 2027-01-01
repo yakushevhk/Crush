@@ -46,6 +46,7 @@ pub struct TuiPermissionDecisionEnvelope {
 
 pub enum TuiShellMsg {
     AnimTick,
+    ShutdownSignal,
     AgentDelta { session_id: str = "", text: str },
     AgentStepStart { session_id: str = "" },
     AgentStreamReset { session_id: str = "" },
@@ -9712,6 +9713,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
             if state.animation_active || state.tool_running || parent_agent_tool_running { .Redraw } else { .None }
         },
+        .ShutdownSignal => .Quit,
         .AgentDelta { text } => {
             if tui_event_is_hidden(state, event_session_id) {
                 tui_append_hidden_stream(mut state, event_session_id, strip_usage_sentinels(text))
@@ -10628,9 +10630,7 @@ priv fn tui_switch_to_session(mut state: TuiShellState, id: str, queued_prompts:
     state.queue_expanded = false
     state.session = id.clone()
     state.lines = tui_transcript_lines(state.data_dir, id, state.custom_tools)
-    state.compact_preview_pending = tui_compaction_preview_pending(state.data_dir, id)
-    state.compact_preview_inline_open = state.compact_preview_pending
-    state.compact_preview_focused = state.compact_preview_pending
+    tui_clear_compaction_preview_handoff(mut state)
     state.has_checkpoint = tui_compaction_checkpoint_present(state.data_dir, id)
     state.stream_open = false
     state.stream_raw = ""
@@ -11505,6 +11505,18 @@ priv fn tui_apply_checkpoint_decision(mut state: TuiShellState, keep: bool) -> b
     let _ = usage_synced
     state.status = if keep { "checkpoint kept" } else { "checkpoint discarded" }
     true
+}
+
+/// Clear process-local preview handoff state. Persisted inactive summary
+/// rows can render as historical cards, but upstream never reconstructs the
+/// runtime Preview/inline handoff after a session load, restore, or process
+/// restart.
+priv fn tui_clear_compaction_preview_handoff(mut state: TuiShellState) {
+    state.compact_preview_pending = false
+    state.compact_preview_inline_open = false
+    state.compact_preview_focused = false
+    state.compact_preview_redo_open = false
+    state.compact_preview_notes = ""
 }
 
 priv fn tui_abandon_pending_preview(mut state: TuiShellState) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
@@ -12407,6 +12419,62 @@ priv fn completed_background_job_keys(data_dir: str) -> Vec<str> needs { std.sys
 }
 
 /// Poll filesystem-backed jobs for newly completed shells and wake the TUI.
+/// Watch process signals like upstream's graceful agent shutdown. The signal
+/// watcher is opened before worker threads are spawned, so Linux signalfd
+/// ownership is inherited consistently; when INT/TERM/HUP arrives, staged
+/// previews owned by this process are discarded before the UI is asked to quit.
+priv fn tui_signal_shutdown_watcher(control: std.sync.Channel<bool>, data_dir: str, move pending_previews: std.sync.Shared<std.sync.Mutex<Vec<agent_events.PendingPreviewRegistration>>>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Signals, std.sys.Fs, std.sys.Clock, std.sys.Random, terminal.TermWakeSys } {
+    defer std.sync.Shared.release_mutex<Vec<agent_events.PendingPreviewRegistration>>(move pending_previews)
+    let out_sink = inbox.sink()
+    defer std.sync.Sink.release<TuiShellMsg>(move out_sink)
+    let watcher = try {
+        std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup])?
+    } catch {
+        std.sys.IoError { .. } => return 0,
+    }
+    defer {
+        let _closed = try {
+            watcher.close()?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+    }
+    loop {
+        let signaled = try {
+            std.sys.Signals.wait(watcher, .Some(20_000_000u64))?
+        } catch {
+            std.sys.IoError { .. } => .None,
+        }
+        if signaled is .Some(_signal) {
+            let registrations = agent_events.pending_preview_snapshot(pending_previews)
+            if registrations.len() > 0u64 {
+                let store = tui_session_store(data_dir)
+                for registration in registrations {
+                    let _discarded = try {
+                        session.discard_compaction_preview(store, registration.session_id, registration.checkpoint_id)?
+                    } catch {
+                        std.sys.IoError { .. } => false,
+                        std.Malformed { .. } => false,
+                        std.json.Bad { .. } => false,
+                    }
+                }
+            }
+            if std.sync.Sink.send<TuiShellMsg>(out_sink, .ShutdownSignal) is .Ok {
+                let _ = waker.wake()
+            }
+            break
+        }
+        match control.try_recv() {
+            .Ok(_) => break,
+            .Err(err) => {
+                if err == std.sync.TryRecvError.Closed { break }
+            },
+        }
+    }
+    0
+}
+
 /// Upstream uses an in-process completion callback; polling is the smallest
 /// truthful bridge for the detached wrapper lifecycle. The initial snapshot
 /// prevents completed historical jobs from being reported again on startup.
@@ -12494,10 +12562,11 @@ priv fn tui_permission_decision_router(input: std.sync.Channel<TuiPermissionDeci
     0
 }
 
-priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.Channel<str>, decisions: std.sync.Channel<agent_events.PermissionDecision>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, move websearch_throttle: std.sync.Shared<std.sync.Mutex<agent_events.WebSearchThrottle>>, event_transfer: std.sync.Channel<std.sync.Sink<agent_events.AgentEvent>>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, http.Client, std.sys.Dns, terminal.TermWakeSys, std.tasks.Tasks } {
+priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.Channel<str>, decisions: std.sync.Channel<agent_events.PermissionDecision>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, move pending_previews: std.sync.Shared<std.sync.Mutex<Vec<agent_events.PendingPreviewRegistration>>>, move websearch_throttle: std.sync.Shared<std.sync.Mutex<agent_events.WebSearchThrottle>>, event_transfer: std.sync.Channel<std.sync.Sink<agent_events.AgentEvent>>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, http.Client, std.sys.Dns, terminal.TermWakeSys, std.tasks.Tasks } {
     let out_sink = inbox.sink()
     defer std.sync.Sink.release<TuiShellMsg>(move out_sink)
     defer std.sync.Shared.release_mutex<agent_events.WebSearchThrottle>(move websearch_throttle)
+    defer std.sync.Shared.release_mutex<Vec<agent_events.PendingPreviewRegistration>>(move pending_previews)
     let event_sink = try { event_transfer.recv()? } catch { std.sync.ChannelClosed { .. } => return 0 }
     defer std.sync.Sink.release<agent_events.AgentEvent>(move event_sink)
     let decision_receiver = decisions.with_receiver(|r: std.sync.Receiver<agent_events.PermissionDecision>| -> std.sync.Receiver<agent_events.PermissionDecision> { r.share() })
@@ -12539,6 +12608,7 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
                         websearch_throttle: .Some(websearch_throttle.share()),
                         queued_user_prompts: .Some(queued_prompts.share()),
                         permission_turn_lock: .Some(std.sync.Shared.new_mutex<Vec<str>>([])),
+                        pending_previews: .Some(pending_previews.share()),
                     }
                     run_cmd(RunOptions {
                         words: [job.prompt.clone()],
@@ -12895,9 +12965,7 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
             // definitionally estimated until real usage replaces it.
             state.estimated_usage = true
             state.has_checkpoint = tui_compaction_checkpoint_present(state.data_dir, state.session)
-            state.compact_preview_pending = tui_compaction_preview_pending(state.data_dir, state.session)
-            state.compact_preview_inline_open = state.compact_preview_pending
-            state.compact_preview_focused = state.compact_preview_pending
+            tui_clear_compaction_preview_handoff(mut state)
             state.status = "checkpoint restored"
         } else {
             state.status = "no checkpoint to restore"
@@ -15002,7 +15070,12 @@ priv fn picker_item_for_selection(cfg: config.CrushConfig, provider: str, model:
 /// Run the bootstrapped full-screen shell. It currently proves native
 /// terminal rendering, resize handling, keyboard editing, scroll layout, and
 /// submission state without replacing the proven line-oriented agent path.
-pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.sys.Stdio, http.Client, std.sys.Dns, std.tasks.Tasks } {
+pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.sys.Stdio, http.Client, std.sys.Dns, std.tasks.Tasks, std.sys.Signals } {
+    let signal_watcher: Option<std.sys.SignalWatcher> = try {
+        .Some(std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup])?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
     let wake = terminal.WakeChannel.open()
     defer terminal.WakeChannel.close(move wake)
     let inbox = std.sync.Channel.new<TuiShellMsg>(16)
@@ -15139,9 +15212,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     tui_refresh_visible_model(mut state)
     if !state.session.is_empty() && state.session != "-" {
         state.lines = tui_transcript_lines(state.data_dir, state.session, state.custom_tools)
-        state.compact_preview_pending = tui_compaction_preview_pending(state.data_dir, state.session)
-        state.compact_preview_inline_open = state.compact_preview_pending
-        state.compact_preview_focused = state.compact_preview_pending
+        tui_clear_compaction_preview_handoff(mut state)
         state.has_checkpoint = tui_compaction_checkpoint_present(state.data_dir, state.session)
         let _restored_meta_loaded = try {
             let store = tui_session_store(state.data_dir)
@@ -15181,6 +15252,8 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     defer std.sync.Channel.release(worker_decisions4)
     let queued_prompts = std.sync.Shared.new_mutex<Vec<agent_events.QueuedUserPrompt>>([])
     defer std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queued_prompts)
+    let pending_previews = std.sync.Shared.new_mutex<Vec<agent_events.PendingPreviewRegistration>>([])
+    defer std.sync.Shared.release_mutex<Vec<agent_events.PendingPreviewRegistration>>(move pending_previews)
     let agent_events_channel1 = std.sync.Channel.new<agent_events.AgentEvent>(1024)
     defer std.sync.Channel.release(agent_events_channel1)
     let agent_events_channel2 = std.sync.Channel.new<agent_events.AgentEvent>(1024)
@@ -15202,6 +15275,8 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let anim_sink = anim_control.sink()
     let job_report_control = std.sync.Channel.new<bool>(2)
     defer std.sync.Channel.release(job_report_control)
+    let signal_control = std.sync.Channel.new<bool>(1)
+    defer std.sync.Channel.release(signal_control)
     let job_sink = jobs.sink()
     let answer_sink = answers.sink()
     let decision_sink = decision_input.sink()
@@ -15213,11 +15288,12 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let agent_event_sink4 = agent_events_channel4.sink()
     let status = scope {
         let waker = wake.waker()
+        let signal_shutdown = fork { tui_signal_shutdown_watcher(signal_control, job_report_data_dir.clone(), pending_previews.share(), inbox, waker) }
         let permission_router = fork { tui_permission_decision_router(decision_input, worker_decisions1, worker_decisions2, worker_decisions3, worker_decisions4) }
-        let worker1 = fork { tui_agent_worker(jobs, answers, worker_decisions1, queued_prompts, websearch_throttle.share(), event_transfer1, inbox, waker) }
-        let worker2 = fork { tui_agent_worker(jobs, answers, worker_decisions2, queued_prompts, websearch_throttle.share(), event_transfer2, inbox, waker) }
-        let worker3 = fork { tui_agent_worker(jobs, answers, worker_decisions3, queued_prompts, websearch_throttle.share(), event_transfer3, inbox, waker) }
-        let worker4 = fork { tui_agent_worker(jobs, answers, worker_decisions4, queued_prompts, websearch_throttle.share(), event_transfer4, inbox, waker) }
+        let worker1 = fork { tui_agent_worker(jobs, answers, worker_decisions1, queued_prompts, pending_previews.share(), websearch_throttle.share(), event_transfer1, inbox, waker) }
+        let worker2 = fork { tui_agent_worker(jobs, answers, worker_decisions2, queued_prompts, pending_previews.share(), websearch_throttle.share(), event_transfer2, inbox, waker) }
+        let worker3 = fork { tui_agent_worker(jobs, answers, worker_decisions3, queued_prompts, pending_previews.share(), websearch_throttle.share(), event_transfer3, inbox, waker) }
+        let worker4 = fork { tui_agent_worker(jobs, answers, worker_decisions4, queued_prompts, pending_previews.share(), websearch_throttle.share(), event_transfer4, inbox, waker) }
         let forwarder1 = fork { agent_event_forwarder(agent_events_channel1, 1u64, inbox, waker) }
         let forwarder2 = fork { agent_event_forwarder(agent_events_channel2, 2u64, inbox, waker) }
         let forwarder3 = fork { agent_event_forwarder(agent_events_channel3, 3u64, inbox, waker) }
@@ -15256,6 +15332,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         std.sync.Channel.close(event_transfer4)
         std.sync.Channel.close(anim_control)
         std.sync.Channel.close(job_report_control)
+        std.sync.Channel.close(signal_control)
         std.sync.Channel.close(inbox)
         std.sync.Sink.release<TuiAgentJob>(move job_sink)
         std.sync.Sink.release<str>(move answer_sink)
@@ -15276,7 +15353,19 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         let _ = std.tasks.Task.join_ok<u8>(move forwarder4)
         let _ = std.tasks.Task.join_ok<u8>(move animator)
         let _ = std.tasks.Task.join_ok<u8>(move job_reports)
+        let _ = std.tasks.Task.join_ok<u8>(move signal_shutdown)
         run_status
+    }
+    match move signal_watcher {
+        .Some(watcher) => {
+            let _closed = try {
+                watcher.close()?
+                true
+            } catch {
+                std.sys.IoError { .. } => false,
+            }
+        },
+        .None => (),
     }
     event_transfer1.close_drain(|move leftover: std.sync.Sink<agent_events.AgentEvent>| { std.sync.Sink.release<agent_events.AgentEvent>(move leftover) })
     event_transfer2.close_drain(|move leftover: std.sync.Sink<agent_events.AgentEvent>| { std.sync.Sink.release<agent_events.AgentEvent>(move leftover) })
