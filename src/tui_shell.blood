@@ -4328,8 +4328,16 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
         }
     } else if line.starts_with("┃TOOLCMDERR┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            let command = line[16u64..line.len()]
+            let colors = shell_command_colors(command)
             v.span("    ", tui.Style {})
-            v.span(line[16u64..line.len()], ansi_style(251u8))
+            let pos = 0u64
+            while pos < command.len() {
+                let end = pos + 1
+                while end < command.len() && colors[end] == colors[pos] { end += 1 }
+                v.span(command[pos..end], ansi_style(colors[pos]))
+                pos = end
+            }
         }
     } else if line.starts_with("┃TOOLCMD┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>

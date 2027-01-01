@@ -782,6 +782,7 @@ priv struct PreToolHookInput {
     tool_response: str = "",
     has_tool_response: bool = false,
     error: str = "",
+    cancel_file: str = "",
     last_assistant_message: str = "",
     source: str = "",
     reason: str = "",
@@ -934,12 +935,42 @@ priv fn merge_hook_metadata(existing_json: str, pre: view PreToolHookOutcome, po
     merged
 }
 
+/// Close one hook child while watching the interactive turn's cancellation
+/// file. Short wait slices drain hook output without deadlocking a verbose
+/// child; cancellation aborts and reaps the whole hook process group.
+priv fn close_hook_process(move child_process: std.sys.IoChild, exec: view HookExecution, cancel_file: str) -> HookDecision needs { std.sys.Fs, std.sys.Process } {
+    if !cancel_file.is_empty() {
+        loop {
+            let wait_result = try {
+                child_process.wait_within(10_000_000)?
+            } catch {
+                std.sys.IoError { kind, .. } => {
+                    child_process.abort()
+                    return hook_close_failure(exec, kind)
+                },
+            }
+            if wait_result.is_some() { break }
+            if (try { std.sys.Fs.exists(cancel_file)? } catch { std.sys.IoError { .. } => false }) {
+                child_process.abort()
+                return hook_failure(exec, "cancelled")
+            }
+        }
+    }
+    try {
+        let output = child_process.close()?
+        hook_decision_from_output(exec, output)
+    } catch {
+        std.sys.IoError { kind, .. } => hook_close_failure(exec, kind),
+    }
+}
+
 /// Spawn matching tool hooks concurrently, then aggregate their results in
-/// config order. Input rewrite patches shallow-merge in hook order. Timeout
-/// abandonment/cancellation propagation, halt breadth beyond metadata/turn
-/// stopping, non-string output rewriting, and hookSpecificOutput compatibility
-/// cancellation/abandon-grace and durable process lifecycle are remaining work.
-priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { std.sys.Env, std.sys.Process } {
+/// config order. Input rewrite patches shallow-merge in hook order. Hook
+/// cancellation interrupts in-progress process waits through drained polling;
+/// exact upstream abandon-after-one-second behavior for a process which
+/// survives cancellation, nested/hidden breadth, and durable process lifecycle
+/// remain open.
+priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let current_input = input.arguments_json.clone()
     let outcome = PreToolHookOutcome {}
     let seen_commands: Vec<str> = []
@@ -991,12 +1022,7 @@ priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { st
                     child_process.abort()
                     failure
                 } else {
-                    try {
-                        let output = child_process.close()?
-                        hook_decision_from_output(exec, output)
-                    } catch {
-                        std.sys.IoError { kind, .. } => hook_close_failure(exec, kind),
-                    }
+                    close_hook_process(move child_process, exec, input.cancel_file.clone())
                 }
             },
             .None => if failed { failure } else { hook_failure(exec) },
@@ -3164,7 +3190,7 @@ pub struct LifecycleHookInput {
 
 /// Run SessionStart/SessionEnd-style observer hooks. Their output decisions
 /// are intentionally ignored because these events are observational.
-pub fn run_lifecycle_hooks(input: LifecycleHookInput) needs { std.sys.Env, std.sys.Process } {
+pub fn run_lifecycle_hooks(input: LifecycleHookInput) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     if input.hooks.len() == 0 { return }
     let _ = run_tool_hooks(PreToolHookInput {
         hooks: input.hooks.clone(),
@@ -3185,7 +3211,7 @@ priv fn turn_hook_input(base: PreToolHookInput, event: str, hooks: Vec<config.Ho
     out
 }
 
-priv fn fire_turn_hooks(input: PreToolHookInput) needs { std.sys.Env, std.sys.Process } {
+priv fn fire_turn_hooks(input: PreToolHookInput) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     if input.hooks.len() == 0 { return }
     let _ = run_tool_hooks(input)
 }
@@ -3268,7 +3294,7 @@ priv fn execute_single_tool_call(input: RunInput, call: provider.ChatToolCall, r
             }
         }
         hook_outcome = if validation_error.is_empty() {
-            run_tool_hooks(PreToolHookInput { hooks: input.pre_tool_hooks.clone(), session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: std.json.encode(arguments) })
+            run_tool_hooks(PreToolHookInput { hooks: input.pre_tool_hooks.clone(), session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: std.json.encode(arguments), cancel_file: bridge.cancel_file.clone() })
         } else {
             PreToolHookOutcome { updated_input: std.json.encode(arguments) }
         }
@@ -3418,7 +3444,7 @@ Use the $nested_readers $nested_noun to analyze this file." }
     if ran_tool {
         let post_event = if result.is_error { "PostToolUseFailure" } else { "PostToolUse" }
         let post_hooks = if result.is_error { input.post_tool_failure_hooks.clone() } else { input.post_tool_hooks.clone() }
-        post_hook_outcome = run_tool_hooks(PreToolHookInput { hooks: post_hooks, event: post_event, session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: executed_arguments_json.clone(), tool_response: if result.is_error { "" } else { result.content.clone() }, has_tool_response: !result.is_error, error: if result.is_error { result.content.clone() } else { "" } })
+        post_hook_outcome = run_tool_hooks(PreToolHookInput { hooks: post_hooks, event: post_event, session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: executed_arguments_json.clone(), tool_response: if result.is_error { "" } else { result.content.clone() }, has_tool_response: !result.is_error, error: if result.is_error { result.content.clone() } else { "" }, cancel_file: bridge.cancel_file.clone() })
         if !post_hook_outcome.updated_output.is_empty() && !result.is_error {
             result.content = post_hook_outcome.updated_output.clone()
         }
@@ -3829,9 +3855,6 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                 executions.push(execute_single_tool_call(input, call, request_specs, root, mode, allowed_commands, blocked_commands, safe_commands, allowed_write_paths, allowed_tools, verbose, bridge))
             }
         }
-        if bridge_cancel_requested(bridge) {
-            return failure("cancelled", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
-        }
         let result_index = 0u64
         let stop_turn_seen = false
         for call in message.tool_calls {
@@ -3859,6 +3882,9 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             messages.push(provider.tool_message_with_error(call.id, result.content, result.is_error))
             if result.stop_turn { stop_turn_seen = true }
             result_index += 1u64
+        }
+        if bridge_cancel_requested(bridge) {
+            return failure("cancelled", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
         }
         if stop_turn_seen {
             let event_index = events.len()
