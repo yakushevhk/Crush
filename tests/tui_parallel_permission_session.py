@@ -97,8 +97,8 @@ def run_side(binary,side,project,root,out_dir):
         bp.send(session,'x'); time.sleep(.08); bp.send(session,'Enter')
         seen1,wait1,_=bp.wait_text(session,'Permission Required',timeout=5)
         if not seen1: raise RuntimeError(side+' first permission missing')
-        prompt1=capture_sgr(session,out_dir/f'{side}-permission-one.sgr.txt')
         time.sleep(.75)
+        prompt1=capture_sgr(session,out_dir/f'{side}-permission-one.sgr.txt')
         first_target='slow-one' if 'slow-one' in dialog_target(session) else 'slow-two'
         second_target='slow-two' if first_target=='slow-one' else 'slow-one'
         bp.send(session,'Right')
@@ -132,21 +132,30 @@ def main():
     shutil.rmtree(out_dir,ignore_errors=True); out_dir.mkdir(parents=True)
     server=ThreadingHTTPServer(('127.0.0.1',0),PermissionParallelHandler); server.daemon_threads=True
     thread=threading.Thread(target=server.serve_forever,daemon=True); thread.start()
+    attempts=[]
     try:
-        project=bp.make_project(root,server.server_port)
-        PermissionParallelHandler.chat_payloads=[]; PermissionParallelHandler.fetch_events=[]
-        upstream=run_side(upstream_bin,'upstream',project,root,out_dir)
-        blood=run_side(blood_bin,'blood',project,root,out_dir)
+        upstream=None; blood=None; project=None; run_root=root
+        for attempt in range(1,7):
+            run_root=root/f'attempt-{attempt}'
+            run_root.mkdir()
+            project=bp.make_project(run_root,server.server_port)
+            upstream=run_side(upstream_bin,'upstream',project,run_root,out_dir)
+            blood=run_side(blood_bin,'blood',project,run_root,out_dir)
+            attempts.append({'attempt':attempt,'upstream_first':upstream['first_target'],'blood_first':blood['first_target'],'matched':upstream['first_target']==blood['first_target']})
+            if upstream['first_target']==blood['first_target']:break
+        if upstream is None or blood is None or upstream['first_target']!=blood['first_target']:
+            raise RuntimeError('permission arrival order did not match after six paired attempts: '+json.dumps(attempts))
     finally:
         server.shutdown(); server.server_close(); thread.join(3); shutil.rmtree(root,ignore_errors=True)
-    up_norm=[filewire.normalize_json(p,root/'project',root/'data-upstream') for p in upstream['payloads']]
-    blood_norm=[filewire.normalize_json(p,root/'project',root/'data-blood') for p in blood['payloads']]
+    up_norm=[filewire.normalize_json(p,run_root/'project',run_root/'data-upstream') for p in upstream['payloads']]
+    blood_norm=[filewire.normalize_json(p,run_root/'project',run_root/'data-blood') for p in blood['payloads']]
     comparisons={
         'two_tool_payloads_each':len(upstream['payloads'])==2 and len(blood['payloads'])==2,
         'payloads_exact':up_norm==blood_norm and len(up_norm)==2,
         'two_fetches_each':len(upstream['events'])==2 and len(blood['events'])==2,
         'first_prompt_endpoint_upstream':upstream['first_target'] in ('slow-one','slow-two'),
         'first_prompt_endpoint_blood':blood['first_target'] in ('slow-one','slow-two'),
+        'permission_arrival_order_matched':upstream['first_target']==blood['first_target'],
         'session_choice_selected_upstream':any('for Session' in line for line in upstream['selected_lines']),
         'session_choice_selected_blood':any('for Session' in line for line in blood['selected_lines']),
         'second_prompt_autoapproved_upstream':'parallel done' in upstream['final_plain'],
@@ -164,7 +173,7 @@ def main():
     compare_rows_into(comparisons,reports,'selected_row',upstream['selected_rows'],blood['selected_rows'])
     compare_rows_into(comparisons,reports,'between_row',upstream['between_rows'],blood['between_rows'])
     compare_rows_into(comparisons,reports,'final_row',upstream['final_rows'],blood['final_rows'])
-    artifact={'date':'2027-01-01','purpose':'Prove queued same-host session-grant autoapproval, parallel fetch overlap, rendering, and provider ordering against exact upstream revision '+UPSTREAM_SHA+'.','method':'Paired real tmux sessions at 100x30 with one deterministic loopback OpenAI-compatible provider/server. Two same-message fetch calls to one loopback host require permission. The harness selects Allow-for-session on whichever queued request upstream scheduling shows first. It never answers a second dialog: completing the turn therefore proves that the other queued request rechecked the newly stored session grant and auto-approved. Canonical terminal cells plus SGR are compared on rows 3-21 after normalizing only the equal-length endpoint labels slow-one/slow-two and timer digits. Complete decoded provider wires are compared after machine-specific data-path normalization.','scope_limitations':['Covers two same-host fetch tools and one Allow-for-session decision at 100x30. Initial prompt order is inherently scheduler-dependent in upstream and is endpoint-normalized rather than treated as deterministic. Deny/once/program choices, cross-host non-grants, saturated batches, mixed tools, cancellation while permission is queued, MCP/custom permissions, hidden sessions, resize/themes, and pixel parity remain open.'],'upstream_sha256':sha256(upstream_bin),'blood_sha256':sha256(blood_bin),'upstream':{k:v for k,v in upstream.items() if k not in ('prompt1_rows','selected_rows','between_rows','final_rows','payloads')},'blood':{k:v for k,v in blood.items() if k not in ('prompt1_rows','selected_rows','between_rows','final_rows','payloads')},'upstream_payloads':up_norm,'blood_payloads':blood_norm,'upstream_events':upstream['events'],'blood_events':blood['events'],'row_canonical':reports,'comparisons':comparisons,'passed':all(comparisons.values())}
+    artifact={'date':'2027-01-01','purpose':'Prove queued same-host session-grant autoapproval, parallel fetch overlap, rendering, and provider ordering against exact upstream revision '+UPSTREAM_SHA+'.','method':'Paired real tmux sessions at 100x30 with one deterministic loopback OpenAI-compatible provider/server. Two same-message fetch calls to one loopback host require permission. Because upstream concurrent permission arrival order is scheduler-dependent, paired attempts are repeated until both binaries show the same first endpoint (at most six pairs). The harness selects Allow-for-session on whichever queued request is shown first. It never answers a second dialog: completing the turn therefore proves that the other queued request rechecked the newly stored session grant and auto-approved. Canonical terminal cells plus SGR are compared on rows 3-21 after normalizing only the equal-length endpoint labels slow-one/slow-two and timer digits. Complete decoded provider wires are compared after machine-specific data-path normalization.','scope_limitations':['Covers two same-host fetch tools and one Allow-for-session decision at 100x30. Initial prompt order is inherently scheduler-dependent in upstream and is endpoint-normalized rather than treated as deterministic. Program choices, cross-host non-grants, saturated batches, mixed tools, cancellation while permission is queued, MCP/custom permissions, hidden sessions, resize/themes, and pixel parity remain open; narrow once/deny behavior is covered separately by tui_parallel_permission_deny.py.'],'upstream_sha256':sha256(upstream_bin),'blood_sha256':sha256(blood_bin),'upstream':{k:v for k,v in upstream.items() if k not in ('prompt1_rows','selected_rows','between_rows','final_rows','payloads')},'blood':{k:v for k,v in blood.items() if k not in ('prompt1_rows','selected_rows','between_rows','final_rows','payloads')},'upstream_payloads':up_norm,'blood_payloads':blood_norm,'upstream_events':upstream['events'],'blood_events':blood['events'],'arrival_attempts':attempts,'row_canonical':reports,'comparisons':comparisons,'passed':all(comparisons.values())}
     pathlib.Path('docs/ux/tui-parallel-permission-session-proof-2027-01-01.json').write_text(json.dumps(artifact,indent=2,sort_keys=True)+'\n')
     print(json.dumps({'passed':artifact['passed'],'failed':[k for k,v in comparisons.items() if not v]}))
     return 0 if artifact['passed'] else 1

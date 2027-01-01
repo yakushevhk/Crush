@@ -3897,6 +3897,16 @@ priv fn tui_parallel_tool_arguments(state: view TuiShellState, session_id: str, 
     ""
 }
 
+priv fn tui_parallel_tool_elapsed_seconds(state: view TuiShellState, session_id: str, id: str, metadata_json: str) -> u64 {
+    if metadata_elapsed_seconds(metadata_json) is .Some(metadata_elapsed) { return metadata_elapsed }
+    for tool in state.hidden_tools {
+        if tool.session_id == session_id && tool.id == id && tool.started_ns > 0i64 && tool.finished_ns > tool.started_ns {
+            return ((tool.finished_ns - tool.started_ns) / 1_000_000_000i64).to_u64()
+        }
+    }
+    0u64
+}
+
 /// Finalize a parallel-marked card whose ToolEnd arrived after a later sibling
 /// had already become the active tool. The active single-tool fields belong to
 /// that sibling, so this narrower path finds the still-pending card from its
@@ -3915,6 +3925,28 @@ priv fn finish_unmatched_parallel_tool(mut state: TuiShellState, session_id: str
         }
     }
     if marker_line >= state.lines.len() { return false }
+    let end_line = marker_line + 1u64
+    while end_line < state.lines.len() && !state.lines[end_line].starts_with("┃TOOLPEND┃") && !state.lines[end_line].starts_with("┃TOOLBASH┃") && !state.lines[end_line].starts_with("┃TOOLFIN┃") && !state.lines[end_line].starts_with("┃TOOLERRHEAD┃") {
+        end_line += 1u64
+    }
+    let wait_line = marker_line + 1u64
+    while wait_line < end_line && !state.lines[wait_line].starts_with("┃TOOLRUNNING┃") && !state.lines[wait_line].starts_with("┃TOOLWAIT┃") {
+        wait_line += 1u64
+    }
+    if wait_line < end_line {
+        let wait_count = if wait_line + 1u64 < end_line && state.lines[wait_line + 1u64].is_empty() { 2u64 } else { 1u64 }
+        state.lines = tui_remove_lines_at(state.lines, wait_line, wait_count)
+        if !state.active_tool_call_id.is_empty() && wait_line < state.active_tool_marker_line {
+            state.active_tool_marker_line -= wait_count
+            state.active_tool_wait_line -= wait_count
+        }
+    }
+    let elapsed_seconds = tui_parallel_tool_elapsed_seconds(state, session_id, id, metadata_json)
+    if elapsed_seconds >= 2u64 {
+        let duration = format_go_duration_seconds(elapsed_seconds)
+        remember_finished_tool_duration(mut state, name.clone(), param.clone(), duration.clone())
+        param = param_with_added_took(param, duration)
+    }
     let finished_marker = if is_error { "┃TOOLERRHEAD┃" } else { "┃TOOLFIN┃" }
     state.lines[marker_line] = "$finished_marker$name┃$param"
     let replacement = tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: name.clone(), arguments_json: arguments_json.clone(), content: content.clone(), metadata_json: metadata_json.clone(), is_error })
@@ -7887,6 +7919,80 @@ priv fn tui_event_is_hidden(state: TuiShellState, event_session: str) -> bool {
     !event_session.is_empty() && event_session != state.session
 }
 
+priv fn tui_permission_target_marker_line(state: view TuiShellState, prompt: view TuiPermissionPromptData) -> u64 {
+    let args = std.json.Value.parse(prompt.arguments_json) ?? std.json.Value.Null
+    let expected = if prompt.tool == "bash" {
+        let description = tools.string_field(args, "description") ?? prompt.tool.clone()
+        "┃TOOLBASH┃$description"
+    } else {
+        "┃TOOLPEND┃${prompt.tool}┃${tool_header_param(prompt.tool, args)}"
+    }
+    for i in 0u64..state.lines.len() {
+        if state.lines[i] == expected { return i }
+    }
+    state.lines.len()
+}
+
+priv fn tui_mark_permission_waiting(mut state: TuiShellState, prompt: view TuiPermissionPromptData) {
+    let marker_line = tui_permission_target_marker_line(state, prompt)
+    if marker_line < state.lines.len() {
+        let end_line = marker_line + 1u64
+        while end_line < state.lines.len() && !state.lines[end_line].starts_with("┃TOOLPEND┃") && !state.lines[end_line].starts_with("┃TOOLBASH┃") && !state.lines[end_line].starts_with("┃TOOLFIN┃") && !state.lines[end_line].starts_with("┃TOOLERRHEAD┃") && !state.lines[end_line].starts_with("┃TOOLDONE┃") && !state.lines[end_line].starts_with("┃TOOLERROR┃") {
+            end_line += 1u64
+        }
+        let wait_line = marker_line + 1u64
+        while wait_line < end_line {
+            if state.lines[wait_line].starts_with("┃TOOLRUNNING┃") || state.lines[wait_line].starts_with("┃TOOLWAIT┃") { break }
+            wait_line += 1u64
+        }
+        if wait_line < end_line {
+            state.lines[wait_line] = "┃TOOLWAIT┃Requesting permission..."
+            return
+        }
+        let insert_at = if marker_line + 2u64 <= state.lines.len() { marker_line + 2u64 } else { state.lines.len() }
+        state.lines = tui_insert_lines_at(state.lines, insert_at, ["┃TOOLWAIT┃Requesting permission...", ""])
+        if !state.active_tool_call_id.is_empty() && insert_at <= state.active_tool_marker_line {
+            state.active_tool_marker_line += 2u64
+            state.active_tool_wait_line += 2u64
+        }
+        return
+    }
+    if state.active_tool_wait_line < state.lines.len() && state.lines[state.active_tool_wait_line].starts_with("┃TOOLRUNNING┃") {
+        state.lines[state.active_tool_wait_line] = "┃TOOLWAIT┃Requesting permission..."
+    }
+}
+
+priv fn tui_resolve_permission_waiting(mut state: TuiShellState) {
+    let prompt = TuiPermissionPromptData { tool: state.permission_tool.clone(), arguments_json: state.permission_arguments_json.clone() }
+    let marker_line = tui_permission_target_marker_line(state, prompt)
+    if marker_line < state.lines.len() {
+        let end_line = marker_line + 1u64
+        while end_line < state.lines.len() && !state.lines[end_line].starts_with("┃TOOLPEND┃") && !state.lines[end_line].starts_with("┃TOOLBASH┃") && !state.lines[end_line].starts_with("┃TOOLFIN┃") && !state.lines[end_line].starts_with("┃TOOLERRHEAD┃") && !state.lines[end_line].starts_with("┃TOOLDONE┃") && !state.lines[end_line].starts_with("┃TOOLERROR┃") {
+            end_line += 1u64
+        }
+        let wait_line = marker_line + 1u64
+        while wait_line < end_line && !state.lines[wait_line].starts_with("┃TOOLWAIT┃") {
+            wait_line += 1u64
+        }
+        if wait_line < end_line {
+            if marker_line == state.active_tool_marker_line {
+                state.lines[wait_line] = "┃TOOLRUNNING┃"
+            } else {
+                let wait_count = if wait_line + 1u64 < end_line && state.lines[wait_line + 1u64].is_empty() { 2u64 } else { 1u64 }
+                state.lines = tui_remove_lines_at(state.lines, wait_line, wait_count)
+                if !state.active_tool_call_id.is_empty() && wait_line < state.active_tool_marker_line {
+                    state.active_tool_marker_line -= wait_count
+                    state.active_tool_wait_line -= wait_count
+                }
+            }
+            return
+        }
+    }
+    if state.active_tool_wait_line < state.lines.len() && state.lines[state.active_tool_wait_line].starts_with("┃TOOLWAIT┃") {
+        state.lines[state.active_tool_wait_line] = "┃TOOLRUNNING┃"
+    }
+}
+
 priv fn tui_show_permission_prompt(mut state: TuiShellState, prompt: TuiPermissionPromptData) {
     state.permission_pending = true
     state.permission_worker_index = prompt.worker_index
@@ -7908,9 +8014,7 @@ priv fn tui_show_permission_prompt(mut state: TuiShellState, prompt: TuiPermissi
     state.permission_reopen_frames = 0u64
     if prompt.session_id.is_empty() || prompt.session_id == state.session {
         state.tool_running = false
-        if state.active_tool_wait_line < state.lines.len() && state.lines[state.active_tool_wait_line].starts_with("┃TOOLRUNNING┃") {
-            state.lines[state.active_tool_wait_line] = "┃TOOLWAIT┃Requesting permission..."
-        }
+        tui_mark_permission_waiting(mut state, prompt)
     }
 }
 
@@ -9161,7 +9265,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                                 let param = if parts.len() > 3u64 { parts[3].clone() } else { "" }
                                 let duration = format_go_duration_seconds(elapsed_seconds)
                                 remember_finished_tool_duration(mut state, parts[2].clone(), param.clone(), duration.clone())
-                                param.push(" (took=$duration)")
+                                param = param_with_added_took(param, duration)
                                 state.lines[state.active_tool_marker_line] = "┃TOOLPEND┃${parts[2]}┃$param"
                             }
                         } else if state.lines[state.active_tool_marker_line].starts_with("┃TOOLBASH┃") {
@@ -11819,12 +11923,10 @@ priv fn tui_send_permission_answer(mut state: TuiShellState, move answer: str, a
         if approved {
             state.active_tool_started_ns = std.time.wall_ns()
             state.tool_running = state.active_tool_name != "agentic_fetch" && state.active_tool_name != "agent"
-            if state.active_tool_wait_line < state.lines.len() && state.lines[state.active_tool_wait_line].starts_with("┃TOOLWAIT┃") {
-                state.lines[state.active_tool_wait_line] = "┃TOOLRUNNING┃"
-            }
         } else {
             state.tool_running = false
         }
+        tui_resolve_permission_waiting(mut state)
         std.sync.Sink.send<TuiPermissionDecisionEnvelope>(decision_sink, TuiPermissionDecisionEnvelope { worker_index: state.permission_worker_index, decision }) is .Ok
     } else {
         std.sync.Sink.send<str>(answer_sink, move answer) is .Ok
