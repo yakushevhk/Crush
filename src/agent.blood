@@ -590,6 +590,17 @@ priv fn hook_failure(exec: view HookExecution, detail: str = "no output") -> Hoo
     }
 }
 
+/// Convert a close-time process failure into the upstream failure detail.
+/// The configured integer-second timeout renders through Go's duration
+/// string as `<N>s`; other close errors still use the generic detail.
+priv fn hook_close_failure(exec: view HookExecution, kind: std.sys.IoKind) -> HookDecision {
+    if kind is .TimedOut {
+        let seconds = if exec.timeout_seconds == 0 { 30 } else { exec.timeout_seconds }
+        return hook_failure(exec, "timed out after ${seconds}s")
+    }
+    hook_failure(exec)
+}
+
 priv fn hook_decision_name(text: str) -> str {
     let lower = text.lower()
     if lower == "allow" || lower == "approve" { return "allow" }
@@ -751,7 +762,7 @@ priv fn run_hook(exec: HookExecution) -> HookDecision needs { std.sys.Env, std.s
                     let output = child_process.close()?
                     hook_decision_from_output(exec, output)
                 } catch {
-                    std.sys.IoError { .. } => hook_failure(exec),
+                    std.sys.IoError { kind, .. } => hook_close_failure(exec, kind),
                 }
             }
         },
@@ -926,7 +937,7 @@ priv fn merge_hook_metadata(existing_json: str, pre: view PreToolHookOutcome, po
 /// config order. Input rewrite patches shallow-merge in hook order. Timeout
 /// abandonment/cancellation propagation, halt breadth beyond metadata/turn
 /// stopping, non-string output rewriting, and hookSpecificOutput compatibility
-/// are remaining work.
+/// cancellation/abandon-grace and durable process lifecycle are remaining work.
 priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { std.sys.Env, std.sys.Process } {
     let current_input = input.arguments_json.clone()
     let outcome = PreToolHookOutcome {}
@@ -983,7 +994,7 @@ priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { st
                         let output = child_process.close()?
                         hook_decision_from_output(exec, output)
                     } catch {
-                        std.sys.IoError { .. } => hook_failure(exec),
+                        std.sys.IoError { kind, .. } => hook_close_failure(exec, kind),
                     }
                 }
             },

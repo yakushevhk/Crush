@@ -1,5 +1,5 @@
 {
-  "blood_sha256": "f4970804eb85d28ce7c7fc021c67da92e64464ad18ef3fc2b3d900b24be53133",
+  "blood_sha256": "5de97304fc655e81e8e079c7c9ba7104e8ce32e41c2b52e832eb93f5b0d79e45",
   "comparisons": {
     "bash_not_run_blood": true,
     "bash_not_run_upstream": true,
@@ -85,26 +85,26 @@
   "hook_events": {
     "blood": [
       {
-        "end": 1798796117.3798559,
+        "end": 1798796587.6304379,
         "event": "continue-alpha",
-        "start": 1798796117.3798554
+        "start": 1798796587.6304374
       },
       {
-        "end": 1798796117.398319,
+        "end": 1798796587.630491,
         "event": "deny-beta",
-        "start": 1798796117.3983185
+        "start": 1798796587.6304905
       }
     ],
     "upstream": [
       {
-        "end": 1798796114.2315426,
-        "event": "deny-beta",
-        "start": 1798796114.231542
+        "end": 1798796584.4730468,
+        "event": "continue-alpha",
+        "start": 1798796584.473046
       },
       {
-        "end": 1798796114.259544,
-        "event": "continue-alpha",
-        "start": 1798796114.2595432
+        "end": 1798796584.4730499,
+        "event": "deny-beta",
+        "start": 1798796584.4730494
       }
     ]
   },
@@ -112,14 +112,14 @@
     "blood": {
       "continue-alpha_duration": 4.76837158203125e-07,
       "deny-beta_duration": 4.76837158203125e-07,
-      "pre_overlap": -0.018462657928466797,
-      "pre_span": 0.018463611602783203
+      "pre_overlap": -5.269050598144531e-05,
+      "pre_span": 5.364418029785156e-05
     },
     "upstream": {
       "continue-alpha_duration": 7.152557373046875e-07,
       "deny-beta_duration": 4.76837158203125e-07,
-      "pre_overlap": -0.028000593185424805,
-      "pre_span": 0.028001785278320312
+      "pre_overlap": -2.6226043701171875e-06,
+      "pre_span": 3.814697265625e-06
     }
   },
   "method": "Paired real tmux sessions at 100x30 use one deterministic loopback provider. A safe bash command itself exits immediately, while one matching PreToolUse hook emits valid continue:false/stopReason JSON with exit 0 and a second exits 2; a PostToolUse hook is configured but must not run because the tool is blocked. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized; hook execution, aggregate reason order, stop-turn provider behavior, and terminal rows are verified exactly where deterministic.",
