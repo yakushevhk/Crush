@@ -220,6 +220,7 @@ priv struct TuiShellState {
     permission_pending: bool = false,
     permission_selected: u64 = 0,
     permission_worker_index: u64 = 0,
+    permission_session_id: str = "",
     queued_permission_prompts: Vec<TuiPermissionPromptData> = [],
     hidden_streams: Vec<TuiHiddenStream> = [],
     hidden_tools: Vec<TuiHiddenTool> = [],
@@ -7962,6 +7963,14 @@ priv fn tui_mark_permission_waiting(mut state: TuiShellState, prompt: view TuiPe
     }
 }
 
+priv fn tui_reset_permission_tool_start(mut state: TuiShellState, now_ns: i64) {
+    for index in 0u64..state.hidden_tools.len() {
+        if state.hidden_tools[index].session_id == state.permission_session_id && state.hidden_tools[index].name == state.permission_tool && state.hidden_tools[index].arguments_json == state.permission_arguments_json && !state.hidden_tools[index].finished {
+            state.hidden_tools[index].started_ns = now_ns
+        }
+    }
+}
+
 priv fn tui_resolve_permission_waiting(mut state: TuiShellState) {
     let prompt = TuiPermissionPromptData { tool: state.permission_tool.clone(), arguments_json: state.permission_arguments_json.clone() }
     let marker_line = tui_permission_target_marker_line(state, prompt)
@@ -7996,6 +8005,7 @@ priv fn tui_resolve_permission_waiting(mut state: TuiShellState) {
 priv fn tui_show_permission_prompt(mut state: TuiShellState, prompt: TuiPermissionPromptData) {
     state.permission_pending = true
     state.permission_worker_index = prompt.worker_index
+    state.permission_session_id = prompt.session_id.clone()
     state.permission_selected = if prompt.danger.is_empty() { 0u64 } else { 2u64 }
     state.permission_tool = prompt.tool.clone()
     state.permission_detail = prompt.detail.clone()
@@ -11922,6 +11932,7 @@ priv fn tui_send_permission_answer(mut state: TuiShellState, move answer: str, a
         }
         if approved {
             state.active_tool_started_ns = std.time.wall_ns()
+            tui_reset_permission_tool_start(mut state, state.active_tool_started_ns)
             state.tool_running = state.active_tool_name != "agentic_fetch" && state.active_tool_name != "agent"
         } else {
             state.tool_running = false
