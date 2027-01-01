@@ -2608,6 +2608,20 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, error)) }
             return failure(error, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
         }
+        if input.depth == 0 && input.interactive && !input.session_id.is_empty() {
+            let job_root = std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id)
+            for report in tools.take_midturn_job_reports(job_root) {
+                let folded_prompt = report.prompt.clone()
+                folded_prompt.push("
+
+<system_reminder>The report above from background job ${report.shell_id} arrived while you were working. It is not a message from the user. Read it before your next action and decide whether it changes your plan.</system_reminder>")
+                messages.push(provider.user_message(folded_prompt.clone()))
+                events.push(TranscriptEvent { role: session.Role.User, content: folded_prompt.clone() })
+                if bridge.events is .Some(sink) {
+                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .JobReport { label: report.label.clone(), output: report.output.clone(), failed: report.failed })
+                }
+            }
+        }
         let request_specs = if input.agent_access == "fetch" {
             upstream_tool_specs.fetch_subagent(input.disabled_tools)
         } else {

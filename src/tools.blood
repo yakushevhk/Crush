@@ -3987,6 +3987,35 @@ priv fn job_killed(job_root: str, shell_id: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
 }
 
+priv fn job_is_background(job_root: str, shell_id: str) -> bool needs { std.sys.Fs } {
+    let path = std.path.join(job_dir(job_root, shell_id), "background")
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn mark_job_background(job_root: str, shell_id: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.write_text(std.path.join(job_dir(job_root, shell_id), "background"), "1")?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn mark_job_reportable(job_root: str, shell_id: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.write_text(std.path.join(job_dir(job_root, shell_id), "reportable"), "1")?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn clear_job_background_markers(job_root: str, shell_id: str) needs { std.sys.Fs } {
+    let dir = job_dir(job_root, shell_id)
+    let _ = try { std.sys.Fs.remove(std.path.join(dir, "background"))?; true } catch { std.sys.IoError { .. } => false }
+    let _ = try { std.sys.Fs.remove(std.path.join(dir, "reportable"))?; true } catch { std.sys.IoError { .. } => false }
+}
+
 priv fn mark_job_killed(job_root: str, shell_id: str) -> bool needs { std.sys.Fs } {
     try {
         std.sys.write_text(std.path.join(job_dir(job_root, shell_id), "killed"), "1")?
@@ -4114,8 +4143,9 @@ priv fn truncate_job_list_command(text: str) -> str {
 /// prompt text is exactly what the model reads; label/output are kept
 /// separately so the fullscreen transcript can render the upstream report
 /// card instead of a user message.
-@derive(std.Eq, std.Show)
+@derive(std.Eq, std.Show, std.Json)
 pub struct JobReportData {
+    pub shell_id: str = "",
     pub prompt: str = "",
     pub label: str = "",
     pub output: str = "",
@@ -4137,8 +4167,8 @@ priv fn collapse_job_label(text: str) -> str {
 /// covers successful and ordinary nonzero exits; interrupted/detached edge
 /// classification remains part of the broader job lifecycle gap.
 pub fn finished_job_report(job_root: str, shell_id: str) -> Option<JobReportData> needs { std.sys.Fs } {
-    if shell_id.is_empty() || job_killed(job_root, shell_id) { return .None }
-    if job_marker_present(job_root, shell_id, "report_reading") || job_marker_present(job_root, shell_id, "report_claimed") { return .None }
+    if shell_id.is_empty() || job_killed(job_root, shell_id) || !job_is_background(job_root, shell_id) { return .None }
+    if job_marker_present(job_root, shell_id, "report_reading") || job_marker_present(job_root, shell_id, "report_claimed") || job_marker_present(job_root, shell_id, "report_folded") { return .None }
     let exit_code = job_exit_text(job_root, shell_id) ?? ""
     if exit_code.is_empty() { return .None }
     let meta = load_job_meta(job_root, shell_id) ?? BackgroundJobMeta {}
@@ -4159,7 +4189,7 @@ $output_text"
     let prompt = "<job-report id=$quoted_id label=$quoted_label>
 $output
 </job-report>"
-    .Some(JobReportData { prompt, label, output, failed })
+    .Some(JobReportData { shell_id: shell_id.clone(), prompt, label, output, failed })
 }
 
 priv fn job_list_entry_json(meta: BackgroundJobMeta, running: bool, exit_code: i64) -> std.json.Value {
@@ -4189,7 +4219,7 @@ priv fn list_background_jobs(job_root: str) -> ToolResult needs { std.sys.Fs, st
     for file in files {
         if !file.ends_with("/meta.json") { continue }
         let shell_id = try { std.text.strip_suffix(file, "/meta.json")? } catch { std.NotFound { .. } => file.clone() }
-        if job_killed(job_root, shell_id) { continue }
+        if job_killed(job_root, shell_id) || !job_is_background(job_root, shell_id) { continue }
         if load_job_meta(job_root, shell_id) is .Some(meta) {
             jobs.push(meta)
         }
@@ -4241,6 +4271,49 @@ priv fn list_background_jobs(job_root: str) -> ToolResult needs { std.sys.Fs, st
     pairs.push(("jobs", std.json.Value.List { items: entries }))
     result.metadata_json = std.json.encode(permission_json_object(pairs))
     result
+}
+
+/// Queue one finished-job report for folding into the active turn. The
+/// report is stored as structured JSON so the agent can build the exact
+/// model wire while the fullscreen shell renders the same card content.
+pub fn write_midturn_job_report(job_root: str, shell_id: str, report: JobReportData) -> bool needs { std.sys.Fs } {
+    if shell_id.is_empty() || job_killed(job_root, shell_id) { return false }
+    try {
+        std.sys.write_text(std.path.join(job_dir(job_root, shell_id), "midturn_report.json"), std.json.encode(report))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+/// Consume queued mid-turn reports in shell-ID order. A consumed report is
+/// marked folded before the file is removed so the idle completion path does
+/// not deliver it again after the active turn ends.
+pub fn take_midturn_job_reports(job_root: str) -> Vec<JobReportData> needs { std.sys.Fs } {
+    if try { !std.sys.Fs.exists(job_root)? } catch { std.sys.IoError { .. } => true } { return [] }
+    let files: Vec<str> = []
+    let scan_failed = try {
+        walk_files(job_root, ".", mut files, 0)?
+        false
+    } catch {
+        std.sys.IoError { .. } => true,
+        std.Malformed { .. } => true,
+    }
+    if scan_failed { return [] }
+    let reports: Vec<JobReportData> = []
+    for file in files {
+        if !file.ends_with("/midturn_report.json") { continue }
+        let shell_id = try { std.text.strip_suffix(file, "/midturn_report.json")? } catch { std.NotFound { .. } => file.clone() }
+        let path = std.path.join(job_root, file)
+        let text = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } => continue, std.Malformed { .. } => continue }
+        let report = try { std.json.decode<JobReportData>(text)? } catch { std.json.Bad { .. } => JobReportData {} }
+        if report.shell_id.is_empty() || report.shell_id != shell_id { continue }
+        let _ = try { std.sys.write_text(std.path.join(job_dir(job_root, report.shell_id), "report_folded"), "1")?; true } catch { std.sys.IoError { .. } => false }
+        let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+        reports.push(report)
+    }
+    reports.sort_by(|a: JobReportData, b: JobReportData| -> std.Ordering { a.shell_id.cmp(b.shell_id) })
+    reports
 }
 
 priv fn job_output_metadata_json(meta: BackgroundJobMeta, done: bool) -> str {
@@ -4716,6 +4789,7 @@ priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, au
     let id = next_job_id(input.job_root)
     let started = start_background_job_with_id(input, id)
     if started.is_error { return started }
+    if run_in_background { let _ = mark_job_background(input.job_root, id) }
     let threshold_ms = if run_in_background { 1_000 } else { (if auto_background_after == 0 { 60 } else { auto_background_after }) * 1_000 }
     let wait_limit_ms = if timeout_ms > 0 && timeout_ms < threshold_ms { timeout_ms } else { threshold_ms }
     let waited: u64 = 0
@@ -4743,6 +4817,7 @@ priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, au
         return err("command timed out after $timeout_ms ms and its process group was terminated")
     }
     if job_exit_text(input.job_root, id) is .Some(code) {
+        clear_job_background_markers(input.job_root, id)
         if load_job_meta(input.job_root, id) is .Some(meta) {
             let _ = reap_detached_job_pid(meta.pid)
         }
@@ -4756,6 +4831,8 @@ priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, au
         result.metadata_json = bash_metadata_json(tool_started_unix_ms, std.time.wall_ns() / 1_000_000, input.description, input.working_root, run_in_background, "")
         return result
     }
+    let _ = mark_job_background(input.job_root, id)
+    let _ = mark_job_reportable(input.job_root, id)
     let result = if run_in_background {
         ok("Background shell started with ID: $id\n\n${job_next_steps(job_reports)}")
     } else {

@@ -53,6 +53,7 @@ pub enum TuiShellMsg {
     NestedToolEnd { parent_id: str, id: str, name: str, content: str, is_error: bool, metadata_json: str },
     MCPPromptResult { text: str, error: str },
     JobFinished { session_id: str, shell_id: str },
+    JobReport { label: str, output: str, failed: bool },
     Warning { text: str },
     AgentOutput { text: str, failed: bool, cancelled: bool, meta: bool = false, elapsed_seconds: u64 = 0, finished_hhmm: str = "", },
 }
@@ -8449,10 +8450,18 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
         .JobFinished { session_id, shell_id } => {
             if session_id != state.session { return .None }
             if state.agent_busy {
-                if !state.pending_job_reports.contains(shell_id) { state.pending_job_reports.push(shell_id.clone()) }
+                let job_root = std.path.join(std.path.join(state.data_dir, "jobs"), state.session)
+                if tools.finished_job_report(job_root, shell_id) is .Some(report) {
+                    let _ = tools.write_midturn_job_report(job_root, shell_id, report)
+                    if !state.pending_job_reports.contains(shell_id) { state.pending_job_reports.push(shell_id.clone()) }
+                }
                 return .None
             }
             if tui_deliver_job_report(mut state, shell_id, job_sink, anim_sink) { .Redraw } else { .None }
+        },
+        .JobReport { label, output, failed } => {
+            push_job_report_card_lines(mut state.lines, ParsedJobReport { label, output, failed })
+            .Redraw
         },
         .Warning { text } => {
             append_output_lines(mut state, text)
@@ -10308,6 +10317,7 @@ priv fn agent_event_to_forwarded(move ev: agent_events.AgentEvent) -> ForwardedA
         .ToolStart { id, name, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolStart { id: move id, name: move name, arguments_json: move arguments_json } },
         .ToolProgress { id, output } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolProgress { id: move id, output: move output } },
         .ToolEnd { id, name, content, is_error, metadata_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolEnd { id: move id, name: move name, content: move content, is_error, metadata_json: move metadata_json } },
+        .JobReport { label, output, failed } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.JobReport { label: move label, output: move output, failed } },
         .NestedToolStart { parent_id, id, name, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.NestedToolStart { parent_id: move parent_id, id: move id, name: move name, arguments_json: move arguments_json } },
         .NestedToolEnd { parent_id, id, name, content, is_error, metadata_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.NestedToolEnd { parent_id: move parent_id, id: move id, name: move name, content: move content, is_error, metadata_json: move metadata_json } },
     }
@@ -10395,7 +10405,10 @@ priv fn completed_background_job_keys(data_dir: str) -> Vec<str> needs { std.sys
     let keys: Vec<str> = []
     for file in files {
         if !file.ends_with("/exit_code") { continue }
-        keys.push(try { std.text.strip_suffix(file, "/exit_code")? } catch { std.NotFound { .. } => file.clone() })
+        let key = try { std.text.strip_suffix(file, "/exit_code")? } catch { std.NotFound { .. } => file.clone() }
+        let background_marker = std.path.join(std.path.join(root, key), "reportable")
+        if try { !std.sys.Fs.exists(background_marker)? } catch { std.sys.IoError { .. } => true } { continue }
+        keys.push(key)
     }
     keys
 }
