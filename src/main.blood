@@ -981,9 +981,87 @@ priv fn sticky_reply_model_override(cfg: config.CrushConfig, messages: Vec<sessi
     ""
 }
 
-priv fn run_cmd_with_empty_bridge(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, http.Client, std.sys.Dns, std.tasks.Tasks } {
+/// Wait for upstream's termination signals in a scoped non-interactive run
+/// and turn the first one into the same filesystem cancellation signal used
+/// by interactive turns. The process still lets the agent settle durable SQL
+/// state before exiting; the file payload records the signal number.
+priv fn run_signal_cancel_watcher(control: std.sync.Channel<bool>, cancel_file: str) -> u8 needs { std.sys.Signals, std.sys.Fs } {
+    let watcher = try {
+        std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup])?
+    } catch {
+        std.sys.IoError { .. } => return 0,
+    }
+    defer {
+        let _closed = try {
+            watcher.close()?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+    }
+    loop {
+        let signaled = try {
+            std.sys.Signals.wait(watcher, .Some(20_000_000u64))?
+        } catch {
+            std.sys.IoError { .. } => .None,
+        }
+        if signaled is .Some(signal) {
+            let signal_number = std.sys.Signal.number(signal).to_u8()
+            let parent = std.path.parent(cancel_file) ?? ""
+            if !parent.is_empty() {
+                let _made_parent = try { std.sys.Fs.make_dir_all(parent)?; true } catch { std.sys.IoError { .. } => false }
+            }
+            let _written = try { std.sys.write_text(cancel_file, "$signal_number
+")?; true } catch { std.sys.IoError { .. } => false }
+            return signal_number
+        }
+        match control.try_recv() {
+            .Ok(_) => break,
+            .Err(err) => {
+                if err == std.sync.TryRecvError.Closed { break }
+            },
+        }
+    }
+    0
+}
+
+priv fn run_cmd_with_empty_bridge(options: RunOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, http.Client, std.sys.Dns, std.tasks.Tasks, std.sys.Signals } {
+    // Open the process-level watcher before any run worker is forked. Linux
+    // signal masks are per-thread, so this outer watcher is what lets later
+    // workers inherit a blocked mask; the scoped watcher below owns the actual
+    // cancellation-file write.
+    let outer_signal_watcher: Option<std.sys.SignalWatcher> = try {
+        .Some(std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup])?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    let signal_control = std.sync.Channel.new<bool>(1)
     let bridge = agent_events.AgentBridge {}
-    run_cmd(options, move bridge)
+    bridge.cancel_file = std.path.join(data_dir(options.custom_data_dir), "run-signal-cancel-${std.os.current_pid()}")
+    let _removed_stale_cancel = try { std.sys.Fs.remove(bridge.cancel_file)?; true } catch { std.sys.IoError { .. } => false }
+    let signal_cancel_file = bridge.cancel_file.clone()
+    let signal_cleanup_file = bridge.cancel_file.clone()
+    let result = scope {
+        let signal_shutdown = fork { run_signal_cancel_watcher(signal_control, signal_cancel_file) }
+        let run_result = run_cmd(options, move bridge)
+        std.sync.Channel.close(signal_control)
+        let _joined_signal_shutdown = std.tasks.Task.join_ok<u8>(move signal_shutdown)
+        run_result
+    }
+    let _removed_signal_cancel = try { std.sys.Fs.remove(signal_cleanup_file)?; true } catch { std.sys.IoError { .. } => false }
+    std.sync.Channel.release(signal_control)
+    match move outer_signal_watcher {
+        .Some(watcher) => {
+            let _closed_outer = try {
+                watcher.close()?
+                true
+            } catch {
+                std.sys.IoError { .. } => false,
+            }
+        },
+        .None => (),
+    }
+    result
 }
 
 pub fn run_cmd(options: RunOptions, move bridge: agent_events.AgentBridge) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, http.Client, std.sys.Dns, std.tasks.Tasks } {
@@ -1386,6 +1464,14 @@ $arg_prompt" }
                 if bridge.events is .Some(sink) {
                     let elapsed_parts = run_elapsed_parts(started_ns)
                     let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .Done { text: "", failed: false, cancelled: true, elapsed_seconds: elapsed_parts.0, finished_hhmm: elapsed_parts.1 })
+                }
+                let signal_text = try { std.sys.Fs.read_text(bridge.cancel_file)? } catch { std.sys.IoError { .. } => "0", std.Malformed { .. } => "0" }
+                let signal_number = parse_u64_text(signal_text.trim(), 0)
+                if signal_number > 0u64 && signal_number < 128u64 {
+                    if outcome_streamed {
+                        let _ = try { print_out("\n")?; true } catch { std.sys.IoError { .. } => false }
+                    }
+                    return (128u64 + signal_number).to_u8()
                 }
                 return 1
             }

@@ -4358,7 +4358,9 @@ pub fn run_coder(mut input: RunInput, move history: Vec<provider.ChatMessage>, m
                     for settlement_event in settlement_events {
                         events.push(settlement_event.clone())
                     }
-                    return failure("cancelled", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+                    let cancelled = failure("cancelled", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+                    cancelled.streamed_output = streamed_output
+                    return cancelled
                 }
                 continue
             }
