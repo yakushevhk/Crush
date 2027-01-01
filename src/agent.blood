@@ -2709,10 +2709,10 @@ priv fn provider_error_detail(status: u16, body: str) -> str {
 /// This is intentionally a small bootstrap around the normal provider path;
 /// upstream's exact checkpoint splitting, prompt template, sidecar transcript,
 /// Instructions and transcript-path guidance now follow the upstream opening
-/// shape; memory ledger, previous-checkpoint merging, token accounting, and
+/// shape; asynchronous memory observation, previous-checkpoint merging, token accounting, and
 /// undo flow remain separate parity work. Failure returns structured detail so callers can refuse to write
 /// a checkpoint rather than silently discarding context.
-pub fn summarize_conversation(selection: provider.Selection, messages: Vec<provider.ChatMessage>, instructions: str, previous_checkpoint: str, transcript_path: str, bridge: view agent_events.AgentBridge) -> ConversationSummary needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+pub fn summarize_conversation(selection: provider.Selection, messages: Vec<provider.ChatMessage>, instructions: str, previous_checkpoint: str, transcript_path: str, durable_memory: str, bridge: view agent_events.AgentBridge) -> ConversationSummary needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     if messages.len() < 2 { return ConversationSummary {} }
     let system = r#"You are writing the checkpoint for a coding session. Every message above is about to be deleted. The next model sees only your text and, usually, the last few turns verbatim.
 
@@ -2754,6 +2754,20 @@ Rules:
 - Prefer one line per point. No emojis.
 "#
     let user = "Write the checkpoint for the conversation above."
+    if !durable_memory.is_empty() {
+        user.push("
+
+<recorded_memory>
+")
+        user.push(durable_memory)
+        user.push("
+</recorded_memory>
+
+")
+        user.push("The entries above were recorded as the session happened and are attached to this checkpoint verbatim, so do not restate them. ")
+        user.push("Use them as the ground truth for decisions and constraints: narrate the current state of the work, the order it happened in, and what the conversation did that the recorded memory does not already carry. ")
+        user.push("If the conversation above contradicts a recorded entry, say so explicitly rather than quietly following either. ")
+    }
     if !instructions.is_empty() {
         user.push("
 

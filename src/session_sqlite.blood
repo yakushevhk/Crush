@@ -515,6 +515,11 @@ pub fn restore_checkpoint_sql(session_id: str, prompt_tokens: i64) -> bool needs
             if get_upstream_session_sql(session_id)? is .Some(current) {
                 if current.summary_message_id is .Some(active_id) && !active_id.is_empty() {
                     let _ = sql"DELETE FROM messages WHERE id = $active_id".exec()?
+                    // Memory decay rows are tagged with the checkpoint that
+                    // caused them. Undo removes only those retirement rows;
+                    // the memory entries themselves were append-only history
+                    // and become active again without reconstruction.
+                    let _memory_restored = undo_memory_decay_tx(session_id, active_id)?
                     let next_active: Option<str> = .None
                     let next_cut: Option<str> = .None
                     if current.prev_summary_message_id is .Some(prev_id) && !prev_id.is_empty() {
@@ -2026,6 +2031,245 @@ pub fn upstream_session_show_human(session: SqlSession, messages: Vec<SqlMessage
 }
 
 
+@derive(sql.Row)
+pub struct SqlMemoryRow {
+    pub id: str,
+    pub session_id: str,
+    pub seq: i64,
+    pub kind: str,
+    pub text: str,
+    pub relevance: i64,
+    pub sources: str,
+    pub retires: str,
+    pub created_at: i64,
+}
+
+priv fn memory_json_str_array(values: Vec<str>) -> str {
+    let out = "["
+    for i in 0u64..values.len() {
+        if i > 0u64 { out.push(",") }
+        out.push(json_text_field(values[i]))
+    }
+    out.push("]")
+    out
+}
+
+priv fn memory_json_i64_array(values: Vec<i64>) -> str {
+    let out = "["
+    for i in 0u64..values.len() {
+        if i > 0u64 { out.push(",") }
+        out.push_i64(values[i])
+    }
+    out.push("]")
+    out
+}
+
+priv fn memory_row_to_entry(row: SqlMemoryRow) -> compaction.MemoryEntry {
+    compaction.MemoryEntry {
+        seq: row.seq,
+        id: row.id.clone(),
+        kind: row.kind.clone(),
+        text: row.text.clone(),
+        relevance: row.relevance,
+        sources: std.json.decode<Vec<str>>(row.sources) ?? [],
+        retires: std.json.decode<Vec<i64>>(row.retires) ?? [],
+    }
+}
+
+/// Read one session's append-only memory rows in upstream sequence order.
+pub fn list_memory_entries_sql(session_id: str) -> Vec<compaction.MemoryEntry> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"SELECT id, session_id, seq, kind, text, relevance, sources, retires, created_at FROM compaction_ledger WHERE session_id = $session_id ORDER BY seq ASC".query_as<SqlMemoryRow>()?
+    let entries: Vec<compaction.MemoryEntry> = []
+    for row in rows { entries.push(memory_row_to_entry(row)) }
+    entries
+}
+
+pub fn memory_ledger_sql(session_id: str) -> compaction.MemoryLedger needs { sql.Db } fails { sql.Error } {
+    let watermark = sql"SELECT CAST(COALESCE(MAX(seq), 0) AS INTEGER) FROM compaction_ledger WHERE session_id = $session_id".scalar<i64>()?
+    compaction.MemoryLedger { entries: list_memory_entries_sql(session_id)?, covers_through: watermark }
+}
+
+/// Content-address one memory entry exactly like upstream ledger.Append:
+/// SHA-256 over session, kind, text, encoded sources, and encoded retires
+/// separated by NUL bytes, rendered as e-<first eight digest bytes in hex>.
+priv fn memory_entry_id(session_id: str, kind: str, text: str, sources_json: str, retires_json: str) -> str {
+    let material = session_id.clone()
+    material.push_char(std.text.Char(0))
+    material.push(kind)
+    material.push_char(std.text.Char(0))
+    material.push(text)
+    material.push_char(std.text.Char(0))
+    material.push(sources_json)
+    material.push_char(std.text.Char(0))
+    material.push(retires_json)
+    let hex = std.enc.hex_str(std.crypto.sha256(material))
+    let short = hex[..16u64].clone()
+    "e-$short"
+}
+
+/// Append entries inside an already-open SQL write context. One INSERT OR
+/// IGNORE per entry preserves retry idempotence; seq is reserved from the
+/// current maximum inside the same transaction.
+priv fn append_memory_entries_tx(session_id: str, input: Vec<compaction.MemoryEntry>) -> Vec<compaction.MemoryEntry> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let stored: Vec<compaction.MemoryEntry> = []
+    for original in input {
+        let entry = original.clone()
+        let next = sql"SELECT CAST(COALESCE(MAX(seq), 0) AS INTEGER) FROM compaction_ledger WHERE session_id = $session_id".scalar<i64>()? + 1
+        let sources_json = memory_json_str_array(entry.sources)
+        let retires_json = memory_json_i64_array(entry.retires)
+        if entry.id.is_empty() {
+            entry.id = memory_entry_id(session_id, entry.kind, entry.text, sources_json, retires_json)
+        }
+        entry.seq = next
+        let id = entry.id.clone()
+        let kind = entry.kind.clone()
+        let text = entry.text.clone()
+        let relevance = entry.relevance
+        let created_at = now_unix_ms() / 1000i64
+        let rows = sql"INSERT OR IGNORE INTO compaction_ledger (id, session_id, seq, kind, text, relevance, sources, retires, created_at) VALUES ($id, $session_id, $next, $kind, $text, $relevance, $sources_json, $retires_json, $created_at)".exec()?
+        if rows > 0 { stored.push(entry.clone()) }
+    }
+    stored
+}
+
+/// Store-owned wrapper for ledger append, using one immediate write
+/// transaction for the complete batch.
+priv fn append_memory_entries_store(store: Store, session_id: str, entries: Vec<compaction.MemoryEntry>) -> Vec<compaction.MemoryEntry> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            let stored: Vec<compaction.MemoryEntry> = []
+            sql.tx_write(|mut tx: sql.Tx| -> () {
+                provide { sql.InTx(tx.id()) } {
+                    stored = append_memory_entries_tx(session_id, entries)?
+                }
+            })?
+            stored
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
+pub fn memory_ledger_store(store: Store, session_id: str) -> compaction.MemoryLedger needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            memory_ledger_sql(session_id)?
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
+/// Coverage markers older than the newest 200 are stale; drops that retire
+/// real entries are historical records and are never aged out.
+priv fn memory_stale_markers(ledger: compaction.MemoryLedger) -> Vec<i64> {
+    let markers: Vec<i64> = []
+    for entry in ledger.entries {
+        if entry.kind == compaction.MEMORY_KIND_DROP && entry.retires.len() == 0u64 {
+            markers.push(entry.seq)
+        }
+    }
+    if markers.len() <= 200u64 { return [] }
+    let stale: Vec<i64> = []
+    for i in 0u64..markers.len() - 200u64 { stale.push(markers[i]) }
+    stale
+}
+
+/// Record the entries a bounded render could not keep. Decision entries are
+/// deliberately never retired by decay, matching upstream's rule that the
+/// class of memory the ledger exists for must remain recoverable.
+priv fn decay_memory_tx(session_id: str, checkpoint_id: str, budget: u64) -> u64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let current = memory_ledger_sql(session_id)?
+    let (_kept, dropped) = compaction.memory_select(current, budget)
+    let retire: Vec<i64> = []
+    for entry in dropped {
+        if entry.relevance == compaction.MEMORY_RELEVANCE_DECISION { continue }
+        retire.push(entry.seq)
+    }
+    for seq in memory_stale_markers(current) { retire.push(seq) }
+    if retire.len() == 0u64 { return 0u64 }
+    let sources: Vec<str> = []
+    if !checkpoint_id.is_empty() { sources.push(checkpoint_id.clone()) }
+    let stored = append_memory_entries_tx(session_id, [compaction.MemoryEntry {
+        kind: compaction.MEMORY_KIND_DROP,
+        text: "decayed: beyond the memory budget",
+        sources,
+        retires: retire.clone(),
+    }])?
+    if stored.len() == 0u64 { 0u64 } else { retire.len() }
+}
+
+pub fn decay_memory_store(store: Store, session_id: str, checkpoint_id: str, budget: u64) -> u64 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            let retired: u64 = 0
+            sql.tx_write(|mut tx: sql.Tx| -> () {
+                provide { sql.InTx(tx.id()) } {
+                    retired = decay_memory_tx(session_id, checkpoint_id, budget)?
+                }
+            })?
+            retired
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
+/// Delete decay rows tagged with an undone checkpoint. The original entries
+/// were never deleted; removing the retiring drop makes them active again.
+priv fn undo_memory_decay_tx(session_id: str, checkpoint_id: str) -> u64 needs { sql.Db } fails { sql.Error } {
+    if checkpoint_id.is_empty() { return 0u64 }
+    let restored: u64 = 0
+    for entry in list_memory_entries_sql(session_id)? {
+        if entry.kind != compaction.MEMORY_KIND_DROP || entry.retires.len() == 0u64 { continue }
+        let tagged = false
+        for source in entry.sources {
+            if source == checkpoint_id { tagged = true }
+        }
+        if !tagged { continue }
+        let id = entry.id.clone()
+        let _ = sql"DELETE FROM compaction_ledger WHERE id = $id".exec()?
+        restored += entry.retires.len()
+    }
+    restored
+}
+
+priv fn undo_memory_decay_store(store: Store, session_id: str, checkpoint_id: str) -> u64 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            let restored: u64 = 0
+            sql.tx_write(|mut tx: sql.Tx| -> () {
+                provide { sql.InTx(tx.id()) } {
+                    restored = undo_memory_decay_tx(session_id, checkpoint_id)?
+                }
+            })?
+            restored
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
+/// Render the memory appendix for a checkpoint. Empty/unreadable ledgers are
+/// represented by the caller as no appendix; upstream treats memory as an
+/// optimization and falls back to ordinary model summarization on read errors.
+pub fn render_memory_checkpoint_store(store: Store, session_id: str, budget: u64) -> (str, u64, u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    let ledger = memory_ledger_store(store, session_id)?
+    if compaction.memory_ledger_empty(ledger) { return ("", 0u64, 0u64) }
+    let rendered = compaction.memory_render(ledger, budget)
+    if rendered.kept == 0u64 { return ("", 0u64, 0u64) }
+    (rendered.text, rendered.kept, rendered.dropped_high)
+}
+
+
 test "upstream sqlite schema applies all goose migrations" {
     provide { std.sys.Host, std.os.Libc } {
         let root = "/tmp/crush-session-sql-schema-test"
@@ -2095,5 +2339,62 @@ test "upstream sql session lookup resolution mutation lifecycle" {
             assert sql"SELECT count(*) FROM messages".scalar<i64>()? == 0
             assert sql"SELECT count(*) FROM files".scalar<i64>()? == 0
         }
+    }
+}
+
+test "upstream memory ledger append decay undo lifecycle" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root = "/tmp/crush-session-memory-ledger-test"
+        defer { let _ = (try std.os.remove_all(root)).ok() }
+        let _ = (try std.os.remove_all(root)).ok()
+        std.sys.Fs.make_dir_all(root)?
+        let store = Store.at(root)
+        with_upstream_schema(store)?
+        let path = upstream_db_path(store)
+        let session_id = "018f2000-0000-7000-8000-000000000009"
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            let title = "memory"
+            let updated_at: i64 = 3000
+            let created_at: i64 = 1100
+            let _ = sql"INSERT INTO sessions (id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at) VALUES ($session_id, $title, 0, 0, 0, 0.0, $updated_at, $created_at)".exec()?
+        }
+        let entries: Vec<compaction.MemoryEntry> = [
+            compaction.MemoryEntry { kind: compaction.MEMORY_KIND_OBSERVATION, relevance: 2, text: "decision alpha xxxxxxxxxxxxxxxxxxxxx" },
+            compaction.MemoryEntry { kind: compaction.MEMORY_KIND_OBSERVATION, relevance: 1, text: "older detail xxxxxxxxxxxxxxxxxxxxxxx" },
+            compaction.MemoryEntry { kind: compaction.MEMORY_KIND_OBSERVATION, relevance: 1, text: "newer detail xxxxxxxxxxxxxxxxxxxxxxx" },
+        ]
+        let stored = append_memory_entries_store(store, session_id, entries)?
+        assert stored.len() == 3u64
+        assert stored[0].seq == 1
+        assert stored[1].seq == 2
+        assert stored[2].seq == 3
+        assert stored[0].id == "e-2a2dad8dc490766b"
+        assert append_memory_entries_store(store, session_id, entries)?.len() == 0u64
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            assert sql"SELECT count(*) FROM compaction_ledger WHERE session_id = $session_id".scalar<i64>()? == 3
+        }
+        let ledger = memory_ledger_store(store, session_id)?
+        assert ledger.entries.len() == 3u64
+        assert ledger.covers_through == 3
+        let rendered = compaction.memory_render(ledger, 18u64)
+        assert rendered.kept == 2u64
+        assert rendered.dropped == 1u64
+        assert rendered.text.contains("newer detail")
+        assert !rendered.text.contains("older detail")
+
+        assert decay_memory_store(store, session_id, "checkpoint-a", 18u64)? == 1u64
+        let decayed = memory_ledger_store(store, session_id)?
+        assert decayed.entries.len() == 4u64
+        assert decayed.entries[3].kind == compaction.MEMORY_KIND_DROP
+        assert decayed.entries[3].seq == 4
+        assert decayed.entries[3].retires == [2]
+        assert decayed.entries[3].sources == ["checkpoint-a"]
+        assert !compaction.memory_render(decayed, 0u64).text.contains("older detail")
+
+        assert undo_memory_decay_store(store, session_id, "checkpoint-a")? == 1u64
+        let restored = memory_ledger_store(store, session_id)?
+        assert restored.entries.len() == 3u64
+        assert compaction.memory_render(restored, 0u64).text.contains("older detail")
+        assert undo_memory_decay_store(store, session_id, "")? == 0u64
     }
 }

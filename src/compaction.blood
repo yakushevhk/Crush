@@ -283,6 +283,182 @@ pub fn region_limit(context_window: u64) -> u64 {
     if context_window == 0 { 0 } else { context_window * 3u64 / 5u64 }
 }
 
+/// One append-only session-memory row projected from compaction_ledger.
+/// String kind/relevance values mirror upstream internal/compaction.Entry.
+@derive(std.Eq, std.Show)
+pub struct MemoryEntry {
+    pub seq: i64 = 0,
+    pub id: str = "",
+    pub kind: str = "",
+    pub text: str = "",
+    pub relevance: i64 = 0,
+    pub sources: Vec<str> = [],
+    pub retires: Vec<i64> = [],
+}
+
+/// The renderable ledger projection plus the high-water sequence reported by
+/// the store. Entry coverage itself is source-id based; the sequence watermark
+/// is retained for upstream-shaped observability.
+@derive(std.Eq, std.Show)
+pub struct MemoryLedger {
+    pub entries: Vec<MemoryEntry> = [],
+    pub covers_through: i64 = 0,
+}
+
+pub const MEMORY_KIND_OBSERVATION: str = "observation"
+pub const MEMORY_KIND_REFLECTION: str = "reflection"
+pub const MEMORY_KIND_DROP: str = "drop"
+pub const MEMORY_RELEVANCE_DECISION: i64 = 2
+
+/// Upstream MemoryBudget: recorded memory may occupy four percent of the
+/// usable window, capped by the checkpoint allocation when that cap is lower.
+pub fn memory_budget(usable_window: u64, ceiling: u64) -> u64 {
+    if usable_window == 0 { return ceiling }
+    let share = usable_window * 4u64 / 100u64
+    if ceiling > 0 && ceiling < share { return ceiling }
+    share
+}
+
+priv fn memory_entry_active(entries: Vec<MemoryEntry>) -> Vec<MemoryEntry> {
+    let dropped: Map<i64, bool> = Map.new()
+    for entry in entries {
+        if entry.kind != MEMORY_KIND_DROP { continue }
+        for seq in entry.retires { dropped.insert(seq, true) }
+    }
+    let out: Vec<MemoryEntry> = []
+    for entry in entries {
+        if entry.kind == MEMORY_KIND_DROP || (dropped.lookup(entry.seq) ?? false) { continue }
+        out.push(entry.clone())
+    }
+    out
+}
+
+pub fn memory_ledger_empty(ledger: MemoryLedger) -> bool {
+    memory_entry_active(ledger.entries).len() == 0
+}
+
+/// Message IDs present in the transcript but not cited by any memory source.
+priv fn memory_unobserved(ledger: MemoryLedger, ids: Vec<str>) -> Vec<str> {
+    let seen: Map<str, bool> = Map.new()
+    for entry in ledger.entries {
+        for source in entry.sources { seen.insert(source.clone(), true) }
+    }
+    let missing: Vec<str> = []
+    for id in ids {
+        if !(seen.lookup(id) ?? false) { missing.push(id.clone()) }
+    }
+    missing
+}
+
+priv fn memory_order_newest(a: MemoryEntry, b: MemoryEntry) -> std.Ordering {
+    b.seq.cmp(a.seq)
+}
+
+priv fn memory_order_weight_then_newest(a: MemoryEntry, b: MemoryEntry) -> std.Ordering {
+    if a.relevance != b.relevance { return b.relevance.cmp(a.relevance) }
+    b.seq.cmp(a.seq)
+}
+
+priv fn memory_order_oldest(a: MemoryEntry, b: MemoryEntry) -> std.Ordering {
+    a.seq.cmp(b.seq)
+}
+
+/// Split active memory into what fits the budget and what does not. Decisions
+/// are selected newest-first before all other memory; the newest decision is
+/// kept even when it alone exceeds the budget, matching upstream's i > 0
+/// exception. A zero budget means unlimited.
+pub fn memory_select(ledger: MemoryLedger, budget: u64) -> (Vec<MemoryEntry>, Vec<MemoryEntry>) {
+    let decisions: Vec<MemoryEntry> = []
+    let rest: Vec<MemoryEntry> = []
+    for entry in memory_entry_active(ledger.entries) {
+        if entry.relevance == MEMORY_RELEVANCE_DECISION { decisions.push(entry.clone()) } else { rest.push(entry.clone()) }
+    }
+    decisions.sort_by(memory_order_newest)
+    rest.sort_by(memory_order_weight_then_newest)
+    let kept: Vec<MemoryEntry> = []
+    let dropped: Vec<MemoryEntry> = []
+    let tokens: u64 = 0
+    for i in 0u64..decisions.len() {
+        let entry = decisions[i].clone()
+        let cost = text_tokens(entry.text)
+        if budget > 0 && tokens + cost > budget && i > 0 {
+            for j in i..decisions.len() { dropped.push(decisions[j].clone()) }
+            break
+        }
+        kept.push(entry)
+        tokens += cost
+    }
+    for entry in rest {
+        let cost = text_tokens(entry.text)
+        if budget > 0 && tokens + cost > budget {
+            dropped.push(entry.clone())
+            continue
+        }
+        kept.push(entry.clone())
+        tokens += cost
+    }
+    kept.sort_by(memory_order_oldest)
+    (kept, dropped)
+}
+
+pub struct MemoryRendered {
+    pub text: str = "",
+    pub kept: u64 = 0,
+    pub dropped: u64 = 0,
+    pub dropped_high: u64 = 0,
+    pub tokens: u64 = 0,
+    pub covers_through: i64 = 0,
+}
+
+priv fn push_memory_section(mut out: str, title: str, kept: Vec<MemoryEntry>, kind: str) {
+    let lines: Vec<str> = []
+    for entry in kept {
+        if entry.kind == kind {
+            lines.push("- [${entry.id}] ${entry.text}")
+        }
+    }
+    if lines.len() == 0u64 { return }
+    out.push(title)
+    out.push(":
+")
+    for i in 0u64..lines.len() {
+        if i > 0u64 { out.push("
+") }
+        out.push(lines[i])
+    }
+    out.push("
+")
+}
+
+/// Render bounded memory exactly like upstream compaction.Ledger.Render:
+/// reflections first, observations second, each chronological, with a footer
+/// count for omitted lower-priority detail rather than silent loss.
+pub fn memory_render(ledger: MemoryLedger, budget: u64) -> MemoryRendered {
+    let (kept, dropped) = memory_select(ledger, budget)
+    let tokens: u64 = 0
+    let dropped_high: u64 = 0
+    for entry in kept { tokens += text_tokens(entry.text) }
+    for entry in dropped {
+        if entry.relevance == MEMORY_RELEVANCE_DECISION { dropped_high += 1 }
+    }
+    let out = ""
+    push_memory_section(mut out, "Durable conclusions", kept, MEMORY_KIND_REFLECTION)
+    push_memory_section(mut out, "What happened", kept, MEMORY_KIND_OBSERVATION)
+    if dropped.len() > 0u64 {
+        out.push_u64(dropped.len())
+        out.push(" lower-priority details were left out of this rendering to fit its budget; they remain in the full transcript.
+")
+    }
+    MemoryRendered {
+        text: out.trim(),
+        kept: kept.len(),
+        dropped: dropped.len(),
+        dropped_high,
+        tokens,
+        covers_through: ledger.covers_through,
+    }
+}
+
 priv fn compaction_reserve(context_window: u64, max_output_tokens: u64) -> u64 {
     if context_window == 0 { return 0 }
     let reserve = if context_window > 200_000 { 20_000 } else { context_window / 5u64 }
@@ -880,4 +1056,89 @@ test "tool pruning policy scales protection to the model window" {
     let unknown = prune_policy_for_window(0u64, 0u64)
     assert unknown.protect_tokens == 40_000u64
     assert unknown.minimum_reclaim == 20_000u64
+}
+
+
+priv fn memory_fixture() -> MemoryLedger {
+    MemoryLedger {
+        covers_through: 40,
+        entries: [
+            MemoryEntry { seq: 1, id: "a", kind: MEMORY_KIND_OBSERVATION, relevance: 0, text: "Listed files in internal/compaction" },
+            MemoryEntry { seq: 2, id: "b", kind: MEMORY_KIND_OBSERVATION, relevance: 1, text: "Migration 20261007000000 applied cleanly" },
+            MemoryEntry { seq: 3, id: "c", kind: MEMORY_KIND_REFLECTION, relevance: 2, text: "Chose append-only rows over rewriting the summary because rationale is what re-summarizing loses" },
+            MemoryEntry { seq: 4, id: "d", kind: MEMORY_KIND_OBSERVATION, relevance: 2, text: "User rejected splitting the ledger across sessions; memory stays session-scoped" },
+        ],
+    }
+}
+
+test "memory render is deterministic and chronological within sections" {
+    let ledger = memory_fixture()
+    let first = memory_render(ledger, 4096u64)
+    for _ in 0..8u64 {
+        assert memory_render(ledger, 4096u64).text == first.text
+    }
+    assert first.kept == 4u64
+    assert first.dropped == 0u64
+    assert first.covers_through == 40
+    assert first.text.contains("Durable conclusions:")
+    assert first.text.contains("What happened:")
+    let unlimited = memory_render(ledger, 0u64)
+    let migration = unlimited.text.find("Migration 20261007000000") ?? 999_999u64
+    let rejected = unlimited.text.find("User rejected splitting") ?? 999_999u64
+    assert migration < rejected
+}
+
+test "memory render sheds oldest decisions only when decisions overflow" {
+    let got = memory_render(memory_fixture(), 30u64)
+    assert got.dropped > 0u64
+    assert got.dropped_high == 1u64
+    assert got.text.contains("User rejected splitting")
+    assert !got.text.contains("append-only rows")
+    assert !got.text.contains("Listed files")
+    let generous = memory_render(memory_fixture(), 4096u64)
+    assert generous.dropped_high == 0u64
+    assert generous.text.contains("append-only rows")
+    assert generous.text.contains("User rejected splitting")
+}
+
+test "memory drops retire entries without deleting ledger history" {
+    let ledger = memory_fixture()
+    ledger.entries.push(MemoryEntry { seq: 5, id: "e", kind: MEMORY_KIND_DROP, text: "superseded", retires: [2] })
+    let got = memory_render(ledger, 0u64)
+    assert got.kept == 3u64
+    assert !got.text.contains("Migration 20261007000000")
+    assert got.text.contains("append-only rows")
+    assert !got.text.contains("superseded")
+    assert ledger.entries.len() == 5u64
+}
+
+test "memory empty and unobserved projections match upstream semantics" {
+    assert memory_ledger_empty(MemoryLedger {})
+    assert !memory_ledger_empty(memory_fixture())
+    let all = memory_fixture()
+    all.entries.push(MemoryEntry { seq: 5, kind: MEMORY_KIND_DROP, retires: [1, 2, 3, 4] })
+    assert memory_ledger_empty(all)
+    let cited = memory_fixture()
+    cited.entries[2].sources = ["m-1", "m-2"]
+    cited.entries[3].sources = ["m-3"]
+    assert memory_unobserved(cited, ["m-1", "m-9"]) == ["m-9"]
+    assert memory_unobserved(cited, ["m-2", "m-3"]).len() == 0u64
+}
+
+test "memory budget is text-token based and newest wins at equal weight" {
+    let long1 = repeat_text("decision to keep the verbatim tail small ", 3u64)
+    let long2 = repeat_text("another claim of comparable weight ", 3u64)
+    let ledger = MemoryLedger { entries: [
+        MemoryEntry { seq: 1, kind: MEMORY_KIND_OBSERVATION, relevance: 1, text: long1 },
+        MemoryEntry { seq: 2, kind: MEMORY_KIND_OBSERVATION, relevance: 1, text: long2 },
+    ] }
+    let budget = memory_budget(0u64, 30u64)
+    assert budget == 30u64
+    let got = memory_render(ledger, budget)
+    assert got.kept == 1u64
+    assert got.dropped == 1u64
+    assert got.tokens <= budget
+    assert got.text.contains("another claim")
+    assert memory_budget(10_000u64, 8_192u64) == 400u64
+    assert memory_budget(10_000u64, 300u64) == 300u64
 }

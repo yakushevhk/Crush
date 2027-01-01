@@ -372,12 +372,29 @@ priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Stor
     }
     let hidden_count = summary_region.len()
     let transcript_path = write_compaction_transcript(options.data_root, session_id, message.id, summary_region) ?? ""
-    let summary_result = agent.summarize_conversation(selection, agent.transcript_history(model_region), options.instructions, previous_checkpoint, transcript_path, bridge)
+    // Memory shares the checkpoint's own allocation rather than simply the
+    // tail budget: upstream caps it at four percent of the usable window and
+    // at the checkpoint output budget computed from the model-visible replaced region.
+    let (appendix_base, _appendix_tight) = compaction.checkpoint_output_budget(selection.context_window, compaction.estimate_all(model_region), selection.default_max_tokens)
+    let appendix_budget = compaction.memory_budget(usable_window, appendix_base)
+    let memory_rendered = try {
+        session.render_memory_checkpoint_store(store, session_id, appendix_budget)?
+    } catch {
+        std.sys.IoError { .. } => ("", 0u64, 0u64),
+    }
+    let (appendix_text, appendix_count, _appendix_dropped_high) = memory_rendered
+    let summary_result = agent.summarize_conversation(selection, agent.transcript_history(model_region), options.instructions, previous_checkpoint, transcript_path, appendix_text, bridge)
     if summary_result.text.is_empty() {
         return CompactionWriteResult { error: summary_result.error.clone() }
     }
     let estimated_tokens = compaction.estimate_all(model_region)
     let checkpoint = summary_result.text.clone()
+    if !appendix_text.is_empty() {
+        checkpoint.push("
+
+")
+        checkpoint.push(appendix_text)
+    }
     checkpoint.push("
 
 <compaction_info replaced_messages=\"")
@@ -394,6 +411,11 @@ priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Stor
         checkpoint.push(transcript_path)
         checkpoint.push("\"")
     }
+    if appendix_count > 0u64 {
+        checkpoint.push(" observed=\"")
+        checkpoint.push_u64(appendix_count)
+        checkpoint.push("\"")
+    }
     checkpoint.push(">
 This checkpoint replaces ")
     checkpoint.push_u64(hidden_count)
@@ -407,6 +429,12 @@ The ")
         checkpoint.push(" most recent messages (~")
         checkpoint.push_u64(cut.kept_tokens)
         checkpoint.push(" tokens) were not summarized and follow verbatim.")
+    }
+    if appendix_count > 0u64 {
+        checkpoint.push("
+")
+        checkpoint.push_u64(appendix_count)
+        checkpoint.push(" recorded session memories follow this summary verbatim and are preserved by every later compaction.")
     }
     if !transcript_path.is_empty() {
         checkpoint.push("
@@ -446,6 +474,16 @@ When you need an exact quote, error message, or file body from before this check
     }
     if !wrote {
         return CompactionWriteResult { error: "could not write the compaction checkpoint" }
+    }
+    if !options.preview && !appendix_text.is_empty() {
+        // Decay is best-effort after adoption, exactly as upstream: the paid
+        // checkpoint must not fail because memory bookkeeping did. Previewing
+        // deliberately never mutates the ledger.
+        let _memory_decayed = try {
+            session.decay_memory_store(store, session_id, message.id, appendix_budget)?
+        } catch {
+            std.sys.IoError { .. } => 0u64,
+        }
     }
     CompactionWriteResult { hidden_count }
 }

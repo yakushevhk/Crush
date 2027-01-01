@@ -210,6 +210,7 @@ priv struct TuiShellState {
     recent_small_models: Vec<ModelPickerItem> = [],
     model_title: str = "",
     sidebar_model_title: str = "",
+    context_window: u64 = 0,
     notice: str = "",
     working_placeholder: str = "Working...",
     ready_placeholder: str = "Ready for instructions",
@@ -821,7 +822,9 @@ priv fn wrap_ascii_text(text: str, width: u64) -> Vec<str> {
         for i in 0u64..limit {
             if rest.byte(i) == 32u8 { space = i }
         }
-        if space > 0u64 { split = space }
+        // A word ending exactly at the width boundary fits on the current
+        // row; only a word crossing that boundary moves to the next one.
+        if rest.len() > limit && rest.byte(limit) != 32u8 && space > 0u64 { split = space }
         let chunk = rest[..split].clone()
         rows.push(chunk)
         let next = if rest.byte(split) == 32u8 { split + 1u64 } else { split }
@@ -1028,6 +1031,10 @@ priv fn transcript_visual_line_rows(line: str, width: u64) -> u64 {
     }
     if line.starts_with("┃USER┃") {
         return wrap_ascii_text(line[10u64..line.len()].clone(), width).len()
+    }
+    if line.starts_with("┃COMPACTLI┃") {
+        let content_width = compaction_list_content_width(width)
+        return wrap_ascii_text(line["┃COMPACTLI┃".len()..line.len()].clone(), content_width).len()
     }
     if line.starts_with("┃") || line.starts_with("@@") || line.starts_with("- ") || line.starts_with("#") || line.starts_with("```") { return 1u64 }
     let plain = inline_plain_text(line)
@@ -4083,6 +4090,15 @@ priv fn push_bash_description_with_took<Msg>(mut v: tui.View<Msg>, text: str) {
     }
 }
 
+priv fn compaction_list_content_width(wrap_width: u64) -> u64 {
+    // Chat items reserve two border/padding columns before markdown. The
+    // transcript width used by Blood is already one column inside the upstream
+    // item width, so the capped markdown width is wrap_width + 1; a list item
+    // then reserves three columns of list indentation for continuation text.
+    let markdown_width = wrap_width + 1u64
+    if markdown_width > 3u64 { markdown_width - 3u64 } else { 1u64 }
+}
+
 priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, theme: tui.Theme, terminal_width: u16, wrap_width: u64, animation_frame: u64, animation_label: str, animation_elapsed: str, focus_line: bool) {
     if line.is_empty() {
         if focus_line {
@@ -4101,6 +4117,15 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
         render_animation_line(mut v, animation_frame, animation_label, animation_elapsed)
     } else if line.starts_with("┃PLAN") {
         render_plan_card_line(mut v, line, wrap_width, focus_line)
+    } else if line.starts_with("┃COMPACTLI┃") {
+        let content = line["┃COMPACTLI┃".len()..line.len()].clone()
+        let chunks = wrap_ascii_text(content, compaction_list_content_width(wrap_width))
+        for index in 0u64..chunks.len() {
+            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                v.span(if index == 0u64 { "  • " } else { "    " }, ansi_style(251u8))
+                push_inline_markup_spans(mut v, chunks[index], theme)
+            }
+        }
     } else if line.starts_with("┃COMPACTSCI┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             let width = wrap_width
@@ -5960,6 +5985,7 @@ priv struct ModelPickerItem {
     provider: str = "",
     title: str = "",
     sidebar_title: str = "",
+    context_window: u64 = 0,
     filter_text: str = "",
     selectable: bool = true,
     group_header: bool = false,
@@ -7559,8 +7585,14 @@ priv fn render_sidebar<Msg>(mut v: tui.View<Msg>, state: TuiShellState, height: 
     }
     let cost_text = std.text.fmt_f64_fixed(state.cost, 2u64)
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-        v.span(if state.estimated_usage { "  ~0% " } else { "  0% " }, ansi_style(102u8))
-        v.span("(${human_token_count(state.prompt_tokens + state.completion_tokens)}) ", ansi_style(59u8))
+        let used_tokens = state.prompt_tokens + state.completion_tokens
+        let percentage = if state.context_window > 0u64 { used_tokens * 100u64 / state.context_window } else { 0u64 }
+        let usage_text = "${if state.estimated_usage { "~" } else { "" }}$percentage%"
+        if percentage > 80u64 { usage_text.push(" Full") }
+        v.span("  ", tui.Style {})
+        v.span(usage_text, ansi_style(if percentage > 80u64 { 227u8 } else { 102u8 }))
+        v.span(" ", tui.Style {})
+        v.span("(${human_token_count(used_tokens)}) ", ansi_style(59u8))
         v.span("$$$cost_text", ansi_style(102u8))
     }
     v.text(" ")
@@ -7945,12 +7977,20 @@ priv fn tui_large_model_override(state: TuiShellState) -> str needs { std.sys.Fs
     "${effective.provider}/${effective.model}"
 }
 
+priv fn tui_configured_context_window(state: TuiShellState, provider: str, model: str) -> u64 {
+    for configured in state.configured_models {
+        if configured.provider == provider && configured.id == model { return configured.context_window }
+    }
+    0u64
+}
+
 priv fn tui_refresh_visible_model(mut state: TuiShellState) needs { std.sys.Fs } {
     let effective = tui_effective_large_model(state)
     if !effective.model.is_empty() {
         state.provider = effective.provider.clone()
         state.model_id = effective.model.clone()
         state.model_title = effective.title.clone()
+        state.context_window = tui_configured_context_window(state, effective.provider, effective.model)
     }
 }
 
@@ -11100,6 +11140,44 @@ priv fn compaction_card_body(content: str) -> str {
     without_info.trim()
 }
 
+/// Split checkpoint body text into transcript rows while preserving the
+/// CommonMark lazy-continuation behavior upstream gets from Glamour: a
+/// non-empty unindented line directly after a list item joins that item until
+/// a blank line or the next list marker. The memory appendix intentionally
+/// relies on this shape; its section labels and budget footer are part of the
+/// adjacent bullet text in the rendered card.
+priv fn compaction_body_transcript_lines(body: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let pending = ""
+    let pending_list = false
+    for raw in body.lines() {
+        let line = raw.trim_end()
+        if line.starts_with("- ") {
+            if pending_list {
+                out.push("┃COMPACTLI┃$pending")
+                pending = ""
+                pending_list = false
+            }
+            pending = line[2u64..line.len()].clone()
+            pending_list = true
+            continue
+        }
+        if pending_list && !line.trim().is_empty() {
+            pending.push(" ")
+            pending.push(line.trim())
+            continue
+        }
+        if pending_list {
+            out.push("┃COMPACTLI┃$pending")
+            pending = ""
+            pending_list = false
+        }
+        out.push(line.clone())
+    }
+    if pending_list { out.push("┃COMPACTLI┃$pending") }
+    out
+}
+
 priv fn compaction_attr_u64(content: str, name: str) -> u64 {
     let needle = " $name=\""
     if find_substr_from(content, needle, 0u64) is .Some(start) {
@@ -11133,6 +11211,10 @@ priv fn compaction_card_note(content: str) -> str {
         let out = "Replaced $replaced_messages earlier messages • ~${compaction_token_count(replaced_tokens)} tokens"
         if kept_messages > 0u64 {
             out.push("\nKept the $kept_messages most recent verbatim • ~${compaction_token_count(kept_tokens)} tokens")
+        }
+        let observed = compaction_attr_u64(content, "observed")
+        if observed > 0u64 {
+            out.push("\nKeeps $observed recorded memories verbatim across compactions")
         }
         let transcript_path = compaction_attr_str(content, "transcript_path")
         if !transcript_path.is_empty() {
@@ -11638,7 +11720,7 @@ priv fn tui_transcript_lines(data_dir: str, id: str, custom_tools: Vec<config.Na
                 let body = compaction_card_body(msg.content)
                 if !body.is_empty() {
                     lines.push("")
-                    for line in body.lines() { lines.push(line.clone()) }
+                    for line in compaction_body_transcript_lines(body) { lines.push(line.clone()) }
                 }
                 let note = compaction_card_note(msg.content)
                 if !note.is_empty() {
@@ -14879,6 +14961,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
                     let title = if provider_model.name.is_empty() { provider_model.id.clone() } else { provider_model.name.clone() }
                     let configured_item = model_picker_item(provider_name, provider_model.id, title)
                     configured_item.sidebar_title = provider_model.name.clone()
+                    configured_item.context_window = provider_model.context_window
                     configured_models.push(configured_item)
                 }
             }
@@ -14959,6 +15042,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let startup_mode = if options.mode == "normal" && initial_default_mode == "plan" { "plan" } else if options.mode == "normal" && !options.explicit_normal && (initial_default_mode == "yolo" || initial_default_mode == "sysadmin") { initial_default_mode.clone() } else { options.mode.clone() }
     let state = TuiShellState { input: tui.TextInputState.multiline(), root: options.root, data_dir: options.data_dir, mode: startup_mode, agent_enabled: true, binary, session: options.session, model: options.model, provider: provider.clone(), model_id: model_id.clone(), small_provider, small_model_id, small_model_title, supports_vision: initial_supports_vision, supports_audio: initial_supports_audio, global_provider: provider.clone(), global_model_id: model_id.clone(), global_model_title: model_title.clone(), configured_models, recent_large_models, recent_small_models, custom_tools: initial_custom_tools, mcp_servers: initial_mcp_servers, mcp_prompts: initial_mcp_prompts, model_title, sidebar_model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), force_compact_mode: initial_force_compact_mode, transparent: initial_transparent, mouse_enabled: initial_mouse_enabled, api_key_config_path: config.global_data_config_path(), default_mode: initial_default_mode, project_default_mode: direct_project_default_mode(options.root), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") && !initial_transparent }
     randomize_tui_placeholders(mut state)
+    tui_refresh_visible_model(mut state)
     if !state.session.is_empty() && state.session != "-" {
         state.lines = tui_transcript_lines(state.data_dir, state.session, state.custom_tools)
         state.compact_preview_pending = tui_compaction_preview_pending(state.data_dir, state.session)
@@ -16320,4 +16404,22 @@ test "finishing a hooked tool inserts indicator rows before its card" {
     assert state.lines[1].starts_with("┃TOOLHOOK┃post-sleep┃")
     assert state.lines[2] == ""
     assert state.lines[3] == "┃TOOLDONE┃Measure hook timing"
+}
+
+test "compaction body keeps commonmark lazy list continuation" {
+    let lines = compaction_body_transcript_lines("compact-token\n\nDurable conclusions:\n- [a] alpha\nWhat happened:\n- [b] beta\n4 lower-priority details remain")
+    assert lines.len() == 5u64
+    assert lines[3] == "┃COMPACTLI┃[a] alpha What happened:"
+    assert lines[4] == "┃COMPACTLI┃[b] beta 4 lower-priority details remain"
+    assert transcript_visual_line_rows(lines[4], 82u64) == wrap_ascii_text("[b] beta 4 lower-priority details remain", compaction_list_content_width(82u64)).len()
+}
+
+test "ascii word wrapping fits a word ending exactly at the boundary" {
+    let text = repeat_piece("x", 63u64)
+    text.push(" 4 lower-priority details")
+    let rows = wrap_ascii_text(text, 80u64)
+    assert rows.len() == 2u64
+    assert rows[0].len() == 80u64
+    assert rows[0].ends_with("lower-priority")
+    assert rows[1] == "details"
 }
