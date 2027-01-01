@@ -4163,7 +4163,7 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             let denied = decision == "deny"
             v.span("  ", tui.Style {})
-            v.span("Hook", ansi_style(if denied { 203u8 } else { 86u8 }))
+            v.span("Hook", ansi_style(if denied { 204u8 } else { 86u8 }))
             v.span(" ", tui.Style {})
             v.span(name, ansi_style(255u8))
             v.span(name_pad, tui.Style {})
@@ -4173,19 +4173,19 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
                 v.span(matcher_pad, tui.Style {})
             }
             v.span(" ", tui.Style {})
-            v.span("→", ansi_style(if denied { 203u8 } else { 86u8 }))
+            v.span("→", ansi_style(if denied { 204u8 } else { 86u8 }))
             v.span(" ", tui.Style {})
             if denied {
                 v.span("Denied", ansi_style(203u8))
                 if !reason.is_empty() {
                     v.span(" ", tui.Style {})
-                    v.span(reason, ansi_style(255u8))
+                    v.span(reason, ansi_style(239u8))
                 }
             } else {
                 v.span("OK", ansi_style(42u8))
                 if rewrite {
                     v.span(" ", tui.Style {})
-                    v.span("Rewrote Output", ansi_style(255u8))
+                    v.span("Rewrote Output", ansi_style(239u8))
                 }
             }
         }
@@ -4294,6 +4294,11 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             v.span("  ", tui.Style {})
             v.span(" ERROR ", tui.Style { foreground: ansi256(231u8), background: ansi256(204u8) })
             v.span(" ", tui.Style {})
+            v.span(line[17u64..line.len()], ansi_style(251u8))
+        }
+    } else if line.starts_with("┃TOOLERRCONT┃") {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("          ", tui.Style {})
             v.span(line[17u64..line.len()], ansi_style(251u8))
         }
     } else if line.starts_with("┃TOOLWARN┃") {
@@ -8806,7 +8811,14 @@ priv fn tool_result_sentinel_lines(content: str, is_error: bool) -> Vec<str> {
         return ["┃TOOLWARN┃Tool call interrupted."]
     }
     if is_error {
-        return ["┃TOOLERRLINE┃${content.replace("\n", " ")}"]
+        let out: Vec<str> = []
+        let error_lines = content.lines()
+        if error_lines.len() == 0u64 { return ["┃TOOLERRLINE┃"] }
+        out.push("┃TOOLERRLINE┃${error_lines[0]}")
+        for i in 1u64..error_lines.len() {
+            out.push("┃TOOLERRCONT┃${error_lines[i]}")
+        }
+        return out
     }
     tool_output_sentinel_lines(content)
 }
