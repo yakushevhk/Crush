@@ -121,6 +121,7 @@ pub struct AgentBridge {
     pub queued_user_prompts: Option<std.sync.Shared<std.sync.Mutex<Vec<QueuedUserPrompt>>>> = .None,
     pub permission_turn_lock: Option<std.sync.Shared<std.sync.Mutex<Vec<str>>>> = .None,
     pub pending_previews: Option<std.sync.Shared<std.sync.Mutex<Vec<PendingPreviewRegistration>>>> = .None,
+    pub utility_cost_bits: Option<std.sync.Shared<std.sync.Atomic<u64>>> = .None,
 }
 
 
@@ -136,13 +137,14 @@ pub fn AgentBridge.share(bridge: view AgentBridge) -> AgentBridge {
         queued_user_prompts: if bridge.queued_user_prompts is .Some(queue) { .Some(queue.share()) } else { .None },
         permission_turn_lock: if bridge.permission_turn_lock is .Some(lock) { .Some(lock.share()) } else { .None },
         pending_previews: if bridge.pending_previews is .Some(previews) { .Some(previews.share()) } else { .None },
+        utility_cost_bits: if bridge.utility_cost_bits is .Some(cost_bits) { .Some(cost_bits.share()) } else { .None },
     }
 }
 
 /// Consume the agent-side bridge endpoints without closing the UI-side
 /// channel handles they were shared from.
 pub fn AgentBridge.release(move bridge: AgentBridge) {
-    let AgentBridge { events, permission_decisions, websearch_throttle, queued_user_prompts, permission_turn_lock, pending_previews, .. } = move bridge
+    let AgentBridge { events, permission_decisions, websearch_throttle, queued_user_prompts, permission_turn_lock, pending_previews, utility_cost_bits, .. } = move bridge
     match move events {
         .Some(sink) => std.sync.Sink.release<agent_events.AgentEvent>(move sink),
         .None => {},
@@ -165,6 +167,10 @@ pub fn AgentBridge.release(move bridge: AgentBridge) {
     }
     match move pending_previews {
         .Some(previews) => std.sync.Shared.release_mutex<Vec<agent_events.PendingPreviewRegistration>>(move previews),
+        .None => {},
+    }
+    match move utility_cost_bits {
+        .Some(cost_bits) => std.sync.Shared.release_atomic<u64>(move cost_bits),
         .None => {},
     }
 }

@@ -3193,7 +3193,7 @@ pub fn generate_session_title(small_selection: provider.Selection, large_selecti
 /// idempotent and is also used to release the watcher after a fast successful
 /// generation, so both completion paths converge without a per-task cancel
 /// primitive.
-pub fn generate_session_title_cancellable(small_selection: provider.Selection, large_selection: provider.Selection, prompt: str, move cancel: std.tasks.CancelSource, enabled: bool) -> GeneratedTitle needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
+pub fn generate_session_title_cancellable(small_selection: provider.Selection, large_selection: provider.Selection, prompt: str, move cancel: std.tasks.CancelSource, move cost_bits: std.sync.Shared<std.sync.Atomic<u64>>, enabled: bool) -> GeneratedTitle needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
     scope {
         let title_scope_token = std.tasks.scope_token()
         let watcher = fork {
@@ -3208,6 +3208,8 @@ pub fn generate_session_title_cancellable(small_selection: provider.Selection, l
         } else {
             GeneratedTitle {}
         }
+        cost_bits.with(|cell: std.sync.Atomic<u64>| -> () { cell.store(generated.cost.to_bits(), std.sync.Ordering.Release) })
+        std.sync.Shared.release_atomic<u64>(move cost_bits)
         cancel.cancel()
         let _joined_title_watcher = std.tasks.Task.join_ok<u8>(move watcher)
         std.tasks.CancelSource.close(move cancel)
@@ -4251,6 +4253,15 @@ priv fn parallel_tool_worker(jobs: std.sync.Channel<ParallelToolJob>, completion
 /// Execute the first bounded coder-agent loop. It is intentionally small: one
 /// agent, one model, non-streaming requests, and a fixed step ceiling. It is
 /// nevertheless a real tool-use loop rather than a provider-only completion.
+priv fn bridge_utility_cost(bridge: view agent_events.AgentBridge) -> f64 {
+    if bridge.utility_cost_bits is .Some(cost_bits) {
+        let bits = cost_bits.with(|cell: std.sync.Atomic<u64>| -> u64 { cell.load(std.sync.Ordering.Acquire) })
+        std.f64.from_bits(bits)
+    } else {
+        0.0
+    }
+}
+
 pub fn run_coder(mut input: RunInput, move history: Vec<provider.ChatMessage>, move bridge: agent_events.AgentBridge) -> AgentOutcome
     needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks }
 {
@@ -4323,8 +4334,8 @@ pub fn run_coder(mut input: RunInput, move history: Vec<provider.ChatMessage>, m
             return failure("cancelled", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
         }
         steps += 1
-        if input.max_cost_usd > 0.0 && input.starting_cost_usd + cost >= input.max_cost_usd {
-            let projected_cost = input.starting_cost_usd + cost
+        if input.max_cost_usd > 0.0 && input.starting_cost_usd + cost + bridge_utility_cost(bridge) >= input.max_cost_usd {
+            let projected_cost = input.starting_cost_usd + cost + bridge_utility_cost(bridge)
             let error = "session cost limit reached: $projected_cost of ${input.max_cost_usd}"
             if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, error)) }
             return failure(error, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)

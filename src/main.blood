@@ -1361,6 +1361,13 @@ $arg_prompt" }
             small_selection = small_model_result.unwrap_or(small_selection)
         }
         small_selection.session_id = session_id.clone()
+        let title_cost_bits = std.sync.Shared.new_atomic<u64>(0u64)
+        let prior_title_cost_bits = move bridge.utility_cost_bits
+        match move prior_title_cost_bits {
+            .Some(cost_bits) => std.sync.Shared.release_atomic<u64>(move cost_bits),
+            .None => {},
+        }
+        bridge.utility_cost_bits = .Some(title_cost_bits.share())
         let title_run = scope {
         // Upstream starts first-prompt title generation in the background
         // from the session agent and explicitly does not let Run wait for it.
@@ -1372,7 +1379,7 @@ $arg_prompt" }
         let title_large_selection = selection.clone()
         let title_prompt = prompt.clone()
         let title_enabled = !resumed && !prompt.is_empty()
-        let title_task = fork { agent.generate_session_title_cancellable(title_selection, title_large_selection, title_prompt, title_cancel_source.share(), title_enabled) }
+        let title_task = fork { agent.generate_session_title_cancellable(title_selection, title_large_selection, title_prompt, title_cancel_source.share(), title_cost_bits.share(), title_enabled) }
         let custom_tools: Vec<config.NamedCustomTool> = []
         for name in cfg.custom_tools.keys_view() {
             if cfg.custom_tools.lookup(name) is .Some(tool_config) {
@@ -1396,6 +1403,7 @@ $arg_prompt" }
         std.tasks.CancelSource.cancel(title_cancel_source)
         let generated_title = std.tasks.Task.join_ok<agent.GeneratedTitle>(move title_task)
         std.tasks.CancelSource.close(move title_cancel_source)
+        std.sync.Shared.release_atomic<u64>(move title_cost_bits)
         (outcome, generated_title, title_enabled, title_finished_before_turn_end)
         }
         let outcome = title_run.0
