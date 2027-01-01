@@ -3,7 +3,7 @@
     "assistant_tool_calls": [
       {
         "function": {
-          "arguments": "{\"url\": \"http://127.0.0.1:38317/repair-one\", \"format\": \"text\", \"note\": \"h\\u00e9\\ud83d\\ude42\"}",
+          "arguments": "{\"url\": \"http://127.0.0.1:43523/repair-one\", \"note\": \"h\\u00e9\\ud83d\\ude42\", \"format\": \"text\"}",
           "name": "fetch"
         },
         "id": "repair_call_one",
@@ -11,7 +11,7 @@
       },
       {
         "function": {
-          "arguments": "{\"url\":\"http://127.0.0.1:38317/repair-two\",\"format\":\"text\"}",
+          "arguments": "{\"url\":\"http://127.0.0.1:43523/repair-two\",\"format\":\"text\"}",
           "name": "fetch"
         },
         "id": "repair_call_two",
@@ -20,17 +20,17 @@
     ],
     "events": [
       {
-        "ended": 168714.401406505,
+        "ended": 168795.338561734,
         "path": "/repair-one",
-        "started": 168713.496623765
+        "started": 168794.433714673
       },
       {
-        "ended": 168714.401875982,
+        "ended": 168795.338801901,
         "path": "/repair-two",
-        "started": 168713.49708479
+        "started": 168794.434070642
       }
     ],
-    "overlap_seconds": 0.9043217150028795,
+    "overlap_seconds": 0.9044910920201801,
     "payloads": [
       {
         "messages": [
@@ -534,7 +534,7 @@
             "tool_calls": [
               {
                 "function": {
-                  "arguments": "{\"url\": \"http://127.0.0.1:38317/repair-one\", \"format\": \"text\", \"note\": \"h\\u00e9\\ud83d\\ude42\"}",
+                  "arguments": "{\"url\": \"http://127.0.0.1:43523/repair-one\", \"note\": \"h\\u00e9\\ud83d\\ude42\", \"format\": \"text\"}",
                   "name": "fetch"
                 },
                 "id": "repair_call_one",
@@ -542,7 +542,7 @@
               },
               {
                 "function": {
-                  "arguments": "{\"url\":\"http://127.0.0.1:38317/repair-two\",\"format\":\"text\"}",
+                  "arguments": "{\"url\":\"http://127.0.0.1:43523/repair-two\",\"format\":\"text\"}",
                   "name": "fetch"
                 },
                 "id": "repair_call_two",
@@ -1030,8 +1030,8 @@
         ]
       }
     ],
-    "process_seconds": 0.9444117980019655,
-    "start_spread_seconds": 0.00046102498890832067,
+    "process_seconds": 0.9383771370048635,
+    "start_spread_seconds": 0.0003559689794201404,
     "stderr": "",
     "stdout": "parallel repair done\n",
     "tool_messages": [
@@ -1047,7 +1047,7 @@
       }
     ]
   },
-  "blood_sha256": "bcaab5afbbdde5dd6a7471daec6f791c624111e43837b5014c185f10cabafbfe",
+  "blood_sha256": "362edfe801845c5e888adfd99d892d7f9e019fd00b801bde4aab42c9df9ba5cd",
   "comparison_count": 13,
   "comparisons": {
     "all_requests_exact": true,
@@ -1068,15 +1068,15 @@
   "method": "Paired noninteractive loopback runs with one deterministic OpenAI-compatible SSE server. Both fetch endpoints sleep 0.9 seconds, so overlap and start spread physically distinguish parallel execution from sequential fallback. Complete decoded provider payloads are compared after only project/data-path normalization; both sides run with --yolo to keep permission UX outside this repair/dispatch measurement.",
   "passed": true,
   "passed_count": 13,
-  "purpose": "Prove against exact upstream revision b97e2cce1646ced0bcce9429ddc1ac8035cd56e9 that tool-name/JSON repair happens before parallel classification and dispatch: a misspelled `download` call with trailing-comma Unicode JSON is repaired to `fetch`, executes concurrently with an ordinary same-message fetch, preserves original result ordering, and produces an exact continuation wire.",
+  "purpose": "Prove against exact upstream revision b97e2cce1646ced0bcce9429ddc1ac8035cd56e9 that tool-name/JSON repair happens before parallel classification and dispatch: a misspelled `download` call with trailing-comma duplicate-key Unicode JSON is repaired to `fetch`, executes concurrently with an ordinary same-message fetch, preserves original result ordering, and produces an exact continuation wire.",
   "scope_limitations": [
-    "Covers one repairable alias plus trailing-comma Unicode JSON in a two-call fetch batch. Unrepairable invalid calls in parallel batches, case/markup aliases breadth, fragmented malformed UTF-8, duplicate keys, fragmented escape sequences, huge arguments, provider-executed calls, hooks, permission-mediated repair prompts, MCP/custom/subagent tools, TUI rendering, cancellation interaction, and pixel parity remain open."
+    "Covers one repairable alias plus trailing-comma duplicate-key Unicode JSON in a two-call fetch batch. Unrepairable invalid calls in parallel batches, case/markup aliases breadth, fragmented malformed UTF-8, other duplicate-key ordering shapes, fragmented escape sequences, huge arguments, provider-executed calls, hooks, permission-mediated repair prompts, MCP/custom/subagent tools, TUI rendering, cancellation interaction, and pixel parity remain open."
   ],
   "upstream": {
     "assistant_tool_calls": [
       {
         "function": {
-          "arguments": "{\"url\": \"http://127.0.0.1:38317/repair-one\", \"format\": \"text\", \"note\": \"h\\u00e9\\ud83d\\ude42\"}",
+          "arguments": "{\"url\": \"http://127.0.0.1:43523/repair-one\", \"note\": \"h\\u00e9\\ud83d\\ude42\", \"format\": \"text\"}",
           "name": "fetch"
         },
         "id": "repair_call_one",
@@ -1084,7 +1084,7 @@
       },
       {
         "function": {
-          "arguments": "{\"url\":\"http://127.0.0.1:38317/repair-two\",\"format\":\"text\"}",
+          "arguments": "{\"url\":\"http://127.0.0.1:43523/repair-two\",\"format\":\"text\"}",
           "name": "fetch"
         },
         "id": "repair_call_two",
@@ -1093,17 +1093,17 @@
     ],
     "events": [
       {
-        "ended": 168713.442822033,
-        "path": "/repair-one",
-        "started": 168712.538094623
+        "ended": 168794.396025282,
+        "path": "/repair-two",
+        "started": 168793.491155639
       },
       {
-        "ended": 168713.44291095,
-        "path": "/repair-two",
-        "started": 168712.537898794
+        "ended": 168794.396272699,
+        "path": "/repair-one",
+        "started": 168793.491519277
       }
     ],
-    "overlap_seconds": 0.9047274099721108,
+    "overlap_seconds": 0.9045060049975291,
     "payloads": [
       {
         "messages": [
@@ -1607,7 +1607,7 @@
             "tool_calls": [
               {
                 "function": {
-                  "arguments": "{\"url\": \"http://127.0.0.1:38317/repair-one\", \"format\": \"text\", \"note\": \"h\\u00e9\\ud83d\\ude42\"}",
+                  "arguments": "{\"url\": \"http://127.0.0.1:43523/repair-one\", \"note\": \"h\\u00e9\\ud83d\\ude42\", \"format\": \"text\"}",
                   "name": "fetch"
                 },
                 "id": "repair_call_one",
@@ -1615,7 +1615,7 @@
               },
               {
                 "function": {
-                  "arguments": "{\"url\":\"http://127.0.0.1:38317/repair-two\",\"format\":\"text\"}",
+                  "arguments": "{\"url\":\"http://127.0.0.1:43523/repair-two\",\"format\":\"text\"}",
                   "name": "fetch"
                 },
                 "id": "repair_call_two",
@@ -2103,8 +2103,8 @@
         ]
       }
     ],
-    "process_seconds": 1.0200017560273409,
-    "start_spread_seconds": 0.00019582902314141393,
+    "process_seconds": 1.1171230120235123,
+    "start_spread_seconds": 0.00036363801336847246,
     "stderr": "",
     "stdout": "parallel repair done\n",
     "tool_messages": [

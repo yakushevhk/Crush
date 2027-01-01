@@ -1354,11 +1354,42 @@ priv fn push_jsonrepair_unicode_escape(mut out: str, code: u32) {
     push_hex4(mut out, code)
 }
 
+/// fantasy/jsonrepair stores objects in insertion order but makes repeated
+/// keys last-value-wins in place. Blood's JSON DOM deliberately preserves all
+/// duplicate members, so apply that upstream object merge before serializing a
+/// repaired call.
+priv fn jsonrepair_deduplicate_value(value: std.json.Value) -> std.json.Value {
+    if value is .Object { keys, values } {
+        let out_keys = std.buf.new<str>()
+        let out_values = std.buf.new<std.json.Value>()
+        for index in 0u64..keys.len() {
+            let already_seen = false
+            for prior in 0u64..index {
+                if keys[prior] == keys[index] { already_seen = true; break }
+            }
+            if already_seen { continue }
+            let value_index = index
+            for later in index + 1u64..keys.len() {
+                if keys[later] == keys[index] { value_index = later }
+            }
+            out_keys.push(keys[index].clone())
+            out_values.push(jsonrepair_deduplicate_value(values[value_index].clone()))
+        }
+        return .Object { keys: out_keys, values: out_values }
+    }
+    if value is .List { items } {
+        let out = std.buf.new<std.json.Value>()
+        for index in 0u64..items.len() { out.push(jsonrepair_deduplicate_value(items[index].clone())) }
+        return .List { items: out }
+    }
+    value.clone()
+}
+
 /// jsonrepair marshals repaired valid JSON with spaces after object/list
 /// separators. Keep this byte-level shape because it is what providers see in
 /// the repaired assistant tool call.
 priv fn jsonrepair_format_value(value: std.json.Value) -> str {
-    let compact = std.json.encode(value)
+    let compact = std.json.encode(jsonrepair_deduplicate_value(value))
     let out = ""
     let in_string = false
     let escaped = false
@@ -3776,4 +3807,9 @@ test "jsonrepair removes trailing object and array commas" {
 test "invalid truncated tool JSON uses upstream parse validation error" {
     let err = try { let _ = std.json.Value.parse("{\"format\":")?; "" } catch { std.json.Bad { at, field, expected, found } => invalid_json_input_error(std.json.Bad { at, field, expected, found }) }
     assert err == "invalid JSON input: unexpected end of JSON input"
+}
+
+test "jsonrepair duplicate keys are last-value-wins at first key position" {
+    let parsed = std.json.Value.parse("{\"url\":\"u\",\"note\":\"first\",\"format\":\"text\",\"note\":\"last\"}")?
+    assert jsonrepair_format_value(parsed) == "{\"url\": \"u\", \"note\": \"last\", \"format\": \"text\"}"
 }

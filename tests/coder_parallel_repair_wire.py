@@ -57,7 +57,7 @@ class ParallelRepairHandler(bp.BenchHandler):
             # trailing comma is intentionally malformed JSON: the call only
             # executes if the upstream repair hook runs before validation and
             # the repaired fetch name is then classified as parallel.
-            one = '{"url":"http://127.0.0.1:%s/repair-one","format":"text","note":"hé🙂",}' % port
+            one = '{"url":"http://127.0.0.1:%s/repair-one","note":"ascii-first","format":"text","note":"hé🙂",}' % port
             two = json.dumps({'url':f'http://127.0.0.1:{port}/repair-two','format':'text'}, separators=(',',':'))
             self.send_headers()
             self.write(base.sse_chunk({'role':'assistant'}))
@@ -192,9 +192,9 @@ def main():
             'stdout': blood_proc.stdout[-1000:],
             'stderr': blood_proc.stderr[-1000:],
         },
-        'purpose': 'Prove against exact upstream revision ' + UPSTREAM_SHA + ' that tool-name/JSON repair happens before parallel classification and dispatch: a misspelled `download` call with trailing-comma Unicode JSON is repaired to `fetch`, executes concurrently with an ordinary same-message fetch, preserves original result ordering, and produces an exact continuation wire.',
+        'purpose': 'Prove against exact upstream revision ' + UPSTREAM_SHA + ' that tool-name/JSON repair happens before parallel classification and dispatch: a misspelled `download` call with trailing-comma duplicate-key Unicode JSON is repaired to `fetch`, executes concurrently with an ordinary same-message fetch, preserves original result ordering, and produces an exact continuation wire.',
         'method': 'Paired noninteractive loopback runs with one deterministic OpenAI-compatible SSE server. Both fetch endpoints sleep 0.9 seconds, so overlap and start spread physically distinguish parallel execution from sequential fallback. Complete decoded provider payloads are compared after only project/data-path normalization; both sides run with --yolo to keep permission UX outside this repair/dispatch measurement.',
-        'scope_limitations': ['Covers one repairable alias plus trailing-comma Unicode JSON in a two-call fetch batch. Unrepairable invalid calls in parallel batches, case/markup aliases breadth, fragmented malformed UTF-8, duplicate keys, fragmented escape sequences, huge arguments, provider-executed calls, hooks, permission-mediated repair prompts, MCP/custom/subagent tools, TUI rendering, cancellation interaction, and pixel parity remain open.'],
+        'scope_limitations': ['Covers one repairable alias plus trailing-comma duplicate-key Unicode JSON in a two-call fetch batch. Unrepairable invalid calls in parallel batches, case/markup aliases breadth, fragmented malformed UTF-8, other duplicate-key ordering shapes, fragmented escape sequences, huge arguments, provider-executed calls, hooks, permission-mediated repair prompts, MCP/custom/subagent tools, TUI rendering, cancellation interaction, and pixel parity remain open.'],
     }
     pathlib.Path('docs/ux/coder-parallel-repair-wire-proof-2027-01-01.json').write_text(json.dumps(artifact, indent=2, sort_keys=True) + '\n')
     print(json.dumps({'passed': artifact['passed'], 'passed_count': passed, 'comparison_count': len(comparisons), 'failed': sorted(k for k,v in comparisons.items() if not v), 'overlap': {'upstream': up_overlap, 'blood': blood_overlap}, 'upstream_events': up_events, 'blood_events': blood_events}, indent=2, sort_keys=True))
