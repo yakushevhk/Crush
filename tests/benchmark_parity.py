@@ -391,6 +391,31 @@ class BenchHandler(BaseHTTPRequestHandler):
                 self.write(base.sse_chunk({}, "tool_calls"))
                 self.write("data: [DONE]\n\n")
                 return
+            if text.startswith("toolhiddenlive") and not has_tool_result:
+                self.send_headers()
+                self.write(base.sse_chunk({"role": "assistant"}))
+                args = json.dumps({"description": "benchmark hidden live bash", "command": "echo one; sleep 5; echo two; sleep 2"})
+                first = {"id": "hiddencall_livealpha", "type": "function", "index": 0, "function": {"name": "bash", "arguments": ""}}
+                self.write(base.sse_chunk({"tool_calls": [first]}))
+                piece = {"index": 0, "function": {"arguments": args}}
+                self.write(base.sse_chunk({"tool_calls": [piece]}))
+                self.write(base.sse_chunk({}, "tool_calls"))
+                self.write("data: [DONE]\n\n")
+                return
+            if text.startswith("toolhiddenout") and not has_tool_result:
+                delay = type(self).tool_prompt_delays.get(text.strip(), 0)
+                if delay:
+                    time.sleep(delay)
+                self.send_headers()
+                self.write(base.sse_chunk({"role": "assistant"}))
+                args = json.dumps({"description": "benchmark hidden output bash", "command": "echo hidden-output; sleep 6"})
+                first = {"id": "hiddencall_outalpha", "type": "function", "index": 0, "function": {"name": "bash", "arguments": ""}}
+                self.write(base.sse_chunk({"tool_calls": [first]}))
+                piece = {"index": 0, "function": {"arguments": args}}
+                self.write(base.sse_chunk({"tool_calls": [piece]}))
+                self.write(base.sse_chunk({}, "tool_calls"))
+                self.write("data: [DONE]\n\n")
+                return
             if text.startswith("toolhidden") and not has_tool_result:
                 delay = type(self).tool_prompt_delays.get(text.strip(), 0)
                 if delay:
@@ -429,6 +454,13 @@ class BenchHandler(BaseHTTPRequestHandler):
                 cancel_matches = re.findall(r"cancelcall_([A-Za-z0-9_-]+)", json.dumps(payload))
                 if cancel_matches:
                     token = "cancel-final-" + cancel_matches[-1]
+                if "hiddencall_outalpha" in json.dumps(payload):
+                    delay = type(self).tool_prompt_delays.get("hidden-final-out-alpha", 0)
+                    if delay:
+                        time.sleep(delay)
+                    token = "hidden-final-out-alpha"
+                if "hiddencall_livealpha" in json.dumps(payload):
+                    token = "hidden-final-live-alpha"
                 if "hiddencall_alpha" in json.dumps(payload):
                     delay = type(self).tool_prompt_delays.get("hidden-final-alpha", 0)
                     if delay:
@@ -1273,7 +1305,7 @@ def make_project(root, port):
     (project / "crush.json").write_text(json.dumps({
         "providers": {"local": {"type": "openai-compat", "base_url": f"http://127.0.0.1:{port}/v1", "api_key": "synthetic", "models": [{"id": "synthetic-model"}]}},
         "models": {"large": {"provider": "local", "model": "synthetic-model"}},
-        "permissions": {"safe_commands": ["sleep 3", "sleep 6"]},
+        "permissions": {"safe_commands": ["sleep 2", "sleep 3", "sleep 5", "sleep 6"]},
     }))
     return project
 
