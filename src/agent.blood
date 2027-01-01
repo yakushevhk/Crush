@@ -3197,7 +3197,7 @@ priv fn execute_single_tool_call(input: RunInput, call: provider.ChatToolCall, r
         let effective_arguments = if (try std.json.Value.parse(hook_outcome.updated_input)) is .Ok(rewritten) { rewritten } else { arguments }
         if !validation_error.is_empty() {
             tools.ToolResult { content: validation_error, is_error: true }
-        } else if hook_outcome.deny_reason.is_empty() {
+        } else if hook_outcome.decision != "deny" && !hook_outcome.halt {
             ran_tool = true
             if input.disabled_tools.contains(call.function.name) {
                 tools.ToolResult { content: "tool ${call.function.name} is disabled by configuration", is_error: true }
@@ -3343,10 +3343,15 @@ Use the $nested_readers $nested_noun to analyze this file." }
         if !post_hook_outcome.updated_output.is_empty() && !result.is_error {
             result.content = post_hook_outcome.updated_output.clone()
         }
+        if !hook_outcome.context.is_empty() {
+            if !result.content.is_empty() { result.content.push("\n") }
+            result.content.push(hook_outcome.context.clone())
+        }
         if !post_hook_outcome.context.is_empty() {
             if !result.content.is_empty() { result.content.push("\n") }
             result.content.push(post_hook_outcome.context.clone())
         }
+        if post_hook_outcome.halt { result.stop_turn = true }
         if !post_hook_outcome.deny_reason.is_empty() {
             if !result.content.is_empty() { result.content.push("\n") }
             result.content.push("Hook feedback: ${post_hook_outcome.deny_reason}")

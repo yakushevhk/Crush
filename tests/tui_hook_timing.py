@@ -70,7 +70,9 @@ def run_side(binary, side, project, root, out_dir, server_port, state):
         bp.type_prompt(session, 'hooktiming')
         if not bp.wait_text(session, 'Measure hook timing', timeout=7)[0]:
             raise RuntimeError(side + ' hook bash card did not start')
-        time.sleep(2.0)
+        time.sleep(1.9)
+        if not bp.wait_text(session, '(took=2s)', timeout=0.35)[0]:
+            raise RuntimeError(side + ' live hook bash duration did not reach 2s')
         mid_raw = capture_sgr(session, out_dir / f'{side}-mid.sgr.txt')
         if not bp.wait_text(session, 'hook timing complete', timeout=12)[0]:
             raise RuntimeError(side + ' hook timing turn did not finish')

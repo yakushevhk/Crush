@@ -4056,10 +4056,15 @@ priv fn push_agent_prompt_row<Msg>(mut v: tui.View<Msg>, prompt: str, wrap_width
 
 
 priv fn push_bash_description_with_took<Msg>(mut v: tui.View<Msg>, text: str) {
-    if text.ends_with(")") && (try text.rfind(" (took=")) is .Ok(at) {
-        v.span(text[0..at], ansi_style(255u8))
+    let option_at = text.len()
+    if text.ends_with(")") {
+        if (try text.rfind(" (cwd=")) is .Ok(cwd_at) && cwd_at < option_at { option_at = cwd_at }
+        if (try text.rfind(" (took=")) is .Ok(took_at) && took_at < option_at { option_at = took_at }
+    }
+    if option_at < text.len() {
+        v.span(text[0..option_at], ansi_style(255u8))
         v.span(" ", tui.Style {})
-        v.span(text[at + 1u64..text.len()], ansi_style(59u8))
+        v.span(text[option_at + 1u64..text.len()], ansi_style(59u8))
     } else {
         v.span(text, ansi_style(255u8))
     }
@@ -9211,6 +9216,35 @@ priv fn hook_indicator_sentinel_lines(metadata_json: str) -> Vec<str> {
     rows
 }
 
+priv fn bash_cwd_hint(root: str, arguments_json: str, metadata_json: str) -> str {
+    let args = std.json.Value.parse(arguments_json) ?? std.json.Value.Null
+    let normalized_root = if root.ends_with("/") && root.len() > 1u64 { root[..root.len() - 1u64].clone() } else { root.clone() }
+    let display_command = tools.string_field(args, "command") ?? ""
+    let workspace_cd_prefix = "cd $normalized_root && "
+    if display_command.starts_with(workspace_cd_prefix) { display_command = display_command[workspace_cd_prefix.len()..display_command.len()].clone() }
+    if display_command.trim().starts_with("cd ") { return "" }
+    let directory = metadata_text(metadata_json, "working_directory")
+    if directory.is_empty() { directory = tools.string_field(args, "working_dir") ?? "" }
+    if directory.is_empty() || normalized_root.is_empty() { return "" }
+    let absolute_directory = if directory.starts_with("/") { directory.clone() } else { std.path.join(normalized_root, directory) }
+    let relative = std.path.relative(normalized_root, absolute_directory)
+    if relative == "." { return "" }
+    relative
+}
+
+priv fn param_with_added_cwd(param: str, cwd: str) -> str {
+    if cwd.is_empty() { return param.clone() }
+    if param.ends_with(")") && (try param.rfind(" (took=")) is .Ok(took_at) {
+        let out = param[..took_at].clone()
+        out.push(" (cwd=$cwd)")
+        out.push(param[took_at..param.len()].clone())
+        return out
+    }
+    let out = param.clone()
+    out.push(" (cwd=$cwd)")
+    out
+}
+
 priv fn finish_active_tool_line(mut state: TuiShellState, marker: str, replacement: Vec<str>, metadata_json: str = "") {
     if state.active_tool_marker_line >= state.lines.len() { return }
     let current = state.lines[state.active_tool_marker_line].clone()
@@ -9220,6 +9254,22 @@ priv fn finish_active_tool_line(mut state: TuiShellState, marker: str, replaceme
         let rest = current["┃TOOLPEND┃".len()..current.len()].clone()
         let finished_marker = if marker == "┃TOOLERROR┃" { "┃TOOLERRHEAD┃" } else { "┃TOOLFIN┃" }
         state.lines[state.active_tool_marker_line] = "$finished_marker$rest"
+    }
+    if state.active_tool_name == "bash" {
+        let cwd = bash_cwd_hint(state.root, state.active_tool_arguments_json, metadata_json)
+        if !cwd.is_empty() && state.active_tool_marker_line < state.lines.len() {
+            let header = state.lines[state.active_tool_marker_line].clone()
+            if (try header.rfind("┃")) is .Ok(at) {
+                let param = header[at + 3u64..header.len()].clone()
+                state.lines[state.active_tool_marker_line] = "${header[..at + 3u64]}${param_with_added_cwd(param, cwd)}"
+            } else if header.starts_with("┃TOOLDONE┃") {
+                let param = header[14u64..header.len()].clone()
+                state.lines[state.active_tool_marker_line] = "┃TOOLDONE┃${param_with_added_cwd(param, cwd)}"
+            } else if header.starts_with("┃TOOLERROR┃") {
+                let param = header[15u64..header.len()].clone()
+                state.lines[state.active_tool_marker_line] = "┃TOOLERROR┃${param_with_added_cwd(param, cwd)}"
+            }
+        }
     }
     if marker == "┃TOOLERROR┃" {
         let scan = state.active_tool_marker_line + 1u64
@@ -10825,7 +10875,7 @@ priv fn job_header_param(action: str, shell_id: str, description: str, took: str
     "$action\u{1f}$shell_id\u{1f}$description\u{1f}$took"
 }
 
-priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Message>, tool_name: str, tool_call_id: str, arguments_json: str, done: bool, custom_tools: Vec<config.NamedCustomTool>) {
+priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Message>, tool_name: str, tool_call_id: str, arguments_json: str, done: bool, custom_tools: Vec<config.NamedCustomTool>, workspace_root: str = "") {
     let args = std.json.Value.parse(arguments_json) ?? std.json.Value.Null
     let description = tools.string_field(args, "description") ?? tool_name.clone()
     let command = tools.string_field(args, "command") ?? ""
@@ -10857,6 +10907,8 @@ priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Mess
         return
     }
     if tool_name == "bash" {
+        let cwd = bash_cwd_hint(workspace_root, arguments_json, result_metadata_json)
+        if !cwd.is_empty() { description = param_with_added_cwd(description, cwd) }
         if !duration_label.is_empty() { description.push(" (took=$duration_label)") }
         let marker = if done { if tool_is_error { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" } } else { "┃TOOLBASH┃" }
         lines.push("$marker$description")
@@ -11358,6 +11410,7 @@ priv fn tui_transcript_lines(data_dir: str, id: str, custom_tools: Vec<config.Na
     let lines: Vec<str> = []
     try {
         let store = tui_session_store(data_dir)
+        let session_meta = session.load_meta(store, id)?
         let messages = session.load_messages(store, id)?
         let last_assistant_index = messages.len()
         let scan = messages.len()
@@ -11398,7 +11451,7 @@ priv fn tui_transcript_lines(data_dir: str, id: str, custom_tools: Vec<config.Na
             } else if msg.role == session.Role.Assistant {
                 let metadata = std.json.decode<agent.AssistantMetadata>(msg.metadata_json) ?? agent.AssistantMetadata {}
                 for call in metadata.tool_calls {
-                    tui_push_tool_card_lines(mut lines, messages, call.function.name, call.id, call.function.arguments, true, custom_tools)
+                    tui_push_tool_card_lines(mut lines, messages, call.function.name, call.id, call.function.arguments, true, custom_tools, session_meta.cwd)
                 }
                 let has_assistant_content = !msg.content.trim().is_empty()
                 if has_assistant_content {
@@ -15948,6 +16001,33 @@ test "hook metadata renders ordered aligned hook sentinel rows" {
     assert rows[1] == "┃TOOLHOOK┃post-sleep┃┃^bash$┃┃none┃┃false"
     let exact = hook_indicator_sentinel_lines(r#"{"start_time":1798793851652,"end_time":1798793851754,"description":"Measure hook timing","working_directory":"/tmp/x/project","hook":{"hook_count":2,"decision":"none","hooks":[{"name":"pre-sleep","event":"PreToolUse","matcher":"^bash$","decision":"none"},{"name":"post-sleep","event":"PostToolUse","matcher":"^bash$","decision":"none"}]}}"#)
     assert exact.len() == 2u64
+}
+
+
+test "bash cwd hint renders workspace-relative metadata directory" {
+    assert metadata_text(r#"{"working_directory":"/tmp/x/project/subdir","hook":{"hook_count":1}}"#, "working_directory") == "/tmp/x/project/subdir"
+    assert bash_cwd_hint("/tmp/x/project", r#"{"command":"python3 x"}"#, r#"{"working_directory":"/tmp/x/project/subdir"}"#) == "subdir"
+    assert bash_cwd_hint("/tmp/x/project", r#"{"command":"python3 x"}"#, r#"{"working_directory":"/tmp/x/project/subdir","hook":{"hook_count":1}}"#) == "subdir"
+    assert bash_cwd_hint("/tmp/x/project", r#"{"command":"python3 x"}"#, r#"{"start_time":1,"end_time":2,"description":"Measure rewrite hooks","working_directory":"/tmp/x/project/subdir","hook":{"hook_count":4,"decision":"allow","input_rewrite":true,"output_rewrite":true,"hooks":[]}}"#) == "subdir"
+    assert bash_cwd_hint("/tmp/x/project", r#"{"command":"python3 x"}"#, r#"{"working_directory":"/tmp/x/project"}"#) == ""
+    assert bash_cwd_hint("/tmp/x/project", r#"{"command":"cd subdir && python3 x","working_dir":"subdir"}"#, r#"{}"#) == ""
+    assert bash_cwd_hint("/tmp/x/project", r#"{"command":"cd /tmp/x/project && python3 x","working_dir":"./subdir"}"#, r#"{}"#) == "subdir"
+    assert bash_cwd_hint("/tmp/x/project", r#"{"command":"python3 x"}"#, r#"{"working_directory":"subdir"}"#) == "subdir"
+    assert param_with_added_cwd("Original", "subdir") == "Original (cwd=subdir)"
+    assert param_with_added_cwd("Original (took=2s)", "subdir") == "Original (cwd=subdir) (took=2s)"
+}
+
+
+test "finishing bash appends workspace-relative cwd hint" {
+    let state = TuiShellState { input: tui.TextInputState.single_line(), root: "/tmp/x/project" }
+    state.lines = ["┃TOOLBASH┃Original description", "", "┃TOOLRUNNING┃"].to_vec()
+    state.active_tool_call_id = "call"
+    state.active_tool_name = "bash"
+    state.active_tool_arguments_json = r#"{"command":"python3 x","description":"Original description"}"#
+    state.active_tool_marker_line = 0u64
+    state.active_tool_wait_line = 2u64
+    finish_active_tool_line(mut state, "┃TOOLDONE┃", ["┃TOOLOUT┃done"].to_vec(), r#"{"working_directory":"/tmp/x/project/subdir"}"#)
+    assert state.lines[0] == "┃TOOLDONE┃Original description (cwd=subdir)"
 }
 
 test "finishing a hooked tool inserts indicator rows before its card" {

@@ -1,5 +1,5 @@
 {
-  "blood_sha256": "2366579f5ab6541cde0d661f55a1c30ea71f08f44d0a9f448cb9528e2a46fadf",
+  "blood_sha256": "af069518f5b898b5b463148b6c4ad7bb37e6dd380c5c027b3b5989ba887ccf66",
   "comparisons": {
     "bash_not_run_blood": true,
     "bash_not_run_upstream": true,
@@ -83,41 +83,41 @@
   "hook_events": {
     "blood": [
       {
-        "end": 1798794455.2318745,
+        "end": 1798795613.630265,
         "event": "deny-alpha",
-        "start": 1798794455.231874
+        "start": 1798795613.6302645
       },
       {
-        "end": 1798794455.2354429,
+        "end": 1798795613.6370053,
         "event": "deny-beta",
-        "start": 1798794455.2354422
+        "start": 1798795613.6370049
       }
     ],
     "upstream": [
       {
-        "end": 1798794452.6766784,
+        "end": 1798795611.0624933,
         "event": "deny-beta",
-        "start": 1798794452.6766782
+        "start": 1798795611.0624928
       },
       {
-        "end": 1798794452.6776521,
+        "end": 1798795611.0625203,
         "event": "deny-alpha",
-        "start": 1798794452.677652
+        "start": 1798795611.06252
       }
     ]
   },
   "hook_metrics": {
     "blood": {
       "deny-alpha_duration": 4.76837158203125e-07,
-      "deny-beta_duration": 7.152557373046875e-07,
-      "pre_overlap": -0.0035676956176757812,
-      "pre_span": 0.003568887710571289
+      "deny-beta_duration": 4.76837158203125e-07,
+      "pre_overlap": -0.00673985481262207,
+      "pre_span": 0.0067408084869384766
     },
     "upstream": {
       "deny-alpha_duration": 2.384185791015625e-07,
-      "deny-beta_duration": 2.384185791015625e-07,
-      "pre_overlap": -0.0009734630584716797,
-      "pre_span": 0.0009739398956298828
+      "deny-beta_duration": 4.76837158203125e-07,
+      "pre_overlap": -2.6702880859375e-05,
+      "pre_span": 2.7418136596679688e-05
     }
   },
   "method": "Paired real tmux sessions at 100x30 use one deterministic loopback provider. A safe bash command itself exits immediately, while two matching PreToolUse hooks exit 2 with distinct stderr reasons while a PostToolUse hook is configured but must not run because the tool is blocked. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized; hook execution, aggregate reason order, blocked-tool provider content, and terminal rows are verified exactly where deterministic.",
@@ -342,7 +342,7 @@
     }
   },
   "scope_limitations": [
-    "Covers one visible foreground bash call with two parallel denying pre hooks and an unused post hook at 100x30. It does not cover hook deny/halt/input rewrite/output rewrite/context behavior, hook timeouts/failures, nested or hidden hooks, cancellation, restart persistence, narrow widths/themes, or pixel parity."
+    "Covers one visible foreground bash call with two parallel denying pre hooks and an unused post hook at 100x30. It does not cover halt/allow/input rewrite/output rewrite/context behavior, hook timeouts/failures, nested or hidden hooks, cancellation, restart persistence, narrow widths/themes, or pixel parity."
   ],
   "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
 }
