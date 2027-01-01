@@ -72,7 +72,7 @@ pub struct AgentBridge {
     pub cancel_file: str = "",
     pub websearch_throttle: Option<std.sync.Shared<std.sync.Mutex<WebSearchThrottle>>> = .None,
     pub queued_user_prompts: Option<std.sync.Shared<std.sync.Mutex<Vec<QueuedUserPrompt>>>> = .None,
-    pub permission_turn_lock: Option<std.sync.Shared<std.sync.Mutex<bool>>> = .None,
+    pub permission_turn_lock: Option<std.sync.Shared<std.sync.Mutex<Vec<str>>>> = .None,
 }
 
 
@@ -111,7 +111,7 @@ pub fn AgentBridge.release(move bridge: AgentBridge) {
         .None => {},
     }
     match move permission_turn_lock {
-        .Some(lock) => std.sync.Shared.release_mutex<bool>(move lock),
+        .Some(lock) => std.sync.Shared.release_mutex<Vec<str>>(move lock),
         .None => {},
     }
 }

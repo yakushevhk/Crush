@@ -5268,14 +5268,68 @@ priv fn structured_permission_decision_unlocked(name: str, args: std.json.Value,
     ""
 }
 
+priv fn permission_preapproved(name: str, args: std.json.Value, job_root: str, grant_key: str, bash_dangerous: bool) -> bool needs { std.sys.Fs } {
+    if permission_granted(job_root, grant_key) { return true }
+    if name == "bash" {
+        if string_field(args, "command") is .Some(command) {
+            let program_key = program_permission_key_danger(command, bash_dangerous)
+            if !program_key.is_empty() && permission_granted(job_root, program_key) { return true }
+        }
+    }
+    false
+}
+
+priv fn apply_permission_decision(name: str, args: std.json.Value, job_root: str, grant_key: str, bash_dangerous: bool, decision: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    if decision == "session" {
+        if name == "bash" && string_field(args, "command") is .Some(command) {
+            let program_key = program_permission_key_danger(command, bash_dangerous)
+            let _ = save_permission_grant(job_root, if program_key.is_empty() { grant_key.clone() } else { program_key })
+        } else {
+            let _ = save_permission_grant(job_root, grant_key)
+        }
+        true
+    } else if decision == "program" {
+        if name == "bash" && string_field(args, "command") is .Some(command) {
+            let program_key = program_permission_key_danger(command, bash_dangerous)
+            if program_key.is_empty() { return false }
+            let _ = save_permission_grant(job_root, program_key)
+            return true
+        }
+        false
+    } else {
+        decision == "once"
+    }
+}
+
 /// Serialize structured permission wait/response cycles within one agent turn.
-/// Parallel upstream tools may otherwise have two receivers waiting on the
-/// same decision channel; the mutex makes the first request the only possible
-/// receiver until its UI answer arrives, matching upstream's prompt ordering.
-priv fn structured_permission_decision(name: str, args: std.json.Value, session_program: str, danger: str, arguments_json: str, description_override: str, bridge: view agent_events.AgentBridge) -> str {
+/// The mutex state is the turn-local in-memory grant list. A queued caller
+/// rechecks that list only after the earlier prompt is resolved and, when it
+/// became approved by that resolution, returns without publishing a second
+/// PermissionRequest. This is upstream's queued-permission shape; the on-disk
+/// grant mirror below remains useful across later turns and stdin sessions.
+priv fn structured_permission_decision_with_lock(name: str, args: std.json.Value, session_program: str, danger: str, arguments_json: str, description_override: str, grant_key: str, bash_dangerous: bool, bridge: view agent_events.AgentBridge) -> str {
     if bridge.permission_turn_lock is .Some(lock) {
-        return std.sync.Shared.with_mutex<bool, str>(lock, |mut _held: bool| -> str {
-            structured_permission_decision_unlocked(name, args, session_program, danger, arguments_json, description_override, bridge)
+        return std.sync.Shared.with_mutex<Vec<str>, str>(lock, |mut grants: Vec<str>| -> str {
+            if grants.contains(grant_key) { return "preapproved" }
+            if name == "bash" && string_field(args, "command") is .Some(command) {
+                let existing_program_key = program_permission_key_danger(command, bash_dangerous)
+                if !existing_program_key.is_empty() && grants.contains(existing_program_key) { return "preapproved" }
+            }
+            let decision = structured_permission_decision_unlocked(name, args, session_program, danger, arguments_json, description_override, bridge)
+            if decision == "session" {
+                let stored_key = grant_key.clone()
+                if name == "bash" && string_field(args, "command") is .Some(command) {
+                    let program_key = program_permission_key_danger(command, bash_dangerous)
+                    if !program_key.is_empty() { stored_key = program_key.clone() }
+                }
+                if !stored_key.is_empty() && !grants.contains(stored_key) { grants.push(stored_key) }
+            } else if decision == "program" {
+                if name == "bash" && string_field(args, "command") is .Some(command) {
+                    let program_key = program_permission_key_danger(command, bash_dangerous)
+                    if !program_key.is_empty() && !grants.contains(program_key) { grants.push(program_key) }
+                }
+            }
+            decision
         })
     }
     structured_permission_decision_unlocked(name, args, session_program, danger, arguments_json, description_override, bridge)
@@ -5309,17 +5363,13 @@ priv fn confirm_permission(name: str, args: std.json.Value) -> str needs { std.s
 }
 
 /// Resolve one interactive permission prompt and persist exact session grants.
-/// Non-interactive calls and negative/EOF answers deny. This is the shared
-/// bootstrap prompt used by built-in and custom tools.
+/// The structured turn mutex covers the post-wait grant recheck, the prompt,
+/// and the in-memory grant update as one critical section. This matches
+/// upstream's queued permission turn: a same-host/session tool waiting behind
+/// an approved prompt is auto-approved without ever opening a second dialog.
 priv fn interactive_permission_allowed_with_danger_view(name: str, args: std.json.Value, root: str, job_root: str, interactive: bool, bash_dangerous: bool, danger_reason: str, permission_snapshot_json: str, description_override: str, bridge: view agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     let grant_key = permission_key(name, args, root)
-    if permission_granted(job_root, grant_key) { return true }
-    if name == "bash" {
-        if string_field(args, "command") is .Some(command) {
-            let program_key = program_permission_key_danger(command, bash_dangerous)
-            if !program_key.is_empty() && permission_granted(job_root, program_key) { return true }
-        }
-    }
+    if permission_preapproved(name, args, job_root, grant_key, bash_dangerous) { return true }
     if !interactive { return false }
     let session_program = ""
     if name == "bash" && string_field(args, "command") is .Some(command) {
@@ -5327,27 +5377,10 @@ priv fn interactive_permission_allowed_with_danger_view(name: str, args: std.jso
         if grant != command { session_program = grant.clone() }
     }
     let decision_params = if permission_snapshot_json.is_empty() { permission_params_json(name, args, root) } else { permission_snapshot_json.clone() }
-    let decision = structured_permission_decision(name, args, session_program, danger_reason, decision_params, description_override, bridge)
+    let decision = structured_permission_decision_with_lock(name, args, session_program, danger_reason, decision_params, description_override, grant_key, bash_dangerous, bridge)
+    if decision == "preapproved" { return true }
     if decision.is_empty() { decision = confirm_permission(name, args) }
-    if decision == "session" {
-        if name == "bash" && string_field(args, "command") is .Some(command) {
-            let program_key = program_permission_key_danger(command, bash_dangerous)
-            let _ = save_permission_grant(job_root, if program_key.is_empty() { grant_key.clone() } else { program_key })
-        } else {
-            let _ = save_permission_grant(job_root, grant_key)
-        }
-        true
-    } else if decision == "program" {
-        if name == "bash" && string_field(args, "command") is .Some(command) {
-            let program_key = program_permission_key_danger(command, bash_dangerous)
-            if program_key.is_empty() { return false }
-            let _ = save_permission_grant(job_root, program_key)
-            return true
-        }
-        false
-    } else {
-        decision == "once"
-    }
+    apply_permission_decision(name, args, job_root, grant_key, bash_dangerous, decision)
 }
 
 priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Value, root: str, job_root: str, interactive: bool, bash_dangerous: bool, danger_reason: str, permission_snapshot_json: str, description_override: str, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {

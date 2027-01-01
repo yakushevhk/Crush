@@ -11589,7 +11589,7 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
                         cancel_file: job.cancel_file.clone(),
                         websearch_throttle: .Some(websearch_throttle.share()),
                         queued_user_prompts: .Some(queued_prompts.share()),
-                        permission_turn_lock: .Some(std.sync.Shared.new_mutex<bool>(false)),
+                        permission_turn_lock: .Some(std.sync.Shared.new_mutex<Vec<str>>([])),
                     }
                     run_cmd(RunOptions {
                         words: [job.prompt.clone()],

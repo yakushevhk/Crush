@@ -1,5 +1,5 @@
 {
-  "blood_binary": "/tmp/crush-blood-sat1",
+  "blood_binary": "/tmp/crush-blood-permq2",
   "blood_payloads": [
     {
       "messages": [
@@ -503,7 +503,7 @@
           "tool_calls": [
             {
               "function": {
-                "arguments": "{\"url\":\"http://127.0.0.1:35401/slow-a\",\"format\":\"text\"}",
+                "arguments": "{\"url\":\"http://127.0.0.1:33199/slow-a\",\"format\":\"text\"}",
                 "name": "fetch"
               },
               "id": "fetch_a",
@@ -519,7 +519,7 @@
             },
             {
               "function": {
-                "arguments": "{\"url\":\"http://127.0.0.1:35401/fast-b\",\"format\":\"text\"}",
+                "arguments": "{\"url\":\"http://127.0.0.1:33199/fast-b\",\"format\":\"text\"}",
                 "name": "fetch"
               },
               "id": "fetch_b",
@@ -1012,23 +1012,23 @@
       ]
     }
   ],
-  "blood_sha256": "1b8be9feb8fbae58ee39e7faf96591800e57c8e9798c55073f37321f95088b10",
+  "blood_sha256": "443c6bd67a6c1991173b5f8ab5b375ff4fc22e1d98486f7703db2ba5f60b9e41",
   "blood_stats": {
     "a": {
-      "ended": 166012.522791912,
+      "ended": 166455.934861361,
       "path": "/slow-a",
-      "started": 166011.81893886
+      "started": 166455.232823246
     },
-    "a_overlap_after_bash_done": 0.22705637500621378,
+    "a_overlap_after_bash_done": 0.22140326999942772,
     "b": {
-      "ended": 166012.373319551,
+      "ended": 166455.794656785,
       "path": "/fast-b",
-      "started": 166012.322703195
+      "started": 166455.74408342
     },
-    "b_start_after_bash_done": 0.026967658021021634,
-    "b_start_delay": 0.5037643350078724,
-    "bash_done": 166012.295735537,
-    "elapsed": 0.7466643810039386
+    "b_start_after_bash_done": 0.03062532900366932,
+    "b_start_delay": 0.5112601739820093,
+    "bash_done": 166455.713458091,
+    "elapsed": 0.7474537579983007
   },
   "blood_stderr": "",
   "blood_stdout": "mixed done\n",
@@ -1558,7 +1558,7 @@
           "tool_calls": [
             {
               "function": {
-                "arguments": "{\"url\":\"http://127.0.0.1:35401/slow-a\",\"format\":\"text\"}",
+                "arguments": "{\"url\":\"http://127.0.0.1:33199/slow-a\",\"format\":\"text\"}",
                 "name": "fetch"
               },
               "id": "fetch_a",
@@ -1574,7 +1574,7 @@
             },
             {
               "function": {
-                "arguments": "{\"url\":\"http://127.0.0.1:35401/fast-b\",\"format\":\"text\"}",
+                "arguments": "{\"url\":\"http://127.0.0.1:33199/fast-b\",\"format\":\"text\"}",
                 "name": "fetch"
               },
               "id": "fetch_b",
@@ -2071,20 +2071,20 @@
   "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
   "upstream_stats": {
     "a": {
-      "ended": 166011.764276378,
+      "ended": 166455.166116598,
       "path": "/slow-a",
-      "started": 166011.060292887
+      "started": 166454.462303206
     },
-    "a_overlap_after_bash_done": 0.2321607329940889,
+    "a_overlap_after_bash_done": 0.22542374601471238,
     "b": {
-      "ended": 166011.588015855,
+      "ended": 166455.004777855,
       "path": "/fast-b",
-      "started": 166011.537447741
+      "started": 166454.954240332
     },
-    "b_start_after_bash_done": 0.005332095985068008,
-    "b_start_delay": 0.4771548539865762,
-    "bash_done": 166011.532115645,
-    "elapsed": 0.8380837779841386
+    "b_start_after_bash_done": 0.013547480019042268,
+    "b_start_delay": 0.49193712600390427,
+    "bash_done": 166454.940692852,
+    "elapsed": 0.8795448859746102
   },
   "upstream_stderr": "",
   "upstream_stdout": "mixed done\n"
