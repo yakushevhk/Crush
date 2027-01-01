@@ -1345,8 +1345,28 @@ priv fn session_list_cmd(custom_data_dir: str, json_output: bool) -> u8 needs { 
     }
 }
 
-priv fn session_show_cmd(custom_data_dir: str, id: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+priv fn session_show_cmd(custom_data_dir: str, id: str, json_output: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     let store = session.Store.at(sessions_root(custom_data_dir))
+    if json_output {
+        try {
+            let resolution = session.resolve_upstream_session_store(store, id)?
+            if resolution is .Err(message) {
+                print_err("crush: $message")
+                return 1
+            }
+            let row = resolved_sql_session(resolution) ?? return 1
+            let messages = session.list_upstream_messages_store(store, row.id)?
+            print_out(session.upstream_session_show_json(row, messages))?
+            print_out("
+")?
+            return 0
+        } catch {
+            std.sys.IoError { .. } => {
+                print_err("crush: could not read session $id")
+                return 1
+            },
+        }
+    }
     try {
         let meta = session.load_meta(store, id)?
         let messages = session.load_messages(store, id)?
@@ -1747,8 +1767,28 @@ priv fn stats_cmd(custom_data_dir: str, use_all: bool, crawl_dir: str) -> u8 nee
     }
 }
 
-priv fn session_last_cmd(custom_data_dir: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+priv fn session_last_cmd(custom_data_dir: str, json_output: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     let store = session.Store.at(sessions_root(custom_data_dir))
+    if json_output {
+        try {
+            let maybe_row = session.last_upstream_session_store(store)?
+            if maybe_row is .None {
+                print_err("crush: no sessions found")
+                return 1
+            }
+            let row = maybe_row ?? return 1
+            let messages = session.list_upstream_messages_store(store, row.id)?
+            print_out(session.upstream_session_show_json(row, messages))?
+            print_out("
+")?
+            return 0
+        } catch {
+            std.sys.IoError { .. } => {
+                print_err("crush: could not read sessions")
+                return 1
+            },
+        }
+    }
     try {
         let ids = session.list_ids(store)?
         let best_id = ""
@@ -1764,7 +1804,8 @@ priv fn session_last_cmd(custom_data_dir: str) -> u8 needs { std.sys.Env, std.sy
             print_err("crush: no sessions")
             return 1
         }
-        print_out("$best_id\n")?
+        print_out("$best_id
+")?
         0
     } catch {
         std.sys.IoError { .. } => {
@@ -1895,14 +1936,17 @@ priv fn session_cmd(args: Vec<str>, custom_data_dir: str, json_output: bool) -> 
     }
     if args[0] == "show" {
         if args.len() < 2 { return usage_error("session show requires a session id") }
+        if json_output {
+            return session_show_cmd(custom_data_dir, args[1], true)
+        }
         let store = session.Store.at(sessions_root(custom_data_dir))
         if resolve_session_input(store, args[1]) is .Some(id) {
-            return session_show_cmd(custom_data_dir, id)
+            return session_show_cmd(custom_data_dir, id, false)
         }
         return 1
     }
     if args[0] == "last" {
-        return session_last_cmd(custom_data_dir)
+        return session_last_cmd(custom_data_dir, json_output)
     }
     if args[0] == "rename" {
         if args.len() < 3 { return usage_error("session rename requires a session id and title") }

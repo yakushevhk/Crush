@@ -170,6 +170,35 @@ pub struct SqlSessionId {
     pub id: str,
 }
 
+@derive(sql.Row)
+pub struct SqlMessageRead {
+    pub id: str,
+    pub role: str,
+    pub created_at: i64,
+    pub model: Option<str>,
+    pub provider: Option<str>,
+    pub parts: str,
+}
+
+/// Read a session's messages in the upstream sqlc ordering. created_at has
+/// one-second resolution in the upstream schema, so exact ties inherit the
+/// database's ordering behavior rather than a fabricated timestamp.
+pub fn list_upstream_messages_sql(session_id: str) -> Vec<SqlMessageRead> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, role, created_at, model, provider, parts FROM messages WHERE session_id = $session_id ORDER BY created_at ASC".query_as<SqlMessageRead>()?
+}
+
+pub fn list_upstream_messages_store(store: Store, session_id: str) -> Vec<SqlMessageRead> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            list_upstream_messages_sql(session_id)?
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
 /// Fetch one session by exact UUID-shaped storage ID. Upstream resolution
 /// deliberately tries this before public hash-prefix matching, including for
 /// child sessions that are hidden from ListSessions.
@@ -607,6 +636,157 @@ pub fn last_upstream_session_store(store: Store) -> Option<SqlSession> needs { s
     } catch {
         e => fail sql_storage_error(path, e),
     }
+}
+
+
+
+// JSON helpers for upstream `session show --json`. Dynamic values are used
+// because upstream encoding/json omits zero-valued fields per struct tags.
+priv fn show_json_object(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let keys = std.buf.new<str>()
+    let values = std.buf.new<std.json.Value>()
+    for pair in pairs {
+        let (key, value) = pair
+        keys.push(key.clone())
+        values.push(value.clone())
+    }
+    .Object { keys, values }
+}
+
+priv fn show_json_list(items_vec: Vec<std.json.Value>) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for value in items_vec { items.push(value.clone()) }
+    .List { items }
+}
+
+priv fn show_json_str(text: str) -> std.json.Value {
+    .Str { value: text.clone() }
+}
+
+priv fn show_json_i64(number: i64) -> std.json.Value {
+    .Number { value: std.json.Number { text: "$number" } }
+}
+
+priv fn show_json_bool(value: bool) -> std.json.Value {
+    .Bool { value }
+}
+
+priv fn show_json_f64(number: f64) -> std.json.Value {
+    let text = "$number"
+    if text.ends_with(".0") {
+        text = text[..text.len() - 2u64].clone()
+    }
+    .Number { value: std.json.Number { text } }
+}
+
+priv fn show_json_child(value: std.json.Value, key: str) -> Option<std.json.Value> {
+    if (try value.get(key)) is .Ok(child) {
+        .Some(child.clone())
+    } else {
+        .None
+    }
+}
+
+priv fn show_json_text(value: std.json.Value, key: str) -> str {
+    if show_json_child(value, key) is .Some(child) { child.as_str() ?? "" } else { "" }
+}
+
+priv fn show_json_u64(value: std.json.Value, key: str) -> u64 {
+    if show_json_child(value, key) is .Some(child) { child.as_u64() ?? 0u64 } else { 0u64 }
+}
+
+priv fn show_json_bool_field(value: std.json.Value, key: str) -> bool {
+    if show_json_child(value, key) is .Some(child) { child.as_bool() ?? false } else { false }
+}
+
+priv fn push_show_text_field(mut pairs: Vec<(str, std.json.Value)>, key: str, text: str) {
+    if !text.is_empty() { pairs.push((key.clone(), show_json_str(text))) }
+}
+
+priv fn push_show_u64_field(mut pairs: Vec<(str, std.json.Value)>, key: str, number: u64) {
+    if number > 0u64 { pairs.push((key.clone(), show_json_i64(number.to_i64()))) }
+}
+
+priv fn convert_show_part(part: std.json.Value) -> std.json.Value {
+    let stored_type = show_json_text(part, "type")
+    let data = show_json_child(part, "data") ?? std.json.Value.Null
+    let type_name = if stored_type == "text" || stored_type == "reasoning" || stored_type == "tool_call" || stored_type == "tool_result" || stored_type == "binary" || stored_type == "image_url" || stored_type == "finish" { stored_type.clone() } else { "unknown" }
+    let pairs: Vec<(str, std.json.Value)> = []
+    pairs.push(("type", show_json_str(type_name)))
+    if type_name == "text" {
+        push_show_text_field(mut pairs, "text", show_json_text(data, "text"))
+    } else if type_name == "reasoning" {
+        push_show_text_field(mut pairs, "thinking", show_json_text(data, "thinking"))
+        push_show_u64_field(mut pairs, "started_at", show_json_u64(data, "started_at"))
+        push_show_u64_field(mut pairs, "finished_at", show_json_u64(data, "finished_at"))
+    } else if type_name == "tool_call" {
+        push_show_u64_field(mut pairs, "started_at_ms", show_json_u64(data, "started_at_ms"))
+        push_show_text_field(mut pairs, "tool_call_id", show_json_text(data, "id"))
+        push_show_text_field(mut pairs, "name", show_json_text(data, "name"))
+        push_show_text_field(mut pairs, "input", show_json_text(data, "input"))
+    } else if type_name == "tool_result" {
+        push_show_u64_field(mut pairs, "finished_at_ms", show_json_u64(data, "finished_at_ms"))
+        push_show_text_field(mut pairs, "tool_call_id", show_json_text(data, "tool_call_id"))
+        push_show_text_field(mut pairs, "name", show_json_text(data, "name"))
+        push_show_text_field(mut pairs, "content", show_json_text(data, "content"))
+        if show_json_bool_field(data, "is_error") { pairs.push(("is_error", show_json_bool(true))) }
+        push_show_text_field(mut pairs, "mime_type", show_json_text(data, "mime_type"))
+    } else if type_name == "binary" {
+        push_show_text_field(mut pairs, "mime_type", show_json_text(data, "mime_type"))
+        let binary_data = show_json_text(data, "data")
+        push_show_u64_field(mut pairs, "size", binary_data.len())
+    } else if type_name == "image_url" {
+        push_show_text_field(mut pairs, "url", show_json_text(data, "url"))
+        push_show_text_field(mut pairs, "detail", show_json_text(data, "detail"))
+    } else if type_name == "finish" {
+        push_show_text_field(mut pairs, "reason", show_json_text(data, "reason"))
+        push_show_u64_field(mut pairs, "time", show_json_u64(data, "time"))
+    }
+    show_json_object(pairs)
+}
+
+priv fn convert_show_parts(parts_json: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let parsed: Option<std.json.Value> = try { std.json.Value.parse(parts_json)? }
+    if parsed is .Some(root) && root.is_array() {
+        for index in 0..root.len() {
+            out.push(convert_show_part(root.at(index) ?? std.json.Value.Null))
+        }
+    }
+    out
+}
+
+priv fn convert_show_message(message: SqlMessageRead) -> std.json.Value {
+    let pairs: Vec<(str, std.json.Value)> = []
+    pairs.push(("id", show_json_str(message.id)))
+    pairs.push(("role", show_json_str(message.role)))
+    pairs.push(("created", show_json_str(rfc3339_unix_ms(message.created_at * 1000))))
+    if message.model is .Some(model) && !model.is_empty() { pairs.push(("model", show_json_str(model))) }
+    if message.provider is .Some(provider) && !provider.is_empty() { pairs.push(("provider", show_json_str(provider))) }
+    pairs.push(("parts", show_json_list(convert_show_parts(message.parts))))
+    show_json_object(pairs)
+}
+
+/// Encode the exact upstream `session show --json`/`session last --json`
+/// object shape for typed SQL rows. Skills are omitted when no skill-loading
+/// view result exists, matching upstream's omitempty field.
+pub fn upstream_session_show_json(session: SqlSession, messages: Vec<SqlMessageRead>) -> str {
+    let meta_pairs: Vec<(str, std.json.Value)> = []
+    meta_pairs.push(("id", show_json_str(hash_id(session.id))))
+    meta_pairs.push(("uuid", show_json_str(session.id)))
+    meta_pairs.push(("title", show_json_str(session.title)))
+    meta_pairs.push(("created", show_json_str(rfc3339_unix_ms(session.created_at * 1000))))
+    meta_pairs.push(("modified", show_json_str(rfc3339_unix_ms(session.updated_at * 1000))))
+    meta_pairs.push(("cost", show_json_f64(session.cost)))
+    meta_pairs.push(("prompt_tokens", show_json_i64(session.prompt_tokens)))
+    meta_pairs.push(("completion_tokens", show_json_i64(session.completion_tokens)))
+    meta_pairs.push(("total_tokens", show_json_i64(session.prompt_tokens + session.completion_tokens)))
+    let message_values: Vec<std.json.Value> = []
+    for message in messages { message_values.push(convert_show_message(message)) }
+    let root_pairs: Vec<(str, std.json.Value)> = []
+    root_pairs.push(("meta", show_json_object(meta_pairs)))
+    root_pairs.push(("messages", show_json_list(message_values)))
+    std.json.encode(show_json_object(root_pairs))
 }
 
 pub fn resolve_upstream_session_store(store: Store, input: str) -> Result<SqlSession, str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
