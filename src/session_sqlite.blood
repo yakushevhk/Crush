@@ -143,6 +143,28 @@ priv fn import_legacy_jsonl(store: Store) needs { std.sys.Fs, sql.Db } fails { s
     }
 }
 
+/// Typed row shape for upstream's final sessions table. Keep the column list
+/// explicit at query sites even though sql.Row resolves fields by name.
+@derive(sql.Row)
+pub struct SqlSession {
+    pub id: str,
+    pub parent_session_id: Option<str>,
+    pub title: str,
+    pub message_count: i64,
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+    pub cost: f64,
+    pub updated_at: i64,
+    pub created_at: i64,
+    pub summary_message_id: Option<str>,
+    pub todos: Option<str>,
+    pub channel: Option<str>,
+    pub summary_cut_message_id: Option<str>,
+    pub prev_summary_message_id: Option<str>,
+    pub prev_summary_cut_message_id: Option<str>,
+}
+
+
 priv fn upstream_data_dir(db_path: str) -> str {
     std.path.parent_in(std.path.host_flavor(), db_path) ?? db_path.clone()
 }
@@ -468,6 +490,45 @@ pub fn upstream_parts(message: Message) -> str {
     }
     out.push("]")
     out
+}
+
+/// List upstream root sessions in exactly the service query's ordering:
+/// parentless sessions only, most recently updated first.
+pub fn list_upstream_sessions_sql() -> Vec<SqlSession> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, channel, summary_cut_message_id, prev_summary_message_id, prev_summary_cut_message_id FROM sessions WHERE parent_session_id IS NULL ORDER BY updated_at DESC".query_as<SqlSession>()?
+}
+
+/// Read the most recently updated upstream root session, or None when the
+/// table is empty. This is the exact shape of upstream GetLastSession.
+pub fn last_upstream_session_sql() -> Option<SqlSession> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, channel, summary_cut_message_id, prev_summary_message_id, prev_summary_cut_message_id FROM sessions WHERE parent_session_id IS NULL ORDER BY updated_at DESC LIMIT 1".query_opt<SqlSession>()?
+}
+
+/// Store-opening variants used by the transitional CLI. They keep the schema
+/// initialized for direct Store uses and convert backend failures into the
+/// same storage I/O boundary as write mirrors.
+pub fn list_upstream_sessions_store(store: Store) -> Vec<SqlSession> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            list_upstream_sessions_sql()?
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
+pub fn last_upstream_session_store(store: Store) -> Option<SqlSession> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            last_upstream_session_sql()?
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
 }
 
 /// Mirror one metadata row after ensuring the upstream schema.

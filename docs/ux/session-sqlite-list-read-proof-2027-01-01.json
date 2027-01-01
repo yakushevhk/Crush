@@ -1,0 +1,70 @@
+{
+  "blood_binary_sha256": "6e29d2e618666b4b1ff73c081e937aaccedb7702b49aa3397726b2c54adf7bda",
+  "comparison_count": 12,
+  "comparisons": {
+    "blood_sql_only_json_unchanged": true,
+    "blood_sql_only_text_unchanged": true,
+    "empty_json_exact": true,
+    "empty_list_exact": true,
+    "fixture_runs_zero": true,
+    "json_exact_for_seeded_rows": true,
+    "json_order_newest_root_first": true,
+    "json_returncodes_zero": true,
+    "list_returncodes_zero": true,
+    "text_list_exact_for_seeded_rows": true,
+    "text_list_two_root_rows_child_excluded": true,
+    "text_timestamps_are_second_precision": true
+  },
+  "detail": {
+    "blood_json": {
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "[{\"id\":\"af80f66241288c69\",\"uuid\":\"018f1000-0000-7000-8000-000000000002\",\"title\":\"newer session\",\"created\":\"1970-01-01T00:18:20Z\",\"modified\":\"1970-01-01T00:50:00Z\"},{\"id\":\"7726c99809decbd3\",\"uuid\":\"018f1000-0000-7000-8000-000000000001\",\"title\":\"older session\",\"created\":\"1970-01-01T00:16:40Z\",\"modified\":\"1970-01-01T00:33:20Z\"}]\n"
+    },
+    "blood_list": {
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "af80f66 1970-01-01T00:18:20Z newer session\n7726c99 1970-01-01T00:16:40Z older session\n"
+    },
+    "blood_sql_only_text": {
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "af80f66 1970-01-01T00:18:20Z newer session\n7726c99 1970-01-01T00:16:40Z older session\n"
+    },
+    "empty": {
+      "blood_json_stdout": "[]\n",
+      "blood_stderr": "",
+      "blood_stdout": "",
+      "returncodes": [
+        0,
+        0
+      ],
+      "upstream_json_stdout": "[]\n",
+      "upstream_stderr": "",
+      "upstream_stdout": ""
+    },
+    "upstream_json": {
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "[{\"id\":\"af80f66241288c69\",\"uuid\":\"018f1000-0000-7000-8000-000000000002\",\"title\":\"newer session\",\"created\":\"1970-01-01T00:18:20Z\",\"modified\":\"1970-01-01T00:50:00Z\"},{\"id\":\"7726c99809decbd3\",\"uuid\":\"018f1000-0000-7000-8000-000000000001\",\"title\":\"older session\",\"created\":\"1970-01-01T00:16:40Z\",\"modified\":\"1970-01-01T00:33:20Z\"}]\n"
+    },
+    "upstream_list": {
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "af80f66 1970-01-01T00:18:20Z newer session\n7726c99 1970-01-01T00:16:40Z older session\n"
+    }
+  },
+  "documented_normalizations": [
+    "The live fixture run only creates realistic tool/session content; deterministic SQL rows with fixed UUIDs, titles, and integer timestamps are then seeded identically into both databases so text and JSON output are compared byte-exactly."
+  ],
+  "notes": [
+    "The decisive SQL-read check moves Blood's sessions/ JSONL directory away and requires identical text and JSON output.",
+    "session last/show/resume still have separate output-shape and typed-message parity gaps and are not claimed here."
+  ],
+  "passed": true,
+  "passed_comparison_count": 12,
+  "proof": "session-sqlite-list-read",
+  "scenario": "one deterministic mock-provider view-tool session, then session list text/json reads; Blood JSONL directory is moved away before the SQL-only reread",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

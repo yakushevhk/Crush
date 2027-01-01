@@ -1300,55 +1300,46 @@ $arg_prompt" }
     }
 }
 
-priv fn session_list_cmd(custom_data_dir: str, json_output: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+priv fn session_list_cmd(custom_data_dir: str, json_output: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     let store = session.Store.at(sessions_root(custom_data_dir))
     try {
-        let ids = session.list_ids(store)?
-        if ids.len() == 0 {
+        let rows = session.list_upstream_sessions_store(store)?
+        if rows.len() == 0 {
             if json_output {
-                print_out("[]\n")?
+                print_out("[]
+")?
             } else {
-                print_out("no sessions\n")?
+                print_out("")?
             }
             return 0
         }
-        let metas: Vec<session.Meta> = []
-        for id in ids {
-            metas.push(session.load_meta(store, id)?)
-        }
-        metas.sort_by(|a: session.Meta, b: session.Meta| -> std.Ordering { b.updated_unix_ms.cmp(a.updated_unix_ms) })
         if json_output {
             let summaries: Vec<session.Summary> = []
-            for meta in metas {
-                summaries.push(session.Summary { id: session.hash_id(meta.id), uuid: meta.id.clone(), title: meta.title.clone(), created: session.rfc3339_unix_ms(meta.created_unix_ms), modified: session.rfc3339_unix_ms(meta.updated_unix_ms) })
+            for row in rows {
+                summaries.push(session.Summary { id: session.hash_id(row.id), uuid: row.id.clone(), title: row.title.clone(), created: session.rfc3339_unix_ms(row.created_at * 1000), modified: session.rfc3339_unix_ms(row.updated_at * 1000) })
             }
             print_out(std.json.encode(summaries))?
-            print_out("\n")?
+            print_out("
+")?
             return 0
         }
         let out = ""
-        for meta in metas {
-            let hashed = session.hash_id(meta.id)
+        for row in rows {
+            let hashed = session.hash_id(row.id)
             out.push(hashed[..7])
             out.push(" ")
-            out.push(session.rfc3339_unix_ms(meta.created_unix_ms))
+            out.push(session.rfc3339_unix_ms(row.created_at * 1000))
             out.push(" ")
-            out.push(meta.title.replace("\n", " "))
-            out.push("\n")
+            out.push(row.title.replace("
+", " "))
+            out.push("
+")
         }
         print_out(out)?
         0
     } catch {
         std.sys.IoError { .. } => {
             print_err("crush: could not list sessions")
-            1
-        },
-        std.Malformed { .. } => {
-            print_err("crush: a session is malformed")
-            1
-        },
-        std.json.Bad { .. } => {
-            print_err("crush: a session contains invalid JSON")
             1
         },
     }
