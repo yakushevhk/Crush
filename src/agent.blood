@@ -137,8 +137,13 @@ pub fn global_context(extra_paths: Vec<str>) -> str needs { std.sys.Env, std.sys
     out
 }
 
-priv fn invalid_arguments_result() -> tools.ToolResult {
-    tools.ToolResult { content: "tool arguments were not valid JSON", is_error: true }
+priv fn invalid_json_input_error(bad: std.json.Bad) -> str {
+    if bad.found is .End { return "invalid JSON input: unexpected end of JSON input" }
+    "invalid JSON input: invalid JSON"
+}
+
+priv fn invalid_arguments_result(move content: str) -> tools.ToolResult {
+    tools.ToolResult { content: move content, is_error: true }
 }
 
 priv fn interrupted_tool_result_content() -> str {
@@ -2726,6 +2731,10 @@ priv fn execute_single_tool_call(input: RunInput, call: provider.ChatToolCall, r
     let ran_tool = false
     let executed_arguments_json = "{}"
     let dispatch_started_unix_ms = std.time.wall_ns() / 1_000_000
+    let json_parse_error = match try std.json.Value.parse(call.function.arguments) {
+        .Ok(_) => "",
+        .Err(bad) => invalid_json_input_error(bad),
+    }
     let result = if (try std.json.Value.parse(call.function.arguments)) is .Ok(arguments) {
         let validation_error = validate_tool_arguments(request_specs, call.function.name.clone(), arguments.clone())
         let hook_outcome = if validation_error.is_empty() {
@@ -2861,7 +2870,7 @@ Use the $nested_readers $nested_noun to analyze this file." }
             }
         }
     } else {
-        invalid_arguments_result()
+        invalid_arguments_result(move json_parse_error)
     }
     if result.started_unix_ms == 0 {
         result.started_unix_ms = dispatch_started_unix_ms
@@ -3762,4 +3771,9 @@ test "jsonrepair removes trailing object and array commas" {
     let parsed_unicode = std.json.Value.parse(unicode)?
     assert std.json.encode(parsed_unicode) == "{\"url\":\"hé🙂\"}"
     assert jsonrepair_format_value(parsed_unicode) == "{\"url\": \"h\\u00e9\\ud83d\\ude42\"}"
+}
+
+test "invalid truncated tool JSON uses upstream parse validation error" {
+    let err = try { let _ = std.json.Value.parse("{\"format\":")?; "" } catch { std.json.Bad { at, field, expected, found } => invalid_json_input_error(std.json.Bad { at, field, expected, found }) }
+    assert err == "invalid JSON input: unexpected end of JSON input"
 }
