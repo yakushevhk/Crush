@@ -106,6 +106,11 @@ def main():
         ("embedded_prose", "view", "prefix {\"file_path\":\"AGENTS.md\"} suffix"),
         ("array_ellipsis", "view", "{\"file_path\":\"AGENTS.md\",\"items\":[\"a\",... ,\"b\"]}"),
         ("embedded_quotes", "view", "{\"file_path\":\"AGENTS.md\",\"note\":\"lorem \"ipsum\" sic\"}"),
+        ("quoted_ellipsis", "view", "{\"file_path\":\"AGENTS.md\",\"items\":[1,2,'...',3]}"),
+        ("object_array_missing_quote", "view", "{\"file_path\":\"AGENTS.md\",\"items\":[\"John\", \"Anna\", \"Peter"),
+        ("unquoted_scalar_missing_comma", "view", "{\"file_path\":\"AGENTS.md\",\"note\":value \"key2\" : \"value2\" "),
+        ("complex_embedded_quotes", "view", "{\"file_path\":\"AGENTS.md\",\"note\":\"lorem, \"ipsum\" sic \"tamet\". To improve\"}"),
+        ("embedded_quote_fragments", "view", "{\"file_path\":\"AGENTS.md\",\"note\":\"v\"alu\"e\"} key:"),
     ]
     cases = {}
     try:

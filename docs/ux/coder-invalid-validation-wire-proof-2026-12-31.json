@@ -2,8 +2,8 @@
   "passed": true,
   "upstream_binary": "/tmp/crush-upstream-bin",
   "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
-  "blood_binary": "/tmp/crush-blood-jsonembedded",
-  "blood_sha256": "ca459e7c834cef0a3552ee18b4e956538aad673acdac193a6bc7142bd2bdfc3b",
+  "blood_binary": "/tmp/crush-blood-jsonmore",
+  "blood_sha256": "f6b3fcf5a6e8898772f69c5cc5f7c38ed19c47883b61f920c25a92fb8bd1b5f7",
   "cases": {
     "unknown_tool": {
       "returncodes_equal_zero": true,
@@ -284,6 +284,56 @@
       "passed": true,
       "tool": "view",
       "argument_text": "{\"file_path\":\"AGENTS.md\",\"note\":\"lorem \"ipsum\" sic\"}"
+    },
+    "quoted_ellipsis": {
+      "returncodes_equal_zero": true,
+      "wire_shape_two_agent_requests": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "passed": true,
+      "tool": "view",
+      "argument_text": "{\"file_path\":\"AGENTS.md\",\"items\":[1,2,'...',3]}"
+    },
+    "object_array_missing_quote": {
+      "returncodes_equal_zero": true,
+      "wire_shape_two_agent_requests": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "passed": true,
+      "tool": "view",
+      "argument_text": "{\"file_path\":\"AGENTS.md\",\"items\":[\"John\", \"Anna\", \"Peter"
+    },
+    "unquoted_scalar_missing_comma": {
+      "returncodes_equal_zero": true,
+      "wire_shape_two_agent_requests": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "passed": true,
+      "tool": "view",
+      "argument_text": "{\"file_path\":\"AGENTS.md\",\"note\":value \"key2\" : \"value2\" "
+    },
+    "complex_embedded_quotes": {
+      "returncodes_equal_zero": true,
+      "wire_shape_two_agent_requests": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "passed": true,
+      "tool": "view",
+      "argument_text": "{\"file_path\":\"AGENTS.md\",\"note\":\"lorem, \"ipsum\" sic \"tamet\". To improve\"}"
+    },
+    "embedded_quote_fragments": {
+      "returncodes_equal_zero": true,
+      "wire_shape_two_agent_requests": true,
+      "all_agent_wires_exact": true,
+      "stdout_exact": true,
+      "stderr_empty": true,
+      "passed": true,
+      "tool": "view",
+      "argument_text": "{\"file_path\":\"AGENTS.md\",\"note\":\"v\"alu\"e\"} key:"
     }
   },
   "structural": {
@@ -426,7 +476,32 @@
     "embedded_quotes.wire_shape_two_agent_requests": true,
     "embedded_quotes.all_agent_wires_exact": true,
     "embedded_quotes.stdout_exact": true,
-    "embedded_quotes.stderr_empty": true
+    "embedded_quotes.stderr_empty": true,
+    "quoted_ellipsis.returncodes_equal_zero": true,
+    "quoted_ellipsis.wire_shape_two_agent_requests": true,
+    "quoted_ellipsis.all_agent_wires_exact": true,
+    "quoted_ellipsis.stdout_exact": true,
+    "quoted_ellipsis.stderr_empty": true,
+    "object_array_missing_quote.returncodes_equal_zero": true,
+    "object_array_missing_quote.wire_shape_two_agent_requests": true,
+    "object_array_missing_quote.all_agent_wires_exact": true,
+    "object_array_missing_quote.stdout_exact": true,
+    "object_array_missing_quote.stderr_empty": true,
+    "unquoted_scalar_missing_comma.returncodes_equal_zero": true,
+    "unquoted_scalar_missing_comma.wire_shape_two_agent_requests": true,
+    "unquoted_scalar_missing_comma.all_agent_wires_exact": true,
+    "unquoted_scalar_missing_comma.stdout_exact": true,
+    "unquoted_scalar_missing_comma.stderr_empty": true,
+    "complex_embedded_quotes.returncodes_equal_zero": true,
+    "complex_embedded_quotes.wire_shape_two_agent_requests": true,
+    "complex_embedded_quotes.all_agent_wires_exact": true,
+    "complex_embedded_quotes.stdout_exact": true,
+    "complex_embedded_quotes.stderr_empty": true,
+    "embedded_quote_fragments.returncodes_equal_zero": true,
+    "embedded_quote_fragments.wire_shape_two_agent_requests": true,
+    "embedded_quote_fragments.all_agent_wires_exact": true,
+    "embedded_quote_fragments.stdout_exact": true,
+    "embedded_quote_fragments.stderr_empty": true
   },
   "scope": "physical paired noninteractive loopback proof at exact upstream SHA. Each case emits one unknown, malformed/non-object, or repairable-name built-in tool call and compares complete decoded continuation wires after only project/data-path normalization.",
   "known_gaps": [

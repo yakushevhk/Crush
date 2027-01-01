@@ -1342,10 +1342,14 @@ priv fn jr_parse_quoted(chars: Vec<std.text.Char>, pos: u64) -> (str, u64) {
         let ch = chars[at]
         if ch == closing {
             let lookahead = jr_skip_space_comments(chars, at + 1u64)
-            if lookahead < chars.len() && jr_is_alnum(chars[lookahead]) {
-                value.push_char(std.text.Char(closing))
-                at += 1u64
-                continue
+            if lookahead < chars.len() {
+                let next = chars[lookahead]
+                let structural = next == ',' || next == '}' || next == ']' || next == ':' || jr_is_quote(next)
+                if jr_is_alnum(next) || !structural {
+                    value.push_char(std.text.Char(closing))
+                    at += 1u64
+                    continue
+                }
             }
             at += 1u64
             break
@@ -1379,7 +1383,15 @@ priv fn jr_encode_string(value: str) -> str {
 
 priv fn jr_parse_bare(chars: Vec<std.text.Char>, pos: u64) -> (str, u64) {
     let at = pos
-    while at < chars.len() && chars[at] != ',' && chars[at] != '}' && chars[at] != ']' { at += 1u64 }
+    while at < chars.len() && chars[at] != ',' && chars[at] != '}' && chars[at] != ']' {
+        if jr_is_quote(chars[at]) {
+            let scan = at + 1u64
+            while scan < chars.len() && !jr_is_quote(chars[scan]) { scan += 1u64 }
+            scan = jr_skip_space_comments(chars, scan + 1u64)
+            if scan < chars.len() && chars[scan] == ':' { break }
+        }
+        at += 1u64
+    }
     let value = ""
     for index in pos..at { value.push_char(chars[index]) }
     (value.trim().clone(), at)
@@ -4067,6 +4079,8 @@ test "loose jsonrepair handles common malformed object syntax" {
         ("prefix {\"file_path\":\"AGENTS.md\"} suffix", "{\"file_path\": \"AGENTS.md\"}"),
         ("{\"file_path\":\"AGENTS.md\",\"items\":[\"a\",... ,\"b\"]}", "{\"file_path\": \"AGENTS.md\", \"items\": [\"a\", \"b\"]}"),
         ("{\"file_path\":\"AGENTS.md\",\"note\":\"lorem \"ipsum\" sic\"}", "{\"file_path\": \"AGENTS.md\", \"note\": \"lorem \\\"ipsum\\\" sic\"}"),
+        ("{\"file_path\":\"AGENTS.md\",\"note\":value \"key2\" : \"value2\" ", "{\"file_path\": \"AGENTS.md\", \"note\": \"value\", \"key2\": \"value2\"}"),
+        ("{\"file_path\":\"AGENTS.md\",\"note\":\"lorem, \"ipsum\" sic \"tamet\". To improve\"}", "{\"file_path\": \"AGENTS.md\", \"note\": \"lorem, \\\"ipsum\\\" sic \\\"tamet\\\". To improve\"}"),
     ]
     for pair in cases {
         let repaired = repair_tool_arguments_json(pair.0)
