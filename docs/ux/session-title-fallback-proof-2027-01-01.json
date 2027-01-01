@@ -1,0 +1,2527 @@
+{
+  "blood_binary_sha256": "5cca40635faad1dffcfb3971dafbb9036b8f2f6ffe1e82eeb0f7582949f65072",
+  "cases": {
+    "cleanup_exact": {
+      "blood": {
+        "elapsed": 0.48158364099799655,
+        "model_kind_counts": {
+          "main:large-model": 1,
+          "title:small-model": 1
+        },
+        "normalized_messages": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "titleprobe"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "large-model",
+            "model_name": "large-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "answer"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ],
+        "session_shape": [
+          [
+            "Visible Second  tail",
+            2,
+            101,
+            7,
+            0.000132,
+            "",
+            "",
+            ""
+          ]
+        ],
+        "stdout": "answer\n"
+      },
+      "upstream": {
+        "elapsed": 0.44813028699718416,
+        "model_kind_counts": {
+          "main:large-model": 1,
+          "title:small-model": 1
+        },
+        "normalized_messages": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "titleprobe"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "large-model",
+            "model_name": "large-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "answer"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ],
+        "session_shape": [
+          [
+            "Visible Second  tail",
+            2,
+            101,
+            7,
+            0.000132,
+            "",
+            "",
+            ""
+          ]
+        ],
+        "stdout": "answer\n"
+      }
+    },
+    "empty_long_fallback": {
+      "blood": {
+        "elapsed": 0.46111370899598114,
+        "model_kind_counts": {
+          "main:large-model": 1,
+          "title:small-model": 1
+        },
+        "normalized_messages": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "large-model",
+            "model_name": "large-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "answer"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ],
+        "session_shape": [
+          [
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u2026",
+            2,
+            101,
+            7,
+            0.000132,
+            "",
+            "",
+            ""
+          ]
+        ],
+        "stdout": "answer\n"
+      },
+      "upstream": {
+        "elapsed": 0.44925641000736505,
+        "model_kind_counts": {
+          "main:large-model": 1,
+          "title:small-model": 1
+        },
+        "normalized_messages": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "large-model",
+            "model_name": "large-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "answer"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ],
+        "session_shape": [
+          [
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u2026",
+            2,
+            101,
+            7,
+            0.000132,
+            "",
+            "",
+            ""
+          ]
+        ],
+        "stdout": "answer\n"
+      }
+    },
+    "error_fallback": {
+      "blood": {
+        "elapsed": 0.4609813159913756,
+        "model_kind_counts": {
+          "main:large-model": 1,
+          "title:large-model": 1,
+          "title:small-model": 1
+        },
+        "normalized_messages": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "titleprobe"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "large-model",
+            "model_name": "large-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "answer"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ],
+        "session_shape": [
+          [
+            "Large Fallback Title",
+            2,
+            101,
+            7,
+            0.000138,
+            "",
+            "",
+            ""
+          ]
+        ],
+        "stdout": "answer\n"
+      },
+      "upstream": {
+        "elapsed": 0.48197764399810694,
+        "model_kind_counts": {
+          "main:large-model": 1,
+          "title:large-model": 1,
+          "title:small-model": 1
+        },
+        "normalized_messages": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "titleprobe"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "large-model",
+            "model_name": "large-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "answer"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ],
+        "session_shape": [
+          [
+            "Large Fallback Title",
+            2,
+            101,
+            7,
+            0.000138,
+            "",
+            "",
+            ""
+          ]
+        ],
+        "stdout": "answer\n"
+      }
+    },
+    "length_fallback": {
+      "blood": {
+        "elapsed": 0.46647301100892946,
+        "model_kind_counts": {
+          "main:large-model": 1,
+          "title:large-model": 1,
+          "title:small-model": 1
+        },
+        "normalized_messages": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "titleprobe"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "large-model",
+            "model_name": "large-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "answer"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ],
+        "session_shape": [
+          [
+            "Large Fallback Title",
+            2,
+            101,
+            7,
+            0.000138,
+            "",
+            "",
+            ""
+          ]
+        ],
+        "stdout": "answer\n"
+      },
+      "upstream": {
+        "elapsed": 0.4972236939938739,
+        "model_kind_counts": {
+          "main:large-model": 1,
+          "title:large-model": 1,
+          "title:small-model": 1
+        },
+        "normalized_messages": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "titleprobe"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "large-model",
+            "model_name": "large-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "answer"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ],
+        "session_shape": [
+          [
+            "Large Fallback Title",
+            2,
+            101,
+            7,
+            0.000138,
+            "",
+            "",
+            ""
+          ]
+        ],
+        "stdout": "answer\n"
+      }
+    },
+    "long_title_not_truncated": {
+      "blood": {
+        "elapsed": 0.4493792560242582,
+        "model_kind_counts": {
+          "main:large-model": 1,
+          "title:small-model": 1
+        },
+        "normalized_messages": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "titleprobe"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "large-model",
+            "model_name": "large-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "answer"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ],
+        "session_shape": [
+          [
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            2,
+            101,
+            7,
+            0.000132,
+            "",
+            "",
+            ""
+          ]
+        ],
+        "stdout": "answer\n"
+      },
+      "upstream": {
+        "elapsed": 0.4675700060033705,
+        "model_kind_counts": {
+          "main:large-model": 1,
+          "title:small-model": 1
+        },
+        "normalized_messages": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "titleprobe"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "large-model",
+            "model_name": "large-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "answer"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ],
+        "session_shape": [
+          [
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            2,
+            101,
+            7,
+            0.000132,
+            "",
+            "",
+            ""
+          ]
+        ],
+        "stdout": "answer\n"
+      }
+    },
+    "reasoning_title_max_tokens": {
+      "blood": {
+        "elapsed": 0.4633949279959779,
+        "model_kind_counts": {
+          "main:large-model": 1,
+          "title:small-model": 1
+        },
+        "normalized_messages": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "titleprobe"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "large-model",
+            "model_name": "large-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "answer"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ],
+        "session_shape": [
+          [
+            "Generated Title",
+            2,
+            101,
+            7,
+            0.000132,
+            "",
+            "",
+            ""
+          ]
+        ],
+        "stdout": "answer\n"
+      },
+      "upstream": {
+        "elapsed": 0.4842880759970285,
+        "model_kind_counts": {
+          "main:large-model": 1,
+          "title:small-model": 1
+        },
+        "normalized_messages": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "titleprobe"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "large-model",
+            "model_name": "large-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "answer"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ],
+        "session_shape": [
+          [
+            "Generated Title",
+            2,
+            101,
+            7,
+            0.000132,
+            "",
+            "",
+            ""
+          ]
+        ],
+        "stdout": "answer\n"
+      }
+    }
+  },
+  "comparisons": [
+    {
+      "detail": 0,
+      "name": "length_fallback upstream exits zero",
+      "pass": true
+    },
+    {
+      "detail": "'answer\\n'",
+      "name": "length_fallback upstream stdout exact",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "length_fallback upstream stderr empty",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "length_fallback upstream exactly one main large-model request",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "length_fallback blood exits zero",
+      "pass": true
+    },
+    {
+      "detail": "'answer\\n'",
+      "name": "length_fallback blood stdout exact",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "length_fallback blood stderr empty",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "length_fallback blood exactly one main large-model request",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "length_fallback upstream/blood exact normalized provider payloads",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": {
+          "main:large-model": 1,
+          "title:large-model": 1,
+          "title:small-model": 1
+        },
+        "upstream": {
+          "main:large-model": 1,
+          "title:large-model": 1,
+          "title:small-model": 1
+        }
+      },
+      "name": "length_fallback upstream/blood exact request model/kind counts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          [
+            "Large Fallback Title",
+            2,
+            101,
+            7,
+            0.000138,
+            "",
+            "",
+            ""
+          ]
+        ],
+        "upstream": [
+          [
+            "Large Fallback Title",
+            2,
+            101,
+            7,
+            0.000138,
+            "",
+            "",
+            ""
+          ]
+        ]
+      },
+      "name": "length_fallback upstream/blood exact final session row",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "length_fallback upstream/blood exact normalized SQL messages",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "error_fallback upstream exits zero",
+      "pass": true
+    },
+    {
+      "detail": "'answer\\n'",
+      "name": "error_fallback upstream stdout exact",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "error_fallback upstream stderr empty",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "error_fallback upstream exactly one main large-model request",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "error_fallback blood exits zero",
+      "pass": true
+    },
+    {
+      "detail": "'answer\\n'",
+      "name": "error_fallback blood stdout exact",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "error_fallback blood stderr empty",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "error_fallback blood exactly one main large-model request",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "error_fallback upstream/blood exact normalized provider payloads",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": {
+          "main:large-model": 1,
+          "title:large-model": 1,
+          "title:small-model": 1
+        },
+        "upstream": {
+          "main:large-model": 1,
+          "title:large-model": 1,
+          "title:small-model": 1
+        }
+      },
+      "name": "error_fallback upstream/blood exact request model/kind counts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          [
+            "Large Fallback Title",
+            2,
+            101,
+            7,
+            0.000138,
+            "",
+            "",
+            ""
+          ]
+        ],
+        "upstream": [
+          [
+            "Large Fallback Title",
+            2,
+            101,
+            7,
+            0.000138,
+            "",
+            "",
+            ""
+          ]
+        ]
+      },
+      "name": "error_fallback upstream/blood exact final session row",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "error_fallback upstream/blood exact normalized SQL messages",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "cleanup_exact upstream exits zero",
+      "pass": true
+    },
+    {
+      "detail": "'answer\\n'",
+      "name": "cleanup_exact upstream stdout exact",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "cleanup_exact upstream stderr empty",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "cleanup_exact upstream exactly one main large-model request",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "cleanup_exact blood exits zero",
+      "pass": true
+    },
+    {
+      "detail": "'answer\\n'",
+      "name": "cleanup_exact blood stdout exact",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "cleanup_exact blood stderr empty",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "cleanup_exact blood exactly one main large-model request",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "cleanup_exact upstream/blood exact normalized provider payloads",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": {
+          "main:large-model": 1,
+          "title:small-model": 1
+        },
+        "upstream": {
+          "main:large-model": 1,
+          "title:small-model": 1
+        }
+      },
+      "name": "cleanup_exact upstream/blood exact request model/kind counts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          [
+            "Visible Second  tail",
+            2,
+            101,
+            7,
+            0.000132,
+            "",
+            "",
+            ""
+          ]
+        ],
+        "upstream": [
+          [
+            "Visible Second  tail",
+            2,
+            101,
+            7,
+            0.000132,
+            "",
+            "",
+            ""
+          ]
+        ]
+      },
+      "name": "cleanup_exact upstream/blood exact final session row",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "cleanup_exact upstream/blood exact normalized SQL messages",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "empty_long_fallback upstream exits zero",
+      "pass": true
+    },
+    {
+      "detail": "'answer\\n'",
+      "name": "empty_long_fallback upstream stdout exact",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "empty_long_fallback upstream stderr empty",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "empty_long_fallback upstream exactly one main large-model request",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "empty_long_fallback blood exits zero",
+      "pass": true
+    },
+    {
+      "detail": "'answer\\n'",
+      "name": "empty_long_fallback blood stdout exact",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "empty_long_fallback blood stderr empty",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "empty_long_fallback blood exactly one main large-model request",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "empty_long_fallback upstream/blood exact normalized provider payloads",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": {
+          "main:large-model": 1,
+          "title:small-model": 1
+        },
+        "upstream": {
+          "main:large-model": 1,
+          "title:small-model": 1
+        }
+      },
+      "name": "empty_long_fallback upstream/blood exact request model/kind counts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          [
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u2026",
+            2,
+            101,
+            7,
+            0.000132,
+            "",
+            "",
+            ""
+          ]
+        ],
+        "upstream": [
+          [
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u2026",
+            2,
+            101,
+            7,
+            0.000132,
+            "",
+            "",
+            ""
+          ]
+        ]
+      },
+      "name": "empty_long_fallback upstream/blood exact final session row",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "empty_long_fallback upstream/blood exact normalized SQL messages",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "long_title_not_truncated upstream exits zero",
+      "pass": true
+    },
+    {
+      "detail": "'answer\\n'",
+      "name": "long_title_not_truncated upstream stdout exact",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "long_title_not_truncated upstream stderr empty",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "long_title_not_truncated upstream exactly one main large-model request",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "long_title_not_truncated blood exits zero",
+      "pass": true
+    },
+    {
+      "detail": "'answer\\n'",
+      "name": "long_title_not_truncated blood stdout exact",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "long_title_not_truncated blood stderr empty",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "long_title_not_truncated blood exactly one main large-model request",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "long_title_not_truncated upstream/blood exact normalized provider payloads",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": {
+          "main:large-model": 1,
+          "title:small-model": 1
+        },
+        "upstream": {
+          "main:large-model": 1,
+          "title:small-model": 1
+        }
+      },
+      "name": "long_title_not_truncated upstream/blood exact request model/kind counts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          [
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            2,
+            101,
+            7,
+            0.000132,
+            "",
+            "",
+            ""
+          ]
+        ],
+        "upstream": [
+          [
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            2,
+            101,
+            7,
+            0.000132,
+            "",
+            "",
+            ""
+          ]
+        ]
+      },
+      "name": "long_title_not_truncated upstream/blood exact final session row",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "long_title_not_truncated upstream/blood exact normalized SQL messages",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "reasoning_title_max_tokens upstream exits zero",
+      "pass": true
+    },
+    {
+      "detail": "'answer\\n'",
+      "name": "reasoning_title_max_tokens upstream stdout exact",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "reasoning_title_max_tokens upstream stderr empty",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "reasoning_title_max_tokens upstream exactly one main large-model request",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "reasoning_title_max_tokens blood exits zero",
+      "pass": true
+    },
+    {
+      "detail": "'answer\\n'",
+      "name": "reasoning_title_max_tokens blood stdout exact",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "reasoning_title_max_tokens blood stderr empty",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "reasoning_title_max_tokens blood exactly one main large-model request",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "reasoning_title_max_tokens upstream/blood exact normalized provider payloads",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": {
+          "main:large-model": 1,
+          "title:small-model": 1
+        },
+        "upstream": {
+          "main:large-model": 1,
+          "title:small-model": 1
+        }
+      },
+      "name": "reasoning_title_max_tokens upstream/blood exact request model/kind counts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          [
+            "Generated Title",
+            2,
+            101,
+            7,
+            0.000132,
+            "",
+            "",
+            ""
+          ]
+        ],
+        "upstream": [
+          [
+            "Generated Title",
+            2,
+            101,
+            7,
+            0.000132,
+            "",
+            "",
+            ""
+          ]
+        ]
+      },
+      "name": "reasoning_title_max_tokens upstream/blood exact final session row",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "reasoning_title_max_tokens upstream/blood exact normalized SQL messages",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "length_fallback upstream upstream fallback attempt counts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "length_fallback blood upstream fallback attempt counts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "error_fallback upstream upstream fallback attempt counts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "error_fallback blood upstream fallback attempt counts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "cleanup_exact upstream upstream fallback attempt counts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "cleanup_exact blood upstream fallback attempt counts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "empty_long_fallback upstream upstream fallback attempt counts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "empty_long_fallback blood upstream fallback attempt counts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "long_title_not_truncated upstream upstream fallback attempt counts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "long_title_not_truncated blood upstream fallback attempt counts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "reasoning_title_max_tokens upstream upstream fallback attempt counts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "main:large-model": 1,
+        "title:small-model": 1
+      },
+      "name": "reasoning_title_max_tokens blood upstream fallback attempt counts",
+      "pass": true
+    },
+    {
+      "detail": "Large Fallback Title",
+      "name": "length_fallback upstream exact final title 'Large Fallback Title'",
+      "pass": true
+    },
+    {
+      "detail": "Large Fallback Title",
+      "name": "length_fallback blood exact final title 'Large Fallback Title'",
+      "pass": true
+    },
+    {
+      "detail": "Large Fallback Title",
+      "name": "error_fallback upstream exact final title 'Large Fallback Title'",
+      "pass": true
+    },
+    {
+      "detail": "Large Fallback Title",
+      "name": "error_fallback blood exact final title 'Large Fallback Title'",
+      "pass": true
+    },
+    {
+      "detail": "Visible Second  tail",
+      "name": "cleanup_exact upstream exact final title 'Visible Second  tail'",
+      "pass": true
+    },
+    {
+      "detail": "Visible Second  tail",
+      "name": "cleanup_exact blood exact final title 'Visible Second  tail'",
+      "pass": true
+    },
+    {
+      "detail": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u2026",
+      "name": "empty_long_fallback upstream exact final title 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u2026'",
+      "pass": true
+    },
+    {
+      "detail": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u2026",
+      "name": "empty_long_fallback blood exact final title 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\u2026'",
+      "pass": true
+    },
+    {
+      "detail": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "name": "long_title_not_truncated upstream exact final title 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'",
+      "pass": true
+    },
+    {
+      "detail": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "name": "long_title_not_truncated blood exact final title 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'",
+      "pass": true
+    },
+    {
+      "detail": "Generated Title",
+      "name": "reasoning_title_max_tokens upstream exact final title 'Generated Title'",
+      "pass": true
+    },
+    {
+      "detail": "Generated Title",
+      "name": "reasoning_title_max_tokens blood exact final title 'Generated Title'",
+      "pass": true
+    },
+    {
+      "detail": 0.000138,
+      "name": "length_fallback upstream exact priced utility-plus-main cost",
+      "pass": true
+    },
+    {
+      "detail": 0.000138,
+      "name": "length_fallback blood exact priced utility-plus-main cost",
+      "pass": true
+    },
+    {
+      "detail": 0.000138,
+      "name": "error_fallback upstream exact priced utility-plus-main cost",
+      "pass": true
+    },
+    {
+      "detail": 0.000138,
+      "name": "error_fallback blood exact priced utility-plus-main cost",
+      "pass": true
+    },
+    {
+      "detail": 0.000132,
+      "name": "cleanup_exact upstream exact priced utility-plus-main cost",
+      "pass": true
+    },
+    {
+      "detail": 0.000132,
+      "name": "cleanup_exact blood exact priced utility-plus-main cost",
+      "pass": true
+    },
+    {
+      "detail": 0.000132,
+      "name": "empty_long_fallback upstream exact priced utility-plus-main cost",
+      "pass": true
+    },
+    {
+      "detail": 0.000132,
+      "name": "empty_long_fallback blood exact priced utility-plus-main cost",
+      "pass": true
+    },
+    {
+      "detail": 0.000132,
+      "name": "long_title_not_truncated upstream exact priced utility-plus-main cost",
+      "pass": true
+    },
+    {
+      "detail": 0.000132,
+      "name": "long_title_not_truncated blood exact priced utility-plus-main cost",
+      "pass": true
+    },
+    {
+      "detail": 0.000132,
+      "name": "reasoning_title_max_tokens upstream exact priced utility-plus-main cost",
+      "pass": true
+    },
+    {
+      "detail": 0.000132,
+      "name": "reasoning_title_max_tokens blood exact priced utility-plus-main cost",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        },
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "large-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "length_fallback upstream system prompt prefix precedes title prompt",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        },
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "large-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "length_fallback upstream title max_tokens exact 40",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        },
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "large-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "length_fallback blood system prompt prefix precedes title prompt",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        },
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "large-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "length_fallback blood title max_tokens exact 40",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "offline-small-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        },
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "large-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "error_fallback upstream system prompt prefix precedes title prompt",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "offline-small-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        },
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "large-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "error_fallback upstream title max_tokens exact 40",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "offline-small-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        },
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "large-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "error_fallback blood system prompt prefix precedes title prompt",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "offline-small-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        },
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "large-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "error_fallback blood title max_tokens exact 40",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "cleanup_exact upstream system prompt prefix precedes title prompt",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "cleanup_exact upstream title max_tokens exact 40",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "cleanup_exact blood system prompt prefix precedes title prompt",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "cleanup_exact blood title max_tokens exact 40",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "empty_long_fallback upstream system prompt prefix precedes title prompt",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "empty_long_fallback upstream title max_tokens exact 40",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "empty_long_fallback blood system prompt prefix precedes title prompt",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "empty_long_fallback blood title max_tokens exact 40",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "long_title_not_truncated upstream system prompt prefix precedes title prompt",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "long_title_not_truncated upstream title max_tokens exact 40",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "long_title_not_truncated blood system prompt prefix precedes title prompt",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 40,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "long_title_not_truncated blood title max_tokens exact 40",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 77,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "reasoning_title_max_tokens upstream system prompt prefix precedes title prompt",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 77,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "reasoning_title_max_tokens upstream title max_tokens exact 77",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 77,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "reasoning_title_max_tokens blood system prompt prefix precedes title prompt",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "max_tokens": 77,
+          "messages": [
+            {
+              "content": "title-prefix",
+              "role": "system"
+            },
+            {
+              "content": "You will generate a short title based on the first message a user begins a conversation with.\n\n<rules>\n- Keep the title in the same language that the user wrote their message in.\n- Ensure it is not more than 50 characters long.\n- The title should be a summary of the user's message.\n- It should be one line long.\n- Do not use quotes or colons.\n- The entire text you return will be used as the title.\n- Never return anything that is more than one sentence (one line) long.\n</rules>\n\n /no_think",
+              "role": "system"
+            },
+            {
+              "content": "Generate a concise title for the following content:\n\ntitleprobe\n <think>\n\n</think>",
+              "role": "user"
+            }
+          ],
+          "model": "small-model",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      ],
+      "name": "reasoning_title_max_tokens blood title max_tokens exact 77",
+      "pass": true
+    },
+    {
+      "detail": [],
+      "name": "mock server errors empty",
+      "pass": true
+    }
+  ],
+  "known_gaps": [
+    "provider-specific title provider options, user-rename protection races, interactive lifecycle, narrow end-of-turn races, Unicode fallback fixtures beyond the already covered grapheme-width helper, and pixel parity remain open"
+  ],
+  "passed": 133,
+  "scope": "Paired non-interactive loopback proof with configured distinct small/large synthetic OpenAI-compatible models, provider system_prompt_prefix values, and simple nonzero pricing. It physically covers upstream's ordered small-then-large title attempts after finish_reason=length and after a non-retryable small-provider HTTP 400, exact title request construction (prefix system message, title system prompt, max_tokens=40, reasoning-model default_max_tokens), exact think-tag/orphan cleanup with newline normalization, empty-response prompt fallback with ANSI/grapheme 50-cell ellipsis truncation, non-truncation of nonempty long model output, exact provider payloads/model counts/SQL messages/final rows/stdout/stderr/statuses, and exact priced utility-plus-main cost arithmetic (0.000132 for successful small titles, 0.000138 after large fallback).",
+  "total": 133,
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+}

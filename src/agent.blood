@@ -3061,13 +3061,57 @@ pub struct GeneratedTitle {
     pub cost: f64 = 0.0,
 }
 
-/// Generate the concise session title upstream requests from the small model.
-/// A provider failure leaves the title empty so the caller can apply upstream's
-/// generic fallback; a successful but empty model response falls back to the
-/// prompt exactly like upstream.
-pub fn generate_session_title(selection: provider.Selection, prompt: str) -> GeneratedTitle needs { http.Client, std.sys.Clock } {
-    let fallback = prompt.replace("\n", " ").trim()
-    if fallback.len() > 50u64 { fallback = fallback[..50u64].trim_end() }
+priv fn find_from(text: str, needle: str, start: u64) -> Option<u64> {
+    if start >= text.len() { return .None }
+    if (try text[start..text.len()].find(needle)) is .Ok(relative) {
+        .Some(start + relative)
+    } else {
+        .None
+    }
+}
+
+/// Apply upstream's two title cleanup regexes without a regex dependency in
+/// the hot path: first remove non-overlapping `<think>...</think>` spans
+/// across newlines, then remove orphan opening/closing think tags.
+priv fn remove_think_markup(text: str) -> str {
+    let paired = ""
+    let pos: u64 = 0
+    loop {
+        let open_opt = find_from(text, "<think>", pos)
+        if open_opt is .None { break }
+        let open = open_opt.unwrap_or(0u64)
+        let close_opt = find_from(text, "</think>", open + 7u64)
+        if close_opt is .None { break }
+        let close = close_opt.unwrap_or(0u64)
+        paired.push(text[pos..open])
+        pos = close + 8u64
+    }
+    paired.push(text[pos..text.len()])
+
+    let out = ""
+    pos = 0
+    loop {
+        let open_opt = find_from(paired, "<think>", pos)
+        let close_opt = find_from(paired, "</think>", pos)
+        let open_at = open_opt.unwrap_or(paired.len() + 1u64)
+        let close_at = close_opt.unwrap_or(paired.len() + 1u64)
+        if open_at > paired.len() && close_at > paired.len() { break }
+        if open_at < close_at {
+            out.push(paired[pos..open_at])
+            pos = open_at + 7u64
+        } else {
+            out.push(paired[pos..close_at])
+            pos = close_at + 8u64
+        }
+    }
+    out.push(paired[pos..paired.len()])
+    out
+}
+
+/// One title-model attempt. The boolean is upstream's success condition: an
+/// empty successful response is still success (and falls back to the prompt),
+/// while a provider error or token-length finish tries the next model.
+priv fn generate_session_title_attempt(selection: provider.Selection, prompt: str) -> (GeneratedTitle, bool) needs { http.Client, std.sys.Clock } {
     let result = GeneratedTitle {}
     let system = "You will generate a short title based on the first message a user begins a conversation with.
 
@@ -3088,13 +3132,20 @@ $prompt
  <think>
 
 </think>"
-    let request = provider.chat_request(selection.model, [
-        provider.ChatMessage { role: "system", content: .Some(system) },
-        provider.ChatMessage { role: "user", content: .Some(user) },
-    ], [])
-    request.max_tokens = .Some(40)
+    let messages: Vec<provider.ChatMessage> = []
+    if !selection.system_prompt_prefix.is_empty() {
+        messages.push(provider.ChatMessage { role: "system", content: .Some(selection.system_prompt_prefix.clone()) })
+    }
+    messages.push(provider.ChatMessage { role: "system", content: .Some(system) })
+    messages.push(provider.ChatMessage { role: "user", content: .Some(user) })
+    let request = provider.chat_request(selection.model, move messages, [])
+    request.max_tokens = .Some(if selection.can_reason && selection.default_max_tokens > 0u64 { selection.default_max_tokens } else { 40u64 })
     let response: Option<provider.ChatResponse> = try { provider.complete_chat_streaming(selection, move request, false)? }
+    if response is .None { return (result, false) }
     if response is .Some(chat) {
+        if chat.choices.len() > 0 && chat.choices[0].finish_reason == "length" {
+            return (GeneratedTitle {}, false)
+        }
         if chat.usage is .Some(usage) {
             result.prompt_tokens = usage.prompt_tokens
             result.completion_tokens = usage.completion_tokens
@@ -3102,17 +3153,36 @@ $prompt
             result.cost = provider.usage_cost(selection, usage)
         }
         if chat.choices.len() > 0 && chat.choices[0].message.content is .Some(raw) {
-            let title = raw.trim()
-            for line in raw.lines() {
-                title = line.trim()
-                break
-            }
-            if title.len() > 50 { title = title[..50].trim_end() }
+            let title = raw.replace("\n", " ")
+            title = remove_think_markup(title).trim()
             if !title.is_empty() { result.title = title }
         }
-        if result.title.is_empty() && !fallback.is_empty() {
-            result.title = fallback.clone()
+    }
+    (result, true)
+}
+
+/// Generate the concise session title upstream requests, trying the small
+/// model and then the large model after a provider failure or token-length
+/// finish. A successful but empty model response falls back to the normalized
+/// prompt with upstream's ANSI/grapheme-aware 50-cell ellipsis truncation.
+pub fn generate_session_title(small_selection: provider.Selection, large_selection: provider.Selection, prompt: str) -> GeneratedTitle needs { http.Client, std.sys.Clock } {
+    let small = generate_session_title_attempt(small_selection, prompt)
+    let result = GeneratedTitle {}
+    let succeeded = false
+    if small.1 {
+        result = small.0
+        succeeded = true
+    } else {
+        let large = generate_session_title_attempt(large_selection, prompt)
+        if large.1 {
+            result = large.0
+            succeeded = true
         }
+    }
+    if result.title.is_empty() && succeeded {
+        let fallback = prompt.replace("\n", " ").trim()
+        if textwidth.width(fallback) > 50u64 { fallback = textwidth.truncate_cells(fallback, 50u64) }
+        if !fallback.is_empty() { result.title = fallback.clone() }
     }
     result
 }
@@ -3123,7 +3193,7 @@ $prompt
 /// idempotent and is also used to release the watcher after a fast successful
 /// generation, so both completion paths converge without a per-task cancel
 /// primitive.
-pub fn generate_session_title_cancellable(selection: provider.Selection, prompt: str, move cancel: std.tasks.CancelSource, enabled: bool) -> GeneratedTitle needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
+pub fn generate_session_title_cancellable(small_selection: provider.Selection, large_selection: provider.Selection, prompt: str, move cancel: std.tasks.CancelSource, enabled: bool) -> GeneratedTitle needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
     scope {
         let title_scope_token = std.tasks.scope_token()
         let watcher = fork {
@@ -3134,7 +3204,7 @@ pub fn generate_session_title_cancellable(selection: provider.Selection, prompt:
             0u8
         }
         let generated = if enabled {
-            generate_session_title(selection, prompt)
+            generate_session_title(small_selection, large_selection, prompt)
         } else {
             GeneratedTitle {}
         }
@@ -4207,11 +4277,15 @@ pub fn run_coder(mut input: RunInput, move history: Vec<provider.ChatMessage>, m
         history
     }
     let effective_system_prompt = if input.system_prompt_override.is_empty() {
-        system_prompt(SystemPromptInput { root: root.clone(), mode: mode.clone(), prefix: selection.system_prompt_prefix.clone(), project_context: project_context(root, input.context_paths), global_context: global_context(input.global_context_paths), skills_xml: skills_prompt_xml(root, input.skills_paths, input.global_skills_paths, input.disabled_skills), date: prompt_date(), is_git_repo: root_is_git_repo(root), has_question: input.interactive, has_agent_dispatch: input.interactive })
+        system_prompt(SystemPromptInput { root: root.clone(), mode: mode.clone(), project_context: project_context(root, input.context_paths), global_context: global_context(input.global_context_paths), skills_xml: skills_prompt_xml(root, input.skills_paths, input.global_skills_paths, input.disabled_skills), date: prompt_date(), is_git_repo: root_is_git_repo(root), has_question: input.interactive, has_agent_dispatch: input.interactive })
     } else {
         input.system_prompt_override.clone()
     }
-    let messages: Vec<provider.ChatMessage> = [provider.system_message(effective_system_prompt)]
+    let messages: Vec<provider.ChatMessage> = []
+    if !selection.system_prompt_prefix.is_empty() {
+        messages.push(provider.system_message(selection.system_prompt_prefix.clone()))
+    }
+    messages.push(provider.system_message(effective_system_prompt))
     if input.depth == 0 || input.force_todo_reminder {
         messages.push(provider.user_message("<system_reminder>This is a reminder that your todo list is currently empty. DO NOT mention this to the user explicitly because they are already aware.\nIf you are working on tasks that would benefit from a todo list please use the \"todos\" tool to create one.\nIf not, please feel free to ignore. Again do not mention this message to the user.</system_reminder>"))
     }
@@ -5230,6 +5304,14 @@ test "permission execution clock resets only for an actual granted prompt" {
     assert permission_execution_started_unix_ms(1000i64, tools.InteractivePermissionOutcome { allowed: true, prompt_granted_unix_ms: 2500i64 }) == 2500i64
     assert permission_execution_started_unix_ms(1000i64, tools.InteractivePermissionOutcome { allowed: false, prompt_granted_unix_ms: 2500i64 }) == 1000i64
 }
+test "title think cleanup matches upstream regex pairs and orphan tags" {
+    assert remove_think_markup("<think>hidden\nmore</think>Visible </think> tail <think>") == "Visible  tail "
+    assert remove_think_markup("a<think>one</think>b<think>two</think>c") == "abc"
+    assert remove_think_markup("a<think>unclosed") == "aunclosed"
+    assert remove_think_markup("a</think>b") == "ab"
+    assert remove_think_markup("a<think>x<think>y</think>z</think>b") == "azb"
+}
+
 
 test "hook output parser accepts Claude Code compatibility forms" {
     let exec = HookExecution {}

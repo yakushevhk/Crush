@@ -1369,9 +1369,10 @@ $arg_prompt" }
         // has scope cancellation rather than per-task cancellation.
         let title_cancel_source = std.tasks.CancelSource.new()
         let title_selection = small_selection.clone()
+        let title_large_selection = selection.clone()
         let title_prompt = prompt.clone()
         let title_enabled = !resumed && !prompt.is_empty()
-        let title_task = fork { agent.generate_session_title_cancellable(title_selection, title_prompt, title_cancel_source.share(), title_enabled) }
+        let title_task = fork { agent.generate_session_title_cancellable(title_selection, title_large_selection, title_prompt, title_cancel_source.share(), title_enabled) }
         let custom_tools: Vec<config.NamedCustomTool> = []
         for name in cfg.custom_tools.keys_view() {
             if cfg.custom_tools.lookup(name) is .Some(tool_config) {
