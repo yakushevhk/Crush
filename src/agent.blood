@@ -1324,6 +1324,31 @@ priv fn repair_tool_arguments_json(input: str) -> str {
     if (try std.json.Value.parse(out)) is .Ok(_) { out } else { input.clone() }
 }
 
+priv fn push_hex4(mut out: str, value: u32) {
+    let digits = "0123456789abcdef"
+    let first = (value >> 12) & 0xf
+    let second = (value >> 8) & 0xf
+    let third = (value >> 4) & 0xf
+    let fourth = value & 0xf
+    out.push(digits[first.to_u64()..first.to_u64() + 1u64].clone())
+    out.push(digits[second.to_u64()..second.to_u64() + 1u64].clone())
+    out.push(digits[third.to_u64()..third.to_u64() + 1u64].clone())
+    out.push(digits[fourth.to_u64()..fourth.to_u64() + 1u64].clone())
+}
+
+priv fn push_jsonrepair_unicode_escape(mut out: str, code: u32) {
+    if code > 0xffff {
+        let adjusted = code - 0x10000
+        out.push("\\u")
+        push_hex4(mut out, 0xd800 + (adjusted >> 10))
+        out.push("\\u")
+        push_hex4(mut out, 0xdc00 + (adjusted & 0x3ff))
+        return
+    }
+    out.push("\\u")
+    push_hex4(mut out, code)
+}
+
 /// jsonrepair marshals repaired valid JSON with spaces after object/list
 /// separators. Keep this byte-level shape because it is what providers see in
 /// the repaired assistant tool call.
@@ -1352,6 +1377,8 @@ priv fn jsonrepair_format_value(value: std.json.Value) -> str {
             out.push(": ")
         } else if !in_string && ch == ',' {
             out.push(", ")
+        } else if in_string && ch > 0x7f {
+            push_jsonrepair_unicode_escape(mut out, ch)
         } else {
             out.push_char(std.text.Char(ch))
         }
@@ -3734,4 +3761,5 @@ test "jsonrepair removes trailing object and array commas" {
     let unicode = repair_tool_arguments_json("{\"url\":\"hé🙂\",}")
     let parsed_unicode = std.json.Value.parse(unicode)?
     assert std.json.encode(parsed_unicode) == "{\"url\":\"hé🙂\"}"
+    assert jsonrepair_format_value(parsed_unicode) == "{\"url\": \"h\\u00e9\\ud83d\\ude42\"}"
 }
