@@ -4045,24 +4045,64 @@ priv fn list_background_jobs(job_root: str) -> ToolResult needs { std.sys.Fs } {
     if out.is_empty() { ok("No background jobs in this session.") } else { ok(std.text.trim_end(out)) }
 }
 
-/// Read one background job's current output, optionally waiting briefly for completion.
-pub fn background_job_output(job_root: str, shell_id: str, wait_for_finish: bool) -> ToolResult needs { std.sys.Fs, std.sys.ProcSys, std.sys.Clock } {
+priv fn job_output_metadata_json(meta: BackgroundJobMeta, done: bool) -> str {
+    let pairs: Vec<(str, std.json.Value)> = []
+    pairs.push(("shell_id", std.json.Value.Str { value: meta.shell_id.clone() }))
+    pairs.push(("command", std.json.Value.Str { value: meta.command.clone() }))
+    pairs.push(("description", std.json.Value.Str { value: meta.description.clone() }))
+    pairs.push(("done", if done { std.json.Value.Bool { value: true } } else { std.json.Value.Bool { value: false } }))
+    pairs.push(("working_directory", std.json.Value.Str { value: meta.working_dir.clone() }))
+    std.json.encode(permission_json_object(pairs))
+}
+
+/// Read one background job's current output, optionally waiting for completion.
+/// Waiting republishes display-only live output with the same redaction,
+/// polling interval, combination, and 64KiB tail bounds as foreground bash.
+priv fn background_job_output_with_progress(job_root: str, shell_id: str, wait_for_finish: bool, tool_call_id: str, move progress_bridge: agent_events.AgentBridge, job_reports: bool = false) -> ToolResult needs { std.sys.Fs, std.sys.ProcSys, std.sys.Clock } {
+    defer agent_events.AgentBridge.release(move progress_bridge)
     if shell_id.is_empty() { return list_background_jobs(job_root) }
     if load_job_meta(job_root, shell_id) is .None { return err("background shell not found: $shell_id") }
     let waited: u64 = 0
+    let last_progress = ""
     while wait_for_finish && job_exit_text(job_root, shell_id).is_none() && waited < 120_000 {
-        std.sys.Clock.sleep(std.time.millis(250))
-        waited += 250
+        if waited % 200u64 == 0u64 && !tool_call_id.is_empty() {
+            let progress = live_shell_progress_output(job_root, shell_id)
+            if progress != last_progress {
+                last_progress = progress.clone()
+                if progress_bridge.events is .Some(sink) {
+                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolProgress { id: tool_call_id.clone(), output: redact_secrets(progress) })
+                }
+            }
+        }
+        std.sys.Clock.sleep(std.time.millis(100))
+        waited += 100
     }
     let done_code: Option<str> = job_exit_text(job_root, shell_id)
     if done_code.is_some() && load_job_meta(job_root, shell_id) is .Some(meta) {
         let _ = reap_detached_job_pid(meta.pid)
     }
-    let output = if done_code is .Some(code) { formatted_job_result(job_root, shell_id, code) } else { truncate_shell_output(job_log_text(job_root, shell_id), job_root, shell_id) }
+    let output = formatted_job_result(job_root, shell_id, if done_code is .Some(code) { code } else { "" })
     let status = if done_code.is_some() { "completed" } else { "running" }
     let text = output
     if text.is_empty() { text = "no output" }
-    ok("Status: $status\n\n$text")
+    let body = "Status: $status\n\n$text"
+    if wait_for_finish && done_code.is_none() {
+        if job_reports {
+            body.push("\n\nStopped waiting: the job is still running and the output above is what it has printed so far. It will report back when it finishes, so keep working on other things or end your turn.")
+        } else {
+            body.push("\n\nStopped waiting: the job is still running and the output above is what it has printed so far. Keep working on other things and check back; wait again only if nothing else is left to do.")
+        }
+    }
+    let result = ok(body)
+    if load_job_meta(job_root, shell_id) is .Some(meta) {
+        result.metadata_json = job_output_metadata_json(meta, done_code.is_some())
+    }
+    result
+}
+
+/// Compatibility wrapper for direct filesystem job tests and non-UI callers.
+priv fn background_job_output(job_root: str, shell_id: str, wait_for_finish: bool) -> ToolResult needs { std.sys.Fs, std.sys.ProcSys, std.sys.Clock } {
+    background_job_output_with_progress(job_root, shell_id, wait_for_finish, "", agent_events.AgentBridge {})
 }
 
 
@@ -4359,15 +4399,39 @@ priv fn live_shell_progress_output(job_root: str, shell_id: str) -> str needs { 
     tail_progress_output(combine_progress_output(job_log_text(job_root, shell_id), job_error_text(job_root, shell_id)))
 }
 
+priv fn json_i64(number: i64) -> std.json.Value {
+    std.json.Value.Number { value: std.json.Number { text: "$number" } }
+}
+
+priv fn bash_metadata_json(started_unix_ms: i64, finished_unix_ms: i64, description: str, working_root: str, background: bool, shell_id: str) -> str {
+    let pairs: Vec<(str, std.json.Value)> = []
+    pairs.push(("start_time", json_i64(started_unix_ms)))
+    pairs.push(("end_time", json_i64(finished_unix_ms)))
+    pairs.push(("description", std.json.Value.Str { value: description.clone() }))
+    pairs.push(("working_directory", std.json.Value.Str { value: working_root.clone() }))
+    if background { pairs.push(("background", std.json.Value.Bool { value: true })) }
+    if !shell_id.is_empty() { pairs.push(("shell_id", std.json.Value.Str { value: shell_id.clone() })) }
+    std.json.encode(permission_json_object(pairs))
+}
+
+priv fn job_next_steps(job_reports: bool) -> str {
+    if job_reports {
+        "You will get a <job-report> when it finishes, so keep working, or end your turn if the rest of your work needs its result. Use job_output to check on it sooner or job_kill to terminate."
+    } else {
+        "Use job_output tool to view output or job_kill to terminate."
+    }
+}
+
 /// Run a shell through the same filesystem-backed job machinery used by
 /// explicit background jobs. Commands that finish before their threshold are
 /// returned synchronously; longer commands remain detached and report their
 /// shell_id. This intentionally mirrors upstream's default 60-second
 /// auto-background behavior.
-priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, auto_background_after: u64, timeout_ms: u64, tool_call_id: str, move progress_bridge: agent_events.AgentBridge) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock } {
+priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, auto_background_after: u64, timeout_ms: u64, tool_call_id: str, move progress_bridge: agent_events.AgentBridge, job_reports: bool = false) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock } {
     defer agent_events.AgentBridge.release(move progress_bridge)
     if input.command.trim().is_empty() { return err("command must not be empty") }
     if input.job_root.is_empty() { return run_shell(input.working_root, input.command, 120_000) }
+    let tool_started_unix_ms = std.time.wall_ns() / 1_000_000
     let id = next_job_id(input.job_root)
     let started = start_background_job_with_id(input, id)
     if started.is_error { return started }
@@ -4383,7 +4447,7 @@ priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, au
         }
         std.sys.Clock.sleep(std.time.millis(100))
         waited += 100
-        if waited % 200u64 == 0u64 && !tool_call_id.is_empty() {
+        if waited % 200u64 == 0u64 && !tool_call_id.is_empty() && !run_in_background {
             let progress = live_shell_progress_output(input.job_root, id)
             if progress != last_progress {
                 last_progress = progress.clone()
@@ -4402,17 +4466,22 @@ priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, au
             let _ = reap_detached_job_pid(meta.pid)
         }
         let text = formatted_bash_output(input.job_root, id, code)
-        if text.is_empty() { return ok("no output") }
-        text.push("\n\n<cwd>")
-        text.push(input.working_root)
-        text.push("</cwd>")
-        return ok(text)
+        if text.is_empty() { text = "no output" } else {
+            text.push("\n\n<cwd>")
+            text.push(input.working_root)
+            text.push("</cwd>")
+        }
+        let result = ok(text)
+        result.metadata_json = bash_metadata_json(tool_started_unix_ms, std.time.wall_ns() / 1_000_000, input.description, input.working_root, run_in_background, "")
+        return result
     }
-    if run_in_background {
-        ok("Background shell started with ID: $id\n\nUse job_output tool to view output or job_kill to terminate.")
+    let result = if run_in_background {
+        ok("Background shell started with ID: $id\n\n${job_next_steps(job_reports)}")
     } else {
-        ok("Command is taking longer than expected and has been moved to background.\n\nBackground shell ID: $id\n\nUse job_output tool to view output or job_kill to terminate.")
+        ok("Command is taking longer than expected and has been moved to background.\n\nBackground shell ID: $id\n\n${job_next_steps(job_reports)}")
     }
+    result.metadata_json = bash_metadata_json(tool_started_unix_ms, std.time.wall_ns() / 1_000_000, input.description, input.working_root, true, id)
+    result
 }
 
 
@@ -4980,9 +5049,9 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
                     runtime_command.push(command)
                 }
             }
-            run_shell_managed(BackgroundJobStart { working_root, command: runtime_command, description: string_field(args, "description") ?? "", job_root: job_root.clone(), cancel_file }, bool_field(args, "run_in_background") ?? false, u64_field(args, "auto_background_after") ?? 0, u64_field(args, "timeout_ms") ?? 0, tool_call_id, move agent_events.AgentBridge.share(bridge))
+            run_shell_managed(BackgroundJobStart { working_root, command: runtime_command, description: string_field(args, "description") ?? "", job_root: job_root.clone(), cancel_file }, bool_field(args, "run_in_background") ?? false, u64_field(args, "auto_background_after") ?? 0, u64_field(args, "timeout_ms") ?? 0, tool_call_id, move agent_events.AgentBridge.share(bridge), interactive)
         },
-        "job_output" => background_job_output(job_root, string_field(args, "shell_id") ?? "", bool_field(args, "wait") ?? false),
+        "job_output" => background_job_output_with_progress(job_root, string_field(args, "shell_id") ?? "", bool_field(args, "wait") ?? false, tool_call_id, move agent_events.AgentBridge.share(bridge), interactive),
         "job_kill" => kill_background_job(job_root, string_field(args, "shell_id") ?? ""),
         "fetch" => {
             let .Some(url) = string_field(args, "url") else { return err("fetch requires url") }

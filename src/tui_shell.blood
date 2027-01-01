@@ -3922,14 +3922,12 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             let margin = if wide_layout { 42u16 } else { 10u16 }
             let fitted_width = if terminal_width > margin { (terminal_width - margin).to_u64() } else { terminal_width.to_u64() }
             let bg_width = if fitted_width > 116u64 { 116u64 } else { fitted_width }
-            let max_text = if bg_width > 2u64 { bg_width - 2u64 } else { 0u64 }
-            let shown = if output.len() > max_text { output[..max_text].clone() } else { output.clone() }
+            let shown = truncate_display_cells(" $output", bg_width)
             let output_style = tui.Style { foreground: ansi256(102u8), background: ansi256(236u8) }
             let fill_style = tui.Style { background: ansi256(236u8) }
             v.span("    ", tui.Style {})
-            v.span(" ", fill_style)
             v.span(shown, output_style)
-            let used = shown.len() + 1u64
+            let used = simple_display_width(shown)
             if bg_width > used { v.span(repeat_piece(" ", bg_width - used), fill_style) }
         }
     } else if line.starts_with("┃TOOLINT┃") {
@@ -7892,6 +7890,35 @@ priv fn reapply_finished_tool_durations(lines: Vec<str>, timings: Vec<FinishedTo
     out
 }
 
+priv fn finish_background_bash_active_tool(mut state: TuiShellState, content: str, metadata_json: str) needs { std.sys.Clock } {
+    if state.active_tool_marker_line >= state.lines.len() || state.active_tool_wait_line >= state.lines.len() { return }
+    let args = std.json.Value.parse(state.active_tool_arguments_json) ?? std.json.Value.Null
+    let command = tools.string_field(args, "command") ?? ""
+    let description = tools.string_field(args, "description") ?? command.clone()
+    let shell_id = metadata_text(metadata_json, "shell_id")
+    let elapsed_seconds = wall_truncated_elapsed_seconds(state.active_tool_started_ns)
+    let duration = if elapsed_seconds >= 2u64 { format_go_duration_seconds(elapsed_seconds) } else { "" }
+    let job_param = job_header_param("Start", shell_id, description, duration)
+    let replacement: Vec<str> = []
+    replacement.push("┃TOOLFIN┃job_output┃$job_param")
+    replacement.push("")
+    let job_content = "Command: $command\n$content"
+    for line in plain_tool_output_sentinel_lines(job_content, false) {
+        replacement.push(line.clone())
+    }
+    let updated: Vec<str> = []
+    for i in 0u64..state.lines.len() {
+        if i == state.active_tool_marker_line {
+            for replacement_line in replacement { updated.push(replacement_line.clone()) }
+        }
+        if i < state.active_tool_marker_line || i > state.active_tool_wait_line {
+            updated.push(state.lines[i].clone())
+        }
+    }
+    state.lines = updated
+    state.active_tool_call_id = ""
+}
+
 priv fn finish_active_tool_line(mut state: TuiShellState, marker: str, replacement: Vec<str>) {
     if state.active_tool_marker_line >= state.lines.len() { return }
     let current = state.lines[state.active_tool_marker_line].clone()
@@ -8033,6 +8060,17 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                             if updated != current {
                                 state.lines[state.active_tool_marker_line] = "┃TOOLBASH┃$updated"
                                 tool_timer_changed = true
+                            }
+                        } else if tool_elapsed_seconds >= 2u64 && state.lines[state.active_tool_marker_line].starts_with("┃TOOLPEND┃job_output┃") {
+                            let parts = state.lines[state.active_tool_marker_line].split("┃")
+                            if parts.len() > 3u64 {
+                                let label = format_go_duration_seconds(tool_elapsed_seconds)
+                                let updated_param = job_param_with_took(parts[3], label)
+                                let updated = "┃TOOLPEND┃job_output┃$updated_param"
+                                if updated != state.lines[state.active_tool_marker_line] {
+                                    state.lines[state.active_tool_marker_line] = updated
+                                    tool_timer_changed = true
+                                }
                             }
                         }
                     }
@@ -8200,7 +8238,11 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                         }
                     }
                 }
-                finish_active_tool_line(mut state, if is_error { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" }, tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: name.clone(), arguments_json: state.active_tool_arguments_json.clone(), content: content.clone(), metadata_json: metadata_json.clone(), is_error }))
+                if name == "bash" && !is_error && metadata_bool(metadata_json, "background") {
+                    finish_background_bash_active_tool(mut state, content.clone(), metadata_json.clone())
+                } else {
+                    finish_active_tool_line(mut state, if is_error { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" }, tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: name.clone(), arguments_json: state.active_tool_arguments_json.clone(), content: content.clone(), metadata_json: metadata_json.clone(), is_error }))
+                }
             }
             .Redraw
         },
@@ -9077,7 +9119,28 @@ priv fn push_tool_header_line<Msg>(mut v: tui.View<Msg>, status: str, tool_name:
         v.span(" ", tui.Style {})
         let custom_display = tool_name.starts_with("crush-custom-display:")
         let display_name = if custom_display { tool_name[21u64..tool_name.len()].clone() } else { tool_display_name(tool_name) }
-        if custom_display || mcp_tool_display_name(tool_name).is_empty() {
+        if tool_name == "job_output" || tool_name == "job_kill" {
+            let fields = param.split("\u{1f}")
+            let action = if fields.len() > 0u64 { fields[0].clone() } else { if tool_name == "job_output" { "Output" } else { "Kill" } }
+            let shell_id = if fields.len() > 1u64 { fields[1].clone() } else { "" }
+            let description = if fields.len() > 2u64 { fields[2].clone() } else { "" }
+            let took = if fields.len() > 3u64 { fields[3].clone() } else { "" }
+            v.span("Job", ansi_style(39u8))
+            v.span(" ", tui.Style {})
+            v.span("($action)", ansi_style(31u8))
+            if !shell_id.is_empty() {
+                v.span(" ", tui.Style {})
+                v.span("PID $shell_id", ansi_style(102u8))
+            }
+            if !description.is_empty() {
+                v.span(" ", tui.Style {})
+                v.span(description, ansi_style(59u8))
+            }
+            if !took.is_empty() {
+                v.span(" ", tui.Style {})
+                v.span("(took=$took)", ansi_style(59u8))
+            }
+        } else if custom_display || mcp_tool_display_name(tool_name).is_empty() {
             push_terminal_ansi_spans(mut v, display_name, ansi_style(39u8))
         } else {
             let rest = tool_name[5u64..tool_name.len()].clone()
@@ -9093,7 +9156,7 @@ priv fn push_tool_header_line<Msg>(mut v: tui.View<Msg>, status: str, tool_name:
                 v.span(display_name, ansi_style(39u8))
             }
         }
-        if !param.is_empty() {
+        if !param.is_empty() && tool_name != "job_output" && tool_name != "job_kill" {
             v.span(" ", tui.Style {})
             let capped_width = if wrap_width > 2u64 { wrap_width - 2u64 } else { 1u64 }
             let display_width = if custom_display { ui.tokens.str_width_with(tools.strip_ansi(display_name), .Wcwidth) } else { ui.tokens.str_width_with(display_name, .Wcwidth) }
@@ -9108,6 +9171,25 @@ priv fn push_tool_header_line<Msg>(mut v: tui.View<Msg>, status: str, tool_name:
     }
 }
 
+priv fn metadata_bool(metadata_json: str, key: str) -> bool {
+    if (try std.json.Value.parse(metadata_json)) is .Ok(value) {
+        if (try value.get(key)) is .Ok(field) && field.is_bool() { return field.as_bool() ?? false }
+    }
+    false
+}
+
+priv fn job_param_with_took(param: str, took: str) -> str {
+    let fields = param.split("\u{1f}")
+    let action = if fields.len() > 0u64 { fields[0].clone() } else { "" }
+    let shell_id = if fields.len() > 1u64 { fields[1].clone() } else { "" }
+    let description = if fields.len() > 2u64 { fields[2].clone() } else { "" }
+    job_header_param(action, shell_id, description, took)
+}
+
+priv fn job_header_param(action: str, shell_id: str, description: str, took: str) -> str {
+    "$action\u{1f}$shell_id\u{1f}$description\u{1f}$took"
+}
+
 priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Message>, tool_name: str, tool_call_id: str, arguments_json: str, done: bool, custom_tools: Vec<config.NamedCustomTool>) {
     let args = std.json.Value.parse(arguments_json) ?? std.json.Value.Null
     let description = tools.string_field(args, "description") ?? tool_name.clone()
@@ -9118,6 +9200,22 @@ priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Mess
     }
     let denied = output == "User denied permission"
     let duration_label = if done { tui_tool_duration_label(messages, tool_call_id) } else { "" }
+    let result_metadata_json = tui_tool_metadata_for(messages, tool_call_id)
+    if tool_name == "bash" && done && metadata_bool(result_metadata_json, "background") {
+        let shell_id = metadata_text(result_metadata_json, "shell_id")
+        let description_meta = metadata_text(result_metadata_json, "description")
+        let job_description = if description_meta.is_empty() { command.clone() } else { description_meta.clone() }
+        let marker = if denied { "┃TOOLERRHEAD┃" } else { "┃TOOLFIN┃" }
+        let job_param = job_header_param("Start", shell_id, job_description, duration_label)
+        lines.push("${marker}job_output┃$job_param")
+        lines.push("")
+        let job_content = "Command: $command\n$output"
+        for output_line in plain_tool_output_sentinel_lines(job_content, false) {
+            lines.push(output_line.clone())
+        }
+        if lines.len() == 0u64 || !lines[lines.len() - 1u64].is_empty() { lines.push("") }
+        return
+    }
     if tool_name == "bash" {
         if !duration_label.is_empty() { description.push(" (took=$duration_label)") }
         let marker = if done { if denied { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" } } else { "┃TOOLBASH┃" }
@@ -9133,6 +9231,13 @@ priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Mess
                     param = display_summary.clone()
                 }
             }
+        }
+        if tool_name == "job_output" || tool_name == "job_kill" {
+            let action = if tool_name == "job_output" { "Output" } else { "Kill" }
+            let shell_id = tools.string_field(args, "shell_id") ?? ""
+            let meta_description = metadata_text(result_metadata_json, "description")
+            let meta_command = metadata_text(result_metadata_json, "command")
+            param = job_header_param(action, shell_id, if !meta_description.is_empty() { meta_description } else { meta_command }, duration_label)
         }
         let marker = if done { if denied { "┃TOOLERRHEAD┃" } else { "┃TOOLFIN┃" } } else { "┃TOOLPEND┃" }
         lines.push("$marker$header_name┃$param")
