@@ -2192,6 +2192,19 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
     if parsed.version {
         return version_cmd()
     }
+    let uses_session_storage = parsed.command == "interactive" || parsed.command == "run" || parsed.command == "compact" || parsed.command == "session" || parsed.command == "sessions" || parsed.command == "s" || parsed.command == "stats"
+    if uses_session_storage {
+        let storage_ready = try {
+            session.initialize_upstream_schema(session.Store.at(sessions_root(parsed.data_dir)))?
+            true
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+        if !storage_ready {
+            print_err("crush: could not initialize session storage")
+            return 1
+        }
+    }
     if parsed.command == "interactive" && std.sys.Env.var("CRUSH_TUI") is .Some(flag) && flag == "1" {
         let initial_session = parsed.session.clone()
         if initial_session.is_empty() && parsed.continue_recent {

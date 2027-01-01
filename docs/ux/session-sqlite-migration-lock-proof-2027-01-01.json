@@ -1,0 +1,84 @@
+{
+  "blood_binary_sha256": "d0089946d7cfda0839496114cb04eeed125a5da7e94631e463bbf8d207002c0e",
+  "comparison_count": 18,
+  "comparisons": {
+    "both_block_while_migration_lock_held": true,
+    "both_create_database_after_release": true,
+    "both_relock_existing_database_on_second_process": true,
+    "both_second_processes_succeed_after_release": true,
+    "both_succeed_after_lock_release": true,
+    "both_timeout_waiting_for_contended_lock": true,
+    "gitignore_exact_both": true,
+    "migrate_lock_remains_both": true,
+    "neither_creates_database_while_locked": true,
+    "second_process_stderr_empty_exact": true,
+    "second_process_stdout_exact": true,
+    "stderr_empty_exact": true,
+    "stdout_exact_after_release": true,
+    "timeout_creates_database_both": true,
+    "timeout_duration_near_15_seconds_both": true,
+    "timeout_fallback_succeeds_both": true,
+    "timeout_stderr_empty_exact": true,
+    "timeout_stdout_done_exact": true
+  },
+  "detail": {
+    "blood": {
+      "db_absent_while_locked": true,
+      "db_exists_after_release": true,
+      "gitignore_exact": true,
+      "migrate_lock_exists": true,
+      "returncode": 0,
+      "running_while_locked": true,
+      "stderr": "",
+      "stdout": "done\n"
+    },
+    "blood_relock": {
+      "returncode": 0,
+      "running_while_locked": true,
+      "stderr": "",
+      "stdout": "done\n"
+    },
+    "blood_timeout": {
+      "db_exists": true,
+      "elapsed_seconds": 15.250463219010271,
+      "hung_past_18_seconds": false,
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "done\n"
+    },
+    "upstream": {
+      "db_absent_while_locked": true,
+      "db_exists_after_release": true,
+      "gitignore_exact": true,
+      "migrate_lock_exists": true,
+      "returncode": 0,
+      "running_while_locked": true,
+      "stderr": "",
+      "stdout": "done\n"
+    },
+    "upstream_relock": {
+      "returncode": 0,
+      "running_while_locked": true,
+      "stderr": "",
+      "stdout": "done\n"
+    },
+    "upstream_timeout": {
+      "db_exists": true,
+      "elapsed_seconds": 15.155721604009159,
+      "hung_past_18_seconds": false,
+      "returncode": 0,
+      "stderr": "",
+      "stdout": "done\n"
+    }
+  },
+  "notes": [
+    "This proves cross-process exclusion, recovery, and the upstream 15-second migration-lock timeout lifecycle; upstream measured behavior is warn-and-continue after the timeout, so the successful output is compared exactly.",
+    "Blood uses a nonblocking flock retry loop over the same migrate.lock pathname with a 15-second timeout while schema initialization and legacy import run; ordinary SQL writes intentionally occur after migration lock release, matching upstream."
+  ],
+  "passed": true,
+  "passed_comparison_count": 18,
+  "proof": "session-sqlite-migration-lock",
+  "scenario": "parent process holds an flock on migrate.lock for 500ms, then releases it before the mock-provider run can proceed",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}
