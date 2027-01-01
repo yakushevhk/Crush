@@ -19,6 +19,7 @@ pub enum AgentEvent {
     Usage { prompt_tokens: u64, completion_tokens: u64 },
     ToolInputStart { id: str, name: str },
     ToolStart { id: str, name: str, arguments_json: str },
+    ToolExecutionStart { id: str },
     ToolProgress { id: str, output: str },
     ToolEnd { id: str, name: str, content: str, is_error: bool, metadata_json: str },
     JobReport { shell_id: str, label: str, output: str, failed: bool },

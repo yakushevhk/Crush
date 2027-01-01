@@ -53,6 +53,7 @@ pub enum TuiShellMsg {
     PermissionPrompt { session_id: str = "", worker_index: u64 = 0, tool: str, detail: str, description: str, session_program: str, danger: str, arguments_json: str },
     ToolInputStart { session_id: str = "", id: str, name: str },
     ToolStart { session_id: str = "", id: str, name: str, arguments_json: str },
+    ToolExecutionStart { session_id: str = "", id: str },
     ToolProgress { session_id: str = "", id: str, output: str },
     ToolEnd { session_id: str = "", id: str, name: str, content: str, is_error: bool, metadata_json: str },
     NestedToolStart { session_id: str = "", parent_id: str, id: str, name: str, arguments_json: str },
@@ -9103,6 +9104,7 @@ priv fn tui_shell_msg_event_session(msg: view TuiShellMsg) -> str {
         .PermissionPrompt { session_id, .. } => session_id.clone(),
         .ToolInputStart { session_id, .. } => session_id.clone(),
         .ToolStart { session_id, .. } => session_id.clone(),
+        .ToolExecutionStart { session_id, .. } => session_id.clone(),
         .ToolProgress { session_id, .. } => session_id.clone(),
         .ToolEnd { session_id, .. } => session_id.clone(),
         .NestedToolStart { session_id, .. } => session_id.clone(),
@@ -9319,6 +9321,18 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             state.tool_running = name != "agentic_fetch" && name != "agent"
             .Redraw
             }
+        },
+        .ToolExecutionStart { id } => {
+            let now_ns = std.time.wall_ns()
+            for index in 0u64..state.hidden_tools.len() {
+                if state.hidden_tools[index].session_id == event_session_id && state.hidden_tools[index].id == id && !state.hidden_tools[index].finished {
+                    state.hidden_tools[index].started_ns = now_ns
+                }
+            }
+            if state.active_tool_call_id == id {
+                state.active_tool_started_ns = now_ns
+            }
+            .None
         },
         .ToolProgress { id, output } => {
             if tui_event_is_hidden(state, event_session_id) { return .None }
@@ -11535,6 +11549,7 @@ priv fn agent_event_to_forwarded(move ev: agent_events.AgentEvent, event_session
         .Warning { text } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.Warning { session_id: event_session.clone(), text: move text } },
         .ToolInputStart { id, name } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolInputStart { session_id: event_session.clone(), id: move id, name: move name } },
         .ToolStart { id, name, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolStart { session_id: event_session.clone(), id: move id, name: move name, arguments_json: move arguments_json } },
+        .ToolExecutionStart { id } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolExecutionStart { session_id: event_session.clone(), id: move id } },
         .ToolProgress { id, output } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolProgress { session_id: event_session.clone(), id: move id, output: move output } },
         .ToolEnd { id, name, content, is_error, metadata_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolEnd { session_id: event_session.clone(), id: move id, name: move name, content: move content, is_error, metadata_json: move metadata_json } },
         .JobReport { shell_id, label, output, failed } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.JobReport { session_id: event_session.clone(), shell_id: move shell_id, label: move label, output: move output, failed } },

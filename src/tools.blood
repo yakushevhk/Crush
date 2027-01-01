@@ -5441,6 +5441,9 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
     if file_path_field(args) is .Some(path) {
         if protected_path(path) { return err("refusing protected credential path: $path") }
     }
+    if bridge.events is .Some(sink) {
+        let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolExecutionStart { id: tool_call_id.clone() })
+    }
     let tool_started_unix_ms = std.time.wall_ns() / 1_000_000
     let result = match name {
         "view" => {
