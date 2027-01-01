@@ -9253,6 +9253,31 @@ priv fn param_with_added_cwd(param: str, cwd: str) -> str {
     out
 }
 
+/// Apply upstream's wall-clock endpoint-snapped duration to a foreground
+/// tool interrupted by turn cancellation. Cancellation bypasses the normal
+/// ToolEnd path, but upstream still preserves the elapsed label once it
+/// reaches the same two-second display threshold.
+priv fn apply_interrupted_tool_duration(mut state: TuiShellState) needs { std.sys.Clock } {
+    if state.active_tool_started_ns <= 0 || state.active_tool_marker_line >= state.lines.len() { return }
+    let elapsed_seconds = wall_truncated_elapsed_seconds(state.active_tool_started_ns)
+    if elapsed_seconds < 2u64 { return }
+    let duration = format_go_duration_seconds(elapsed_seconds)
+    if state.lines[state.active_tool_marker_line].starts_with("┃TOOLBASH┃") {
+        let description = state.lines[state.active_tool_marker_line][14u64..state.lines[state.active_tool_marker_line].len()].clone()
+        if description.ends_with(")") && (try description.rfind(" (took=")) is .Ok(took_at) {
+            description = description[..took_at].clone()
+        }
+        description.push(" (took=$duration)")
+        state.lines[state.active_tool_marker_line] = "┃TOOLBASH┃$description"
+    } else if state.lines[state.active_tool_marker_line].starts_with("┃TOOLPEND┃") {
+        let parts = state.lines[state.active_tool_marker_line].split("┃")
+        if parts.len() > 3u64 {
+            let param = param_with_added_took(param_without_took(parts[3]), duration)
+            state.lines[state.active_tool_marker_line] = "┃TOOLPEND┃${parts[2]}┃$param"
+        }
+    }
+}
+
 priv fn finish_active_tool_line(mut state: TuiShellState, marker: str, replacement: Vec<str>, metadata_json: str = "") {
     if state.active_tool_marker_line >= state.lines.len() { return }
     let current = state.lines[state.active_tool_marker_line].clone()
@@ -9922,6 +9947,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             let cancelling_turn = cancelled || (failed && state.cancel_requested)
             let had_active_tool_call = !state.active_tool_call_id.is_empty()
             if cancelling_turn && had_active_tool_call {
+                apply_interrupted_tool_duration(mut state)
                 finish_active_tool_line(mut state, "┃TOOLINT┃", ["┃TOOLWARN┃Tool call interrupted."])
             }
             let was_cancelled = cancelling_turn
@@ -12029,6 +12055,7 @@ priv fn tui_job_report_watcher(data_dir: str, control: std.sync.Channel<bool>, i
         if stopped { break }
         std.sys.Clock.sleep(std.time.millis(100))
         let _ = tools.reap_terminal_detached_job_leaders(data_dir)
+        let _ = tools.reap_detached_hook_leaders(data_dir)
         for key in completed_background_job_keys(data_dir) {
             if known.contains(key) { continue }
             known.push(key.clone())

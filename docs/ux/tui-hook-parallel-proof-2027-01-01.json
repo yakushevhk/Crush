@@ -1,5 +1,5 @@
 {
-  "blood_sha256": "5b7b0309c2318c1b7e7cdb707e04d80c0ee78338845d7cf59bc2f1aa5853105a",
+  "blood_sha256": "22d26c930b9c37fe520c00109c16ad55a8f454e1437e78c8d89a8b115e19ace6",
   "comparisons": {
     "bash_after_pre_hooks_blood": true,
     "bash_after_pre_hooks_upstream": true,
@@ -83,67 +83,67 @@
   "hook_events": {
     "blood": [
       {
-        "end": 1798797912.4919791,
-        "event": "pre-beta",
-        "start": 1798797911.337883
-      },
-      {
-        "end": 1798797912.5116076,
+        "end": 1798799246.4040651,
         "event": "pre-alpha",
-        "start": 1798797911.3558037
+        "start": 1798799245.2482648
       },
       {
-        "end": 1798797912.5544229,
+        "end": 1798799246.4060962,
+        "event": "pre-beta",
+        "start": 1798799245.2502644
+      },
+      {
+        "end": 1798799246.4350224,
         "event": "bash",
-        "start": 1798797912.5544214
+        "start": 1798799246.4350212
       },
       {
-        "end": 1798797913.8076713,
+        "end": 1798799247.6906643,
         "event": "post",
-        "start": 1798797912.6526241
+        "start": 1798799246.535261
       }
     ],
     "upstream": [
       {
-        "end": 1798797909.4900978,
+        "end": 1798799243.4070096,
         "event": "pre-beta",
-        "start": 1798797908.334289
+        "start": 1798799242.251196
       },
       {
-        "end": 1798797909.4948838,
+        "end": 1798799243.4156961,
         "event": "pre-alpha",
-        "start": 1798797908.3388543
+        "start": 1798799242.2601733
       },
       {
-        "end": 1798797909.5716069,
+        "end": 1798799243.4459383,
         "event": "bash",
-        "start": 1798797909.5716054
+        "start": 1798799243.4459372
       },
       {
-        "end": 1798797910.75269,
+        "end": 1798799244.6276941,
         "event": "post",
-        "start": 1798797909.5975878
+        "start": 1798799243.4725087
       }
     ]
   },
   "hook_metrics": {
     "blood": {
-      "bash_after_pre_hooks": 0.042813777923583984,
-      "bash_duration": 1.430511474609375e-06,
-      "post_duration": 1.1550471782684326,
-      "pre-alpha_duration": 1.155803918838501,
-      "pre-beta_duration": 1.1540961265563965,
-      "pre_overlap": 1.1361753940582275,
-      "pre_span": 1.17372465133667
+      "bash_after_pre_hooks": 0.028924942016601562,
+      "bash_duration": 1.1920928955078125e-06,
+      "post_duration": 1.1554033756256104,
+      "pre-alpha_duration": 1.1558003425598145,
+      "pre-beta_duration": 1.1558318138122559,
+      "pre_overlap": 1.1538007259368896,
+      "pre_span": 1.1578314304351807
     },
     "upstream": {
-      "bash_after_pre_hooks": 0.0767216682434082,
-      "bash_duration": 1.430511474609375e-06,
-      "post_duration": 1.155102252960205,
-      "pre-alpha_duration": 1.156029462814331,
-      "pre-beta_duration": 1.155808687210083,
-      "pre_overlap": 1.1512434482574463,
-      "pre_span": 1.1605947017669678
+      "bash_after_pre_hooks": 0.030241012573242188,
+      "bash_duration": 1.1920928955078125e-06,
+      "post_duration": 1.1551854610443115,
+      "pre-alpha_duration": 1.1555228233337402,
+      "pre-beta_duration": 1.1558136940002441,
+      "pre_overlap": 1.146836280822754,
+      "pre_span": 1.1645002365112305
     }
   },
   "method": "Paired real tmux sessions at 100x30 use one deterministic loopback provider. A safe bash command itself exits immediately, while two distinct matching PreToolUse hooks and one PostToolUse hook each sleep about 1.15 seconds and record timestamps. A duplicate PreToolUse command is configured to verify upstream command deduplication. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized; hook overlap and sleep windows are verified structurally rather than as equal wall-clock measurements because the paired sides run sequentially.",

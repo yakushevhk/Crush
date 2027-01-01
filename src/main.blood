@@ -194,7 +194,7 @@ priv fn schema_cmd() -> u8 needs { std.sys.Stdio } {
     }
 }
 
-priv fn fire_interactive_session_end(options: RunOptions) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+priv fn fire_interactive_session_end(options: RunOptions) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock } {
     let root = effective_root(options.flag_cwd)
     let maybe_cfg: Option<config.CrushConfig> = try { config.load_project_config(root)? }
     if maybe_cfg is .Some(cfg) {

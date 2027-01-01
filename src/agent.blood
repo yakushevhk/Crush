@@ -718,6 +718,7 @@ priv struct RunningHookProcess {
     hook: config.HookConfig = config.HookConfig {},
     exec: HookExecution = HookExecution {},
     child: Option<std.sys.IoChild> = .None,
+    pid: u32 = 0u32,
     failure: HookDecision = HookDecision {},
     failed: bool = false,
 }
@@ -743,7 +744,8 @@ priv fn start_hook_process(exec: view HookExecution) -> RunningHookProcess needs
             return RunningHookProcess { failed: true, failure: hook_failure(exec) }
         }
         child.close_stdin()
-        RunningHookProcess { child: .Some(child) }
+        let pid = child.pid()
+        RunningHookProcess { child: .Some(child), pid }
     } catch {
         std.sys.IoError { .. } => RunningHookProcess { failed: true, failure: hook_failure(exec) },
     }
@@ -935,10 +937,44 @@ priv fn merge_hook_metadata(existing_json: str, pre: view PreToolHookOutcome, po
     merged
 }
 
+/// Record a detached hook shell leader for the long-lived TUI reaper. The
+/// cancel file lives directly in the UI data directory; hook markers stay
+/// beside it and contain no user-controlled path components.
+priv fn register_detached_hook(cancel_file: view str, pid: u32) -> bool needs { std.sys.Fs } {
+    if pid == 0u32 { return false }
+    let data_dir = std.path.parent(cancel_file) ?? ""
+    if data_dir.is_empty() { return false }
+    let root = std.path.join(data_dir, "hook-reapers")
+    try {
+        std.sys.Fs.make_dir_all(root)?
+        std.sys.write_text(std.path.join(root, "$pid"), "$pid\n")?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+/// Send SIGINT to a hook process group, matching upstream cancellation's
+/// graceful first step. The direct child leads its own process group; a
+/// negative PID targets every shell descendant rather than only the leader.
+priv fn interrupt_hook_process_group(pid: u32) needs { std.sys.ProcSys } {
+    if pid == 0u32 || std.os.target() is .Windows || std.os.target() is .Wasm { return }
+    let target = 0 - pid.to_i32()
+    let _rc = try {
+        std.sys.ProcSys.send_signal(target, std.os.SIGINT)?
+    } catch {
+        std.os.Errno { .. } => 0i32,
+    }
+}
+
 /// Close one hook child while watching the interactive turn's cancellation
 /// file. Short wait slices drain hook output without deadlocking a verbose
-/// child; cancellation aborts and reaps the whole hook process group.
-priv fn close_hook_process(move child_process: std.sys.IoChild, exec: view HookExecution, cancel_file: view str) -> HookDecision needs { std.sys.Fs, std.sys.Process } {
+/// child. Cancellation first SIGINTs every hook process group in the batch
+/// and shares one upstream one-second abandon deadline across config-order
+/// aggregation. A stubborn survivor is detached at that boundary; an
+/// independent watchdog performs the remaining upstream SIGINT-to-SIGKILL
+/// escalation, and the TUI reaps the direct leader asynchronously.
+priv fn close_hook_process(move child_process: std.sys.IoChild, exec: view HookExecution, cancel_file: view str, all_pids: view Vec<u32>, mut cancel_started_ns: u64) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock } {
     if !cancel_file.is_empty() {
         loop {
             let wait_result = try {
@@ -949,10 +985,37 @@ priv fn close_hook_process(move child_process: std.sys.IoChild, exec: view HookE
                     return hook_close_failure(exec, kind)
                 },
             }
-            if wait_result.is_some() { break }
-            if (try { std.sys.Fs.exists(cancel_file)? } catch { std.sys.IoError { .. } => false }) {
-                child_process.abort()
+            if wait_result.is_some() {
+                if cancel_started_ns == 0u64 { break }
+                let _closed = try {
+                    child_process.close_exit()?
+                } catch {
+                    std.sys.IoError { .. } => std.sys.Exit.Unknown,
+                }
                 return hook_failure(exec, "cancelled")
+            }
+            if (try { std.sys.Fs.exists(cancel_file)? } catch { std.sys.IoError { .. } => false }) {
+                let now = std.sys.Clock.now()
+                if cancel_started_ns == 0u64 {
+                    cancel_started_ns = now
+                    for pid in all_pids {
+                        interrupt_hook_process_group(pid)
+                        let _watchdog = tools.spawn_cancel_escalation_watchdog(pid.to_i64())
+                    }
+                }
+                if now >= cancel_started_ns + 1_000_000_000u64 {
+                    let pid = child_process.pid()
+                    if register_detached_hook(cancel_file, pid) {
+                        let _detached = try {
+                            tools.detach_io_child(move child_process)?
+                        } catch {
+                            std.sys.IoError { .. } => 0u32,
+                        }
+                    } else {
+                        child_process.abort()
+                    }
+                    return hook_failure(exec, "cancelled")
+                }
             }
         }
     }
@@ -966,11 +1029,11 @@ priv fn close_hook_process(move child_process: std.sys.IoChild, exec: view HookE
 
 /// Spawn matching tool hooks concurrently, then aggregate their results in
 /// config order. Input rewrite patches shallow-merge in hook order. Hook
-/// cancellation interrupts in-progress process waits through drained polling;
-/// exact upstream abandon-after-one-second behavior for a process which
-/// survives cancellation, nested/hidden breadth, and durable process lifecycle
-/// remain open.
-priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+/// cancellation interrupts in-progress process waits through drained polling,
+/// SIGINTs the process group, abandons after one second, and uses an
+/// independent watchdog plus asynchronous leader reaping for upstream's
+/// two-second escalation lifecycle; nested/hidden breadth remains open.
+priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock } {
     let current_input = input.arguments_json.clone()
     let outcome = PreToolHookOutcome {}
     let seen_commands: Vec<str> = []
@@ -1014,6 +1077,13 @@ priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { st
 
     // All matching processes are already spawned. Closing in config order only
     // determines result aggregation order; it does not serialize execution.
+    // Cancellation still reaches every process group together and shares one
+    // abandon deadline, matching upstream's context cancellation fanout.
+    let hook_pids: Vec<u32> = []
+    for running in running_hooks {
+        hook_pids.push(running.pid)
+    }
+    let cancel_started_ns = 0u64
     for running in move running_hooks {
         let RunningHookProcess { hook, exec, child, failure, failed } = move running
         let decision = match move child {
@@ -1022,7 +1092,7 @@ priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { st
                     child_process.abort()
                     failure
                 } else {
-                    close_hook_process(move child_process, exec, input.cancel_file)
+                    close_hook_process(move child_process, exec, input.cancel_file, hook_pids, mut cancel_started_ns)
                 }
             },
             .None => if failed { failure } else { hook_failure(exec) },
@@ -3190,7 +3260,7 @@ pub struct LifecycleHookInput {
 
 /// Run SessionStart/SessionEnd-style observer hooks. Their output decisions
 /// are intentionally ignored because these events are observational.
-pub fn run_lifecycle_hooks(input: LifecycleHookInput) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+pub fn run_lifecycle_hooks(input: LifecycleHookInput) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock } {
     if input.hooks.len() == 0 { return }
     let _ = run_tool_hooks(PreToolHookInput {
         hooks: input.hooks.clone(),
@@ -3211,7 +3281,7 @@ priv fn turn_hook_input(base: PreToolHookInput, event: str, hooks: Vec<config.Ho
     out
 }
 
-priv fn fire_turn_hooks(input: PreToolHookInput) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+priv fn fire_turn_hooks(input: PreToolHookInput) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock } {
     if input.hooks.len() == 0 { return }
     let _ = run_tool_hooks(input)
 }
@@ -3936,13 +4006,15 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
 test "turn hook payloads omit tool fields and include the assistant reply" {
     provide { std.sys.Host } {
         let path = "/tmp/crush-turn-hook-payload.json"
-        let outcome = run_tool_hooks(PreToolHookInput {
-            hooks: [config.HookConfig { command: "cat > /tmp/crush-turn-hook-payload.json" }],
-            event: "TurnEnd",
-            session_id: "s1",
-            root: "/tmp",
-            last_assistant_message: "done",
-        })
+        let outcome = provide { std.sys.ProcSys } {
+            run_tool_hooks(PreToolHookInput {
+                hooks: [config.HookConfig { command: "cat > /tmp/crush-turn-hook-payload.json" }],
+                event: "TurnEnd",
+                session_id: "s1",
+                root: "/tmp",
+                last_assistant_message: "done",
+            })
+        }
         assert outcome.deny_reason.is_empty()
         let payload = std.sys.Fs.read_text(path)?
         assert payload.contains("\"event\":\"TurnEnd\"")

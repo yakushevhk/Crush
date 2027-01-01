@@ -1,5 +1,5 @@
 {
-  "blood_sha256": "08b0117252087f2a234ccbc726b73353932e47f7ff4c88960e53991219615d23",
+  "blood_sha256": "22d26c930b9c37fe520c00109c16ad55a8f454e1437e78c8d89a8b115e19ace6",
   "comparisons": {
     "ack_after_cancel_blood": true,
     "ack_after_cancel_upstream": true,
@@ -123,11 +123,11 @@
         "env_tool": "bash",
         "event": "post-started",
         "payload": {
-          "cwd": "/tmp/hook-cancel-postfailure-proof-3o3zu1tb/project",
+          "cwd": "/tmp/hook-cancel-postfailure-proof-ewclgo8r/project",
           "error": "missing command",
           "event": "PostToolUseFailure",
           "hook_event_name": "PostToolUseFailure",
-          "session_id": "01a2d0bd-754e-7e75-8254-432fd3ddc7ff",
+          "session_id": "01a2d0c9-8091-73bc-b7e7-26156c7d2ae0",
           "tool_input": {
             "command": "",
             "description": "Postfailure-cancel hook tool"
@@ -135,7 +135,7 @@
           "tool_name": "bash",
           "tool_use_id": "hook-cancel-bash"
         },
-        "pid": 2417760
+        "pid": 2426990
       }
     ],
     "upstream": [
@@ -145,11 +145,11 @@
         "env_tool": "bash",
         "event": "post-started",
         "payload": {
-          "cwd": "/tmp/hook-cancel-postfailure-proof-3o3zu1tb/project",
+          "cwd": "/tmp/hook-cancel-postfailure-proof-ewclgo8r/project",
           "error": "missing command",
           "event": "PostToolUseFailure",
           "hook_event_name": "PostToolUseFailure",
-          "session_id": "61722ce0-7944-4e31-b383-ff07c6a22742",
+          "session_id": "da66f9e2-92da-452e-87c3-fb1e6e8b4327",
           "tool_input": {
             "command": "",
             "description": "Postfailure-cancel hook tool"
@@ -157,14 +157,14 @@
           "tool_name": "bash",
           "tool_use_id": "hook-cancel-bash"
         },
-        "pid": 2417701
+        "pid": 2426908
       }
     ]
   },
   "hook_payloads": {
     "blood": [
       {
-        "cwd": "/tmp/hook-cancel-postfailure-proof-3o3zu1tb/project",
+        "cwd": "/tmp/hook-cancel-postfailure-proof-ewclgo8r/project",
         "error": "missing command",
         "event": "PostToolUseFailure",
         "hook_event_name": "PostToolUseFailure",
@@ -179,7 +179,7 @@
     ],
     "upstream": [
       {
-        "cwd": "/tmp/hook-cancel-postfailure-proof-3o3zu1tb/project",
+        "cwd": "/tmp/hook-cancel-postfailure-proof-ewclgo8r/project",
         "error": "missing command",
         "event": "PostToolUseFailure",
         "hook_event_name": "PostToolUseFailure",
@@ -196,15 +196,15 @@
   "method": "Paired real tmux sessions at 100x30 use one deterministic loopback provider. An empty Bash call is followed by a sleeping PostToolUseFailure hook that records its payload/environment/PID then sleeps ten seconds. Escape is armed and confirmed while the hook is sleeping. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized; payload keys, environment, process lifetime, wires, cancellation latency, and terminal rows are verified exactly where deterministic.",
   "metrics": {
     "blood": {
-      "ack_wait_seconds": 0.0268131039920263,
-      "cancel_wait_seconds": 0.003276824951171875,
-      "post_pid": 2417760,
+      "ack_wait_seconds": 0.011764437978854403,
+      "cancel_wait_seconds": 0.0019373893737792969,
+      "post_pid": 2426990,
       "post_pid_alive_after": false
     },
     "upstream": {
-      "ack_wait_seconds": 0.017408482992323115,
-      "cancel_wait_seconds": 0.0021767616271972656,
-      "post_pid": 2417701,
+      "ack_wait_seconds": 0.020210527000017464,
+      "cancel_wait_seconds": 0.002279996871948242,
+      "post_pid": 2426908,
       "post_pid_alive_after": false
     }
   },

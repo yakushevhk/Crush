@@ -1,5 +1,5 @@
 {
-  "blood_sha256": "08b0117252087f2a234ccbc726b73353932e47f7ff4c88960e53991219615d23",
+  "blood_sha256": "22d26c930b9c37fe520c00109c16ad55a8f454e1437e78c8d89a8b115e19ace6",
   "comparisons": {
     "ack_after_cancel_blood": true,
     "ack_after_cancel_upstream": true,
@@ -121,10 +121,10 @@
         "env_tool": "bash",
         "event": "pre-started",
         "payload": {
-          "cwd": "/tmp/hook-cancel-allow-proof-fsjb9tj7/project",
+          "cwd": "/tmp/hook-cancel-allow-proof-4o8mq1ta/project",
           "event": "PreToolUse",
           "hook_event_name": "PreToolUse",
-          "session_id": "01a2d0ba-d1ac-7e3c-bc49-cdaacbde579e",
+          "session_id": "01a2d0c9-629a-7531-a287-ba4f00d34e95",
           "tool_input": {
             "command": "python3 hook_probe.py bash",
             "description": "Allow-cancel hook tool"
@@ -132,7 +132,7 @@
           "tool_name": "bash",
           "tool_use_id": "hook-cancel-bash"
         },
-        "pid": 2416296
+        "pid": 2426480
       }
     ],
     "upstream": [
@@ -142,10 +142,10 @@
         "env_tool": "bash",
         "event": "pre-started",
         "payload": {
-          "cwd": "/tmp/hook-cancel-allow-proof-fsjb9tj7/project",
+          "cwd": "/tmp/hook-cancel-allow-proof-4o8mq1ta/project",
           "event": "PreToolUse",
           "hook_event_name": "PreToolUse",
-          "session_id": "d1b23a70-b2fd-4a75-8200-1c57dbcaba10",
+          "session_id": "f14a4ce0-651a-4add-8a84-b6b1fce3d211",
           "tool_input": {
             "command": "python3 hook_probe.py bash",
             "description": "Allow-cancel hook tool"
@@ -153,14 +153,14 @@
           "tool_name": "bash",
           "tool_use_id": "hook-cancel-bash"
         },
-        "pid": 2416210
+        "pid": 2426404
       }
     ]
   },
   "hook_payloads": {
     "blood": [
       {
-        "cwd": "/tmp/hook-cancel-allow-proof-fsjb9tj7/project",
+        "cwd": "/tmp/hook-cancel-allow-proof-4o8mq1ta/project",
         "event": "PreToolUse",
         "hook_event_name": "PreToolUse",
         "session_id": "<session>",
@@ -174,7 +174,7 @@
     ],
     "upstream": [
       {
-        "cwd": "/tmp/hook-cancel-allow-proof-fsjb9tj7/project",
+        "cwd": "/tmp/hook-cancel-allow-proof-4o8mq1ta/project",
         "event": "PreToolUse",
         "hook_event_name": "PreToolUse",
         "session_id": "<session>",
@@ -190,19 +190,19 @@
   "method": "Paired real tmux sessions at 100x30 use one deterministic loopback provider. A safe bash call is gated by a fail-open PreToolUse hook that records its payload/environment/PID then sleeps ten seconds. Escape is armed and confirmed while the hook is sleeping. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized; payload keys, environment, process lifetime, wires, cancellation latency, and terminal rows are verified exactly where deterministic.",
   "metrics": {
     "blood": {
-      "ack_wait_seconds": 0.025479738978901878,
+      "ack_wait_seconds": 0.014084775000810623,
       "bash_pid": 0,
       "bash_pid_alive_after": false,
-      "cancel_wait_seconds": 0.04483738701674156,
-      "pre_pid": 2416296,
+      "cancel_wait_seconds": 0.036735511996084824,
+      "pre_pid": 2426480,
       "pre_pid_alive_after": false
     },
     "upstream": {
-      "ack_wait_seconds": 0.0189324599923566,
+      "ack_wait_seconds": 0.018922499992186204,
       "bash_pid": 0,
       "bash_pid_alive_after": false,
-      "cancel_wait_seconds": 0.07098016698728316,
-      "pre_pid": 2416210,
+      "cancel_wait_seconds": 0.07458114600740373,
+      "pre_pid": 2426404,
       "pre_pid_alive_after": false
     }
   },

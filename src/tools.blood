@@ -3817,7 +3817,7 @@ priv fn shell_quote_single(text: str) -> str {
     out
 }
 
-priv fn detach_io_child(move child: std.sys.IoChild) -> u32 needs { std.sys.Process } fails { std.sys.IoError } {
+pub fn detach_io_child(move child: std.sys.IoChild) -> u32 needs { std.sys.Process } fails { std.sys.IoError } {
     match std.sys.IoChild.detach(move child) {
         std.Result.Ok { value } => value,
         std.Result.Err { error: std.sys.IoDetachError { child: failed_child, error } } => {
@@ -4479,7 +4479,7 @@ priv fn wait_job_group_after_interrupt(pid: i64) -> bool needs { std.sys.ProcSys
 /// cleanup independently. A tiny detached helper reproduces that independent
 /// escalation without blocking the agent turn. The numeric pid is generated
 /// internally, never interpolated from user input.
-priv fn spawn_cancel_escalation_watchdog(pid: i64) -> bool needs { std.sys.Fs, std.sys.Process } {
+pub fn spawn_cancel_escalation_watchdog(pid: i64) -> bool needs { std.sys.Fs, std.sys.Process } {
     if pid <= 0i64 { return false }
     if std.os.target() is .Windows || std.os.target() is .Wasm { return true }
     let bash_present = try {
@@ -4508,6 +4508,48 @@ priv fn spawn_cancel_escalation_watchdog(pid: i64) -> bool needs { std.sys.Fs, s
     } catch {
         std.sys.IoError { .. } => false,
     }
+}
+
+/// Parse the numeric filename of one detached-hook reap marker. Non-numeric
+/// entries are foreign files and are ignored rather than interpreted.
+priv fn detached_hook_pid(name: str) -> i64 {
+    if name.is_empty() { return 0i64 }
+    let value = 0u64
+    for i in 0u64..name.len() {
+        let b = name.byte(i)
+        if b < 0x30u8 || b > 0x39u8 { return 0i64 }
+        value = value * 10u64 + (b - 0x30u8).to_u64()
+        if value > 2147483647u64 { return 0i64 }
+    }
+    value.to_i64()
+}
+
+/// Reap shell leaders for interactive hooks abandoned at upstream's
+/// one-second cancellation boundary. The independent escalation watchdog
+/// terminates their process group; this filesystem registry lets the
+/// long-lived TUI reap the direct child without blocking the canceled turn.
+pub fn reap_detached_hook_leaders(data_dir: str) -> u64 needs { std.sys.Fs, std.sys.ProcSys, std.sys.Clock } {
+    let root = std.path.join(data_dir, "hook-reapers")
+    if try { !std.sys.Fs.exists(root)? } catch { std.sys.IoError { .. } => true } { return 0u64 }
+    let files: Vec<str> = []
+    let scan_failed = try {
+        walk_files(root, ".", mut files, 0)?
+        false
+    } catch {
+        std.sys.IoError { .. } => true,
+        std.Malformed { .. } => true,
+    }
+    if scan_failed { return 0u64 }
+    let reaped = 0u64
+    for file in files {
+        let pid = detached_hook_pid(file)
+        if pid <= 0i64 { continue }
+        if wait_detached_job_pid(pid, 0u64) {
+            let _ = try { std.sys.Fs.remove(std.path.join(root, file))?; true } catch { std.sys.IoError { .. } => false }
+            reaped += 1u64
+        }
+    }
+    reaped
 }
 
 /// Reap detached job leaders whose wrapper state is already terminal or
