@@ -47,6 +47,7 @@ pub enum TuiShellMsg {
     PermissionPrompt { tool: str, detail: str, description: str, session_program: str, danger: str, arguments_json: str },
     ToolInputStart { id: str, name: str },
     ToolStart { id: str, name: str, arguments_json: str },
+    ToolProgress { id: str, output: str },
     ToolEnd { id: str, name: str, content: str, is_error: bool, metadata_json: str },
     NestedToolStart { parent_id: str, id: str, name: str, arguments_json: str },
     NestedToolEnd { parent_id: str, id: str, name: str, content: str, is_error: bool, metadata_json: str },
@@ -195,6 +196,7 @@ priv struct TuiShellState {
     active_tool_name: str = "",
     active_tool_arguments_json: str = "",
     active_tool_started_ns: i64 = 0,
+    active_tool_live_lines: u64 = 0,
     nested_tool_starts: Vec<NestedToolTiming> = [],
     finished_tool_durations: Vec<FinishedToolDuration> = [],
     compact_dialog_open: bool = false,
@@ -7918,6 +7920,52 @@ priv fn restore_nested_tool_rows(lines: Vec<str>, nested_rows: Vec<str>) -> Vec<
     out
 }
 
+priv fn normalize_live_output_content(content: str) -> str {
+    let normalized = tools.strip_ansi(content).replace("\r\n", "\n").replace("\t", "    ")
+    while normalized.len() > 0u64 && normalized.byte(0u64) == '\n' {
+        normalized = normalized[1u64..normalized.len()].clone()
+    }
+    while normalized.len() > 0u64 && normalized.byte(normalized.len() - 1u64) == '\n' {
+        normalized = normalized[..normalized.len() - 1u64].clone()
+    }
+    normalized
+}
+
+priv fn replace_active_live_output_lines(mut state: TuiShellState, output: str) {
+    if state.active_tool_marker_line >= state.lines.len() { return }
+    let wait_line = tool_wait_line(state.lines, state.active_tool_marker_line)
+    if wait_line >= state.lines.len() || wait_line < state.active_tool_live_lines { return }
+    let start = wait_line - state.active_tool_live_lines
+    let normalized = normalize_live_output_content(output)
+    let live_lines: Vec<str> = if normalized.is_empty() { [] } else { tool_output_sentinel_lines(normalized) }
+    if live_lines.len() > 0u64 { live_lines.push("") }
+    let end = start + state.active_tool_live_lines
+    let updated: Vec<str> = []
+    for index in 0u64..state.lines.len() {
+        if index == start {
+            for line in live_lines { updated.push(line.clone()) }
+        }
+        if index < start || index >= end { updated.push(state.lines[index].clone()) }
+    }
+    state.lines = updated
+    state.active_tool_live_lines = live_lines.len()
+    state.active_tool_wait_line = tool_wait_line(state.lines, state.active_tool_marker_line)
+}
+
+priv fn clear_active_live_output_lines(mut state: TuiShellState) {
+    if state.active_tool_live_lines == 0u64 { return }
+    let wait_line = tool_wait_line(state.lines, state.active_tool_marker_line)
+    if wait_line >= state.lines.len() || wait_line < state.active_tool_live_lines { return }
+    let start = wait_line - state.active_tool_live_lines
+    let updated: Vec<str> = []
+    for i in 0u64..state.lines.len() {
+        if i < start || i >= wait_line { updated.push(state.lines[i].clone()) }
+    }
+    state.lines = updated
+    state.active_tool_live_lines = 0u64
+    state.active_tool_wait_line = tool_wait_line(state.lines, state.active_tool_marker_line)
+}
+
 priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
     match msg {
         .AnimTick => {
@@ -8083,12 +8131,22 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             state.active_tool_started_ns = std.time.wall_ns()
             state.active_tool_marker_line = marker_line
             state.active_tool_wait_line = tool_wait_line(state.lines, marker_line)
+            state.active_tool_live_lines = 0u64
             state.tool_running = name != "agentic_fetch" && name != "agent"
             .Redraw
             }
         },
+        .ToolProgress { id, output } => {
+            if id == state.active_tool_call_id && state.tool_running {
+                replace_active_live_output_lines(mut state, output)
+                .Redraw
+            } else {
+                .None
+            }
+        },
         .ToolEnd { id, name, content, is_error, metadata_json } => {
             state.tool_running = false
+            clear_active_live_output_lines(mut state)
             if state.active_tool_call_id == id {
                 if state.active_tool_started_ns > 0 {
                     let elapsed_seconds = wall_truncated_elapsed_seconds(state.active_tool_started_ns)
@@ -9939,6 +9997,7 @@ priv fn agent_event_to_forwarded(move ev: agent_events.AgentEvent) -> ForwardedA
         .Warning { text } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.Warning { text: move text } },
         .ToolInputStart { id, name } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolInputStart { id: move id, name: move name } },
         .ToolStart { id, name, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolStart { id: move id, name: move name, arguments_json: move arguments_json } },
+        .ToolProgress { id, output } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolProgress { id: move id, output: move output } },
         .ToolEnd { id, name, content, is_error, metadata_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolEnd { id: move id, name: move name, content: move content, is_error, metadata_json: move metadata_json } },
         .NestedToolStart { parent_id, id, name, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.NestedToolStart { parent_id: move parent_id, id: move id, name: move name, arguments_json: move arguments_json } },
         .NestedToolEnd { parent_id, id, name, content, is_error, metadata_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.NestedToolEnd { parent_id: move parent_id, id: move id, name: move name, content: move content, is_error, metadata_json: move metadata_json } },

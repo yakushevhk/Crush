@@ -2874,7 +2874,7 @@ Use the $nested_readers $nested_noun to analyze this file." }
                         }
                     } else {
                         let tool_bridge = agent_events.AgentBridge.share(bridge)
-                        provide { std.sys.ProcSys } { tools.execute(call.function.name, effective_arguments, root, if input.agent_access == "fetch" || ((hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal") { "sysadmin" } else { mode }, allowed_commands, blocked_commands, safe_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, input.lsp_servers, move tool_bridge) }
+                        provide { std.sys.ProcSys } { tools.execute(call.function.name, effective_arguments, root, if input.agent_access == "fetch" || ((hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal") { "sysadmin" } else { mode }, allowed_commands, blocked_commands, safe_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, input.lsp_servers, call.id.clone(), move tool_bridge) }
                     }
                 } else {
                     if hook_outcome.halt {

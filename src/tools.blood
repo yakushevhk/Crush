@@ -4326,12 +4326,46 @@ priv fn cancel_file_requested(path: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
 }
 
+priv fn trim_end_crlf(text: str) -> str {
+    let out = text.clone()
+    while out.len() > 0u64 && (out.byte(out.len() - 1u64) == '\n' || out.byte(out.len() - 1u64) == '\r') {
+        out = out[..out.len() - 1u64].clone()
+    }
+    out
+}
+
+priv fn combine_progress_output(stdout: str, stderr: str) -> str {
+    let left = trim_end_crlf(stdout)
+    let right = trim_end_crlf(stderr)
+    if left.is_empty() { return right.clone() }
+    if right.is_empty() { return left.clone() }
+    "$left\n$right"
+}
+
+priv fn tail_progress_output(output: str) -> str {
+    if output.len() <= 65_536u64 { return output.clone() }
+    let tail = output[output.len() - 65_536u64..output.len()].clone()
+    if (try tail.find("\n")) is .Ok(newline_at) && newline_at + 1u64 < tail.len() {
+        return tail[newline_at + 1u64..tail.len()].clone()
+    }
+    let skip: u64 = 0
+    while skip < tail.len() && skip < 3u64 && (tail.byte(skip) & 0xc0u8) == 0x80u8 {
+        skip += 1u64
+    }
+    tail[skip..tail.len()].clone()
+}
+
+priv fn live_shell_progress_output(job_root: str, shell_id: str) -> str needs { std.sys.Fs } {
+    tail_progress_output(combine_progress_output(job_log_text(job_root, shell_id), job_error_text(job_root, shell_id)))
+}
+
 /// Run a shell through the same filesystem-backed job machinery used by
 /// explicit background jobs. Commands that finish before their threshold are
 /// returned synchronously; longer commands remain detached and report their
 /// shell_id. This intentionally mirrors upstream's default 60-second
 /// auto-background behavior.
-priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, auto_background_after: u64, timeout_ms: u64) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock } {
+priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, auto_background_after: u64, timeout_ms: u64, tool_call_id: str, move progress_bridge: agent_events.AgentBridge) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock } {
+    defer agent_events.AgentBridge.release(move progress_bridge)
     if input.command.trim().is_empty() { return err("command must not be empty") }
     if input.job_root.is_empty() { return run_shell(input.working_root, input.command, 120_000) }
     let id = next_job_id(input.job_root)
@@ -4340,6 +4374,7 @@ priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, au
     let threshold_ms = if run_in_background { 1_000 } else { (if auto_background_after == 0 { 60 } else { auto_background_after }) * 1_000 }
     let wait_limit_ms = if timeout_ms > 0 && timeout_ms < threshold_ms { timeout_ms } else { threshold_ms }
     let waited: u64 = 0
+    let last_progress = ""
     while waited < wait_limit_ms {
         if job_exit_text(input.job_root, id).is_some() { break }
         if cancel_file_requested(input.cancel_file) {
@@ -4348,6 +4383,15 @@ priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, au
         }
         std.sys.Clock.sleep(std.time.millis(100))
         waited += 100
+        if waited % 200u64 == 0u64 && !tool_call_id.is_empty() {
+            let progress = live_shell_progress_output(input.job_root, id)
+            if progress != last_progress {
+                last_progress = progress.clone()
+                if progress_bridge.events is .Some(sink) {
+                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolProgress { id: tool_call_id.clone(), output: redact_secrets(progress) })
+                }
+            }
+        }
     }
     if timeout_ms > 0 && waited >= timeout_ms && job_exit_text(input.job_root, id).is_none() {
         let _ = kill_background_job(input.job_root, id)
@@ -4734,8 +4778,7 @@ priv fn confirm_permission(name: str, args: std.json.Value) -> str needs { std.s
 /// Resolve one interactive permission prompt and persist exact session grants.
 /// Non-interactive calls and negative/EOF answers deny. This is the shared
 /// bootstrap prompt used by built-in and custom tools.
-priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Value, root: str, job_root: str, interactive: bool, bash_dangerous: bool, danger_reason: str, permission_snapshot_json: str, description_override: str, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
-    defer agent_events.AgentBridge.release(move bridge)
+priv fn interactive_permission_allowed_with_danger_view(name: str, args: std.json.Value, root: str, job_root: str, interactive: bool, bash_dangerous: bool, danger_reason: str, permission_snapshot_json: str, description_override: str, bridge: view agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     let grant_key = permission_key(name, args, root)
     if permission_granted(job_root, grant_key) { return true }
     if name == "bash" {
@@ -4774,6 +4817,11 @@ priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Val
     }
 }
 
+priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Value, root: str, job_root: str, interactive: bool, bash_dangerous: bool, danger_reason: str, permission_snapshot_json: str, description_override: str, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    defer agent_events.AgentBridge.release(move bridge)
+    interactive_permission_allowed_with_danger_view(name, args, root, job_root, interactive, bash_dangerous, danger_reason, permission_snapshot_json, description_override, bridge)
+}
+
 pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root: str, interactive: bool, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     interactive_permission_allowed_with_danger(name, args, "", job_root, interactive, false, "", "", "", move bridge)
 }
@@ -4785,7 +4833,8 @@ pub fn interactive_custom_permission_allowed(name: str, args: std.json.Value, jo
 }
 
 /// Execute one built-in tool call by name with a JSON object argument.
-pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, blocked_commands: Vec<str>, safe_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>, move bridge: agent_events.AgentBridge) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, http.Client } {
+pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, blocked_commands: Vec<str>, safe_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>, tool_call_id: str, move bridge: agent_events.AgentBridge) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, http.Client } {
+    defer agent_events.AgentBridge.release(move bridge)
     let cancel_file = bridge.cancel_file.clone()
     let saving_fetch = name == "fetch" && file_path_field(args).is_some()
     let outside_read_tool = (name == "view" || name == "ls") && file_path_field(args) is .Some(read_path) && (read_path.starts_with("/") || read_path == ".." || read_path.starts_with("../")) && !path_inside_project(root, read_path)
@@ -4817,20 +4866,11 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
             if interactive {
                 let permission_snapshot_json = if name == "write" || name == "edit" { permission_params_json(name, args, root) } else { "" }
                 let permission_name = if saving_fetch { "download" } else { name.clone() }
-                if !interactive_permission_allowed_with_danger(permission_name, args, root, job_root, interactive, bash_dangerous, danger_reason, permission_snapshot_json.clone(), "", move bridge) {
+                if !interactive_permission_allowed_with_danger_view(permission_name, args, root, job_root, interactive, bash_dangerous, danger_reason, permission_snapshot_json.clone(), "", bridge) {
                     return denied_file_tool_result(name, args, root, permission_snapshot_json)
                 }
-            } else {
-                // `crush run` has no user who can answer a prompt; upstream
-                // auto-approves the session rather than denying every mutating
-                // non-yolo tool outright.
-                agent_events.AgentBridge.release(move bridge)
             }
-        } else {
-            agent_events.AgentBridge.release(move bridge)
         }
-    } else {
-        agent_events.AgentBridge.release(move bridge)
     }
     if file_path_field(args) is .Some(path) {
         if protected_path(path) { return err("refusing protected credential path: $path") }
@@ -4940,7 +4980,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
                     runtime_command.push(command)
                 }
             }
-            run_shell_managed(BackgroundJobStart { working_root, command: runtime_command, description: string_field(args, "description") ?? "", job_root: job_root.clone(), cancel_file }, bool_field(args, "run_in_background") ?? false, u64_field(args, "auto_background_after") ?? 0, u64_field(args, "timeout_ms") ?? 0)
+            run_shell_managed(BackgroundJobStart { working_root, command: runtime_command, description: string_field(args, "description") ?? "", job_root: job_root.clone(), cancel_file }, bool_field(args, "run_in_background") ?? false, u64_field(args, "auto_background_after") ?? 0, u64_field(args, "timeout_ms") ?? 0, tool_call_id, move agent_events.AgentBridge.share(bridge))
         },
         "job_output" => background_job_output(job_root, string_field(args, "shell_id") ?? "", bool_field(args, "wait") ?? false),
         "job_kill" => kill_background_job(job_root, string_field(args, "shell_id") ?? ""),
@@ -5032,12 +5072,22 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
     result
 }
 
+test "bash live progress output combines trims and tails like upstream" {
+    assert combine_progress_output("one\r\n", "two\n") == "one\ntwo"
+    assert combine_progress_output("", "err\r\n") == "err"
+    assert combine_progress_output("out\n", "") == "out"
+    let long = ""
+    for _ in 0u64..65_536u64 { long.push("x") }
+    long.push("\ny")
+    assert tail_progress_output(long) == "y"
+}
+
 test "managed shell returns quick output synchronously" {
     provide { std.sys.Host, std.sys.ProcSys } {
         let root = "/tmp/crush-managed-shell-test"
         assert remove_tree_if_present(root)
         std.sys.Fs.make_dir_all(root)?
-        let result = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "printf quick", job_root: std.path.join(root, "jobs") }, false, 5, 0)
+        let result = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "printf quick", job_root: std.path.join(root, "jobs") }, false, 5, 0, "", agent_events.AgentBridge {})
         assert !result.is_error
         assert result.content.contains("quick")
     }
@@ -5048,7 +5098,7 @@ test "managed shell migrates slow commands to background" {
         let root = "/tmp/crush-managed-shell-bg-test"
         assert remove_tree_if_present(root)
         std.sys.Fs.make_dir_all(root)?
-        let result = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "sleep 2; printf done", job_root: std.path.join(root, "jobs") }, false, 1, 0)
+        let result = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "sleep 2; printf done", job_root: std.path.join(root, "jobs") }, false, 1, 0, "", agent_events.AgentBridge {})
         assert !result.is_error
         assert result.content.contains("moved to background")
         assert result.content.contains("Background shell ID:")
@@ -5061,7 +5111,7 @@ test "managed shell hard timeout terminates a process instead of backgrounding i
         let root = "/tmp/crush-managed-shell-timeout-test"
         assert remove_tree_if_present(root)
         std.sys.Fs.make_dir_all(root)?
-        let result = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "sleep 5", job_root: std.path.join(root, "jobs") }, false, 60, 200)
+        let result = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "sleep 5", job_root: std.path.join(root, "jobs") }, false, 60, 200, "", agent_events.AgentBridge {})
         assert result.is_error
         assert result.content.contains("timed out after 200 ms")
         assert result.content.contains("process group was terminated")
@@ -5321,13 +5371,13 @@ test "bash foreground output uses upstream cwd framing exit status and sequentia
         let jobs = std.path.join(root, "jobs")
         let _ = try { std.sys.Fs.remove_tree(root)?; true } catch { std.sys.IoError { .. } => false }
         std.sys.Fs.make_dir_all(jobs)?
-        let quick = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "printf quick", job_root: jobs.clone() }, false, 5, 0)
+        let quick = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "printf quick", job_root: jobs.clone() }, false, 5, 0, "", agent_events.AgentBridge {})
         assert quick.content == "quick\n\n<cwd>$root</cwd>"
-        let silent = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "true", job_root: jobs.clone() }, false, 5, 0)
+        let silent = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "true", job_root: jobs.clone() }, false, 5, 0, "", agent_events.AgentBridge {})
         assert silent.content == "no output"
-        let failed = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "exit 2", job_root: jobs.clone() }, false, 5, 0)
+        let failed = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "exit 2", job_root: jobs.clone() }, false, 5, 0, "", agent_events.AgentBridge {})
         assert failed.content == "\nExit code 2\n\n<cwd>$root</cwd>"
-        let background = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "sleep 3", job_root: jobs.clone() }, true, 5, 0)
+        let background = run_shell_managed(BackgroundJobStart { working_root: root.clone(), command: "sleep 3", job_root: jobs.clone() }, true, 5, 0, "", agent_events.AgentBridge {})
         assert background.content.starts_with("Background shell started with ID: 004\n\nUse job_output tool to view output or job_kill to terminate.")
         let killed = kill_background_job(jobs, "004")
         assert !killed.is_error
@@ -5572,12 +5622,12 @@ test "lsp restart reports one-shot lifecycle honestly" {
             provide { http.Client.Reactor(client_config) } {
             let missing_args = std.json.Value.parse(r#"{"name":"typescript"}"#)?
             let missing_bridge = agent_events.AgentBridge {}
-            let missing = execute("lsp_restart", missing_args, "", "yolo", [], [], [], [], "", false, [], move missing_bridge)
+            let missing = execute("lsp_restart", missing_args, "", "yolo", [], [], [], [], "", false, [], "", move missing_bridge)
             assert !missing.is_error
             assert missing.content == "LSP client 'typescript' is not running. It will be started again the next time a file it handles is used."
             let all_args = std.json.Value.parse(r#"{}"#)?
             let all_bridge = agent_events.AgentBridge {}
-            let all = execute("lsp_restart", all_args, "", "yolo", [], [], [], [], "", false, [], move all_bridge)
+            let all = execute("lsp_restart", all_args, "", "yolo", [], [], [], [], "", false, [], "", move all_bridge)
             assert all.content == "No LSP clients to restart. Servers that failed to start will be tried again on next use."
             }
         }
