@@ -1468,9 +1468,10 @@ $arg_prompt" }
                 let signal_text = try { std.sys.Fs.read_text(bridge.cancel_file)? } catch { std.sys.IoError { .. } => "0", std.Malformed { .. } => "0" }
                 let signal_number = parse_u64_text(signal_text.trim(), 0)
                 if signal_number > 0u64 && signal_number < 128u64 {
-                    if outcome_streamed {
-                        let _ = try { print_out("\n")?; true } catch { std.sys.IoError { .. } => false }
-                    }
+                    // Upstream's non-interactive output defer always terminates
+                    // stdout with one newline, even when cancellation arrives
+                    // before the first visible streamed byte.
+                    let _ = try { print_out("\n")?; true } catch { std.sys.IoError { .. } => false }
                     return (128u64 + signal_number).to_u8()
                 }
                 return 1

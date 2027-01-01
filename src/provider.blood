@@ -1811,8 +1811,39 @@ priv fn emit_stream_delta(delta: str, emit_text: bool, event_sink: Option<std.sy
     }
 }
 
+/// Read one streaming body chunk while preserving the configured 60-second
+/// logical idle ceiling. Provider transports use 20 ms idle slices when a
+/// cancellation file exists; resumable idle slice expiries are polled here so
+/// cancellation is prompt even before the first streamed chunk, while a real
+/// contiguous 60-second idle gap still fails with the transport's original
+/// timeout error.
+priv fn read_provider_body_chunk_cancellable(mut body: http.BodyHandle, cancel_file: str, mut last_data_ns: u64) -> Option<http.ClientBodyChunk>
+    needs { http.Client, std.sys.Clock, std.sys.Fs }
+    fails { http.ClientError }
+{
+    loop {
+        if provider_cancel_requested(cancel_file) { return .None }
+        match try http.Client.read_body(mut body, 16_384) {
+            .Ok(chunk) => {
+                if !chunk.data.is_empty() { last_data_ns = std.sys.Clock.now() }
+                return .Some(chunk)
+            },
+            .Err(err) => {
+                let resumable_idle = err is http.ClientError.Request { kind: http.RequestError.Timeout { phase: http.TimeoutPhase.Idle }, .. }
+                if resumable_idle && !cancel_file.is_empty() {
+                    let now = std.sys.Clock.now()
+                    if last_data_ns == 0u64 { last_data_ns = now }
+                    if now >= last_data_ns && now - last_data_ns >= 60_000_000_000u64 { fail err }
+                    continue
+                }
+                fail err
+            },
+        }
+    }
+}
+
 priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, persistence_sink: std.sync.Sink<agent_events.AgentEvent>, cancel_file: str, mut answer_state: AnswerPrintState) -> (ChatResponse, bool, bool)
-    needs { http.Client, std.sys.Stdio, std.sys.Fs }
+    needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
     let parser = http.SseParser.new()
@@ -1825,23 +1856,24 @@ priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_
     let saw_stop_reason = false
     let emitted_tool_input_ids: Vec<str> = []
     let eof = false
+    let last_data_ns = std.sys.Clock.now()
     while !eof {
-        if !cancel_file.is_empty() {
-            let cancelled = try { std.sys.Fs.exists(cancel_file)? } catch { std.sys.IoError { .. } => false }
-            if cancelled {
+        let chunk_read = match try read_provider_body_chunk_cancellable(mut body, cancel_file, mut last_data_ns) {
+            .Ok(value) => value,
+            .Err(err) => {
+                http.Client.close_body_quiet(move body)
+                fail err
+            },
+        }
+        let chunk = match move chunk_read {
+            .Some(value) => value,
+            .None => {
                 let partial_content = ""
                 if latest is .Some(response) && response.choices.len() > 0u64 && response.choices[0].message.content is .Some(text) {
                     partial_content = text.clone()
                 }
                 http.Client.close_body_quiet(move body)
                 fail ProviderError { message: "cancelled", status: 0, partial_content }
-            }
-        }
-        let chunk = match try http.Client.read_body(mut body, 16_384) {
-            .Ok(value) => value,
-            .Err(err) => {
-                http.Client.close_body_quiet(move body)
-                fail err
             },
         }
         if !chunk.data.is_empty() {
@@ -1973,10 +2005,12 @@ priv fn open_protocol_stream(selection: Selection, protocol: str, payload: str, 
     } else if !selection.api_key.is_empty() {
         bearer = .Some(selection.api_key.clone())
     }
+    let timeout = http.ClientTimeout.streaming()
+    if !cancel_file.is_empty() { timeout.idle_ms = 20u64 }
     let options = http.RequestOptions {
         bearer,
         headers,
-        timeout: .Some(http.ClientTimeout.streaming()),
+        timeout: .Some(timeout),
         max_response_bytes: .Some(PROVIDER_MAX_RESPONSE_BYTES),
     }
     let path = if protocol == "anthropic" { "/messages" } else { "/responses" }
@@ -2474,10 +2508,12 @@ pub fn complete_openai_streaming_live(selection: Selection, move request: ChatRe
     request.stream = true
     request.stream_options = .Some(ChatStreamOptions { include_usage: true })
     let headers = provider_headers(selection)
+    let timeout = http.ClientTimeout.streaming()
+    if !cancel_file.is_empty() { timeout.idle_ms = 20u64 }
     let options = http.RequestOptions {
         bearer: if selection.api_key.is_empty() { .None } else { .Some(selection.api_key.clone()) },
         headers,
-        timeout: .Some(http.ClientTimeout.streaming()),
+        timeout: .Some(timeout),
         max_response_bytes: .Some(PROVIDER_MAX_RESPONSE_BYTES),
     }
     let opened = open_provider_post(endpoint(selection.base_url, "/chat/completions"), encode_chat_payload(selection, request)?, options, cancel_file)?
@@ -2497,19 +2533,20 @@ pub fn complete_openai_streaming_live(selection: Selection, move request: ChatRe
     let model = ""
     let saw_event = false
     let eof = false
+    let last_data_ns = std.sys.Clock.now()
     while !eof {
-        if !cancel_file.is_empty() {
-            let cancelled = try { std.sys.Fs.exists(cancel_file)? } catch { std.sys.IoError { .. } => false }
-            if cancelled {
-                http.Client.close_body_quiet(move body)
-                fail ProviderError { message: "cancelled", status: 0 }
-            }
-        }
-        let chunk = match try http.Client.read_body(mut body, 16_384) {
+        let chunk_read = match try read_provider_body_chunk_cancellable(mut body, cancel_file, mut last_data_ns) {
             .Ok(value) => value,
             .Err(err) => {
                 http.Client.close_body_quiet(move body)
                 fail err
+            },
+        }
+        let chunk = match move chunk_read {
+            .Some(value) => value,
+            .None => {
+                http.Client.close_body_quiet(move body)
+                fail ProviderError { message: "cancelled", status: 0 }
             },
         }
         if chunk.data.len() > 0 {
