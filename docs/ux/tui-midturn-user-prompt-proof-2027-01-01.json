@@ -1,7 +1,7 @@
 {
   "blood": {
     "ack_seen": true,
-    "ack_wait_seconds": 0.002255272993352264,
+    "ack_wait_seconds": 0.0018645900127012283,
     "payloads": [
       {
         "max_tokens": 4096,
@@ -2150,7 +2150,7 @@
       }
     ]
   },
-  "blood_sha256": "31b91d0b0fdcb63833b95e5ed1b00afbe22f65569d2cf05753ad6e39c2363331",
+  "blood_sha256": "1821a37e72823661e41d46b5729b402085335cf96767517e0725233ea9f7f8ed",
   "comparisons": {
     "at_least_two_tool_payloads_blood": true,
     "at_least_two_tool_payloads_upstream": true,
@@ -2588,11 +2588,11 @@
     }
   },
   "scope_limitations": [
-    "Covers one visible non-empty user prompt with no attachments queued behind one safe foreground bash command at 80x30. Prompts submitted before the worker publishes a fresh session ID, RunID-bearing/noninteractive callers, hidden continuations, attachments, multiple prompts, broader report-interleaving cases, cancellation sequencing, queue clear races, folding across repeated autonomous steps, other sizes/themes, broader restored rendering, and pixel parity remain open."
+    "Covers one visible non-empty user prompt with no attachments queued behind one safe foreground bash command at 80x30. A dedicated pre-SessionStarted submission-race proof, RunID-bearing/noninteractive callers, hidden continuations, rich SessionAgentCall metadata (model/mode/host context), attachments, multiple prompts, broader report-interleaving cases, cancellation sequencing, queue clear races, folding across repeated autonomous steps, other sizes/themes, broader restored rendering, and pixel parity remain open."
   ],
   "upstream": {
     "ack_seen": true,
-    "ack_wait_seconds": 0.01074829397839494,
+    "ack_wait_seconds": 0.015507983014686033,
     "payloads": [
       {
         "max_tokens": 4096,

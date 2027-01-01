@@ -142,6 +142,17 @@ priv fn invalid_arguments_result() -> tools.ToolResult {
 }
 
 
+priv fn take_channel_queued_user_prompts(receiver: std.sync.Receiver<agent_events.QueuedUserPrompt>) -> Vec<agent_events.QueuedUserPrompt> {
+    let prompts: Vec<agent_events.QueuedUserPrompt> = []
+    loop {
+        match receiver.try_recv() {
+            .Ok(queued) => prompts.push(queued),
+            .Err(_) => break,
+        }
+    }
+    prompts
+}
+
 priv fn persisted_user_wire_content(message: session.Message) -> str {
     if !message.metadata_json.is_empty() {
         if (try std.json.Value.parse(message.metadata_json)) is .Ok(metadata) {
@@ -2626,16 +2637,18 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
         if input.depth == 0 && input.interactive && !input.session_id.is_empty() {
             // Upstream's insertQueued keeps user prompts ahead of queued job
             // reports and drains uncanceled calls together at the next step.
-            for queued in session.take_queued_user_prompts(input.data_dir, input.session_id) {
-                let folded_prompt = MIDTURN_USER_NOTE.clone()
-                folded_prompt.push(queued.prompt)
-                messages.push(provider.user_message(folded_prompt))
-                let metadata_json = "{\"crush_user_context\":"
-                metadata_json.push(std.json.encode(MIDTURN_USER_NOTE))
-                metadata_json.push("}")
-                events.push(TranscriptEvent { role: session.Role.User, content: queued.prompt.clone(), metadata_json })
-                if bridge.events is .Some(sink) {
-                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .QueuedPromptFolded { queue_id: queued.queue_id.clone(), prompt: queued.prompt.clone() })
+            if bridge.queued_user_prompts is .Some(queue_receiver) {
+                for queued in take_channel_queued_user_prompts(queue_receiver) {
+                    let folded_prompt = MIDTURN_USER_NOTE.clone()
+                    folded_prompt.push(queued.prompt)
+                    messages.push(provider.user_message(folded_prompt))
+                    let metadata_json = "{\"crush_user_context\":"
+                    metadata_json.push(std.json.encode(MIDTURN_USER_NOTE))
+                    metadata_json.push("}")
+                    events.push(TranscriptEvent { role: session.Role.User, content: queued.prompt.clone(), metadata_json })
+                    if bridge.events is .Some(sink) {
+                        let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .QueuedPromptFolded { queue_id: queued.queue_id.clone(), prompt: queued.prompt.clone() })
+                    }
                 }
             }
             let job_root = std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id)

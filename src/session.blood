@@ -177,100 +177,6 @@ pub fn append_message(store: Store, message: Message) needs { std.sys.Fs } fails
 
 
 
-/// One visible user prompt waiting behind a busy session turn. The fullscreen
-/// shell owns insertion; the in-process agent consumes these files at the next
-/// model step. This file handoff is Blood's current bootstrap for upstream's
-/// in-memory session queue.
-@derive(std.Eq, std.Show, std.Json)
-pub struct QueuedUserPrompt {
-    pub queue_id: str = "",
-    pub prompt: str = "",
-    pub queued_unix_ms: i64 = 0,
-}
-
-priv fn decimal_pad(value: u64, width: u64) -> str {
-    let out = "$value"
-    while out.len() < width {
-        out = "0$out"
-    }
-    out
-}
-
-priv fn queued_prompt_root(data_dir: str, session_id: str) -> str fails { std.Malformed } {
-    if !valid_id(session_id) { fail Malformed { at: 0 } }
-    std.path.join(std.path.join(data_dir, "queued_prompts"), session_id)
-}
-
-/// Queue one visible user prompt and return its stable queue ID. An empty
-/// return means the queue write failed; callers keep their in-memory fallback.
-pub fn queue_user_prompt(data_dir: str, session_id: str, prompt: str) -> str needs { std.sys.Fs, std.sys.Clock } {
-    if prompt.is_empty() { return "" }
-    let root = try { queued_prompt_root(data_dir, session_id)? } catch { std.Malformed { .. } => return "" }
-    if try { std.sys.Fs.make_dir_all(root)?; false } catch { std.sys.IoError { .. } => true } { return "" }
-    let stamp = decimal_pad(std.time.wall_ns().to_u64(), 20u64)
-    for index in 0u64..1000u64 {
-        let queue_id = "$stamp-${decimal_pad(index, 4u64)}"
-        let final_path = std.path.join(root, "$queue_id.json")
-        let exists = try { std.sys.Fs.exists(final_path)? } catch { std.sys.IoError { .. } => true }
-        if exists { continue }
-        let entry = QueuedUserPrompt { queue_id: queue_id.clone(), prompt: prompt.clone(), queued_unix_ms: now_unix_ms() }
-        let tmp_path = std.path.join(root, "$queue_id.tmp")
-        let wrote = try {
-            std.sys.write_text(tmp_path, std.json.encode(entry))?
-            std.sys.Fs.rename(tmp_path, final_path)?
-            true
-        } catch {
-            std.sys.IoError { .. } => false,
-        }
-        if wrote { return queue_id }
-        return ""
-    }
-    ""
-}
-
-/// Consume queued user prompts in submission order. Invalid or partially
-/// written entries are ignored; successfully decoded entries are removed so a
-/// later turn cannot fold them twice.
-pub fn take_queued_user_prompts(data_dir: str, session_id: str) -> Vec<QueuedUserPrompt> needs { std.sys.Fs } {
-    let root = try { queued_prompt_root(data_dir, session_id)? } catch { std.Malformed { .. } => return [] }
-    if try { !std.sys.Fs.exists(root)? } catch { std.sys.IoError { .. } => true } { return [] }
-    let names: Vec<str> = []
-    let entries = try { std.sys.Fs.list(root)? } catch { std.sys.IoError { .. } => return [] }
-    for entry in entries {
-        if entry.name.ends_with(".json") { names.push(entry.name.clone()) }
-    }
-    names.sort()
-    let prompts: Vec<QueuedUserPrompt> = []
-    for name in names {
-        let path = std.path.join(root, name)
-        let text = try { std.sys.Fs.read_text(path)? } catch {
-            std.sys.IoError { .. } => continue,
-            std.Malformed { .. } => continue,
-        }
-        let entry = try { std.json.decode<QueuedUserPrompt>(text)? } catch { std.json.Bad { .. } => QueuedUserPrompt {} }
-        if entry.queue_id.is_empty() || entry.prompt.is_empty() { continue }
-        let expected = "${entry.queue_id}.json"
-        if name != expected { continue }
-        let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
-        prompts.push(entry)
-    }
-    prompts
-}
-
-/// Remove one not-yet-consumed queued prompt. This is used when a queued prompt
-/// is dropped or falls back to starting its own turn after the active turn ends.
-pub fn remove_queued_user_prompt(data_dir: str, session_id: str, queue_id: str) -> bool needs { std.sys.Fs } {
-    if queue_id.is_empty() || !valid_id(queue_id) { return false }
-    let root = try { queued_prompt_root(data_dir, session_id)? } catch { std.Malformed { .. } => return false }
-    try {
-        std.sys.Fs.remove(std.path.join(root, "$queue_id.json"))?
-        true
-    } catch {
-        std.sys.IoError { .. } => false,
-    }
-}
-
-
 /// Persisted compaction bookkeeping stored in the checkpoint message metadata.
 /// Blood uses the original cut message id rather than a journal index because
 /// compaction checkpoints are appended after the verbatim tail they logically
@@ -533,28 +439,6 @@ test "compaction metadata decodes cut prompt tokens" {
 test "session timestamps format as UTC RFC3339" {
     assert rfc3339_unix_ms(0) == "1970-01-01T00:00:00Z"
     assert rfc3339_unix_ms(1_764_000_000_000) == "2025-11-24T16:00:00Z"
-}
-
-test "queued user prompts consume in submission order and remove explicitly" {
-    provide { std.sys.Host, std.os.Libc } {
-        let root = "/tmp/crush-session-queued-prompt-test"
-        defer { let _ = (try std.os.remove_all(root)).ok() }
-        let _ = (try std.os.remove_all(root)).ok()
-        let id = "01a2c766-7729-77eb-b71d-31708f862f21"
-        let first = queue_user_prompt(root, id, "first")
-        let second = queue_user_prompt(root, id, "second")
-        assert !first.is_empty()
-        assert !second.is_empty()
-        assert first != second
-        let taken = take_queued_user_prompts(root, id)
-        assert taken.len() == 2u64
-        assert taken[0].prompt == "first"
-        assert taken[1].prompt == "second"
-        assert take_queued_user_prompts(root, id).len() == 0u64
-        let third = queue_user_prompt(root, id, "third")
-        assert remove_queued_user_prompt(root, id, third)
-        assert take_queued_user_prompts(root, id).len() == 0u64
-    }
 }
 
 test "hash session ids display and resolve as upstream public identifiers" {

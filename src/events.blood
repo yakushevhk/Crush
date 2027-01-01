@@ -32,6 +32,15 @@ pub enum AgentEvent {
     Warning { text: str },
 }
 
+/// One visible user prompt waiting in the fullscreen shell's process-local
+/// interactive queue. The queue itself is a channel shared with the in-process
+/// agent worker; unlike session journal entries, these objects intentionally
+/// vanish when the process exits, matching upstream's in-memory queue lifecycle.
+pub struct QueuedUserPrompt {
+    pub queue_id: str = "",
+    pub prompt: str = "",
+}
+
 /// Process-local DuckDuckGo search throttle state. Upstream keeps this
 /// timestamp behind one process-wide mutex; interactive Crush shares this
 /// object across jobs through the agent bridge.
@@ -47,6 +56,7 @@ pub struct AgentBridge {
     pub permission_decisions: Option<std.sync.Receiver<PermissionDecision>> = .None,
     pub cancel_file: str = "",
     pub websearch_throttle: Option<std.sync.Shared<std.sync.Mutex<WebSearchThrottle>>> = .None,
+    pub queued_user_prompts: Option<std.sync.Receiver<QueuedUserPrompt>> = .None,
 }
 
 
@@ -59,13 +69,14 @@ pub fn AgentBridge.share(bridge: view AgentBridge) -> AgentBridge {
         permission_decisions: if bridge.permission_decisions is .Some(receiver) { .Some(receiver.share()) } else { .None },
         cancel_file: bridge.cancel_file.clone(),
         websearch_throttle: if bridge.websearch_throttle is .Some(throttle) { .Some(throttle.share()) } else { .None },
+        queued_user_prompts: if bridge.queued_user_prompts is .Some(receiver) { .Some(receiver.share()) } else { .None },
     }
 }
 
 /// Consume the agent-side bridge endpoints without closing the UI-side
 /// channel handles they were shared from.
 pub fn AgentBridge.release(move bridge: AgentBridge) {
-    let AgentBridge { events, permission_decisions, websearch_throttle, .. } = move bridge
+    let AgentBridge { events, permission_decisions, websearch_throttle, queued_user_prompts, .. } = move bridge
     match move events {
         .Some(sink) => std.sync.Sink.release<agent_events.AgentEvent>(move sink),
         .None => {},
@@ -76,6 +87,10 @@ pub fn AgentBridge.release(move bridge: AgentBridge) {
     }
     match move websearch_throttle {
         .Some(throttle) => std.sync.Shared.release_mutex<agent_events.WebSearchThrottle>(move throttle),
+        .None => {},
+    }
+    match move queued_user_prompts {
+        .Some(receiver) => std.sync.Receiver.release<agent_events.QueuedUserPrompt>(move receiver),
         .None => {},
     }
 }
