@@ -178,13 +178,14 @@ pub struct SqlMessageRead {
     pub model: Option<str>,
     pub provider: Option<str>,
     pub parts: str,
+    pub is_summary_message: i64,
 }
 
 /// Read a session's messages in the upstream sqlc ordering. created_at has
 /// one-second resolution in the upstream schema, so exact ties inherit the
 /// database's ordering behavior rather than a fabricated timestamp.
 pub fn list_upstream_messages_sql(session_id: str) -> Vec<SqlMessageRead> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT id, role, created_at, model, provider, parts FROM messages WHERE session_id = $session_id ORDER BY created_at ASC".query_as<SqlMessageRead>()?
+    sql"SELECT id, role, created_at, model, provider, parts, is_summary_message FROM messages WHERE session_id = $session_id ORDER BY created_at ASC".query_as<SqlMessageRead>()?
 }
 
 pub fn list_upstream_messages_store(store: Store, session_id: str) -> Vec<SqlMessageRead> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
@@ -292,7 +293,37 @@ pub fn sql_session_to_legacy_meta(row: SqlSession) -> Meta {
 /// authoritative-read slice for non-interactive resume; compaction metadata,
 /// rich replay parts, and process-wide service pooling remain open.
 pub fn open_upstream_session_row_store(store: Store, row: SqlSession) -> Opened needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed } {
-    let messages = sql_messages_to_legacy(row.id, list_upstream_messages_store(store, row.id)?)?
+    let sql_rows = list_upstream_messages_store(store, row.id)?
+    let messages = sql_messages_to_legacy(row.id, sql_rows)?
+    // Upstream marks every summary row in the messages table, but only the
+    // session's summary_message_id is active; superseded/abandoned summaries
+    // are filtered out. Present the active checkpoint as the user turn that
+    // carries it, matching upstream getSessionMessages/preparePrompt.
+    let active_summary = if row.summary_message_id is .Some(id) { id.clone() } else { "" }
+    if active_summary.is_empty() {
+        let scan = sql_rows.len()
+        while scan > 0u64 {
+            scan -= 1u64
+            if sql_rows[scan].is_summary_message != 0 {
+                active_summary = sql_rows[scan].id.clone()
+                break
+            }
+        }
+    }
+    if !active_summary.is_empty() {
+        for message in mut messages {
+            if message.id == active_summary {
+                message.role = Role.User
+                let metadata = r#"{"crush_compaction_checkpoint":true,"format":"blood-bootstrap-v1""#
+                if row.summary_cut_message_id is .Some(cut) && !cut.is_empty() {
+                    metadata.push(",\"cut_message_id\":")
+                    metadata.push(json_text_field(cut))
+                }
+                metadata.push("}")
+                message.metadata_json = metadata
+            }
+        }
+    }
     Opened { meta: sql_session_to_legacy_meta(row), messages }
 }
 
@@ -629,6 +660,33 @@ pub fn mirror_message_sql(message: Message) needs { sql.Db } fails { sql.Error }
     let changed = sql"UPDATE messages SET session_id = $session_id, role = $role, parts = $parts, model = $model, model_name = $model_name, provider = $provider, is_summary_message = $is_summary, updated_at = $updated_at, finished_at = $finished_at WHERE id = $id".exec()?
     if changed == 0 {
         let _ = sql"INSERT INTO messages (id, session_id, role, parts, model, model_name, provider, is_summary_message, created_at, updated_at, finished_at) VALUES ($id, $session_id, $role, $parts, $model, $model_name, $provider, $is_summary, $created_at, $updated_at, $finished_at)".exec()?
+    }
+    if is_summary {
+        // Upstream's SetSessionCheckpoint owns the active checkpoint pointer
+        // separately from the message row. Keep the same ownership shape here:
+        // a newly adopted checkpoint becomes active, the displaced active one
+        // moves to prev, and the next prompt estimate replaces completion
+        // usage until a real provider response arrives.
+        if get_upstream_session_sql(session_id)? is .Some(current) {
+            let metadata = compaction_metadata(message)
+            let cut_message_id: Option<str> = if metadata.cut_message_id.is_empty() { .None } else { .Some(metadata.cut_message_id.clone()) }
+            let prev_summary_message_id = current.prev_summary_message_id.clone()
+            let prev_summary_cut_message_id = current.prev_summary_cut_message_id.clone()
+            let displaced = false
+            if current.summary_message_id is .Some(existing) {
+                if existing != message.id {
+                    displaced = true
+                }
+            }
+            if displaced {
+                prev_summary_message_id = current.summary_message_id.clone()
+                prev_summary_cut_message_id = current.summary_cut_message_id.clone()
+            }
+            let prompt_tokens = if metadata.prompt_tokens > 0u64 { metadata.prompt_tokens.to_i64() } else { current.prompt_tokens }
+            let completion_tokens: i64 = 0
+            let checkpoint_id = message.id.clone()
+            let _ = sql"UPDATE sessions SET summary_message_id = $checkpoint_id, summary_cut_message_id = $cut_message_id, prev_summary_message_id = $prev_summary_message_id, prev_summary_cut_message_id = $prev_summary_cut_message_id, prompt_tokens = $prompt_tokens, completion_tokens = $completion_tokens WHERE id = $session_id".exec()?
+        }
     }
 }
 
