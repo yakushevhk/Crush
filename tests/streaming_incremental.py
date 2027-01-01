@@ -55,6 +55,7 @@ def body_for_path(path):
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     request_count = 0
+    model_first_write_at = None
 
     def log_message(self, *args):
         pass
@@ -74,6 +75,8 @@ class Handler(BaseHTTPRequestHandler):
         rest = body[split:].encode()
         self.wfile.write((format(len(first), "x") + "\r\n").encode() + first + b"\r\n")
         self.wfile.flush()
+        if count > 1:
+            type(self).model_first_write_at = time.monotonic()
         time.sleep(0.65 if count > 1 else 0.0)
         self.wfile.write((format(len(rest), "x") + "\r\n").encode() + rest + b"\r\n0\r\n\r\n")
         self.wfile.flush()
@@ -82,6 +85,7 @@ class Handler(BaseHTTPRequestHandler):
 def run_case(binary, provider_type):
     root = pathlib.Path(tempfile.mkdtemp(prefix="crush-stream-e2e-"))
     Handler.request_count = 0
+    Handler.model_first_write_at = None
     server = HTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
     project = root / "project"; data = root / "data"; project.mkdir(); data.mkdir()
@@ -114,9 +118,11 @@ def run_case(binary, provider_type):
     end_at = time.monotonic() - start
     server.shutdown(); server.server_close(); thread.join(3)
     stdout = collected.decode(errors="replace")
+    first_after_flush = None if first_at is None or Handler.model_first_write_at is None else (start + first_at) - Handler.model_first_write_at
     result = {
-        "passed": proc.returncode == 0 and first_at is not None and first_at < 0.45 and end_at > 0.55 and stdout == "hello\n" and not stderr,
+        "passed": proc.returncode == 0 and first_after_flush is not None and 0 <= first_after_flush < 0.35 and end_at > 0.55 and stdout == "hello\n" and not stderr,
         "first_stdout_seconds": first_at,
+        "first_stdout_after_first_chunk_seconds": first_after_flush,
         "exit_seconds": end_at,
         "stdout": stdout,
         "stderr": stderr,
