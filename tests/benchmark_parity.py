@@ -451,6 +451,20 @@ class BenchHandler(BaseHTTPRequestHandler):
                 self.write(base.sse_chunk({}, "tool_calls"))
                 self.write("data: [DONE]\n\n")
                 return
+            if text.startswith("toolhiddenseq") and not has_tool_result:
+                delay = type(self).tool_prompt_delays.get(text.strip(), 0)
+                if delay:
+                    time.sleep(delay)
+                self.send_headers()
+                self.write(base.sse_chunk({"role": "assistant"}))
+                args = json.dumps({"description": "benchmark hidden sequence one", "command": "sleep 2"})
+                first = {"id": "hiddencall_seqone", "type": "function", "index": 0, "function": {"name": "bash", "arguments": ""}}
+                self.write(base.sse_chunk({"tool_calls": [first]}))
+                piece = {"index": 0, "function": {"arguments": args}}
+                self.write(base.sse_chunk({"tool_calls": [piece]}))
+                self.write(base.sse_chunk({}, "tool_calls"))
+                self.write("data: [DONE]\n\n")
+                return
             if text.startswith("toolhidden") and not has_tool_result:
                 delay = type(self).tool_prompt_delays.get(text.strip(), 0)
                 if delay:
@@ -481,6 +495,18 @@ class BenchHandler(BaseHTTPRequestHandler):
                 self.write("data: [DONE]\n\n")
                 return
             if has_tool_result:
+                encoded_payload = json.dumps(payload)
+                if "hiddencall_seqone" in encoded_payload and "hiddencall_seqtwo" not in encoded_payload:
+                    self.send_headers()
+                    self.write(base.sse_chunk({"role": "assistant"}))
+                    args = json.dumps({"description": "benchmark hidden sequence two", "command": "sleep 6"})
+                    first = {"id": "hiddencall_seqtwo", "type": "function", "index": 0, "function": {"name": "bash", "arguments": ""}}
+                    self.write(base.sse_chunk({"tool_calls": [first]}))
+                    piece = {"index": 0, "function": {"arguments": args}}
+                    self.write(base.sse_chunk({"tool_calls": [piece]}))
+                    self.write(base.sse_chunk({}, "tool_calls"))
+                    self.write("data: [DONE]\n\n")
+                    return
                 token = "tool-final"
                 # Use the newest occurrence in the serialized transcript. Earlier
                 # turns remain embedded in the request history, so the first regex
@@ -489,7 +515,6 @@ class BenchHandler(BaseHTTPRequestHandler):
                 cancel_matches = re.findall(r"cancelcall_([A-Za-z0-9_-]+)", json.dumps(payload))
                 if cancel_matches:
                     token = "cancel-final-" + cancel_matches[-1]
-                encoded_payload = json.dumps(payload)
                 for hidden_suffix in ("alpha", "gamma"):
                     if f"hiddencall_sess{hidden_suffix}" in encoded_payload:
                         token = f"hidden-final-{hidden_suffix}"
@@ -507,6 +532,11 @@ class BenchHandler(BaseHTTPRequestHandler):
                     if delay:
                         time.sleep(delay)
                     token = "hidden-final-alpha"
+                if "hiddencall_seqtwo" in encoded_payload:
+                    delay = type(self).tool_prompt_delays.get("hidden-final-seq", 0)
+                    if delay:
+                        time.sleep(delay)
+                    token = "hidden-final-seq"
                 matches = re.findall(r"tool-complete-([A-Za-z0-9_-]+)", json.dumps(payload))
                 if matches:
                     token = "tool-final-" + matches[-1]
