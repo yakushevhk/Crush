@@ -8214,13 +8214,22 @@ priv fn tui_store_visible_tool(mut state: TuiShellState) {
     }
 }
 
-priv fn tui_restore_hidden_tool(mut state: TuiShellState, session_id: str) {
+priv fn tui_restore_hidden_tool(mut state: TuiShellState, session_id: str) needs { std.sys.Clock } {
     let restore_tools: Vec<TuiHiddenTool> = []
     for tool in state.hidden_tools {
         if tool.session_id == session_id { restore_tools.push(tool.clone()) }
     }
     if restore_tools.len() == 0u64 { return }
     let restore_count = restore_tools.len()
+    let parallel_restore = restore_count > 1u64
+    for tool in restore_tools {
+        if !tui_parallel_card_tool(tool.name) { parallel_restore = false }
+    }
+    let running_restore_id = ""
+    let running_restore_name = ""
+    let running_restore_arguments_json = ""
+    let running_restore_started_ns: i64 = 0
+    let running_restore_count = 0u64
     let restore_index = 0u64
     for hidden in restore_tools {
         restore_index += 1u64
@@ -8261,8 +8270,8 @@ priv fn tui_restore_hidden_tool(mut state: TuiShellState, session_id: str) {
                         if parts.len() > 3u64 {
                             let param = if parts.len() > 3u64 { parts[3].clone() } else { "" }
                             let duration = format_go_duration_seconds(elapsed_seconds)
-                            remember_finished_tool_duration(mut state, parts[2], param, duration)
-                            param.push(" (took=$duration)")
+                            remember_finished_tool_duration(mut state, parts[2], param.clone(), duration.clone())
+                            param = param_with_added_took(param, duration)
                             state.lines[state.active_tool_marker_line] = "┃TOOLPEND┃${parts[2]}┃$param"
                         }
                     } else if state.lines[state.active_tool_marker_line].starts_with("┃TOOLBASH┃") {
@@ -8277,12 +8286,65 @@ priv fn tui_restore_hidden_tool(mut state: TuiShellState, session_id: str) {
                 }
             }
             finish_active_tool_line(mut state, if is_error { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" }, tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: name, arguments_json, content, metadata_json, is_error }))
-            if is_last_restore { restore_animation_after_tool(mut state) }
+            if is_last_restore && !parallel_restore { restore_animation_after_tool(mut state) }
         } else {
             state.tool_running = name != "agentic_fetch" && name != "agent"
+            if parallel_restore {
+                running_restore_count += 1u64
+                if running_restore_id.is_empty() {
+                    running_restore_id = id.clone()
+                    running_restore_name = name.clone()
+                    running_restore_arguments_json = arguments_json.clone()
+                    running_restore_started_ns = started_ns
+                }
+                let elapsed_seconds = wall_truncated_elapsed_seconds(started_ns)
+                if elapsed_seconds >= 2u64 && state.active_tool_marker_line < state.lines.len() && state.lines[state.active_tool_marker_line].starts_with("┃TOOLPEND┃") {
+                    let parts = state.lines[state.active_tool_marker_line].split("┃")
+                    if parts.len() > 3u64 {
+                        let param = if parts.len() > 3u64 { parts[3].clone() } else { "" }
+                        let duration = format_go_duration_seconds(elapsed_seconds)
+                        state.lines[state.active_tool_marker_line] = "┃TOOLPEND┃${parts[2]}┃${param_with_added_took(param, duration)}"
+                    }
+                }
+            }
             if !tui_session_owns_turn_timer(state, session_id) && state.active_tool_wait_line < state.lines.len() && state.lines[state.active_tool_wait_line].starts_with("┃TOOLRUNNING┃") {
                 state.lines[state.active_tool_wait_line] = ""
             }
+        }
+    }
+    if parallel_restore {
+        let cleaned: Vec<str> = []
+        let clean_index = 0u64
+        while clean_index < state.lines.len() {
+            if state.lines[clean_index].starts_with("┃TOOLRUNNING┃") {
+                clean_index += 1u64
+                if clean_index < state.lines.len() && state.lines[clean_index].is_empty() { clean_index += 1u64 }
+                continue
+            }
+            cleaned.push(state.lines[clean_index].clone())
+            clean_index += 1u64
+        }
+        state.lines = cleaned
+        if !running_restore_id.is_empty() {
+            let running_line = state.lines.len()
+            tui_append_tool_running(mut state)
+            let marker_line = state.lines.len()
+            let expected_prefix = "┃TOOLPEND┃$running_restore_name┃"
+            for index in 0u64..state.lines.len() {
+                if state.lines[index].starts_with(expected_prefix) {
+                    marker_line = index
+                    break
+                }
+            }
+            state.active_tool_call_id = running_restore_id.clone()
+            state.active_tool_name = running_restore_name.clone()
+            state.active_tool_arguments_json = running_restore_arguments_json.clone()
+            state.active_tool_started_ns = running_restore_started_ns
+            state.active_tool_marker_line = marker_line
+            state.active_tool_wait_line = running_line
+            state.active_tool_live_lines = 0u64
+            state.tool_running = running_restore_name != "agentic_fetch" && running_restore_name != "agent"
+            state.visible_parallel_tool_count = running_restore_count
         }
     }
 }
