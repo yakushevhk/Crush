@@ -4146,6 +4146,7 @@ priv fn truncate_job_list_command(text: str) -> str {
 @derive(std.Eq, std.Show, std.Json)
 pub struct JobReportData {
     pub shell_id: str = "",
+    pub finished_unix_ms: i64 = 0,
     pub prompt: str = "",
     pub label: str = "",
     pub output: str = "",
@@ -4189,7 +4190,7 @@ $output_text"
     let prompt = "<job-report id=$quoted_id label=$quoted_label>
 $output
 </job-report>"
-    .Some(JobReportData { shell_id: shell_id.clone(), prompt, label, output, failed })
+    .Some(JobReportData { shell_id: shell_id.clone(), finished_unix_ms: job_completed_unix_ms(job_root, shell_id, meta.started_unix_ms), prompt, label, output, failed })
 }
 
 priv fn job_list_entry_json(meta: BackgroundJobMeta, running: bool, exit_code: i64) -> std.json.Value {
@@ -4312,7 +4313,11 @@ pub fn take_midturn_job_reports(job_root: str) -> Vec<JobReportData> needs { std
         let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
         reports.push(report)
     }
-    reports.sort_by(|a: JobReportData, b: JobReportData| -> std.Ordering { a.shell_id.cmp(b.shell_id) })
+    reports.sort_by(|a: JobReportData, b: JobReportData| -> std.Ordering {
+        let first = a.finished_unix_ms.cmp(b.finished_unix_ms)
+        if first != std.Ordering.Equal { return first }
+        a.shell_id.cmp(b.shell_id)
+    })
     reports
 }
 
@@ -6062,6 +6067,32 @@ test "lsp restart reports one-shot lifecycle honestly" {
             assert all.content == "No LSP clients to restart. Servers that failed to start will be tried again on next use."
             }
         }
+    }
+}
+
+
+test "midturn job reports consume in completion time order" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let root = "/tmp/crush-midturn-order-test"
+        assert remove_tree_if_present(root)
+        std.sys.Fs.make_dir_all(root)?
+        for pair in [("001", 1_798_771_284_466i64), ("002", 1_798_771_283_466i64)] {
+            let dir = std.path.join(root, pair.0)
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.write_text(std.path.join(dir, "background"), "1")?
+            std.sys.write_text(std.path.join(dir, "exit_code"), "0")?
+            std.sys.write_text(std.path.join(dir, "completed_unix_ms"), "${pair.1}")?
+            let meta = BackgroundJobMeta { shell_id: pair.0.clone(), pid: 1, command: "cmd", description: "desc", working_dir: root.clone(), started_unix_ms: 0 }
+            std.sys.write_text(std.path.join(dir, "meta.json"), std.json.encode(meta))?
+            let report = JobReportData { shell_id: pair.0.clone(), finished_unix_ms: pair.1, prompt: "prompt", label: "desc", output: "output", failed: false }
+            std.sys.write_text(std.path.join(dir, "midturn_report.json"), std.json.encode(report))?
+        }
+        let reports = take_midturn_job_reports(root)
+        assert reports.len() == 2u64
+        assert reports[0].shell_id == "002"
+        assert reports[1].shell_id == "001"
+        assert reports[0].finished_unix_ms == 1_798_771_283_466i64
+        assert remove_tree_if_present(root)
     }
 }
 
