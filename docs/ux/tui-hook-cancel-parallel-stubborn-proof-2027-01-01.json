@@ -123,12 +123,12 @@
         "env_command": "python3 hook_probe.py bash",
         "env_event": "PreToolUse",
         "env_tool": "bash",
-        "event": "alpha-started",
+        "event": "beta-started",
         "payload": {
-          "cwd": "/tmp/hook-cancel-parallel-stubborn-proof-baqqq9ve/project",
+          "cwd": "/tmp/hook-cancel-parallel-stubborn-proof-hl5f84w5/project",
           "event": "PreToolUse",
           "hook_event_name": "PreToolUse",
-          "session_id": "01a2d0c9-ca0a-754e-8251-8fc81c2899d6",
+          "session_id": "01a2d0cd-8948-7bc9-bda8-6ce65d06c248",
           "tool_input": {
             "command": "python3 hook_probe.py bash",
             "description": "Parallel stubborn cancel hook tool"
@@ -136,18 +136,18 @@
           "tool_name": "bash",
           "tool_use_id": "hook-cancel-bash"
         },
-        "pid": 2428159
+        "pid": 2433382
       },
       {
         "env_command": "python3 hook_probe.py bash",
         "env_event": "PreToolUse",
         "env_tool": "bash",
-        "event": "beta-started",
+        "event": "alpha-started",
         "payload": {
-          "cwd": "/tmp/hook-cancel-parallel-stubborn-proof-baqqq9ve/project",
+          "cwd": "/tmp/hook-cancel-parallel-stubborn-proof-hl5f84w5/project",
           "event": "PreToolUse",
           "hook_event_name": "PreToolUse",
-          "session_id": "01a2d0c9-ca0a-754e-8251-8fc81c2899d6",
+          "session_id": "01a2d0cd-8948-7bc9-bda8-6ce65d06c248",
           "tool_input": {
             "command": "python3 hook_probe.py bash",
             "description": "Parallel stubborn cancel hook tool"
@@ -155,7 +155,7 @@
           "tool_name": "bash",
           "tool_use_id": "hook-cancel-bash"
         },
-        "pid": 2428160
+        "pid": 2433381
       }
     ],
     "upstream": [
@@ -163,12 +163,12 @@
         "env_command": "python3 hook_probe.py bash",
         "env_event": "PreToolUse",
         "env_tool": "bash",
-        "event": "alpha-started",
+        "event": "beta-started",
         "payload": {
-          "cwd": "/tmp/hook-cancel-parallel-stubborn-proof-baqqq9ve/project",
+          "cwd": "/tmp/hook-cancel-parallel-stubborn-proof-hl5f84w5/project",
           "event": "PreToolUse",
           "hook_event_name": "PreToolUse",
-          "session_id": "18ab988a-f695-4020-afe8-e6215d12e921",
+          "session_id": "7eed3c4c-a877-43d7-8b9d-50c78d27f872",
           "tool_input": {
             "command": "python3 hook_probe.py bash",
             "description": "Parallel stubborn cancel hook tool"
@@ -176,18 +176,18 @@
           "tool_name": "bash",
           "tool_use_id": "hook-cancel-bash"
         },
-        "pid": 2427841
+        "pid": 2433061
       },
       {
         "env_command": "python3 hook_probe.py bash",
         "env_event": "PreToolUse",
         "env_tool": "bash",
-        "event": "beta-started",
+        "event": "alpha-started",
         "payload": {
-          "cwd": "/tmp/hook-cancel-parallel-stubborn-proof-baqqq9ve/project",
+          "cwd": "/tmp/hook-cancel-parallel-stubborn-proof-hl5f84w5/project",
           "event": "PreToolUse",
           "hook_event_name": "PreToolUse",
-          "session_id": "18ab988a-f695-4020-afe8-e6215d12e921",
+          "session_id": "7eed3c4c-a877-43d7-8b9d-50c78d27f872",
           "tool_input": {
             "command": "python3 hook_probe.py bash",
             "description": "Parallel stubborn cancel hook tool"
@@ -195,14 +195,14 @@
           "tool_name": "bash",
           "tool_use_id": "hook-cancel-bash"
         },
-        "pid": 2427842
+        "pid": 2433062
       }
     ]
   },
   "hook_payloads": {
     "blood": [
       {
-        "cwd": "/tmp/hook-cancel-parallel-stubborn-proof-baqqq9ve/project",
+        "cwd": "/tmp/hook-cancel-parallel-stubborn-proof-hl5f84w5/project",
         "event": "PreToolUse",
         "hook_event_name": "PreToolUse",
         "session_id": "<session>",
@@ -214,7 +214,7 @@
         "tool_use_id": "hook-cancel-bash"
       },
       {
-        "cwd": "/tmp/hook-cancel-parallel-stubborn-proof-baqqq9ve/project",
+        "cwd": "/tmp/hook-cancel-parallel-stubborn-proof-hl5f84w5/project",
         "event": "PreToolUse",
         "hook_event_name": "PreToolUse",
         "session_id": "<session>",
@@ -228,7 +228,7 @@
     ],
     "upstream": [
       {
-        "cwd": "/tmp/hook-cancel-parallel-stubborn-proof-baqqq9ve/project",
+        "cwd": "/tmp/hook-cancel-parallel-stubborn-proof-hl5f84w5/project",
         "event": "PreToolUse",
         "hook_event_name": "PreToolUse",
         "session_id": "<session>",
@@ -240,7 +240,7 @@
         "tool_use_id": "hook-cancel-bash"
       },
       {
-        "cwd": "/tmp/hook-cancel-parallel-stubborn-proof-baqqq9ve/project",
+        "cwd": "/tmp/hook-cancel-parallel-stubborn-proof-hl5f84w5/project",
         "event": "PreToolUse",
         "hook_event_name": "PreToolUse",
         "session_id": "<session>",
@@ -253,24 +253,24 @@
       }
     ]
   },
-  "method": "Paired real tmux sessions at 100x30 use one deterministic loopback provider. A safe bash call is gated by two parallel fail-closed PreToolUse hooks that ignore SIGINT, record payload/environment/PID, then sleep ten seconds. Escape is armed and confirmed after a deterministic extra second. The proof verifies one shared abandon boundary rather than two serialized waits, survivors at that boundary, escalation cleanup, exact interrupted durations, and asynchronous Blood leader reaping. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized; payload keys, environment, process lifetime, wires, cancellation latency, and terminal rows are verified exactly where deterministic.",
+  "method": "Paired real tmux sessions at 100x30 use one deterministic loopback provider. A safe bash call is gated by two parallel fail-closed PreToolUse hooks that ignore SIGINT, record payload/environment/PID, then sleep ten seconds. Escape is armed and confirmed after a deterministic two-second delay. The proof verifies one shared abandon boundary rather than two serialized waits, survivors at that boundary, escalation cleanup, exact interrupted durations, and asynchronous Blood leader reaping. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized; payload keys, environment, process lifetime, wires, cancellation latency, and terminal rows are verified exactly where deterministic.",
   "metrics": {
     "blood": {
-      "ack_wait_seconds": 0.015538795996690169,
-      "alpha_pid": 2428159,
+      "ack_wait_seconds": 0.019096690986771137,
+      "alpha_pid": 2433381,
       "alpha_pid_alive_after": false,
-      "beta_pid": 2428160,
+      "beta_pid": 2433382,
       "beta_pid_alive_after": false,
-      "cancel_wait_seconds": 1.0507665339973755,
+      "cancel_wait_seconds": 1.0379318690102082,
       "reaper_markers": []
     },
     "upstream": {
-      "ack_wait_seconds": 0.017600601975573227,
-      "alpha_pid": 2427841,
+      "ack_wait_seconds": 0.04150979302357882,
+      "alpha_pid": 2433062,
       "alpha_pid_alive_after": false,
-      "beta_pid": 2427842,
+      "beta_pid": 2433061,
       "beta_pid_alive_after": false,
-      "cancel_wait_seconds": 1.0652616140141618
+      "cancel_wait_seconds": 1.057188746985048
     }
   },
   "passed": true,

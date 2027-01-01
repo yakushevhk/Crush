@@ -88,7 +88,7 @@ def run_side(binary, side, project, root, out_dir, state):
             time.sleep(0.03)
         if not probe.read_text():
             raise RuntimeError(side + ' pre hook did not start')
-        time.sleep(1.25)
+        time.sleep(2.1)
         mid_raw = capture_sgr(session, out_dir / f'{side}-mid.sgr.txt')
         cancel_started = time.time()
         bp.send(session, 'Escape')
@@ -296,7 +296,7 @@ print(json.dumps({"context":"hook finished despite cancel"}, separators=(",", ":
     artifact = {
         'date': '2027-01-01',
         'purpose': 'Prove upstream cancellation of an in-progress PreToolUse hook, including process cleanup, parallel stubborn process abandonment and cleanup, no bash execution, no continuation, and responsive follow-up input, against exact upstream revision ' + UPSTREAM_SHA + '.',
-        'method': 'Paired real tmux sessions at 100x30 use one deterministic loopback provider. A safe bash call is gated by two parallel fail-closed PreToolUse hooks that ignore SIGINT, record payload/environment/PID, then sleep ten seconds. Escape is armed and confirmed after a deterministic extra second. The proof verifies one shared abandon boundary rather than two serialized waits, survivors at that boundary, escalation cleanup, exact interrupted durations, and asynchronous Blood leader reaping. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized; payload keys, environment, process lifetime, wires, cancellation latency, and terminal rows are verified exactly where deterministic.',
+        'method': 'Paired real tmux sessions at 100x30 use one deterministic loopback provider. A safe bash call is gated by two parallel fail-closed PreToolUse hooks that ignore SIGINT, record payload/environment/PID, then sleep ten seconds. Escape is armed and confirmed after a deterministic two-second delay. The proof verifies one shared abandon boundary rather than two serialized waits, survivors at that boundary, escalation cleanup, exact interrupted durations, and asynchronous Blood leader reaping. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized; payload keys, environment, process lifetime, wires, cancellation latency, and terminal rows are verified exactly where deterministic.',
         'scope_limitations': ['Covers one visible foreground bash call with two parallel sleeping fail-closed PreToolUse hooks at 100x30. It does not cover fail-open or post-hook cancellation variants separately, hooks that keep writing captured stdout/stderr after abandonment, nested or hidden hooks, restart persistence, narrow widths/themes, or pixel parity.'],
         'upstream_sha256': sha256(upstream_bin),
         'blood_sha256': sha256(blood_bin),

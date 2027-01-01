@@ -88,7 +88,7 @@ def run_side(binary, side, project, root, out_dir, state):
             time.sleep(0.03)
         if not probe.read_text():
             raise RuntimeError(side + ' pre hook did not start')
-        time.sleep(1.25)
+        time.sleep(2.1)
         mid_raw = capture_sgr(session, out_dir / f'{side}-mid.sgr.txt')
         cancel_started = time.time()
         bp.send(session, 'Escape')
@@ -283,7 +283,7 @@ print(json.dumps({"context":"hook finished despite cancel"}, separators=(",", ":
     artifact = {
         'date': '2027-01-01',
         'purpose': 'Strictly probe upstream cancellation of a stubborn in-progress PreToolUse hook, including the one-second abandon boundary, survivor lifetime before shell SIGKILL escalation, process cleanup, no bash execution, no continuation, and responsive follow-up input, against exact upstream revision ' + UPSTREAM_SHA + '.',
-        'method': 'Paired real tmux sessions at 100x30 use one deterministic loopback provider. A safe bash call is gated by a fail-closed PreToolUse hook that records its payload/environment/PID, ignores SIGINT, and then sleeps ten seconds. Escape is armed and confirmed while the hook is sleeping, after a deterministic extra second so the interrupted tool is firmly beyond the two-second duration-label threshold. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized; payload keys, environment, process lifetime, asynchronous leader reaping, wires, cancellation latency, and terminal rows are verified exactly where deterministic.',
+        'method': 'Paired real tmux sessions at 100x30 use one deterministic loopback provider. A safe bash call is gated by a fail-closed PreToolUse hook that records its payload/environment/PID, ignores SIGINT, and then sleeps ten seconds. Escape is armed and confirmed while the hook is sleeping, after a deterministic two-second delay so the interrupted tool is firmly beyond the two-second duration-label threshold. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized; payload keys, environment, process lifetime, asynchronous leader reaping, wires, cancellation latency, and terminal rows are verified exactly where deterministic.',
         'strict_status': 'PASS' if all(comparisons.values()) else 'FAIL/BLOCKED: upstream keeps the SIGINT-ignoring hook survivor alive at the one-second hook-abandon boundary and kills it through the detached two-second shell escalation; Blood currently reaches the same user-visible one-second cancellation but kills the survivor immediately at that boundary.',
         'scope_limitations': ['Covers one visible foreground bash call with one stubborn fail-closed PreToolUse hook at 100x30. It does not cover hooks that keep writing to captured stdout/stderr after the abandon boundary (Blood detaches and closes those parent pipe ends while upstream keeps draining them), parallel stubborn hooks, fail-open or post-hook variants, nested or hidden hooks, restart persistence, narrow widths/themes, or pixel parity.'],
         'upstream_sha256': sha256(upstream_bin),
