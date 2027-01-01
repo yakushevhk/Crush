@@ -946,8 +946,12 @@ priv fn transcript_follow_offset(state: TuiShellState, root_height: u16, termina
     let chrome_rows = if terminal_width >= 120u16 && root_rows >= 30u64 { 7u64 } else { 9u64 } + if state.plan_handoff_open && !state.plan_handoff_editing && terminal_width < 66u16 { 2u64 } else { 0u64 }
     let viewport_rows = if root_rows > chrome_rows { root_rows - chrome_rows } else { 1u64 }
     let visual_rows = 0u64
-    for line in state.lines {
-        visual_rows += transcript_visual_line_rows(line, transcript_width.to_u64())
+    let counted_lines = state.lines.len()
+    while counted_lines > 0u64 && state.lines[counted_lines - 1u64].is_empty() {
+        counted_lines -= 1u64
+    }
+    for index in 0u64..counted_lines {
+        visual_rows += transcript_visual_line_rows(state.lines[index], transcript_width.to_u64())
     }
     let follow_height = visual_rows + 2u64
     if follow_height <= viewport_rows { return 0u32 }
@@ -5186,15 +5190,25 @@ priv fn parse_decimal_u64_or(text: str, fallback: u64) -> u64 {
 }
 
 priv fn push_tool_truncation_row<Msg>(mut v: tui.View<Msg>, kind: str, hidden: str, terminal_width: u16, width_adjust: u64) {
-    let base_block_width = transcript_code_block_width(terminal_width)
+    let base_block_width = if kind == "output" {
+        let margin = if terminal_width >= 120u16 { 42u16 } else { 10u16 }
+        let fitted_width = if terminal_width > margin { (terminal_width - margin).to_u64() } else { terminal_width.to_u64() }
+        if fitted_width > 116u64 { 116u64 } else { fitted_width }
+    } else {
+        transcript_code_block_width(terminal_width)
+    }
     let block_width = if base_block_width > width_adjust { base_block_width - width_adjust } else { base_block_width }
-    let bg = if kind == "diff" { 236u8 } else { 235u8 }
+    let bg = if kind == "diff" || kind == "output" { 236u8 } else { 235u8 }
     let message = "… ($hidden lines hidden) [click or space to expand]"
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         v.span("    ", tui.Style {})
-        v.span("  ", diff_style(255i64, bg))
-        v.span(message, diff_style(102i64, bg))
-        let used = 2u64 + simple_display_width(message)
+        if kind == "output" {
+            v.span(message, diff_style(102i64, bg))
+        } else {
+            v.span("  ", diff_style(255i64, bg))
+            v.span(message, diff_style(102i64, bg))
+        }
+        let used = if kind == "output" { simple_display_width(message) } else { 2u64 + simple_display_width(message) }
         if block_width > used { v.span(repeat_piece(" ", block_width - used), diff_style(-1i64, bg)) }
     }
 }
@@ -7588,13 +7602,28 @@ priv fn tool_wait_line(lines: Vec<str>, marker_line: u64) -> u64 {
 }
 
 priv fn tool_output_sentinel_lines(content: str) -> Vec<str> {
+    plain_tool_output_sentinel_lines(content, false)
+}
+
+priv fn plain_tool_output_sentinel_lines(content: str, tail: bool) -> Vec<str> {
+    let normalized = normalize_live_output_content(content)
     let out: Vec<str> = []
-    if content.trim().is_empty() {
+    if normalized.is_empty() {
         out.push("┃TOOLOUT┃")
-    } else {
-        for line in content.trim_end().lines() {
-            out.push("┃TOOLOUT┃$line")
-        }
+        return out
+    }
+    let lines = normalized.lines()
+    let max_lines = if lines.len() > 11u64 { 10u64 } else { lines.len() }
+    let hidden = if lines.len() > max_lines { lines.len() - max_lines } else { 0u64 }
+    let first_visible = if tail && hidden > 0u64 { lines.len() - max_lines } else { 0u64 }
+    if tail && hidden > 0u64 {
+        out.push("┃TOOLTRUNC┃output┃$hidden")
+    }
+    for i in first_visible..(first_visible + max_lines) {
+        out.push("┃TOOLOUT┃${lines[i]}")
+    }
+    if !tail && hidden > 0u64 {
+        out.push("┃TOOLTRUNC┃output┃$hidden")
     }
     out
 }
@@ -7937,7 +7966,7 @@ priv fn replace_active_live_output_lines(mut state: TuiShellState, output: str) 
     if wait_line >= state.lines.len() || wait_line < state.active_tool_live_lines { return }
     let start = wait_line - state.active_tool_live_lines
     let normalized = normalize_live_output_content(output)
-    let live_lines: Vec<str> = if normalized.is_empty() { [] } else { tool_output_sentinel_lines(normalized) }
+    let live_lines: Vec<str> = if normalized.is_empty() { [] } else { plain_tool_output_sentinel_lines(normalized, true) }
     if live_lines.len() > 0u64 { live_lines.push("") }
     let end = start + state.active_tool_live_lines
     let updated: Vec<str> = []
@@ -13475,6 +13504,24 @@ test "permission shell command colors follow upstream bash syntax classes" {
     assert integer[6] == 49u8
     let terminated = shell_command_colors("echo 4;")
     assert terminated[5] == 251u8
+}
+
+test "plain tool output collapses live tail and final head like upstream" {
+    let content = ""
+    for i in 1u64..13u64 {
+        if i > 1u64 { content.push("\n") }
+        content.push("l$i")
+    }
+    let live = plain_tool_output_sentinel_lines(content, true)
+    assert live.len() == 11u64
+    assert live[0] == "┃TOOLTRUNC┃output┃2"
+    assert live[1] == "┃TOOLOUT┃l3"
+    assert live[10] == "┃TOOLOUT┃l12"
+    let final = plain_tool_output_sentinel_lines(content, false)
+    assert final.len() == 11u64
+    assert final[0] == "┃TOOLOUT┃l1"
+    assert final[9] == "┃TOOLOUT┃l10"
+    assert final[10] == "┃TOOLTRUNC┃output┃2"
 }
 
 test "bash no-output result is suppressed like upstream display output" {
