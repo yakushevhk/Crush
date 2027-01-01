@@ -3178,8 +3178,11 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                             allowed_tools: allowed_tools.clone(),
                             verbose,
                         }
+                        std.sync.Semaphore.acquire(parallel_permits, 1)
                         if std.sync.Sink.send<ParallelToolJob>(parallel_job_sink, move job) is .Ok {
                             parallel_count += 1u64
+                        } else {
+                            std.sync.Semaphore.release(parallel_permits, 1)
                         }
                     } else {
                         executions.push(execute_single_tool_call(input, call, request_specs, root, mode, allowed_commands, blocked_commands, safe_commands, allowed_write_paths, allowed_tools, verbose, bridge))

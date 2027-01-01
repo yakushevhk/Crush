@@ -2,8 +2,8 @@
   "passed": true,
   "upstream_binary": "/tmp/crush-upstream-bin",
   "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
-  "blood_binary": "/tmp/crush-blood-parui3",
-  "blood_sha256": "d31f7f10bcc3cec815a327c0fb7375a6cbe637df12f5f73946189728173febc9",
+  "blood_binary": "/tmp/crush-blood-sat1",
+  "blood_sha256": "1b8be9feb8fbae58ee39e7faf96591800e57c8e9798c55073f37321f95088b10",
   "cases": {
     "same_message_two_fetch_calls": {
       "returncodes_equal_zero": true,
@@ -22,34 +22,34 @@
       "blood_stderr": "",
       "upstream_events": [
         {
-          "path": "/slow-one",
-          "started": 165815.595172747,
-          "ended": 165816.500183987
+          "path": "/slow-two",
+          "started": 166024.769119002,
+          "ended": 166025.677521103
         },
         {
-          "path": "/slow-two",
-          "started": 165815.595454664,
-          "ended": 165816.500298976
+          "path": "/slow-one",
+          "started": 166024.773182011,
+          "ended": 166025.677936772
         }
       ],
       "blood_events": [
         {
           "path": "/slow-one",
-          "started": 165816.550266619,
-          "ended": 165817.455134788
+          "started": 166025.735897622,
+          "ended": 166026.640925194
         },
         {
           "path": "/slow-two",
-          "started": 165816.550772626,
-          "ended": 165817.45543171
+          "started": 166025.73621594,
+          "ended": 166026.641270588
         }
       ],
-      "upstream_overlap_seconds": 0.9047293229959905,
-      "blood_overlap_seconds": 0.9043621619930491,
-      "upstream_start_spread_seconds": 0.00028191698947921395,
-      "blood_start_spread_seconds": 0.000506007025251165,
-      "upstream_process_seconds": 1.1114325530070346,
-      "blood_process_seconds": 0.9531224800157361,
+      "upstream_overlap_seconds": 0.9043390919978265,
+      "blood_overlap_seconds": 0.9047092539840378,
+      "upstream_start_spread_seconds": 0.004063008993398398,
+      "blood_start_spread_seconds": 0.00031831799424253404,
+      "upstream_process_seconds": 1.034514314000262,
+      "blood_process_seconds": 0.9526101170049515,
       "upstream_tool_messages": [
         {
           "content": "parallel one\n",
@@ -93,7 +93,7 @@
             "tool_calls": [
               {
                 "function": {
-                  "arguments": "{\"url\":\"http://127.0.0.1:39333/slow-one\",\"format\":\"text\"}",
+                  "arguments": "{\"url\":\"http://127.0.0.1:40871/slow-one\",\"format\":\"text\"}",
                   "name": "fetch"
                 },
                 "id": "parallel_call_one",
@@ -101,7 +101,7 @@
               },
               {
                 "function": {
-                  "arguments": "{\"url\":\"http://127.0.0.1:39333/slow-two\",\"format\":\"text\"}",
+                  "arguments": "{\"url\":\"http://127.0.0.1:40871/slow-two\",\"format\":\"text\"}",
                   "name": "fetch"
                 },
                 "id": "parallel_call_two",
@@ -607,7 +607,7 @@
             "tool_calls": [
               {
                 "function": {
-                  "arguments": "{\"url\":\"http://127.0.0.1:39333/slow-one\",\"format\":\"text\"}",
+                  "arguments": "{\"url\":\"http://127.0.0.1:40871/slow-one\",\"format\":\"text\"}",
                   "name": "fetch"
                 },
                 "id": "parallel_call_one",
@@ -615,7 +615,7 @@
               },
               {
                 "function": {
-                  "arguments": "{\"url\":\"http://127.0.0.1:39333/slow-two\",\"format\":\"text\"}",
+                  "arguments": "{\"url\":\"http://127.0.0.1:40871/slow-two\",\"format\":\"text\"}",
                   "name": "fetch"
                 },
                 "id": "parallel_call_two",
