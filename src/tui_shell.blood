@@ -3711,6 +3711,16 @@ priv fn render_animation_line<Msg>(mut v: tui.View<Msg>, frame: u64, label: str,
     }
 }
 
+priv fn restore_animation_after_tool(mut state: TuiShellState) {
+    if state.animation_active { return }
+    if state.lines.len() > 0u64 && !state.lines[state.lines.len() - 1u64].is_empty() {
+        state.lines.push("")
+    }
+    state.lines.push("┃ANIM┃")
+    state.animation_active = true
+    state.animation_label = ""
+}
+
 priv fn clear_animation_line(mut state: TuiShellState) {
     if !state.animation_active { return }
     let rebuilt: Vec<str> = []
@@ -8243,6 +8253,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 } else {
                     finish_active_tool_line(mut state, if is_error { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" }, tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: name.clone(), arguments_json: state.active_tool_arguments_json.clone(), content: content.clone(), metadata_json: metadata_json.clone(), is_error }))
                 }
+                restore_animation_after_tool(mut state)
             }
             .Redraw
         },

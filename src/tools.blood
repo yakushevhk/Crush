@@ -4136,6 +4136,14 @@ priv fn reap_detached_job_pid(pid: i64) -> bool needs { std.sys.ProcSys, std.sys
 }
 
 /// Terminate the process group of one session-owned background job.
+priv fn job_kill_metadata_json(meta: BackgroundJobMeta) -> str {
+    let pairs: Vec<(str, std.json.Value)> = []
+    pairs.push(("shell_id", std.json.Value.Str { value: meta.shell_id.clone() }))
+    pairs.push(("command", std.json.Value.Str { value: meta.command.clone() }))
+    pairs.push(("description", std.json.Value.Str { value: meta.description.clone() }))
+    std.json.encode(permission_json_object(pairs))
+}
+
 pub fn kill_background_job(job_root: str, shell_id: str) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock } {
     if shell_id.is_empty() { return err("missing shell_id") }
     if load_job_meta(job_root, shell_id) is .Some(meta) {
@@ -4149,7 +4157,9 @@ pub fn kill_background_job(job_root: str, shell_id: str) -> ToolResult needs { s
             }
         }
         let _ = reap_detached_job_pid(meta.pid)
-        ok("Background shell $shell_id terminated successfully")
+        let result = ok("Background shell $shell_id terminated successfully")
+        result.metadata_json = job_kill_metadata_json(meta)
+        result
     } else {
         err("background shell not found: $shell_id")
     }
