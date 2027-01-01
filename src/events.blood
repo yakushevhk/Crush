@@ -16,6 +16,7 @@ pub enum AgentEvent {
     TextDelta { text: str },
     StreamReset,
     Usage { prompt_tokens: u64, completion_tokens: u64 },
+    ToolInputStart { id: str, name: str },
     ToolStart { id: str, name: str, arguments_json: str },
     ToolEnd { id: str, name: str, content: str, is_error: bool, metadata_json: str },
     NestedToolStart { parent_id: str, id: str, name: str, arguments_json: str },

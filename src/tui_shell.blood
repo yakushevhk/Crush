@@ -45,6 +45,7 @@ pub enum TuiShellMsg {
     AgentStreamReset,
     AgentUsage { prompt_tokens: u64, completion_tokens: u64 },
     PermissionPrompt { tool: str, detail: str, description: str, session_program: str, danger: str, arguments_json: str },
+    ToolInputStart { id: str, name: str },
     ToolStart { id: str, name: str, arguments_json: str },
     ToolEnd { id: str, name: str, content: str, is_error: bool, metadata_json: str },
     NestedToolStart { parent_id: str, id: str, name: str, arguments_json: str },
@@ -3839,6 +3840,21 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span("  ", tui.Style {})
             v.span(line[20u64..line.len()], ansi_style(59u8))
+        }
+    } else if line.starts_with("┃TOOLINPUT┃") {
+        let parts = line.split("┃")
+        let tool_name = if parts.len() > 3u64 { parts[3].clone() } else { "" }
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("  ", tui.Style {})
+            v.span("●", ansi_style(42u8))
+            v.span(" ", tui.Style {})
+            v.span(tool_display_name(tool_name), ansi_style(39u8))
+            v.span(" ", tui.Style {})
+            for index in 0u64..15u64 {
+                v.span(animation_char(index, animation_frame), ansi_style(animation_color(index, animation_frame)))
+            }
+            v.span(" ", tui.Style {})
+            v.span(animation_elapsed, ansi_style(59u8))
         }
     } else if line.starts_with("┃TOOLPEND┃") {
         let (tool_name, param) = tool_marker_parts(line, "┃TOOLPEND┃")
@@ -7938,8 +7954,15 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                     let _ = state.lines.remove(state.lines.len() - 1) ?? ""
                 }
             }
+            let rebuilt_after_tool_input: Vec<str> = []
+            for line in state.lines {
+                if !line.starts_with("┃TOOLINPUT┃") { rebuilt_after_tool_input.push(line.clone()) }
+            }
+            state.lines = rebuilt_after_tool_input
             if had_animation {
-                state.lines.push("")
+                if state.lines.len() == 0 || !state.lines[state.lines.len() - 1].is_empty() {
+                    state.lines.push("")
+                }
                 state.lines.push("┃ANIM┃")
                 state.animation_active = true
                 state.animation_label = prior_animation_label
@@ -7959,8 +7982,51 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
             .Redraw
         },
+        .ToolInputStart { id, name } => {
+            if state.animation_active {
+                let rebuilt: Vec<str> = []
+                for line in state.lines {
+                    if !line.starts_with("┃ANIM┃") { rebuilt.push(line.clone()) }
+                }
+                state.lines = rebuilt
+            }
+            if state.lines.len() > 0 && !state.lines[state.lines.len() - 1].is_empty() {
+                state.lines.push("")
+            }
+            state.lines.push("┃TOOLINPUT┃$id┃$name")
+            .Redraw
+        },
         .ToolStart { id, name, arguments_json } => {
             clear_animation_line(mut state)
+            let input_line: u64 = state.lines.len()
+            for i in 0u64..state.lines.len() {
+                if state.lines[i].starts_with("┃TOOLINPUT┃$id┃") {
+                    input_line = i
+                    break
+                }
+            }
+            if input_line < state.lines.len() {
+                let replacement: Vec<str> = []
+                let no_messages: Vec<session.Message> = []
+                tui_push_tool_card_lines(mut replacement, no_messages, name, id, arguments_json, false, state.custom_tools)
+                let updated: Vec<str> = []
+                for i in 0u64..state.lines.len() {
+                    if i == input_line {
+                        for line in replacement { updated.push(line.clone()) }
+                    } else {
+                        updated.push(state.lines[i].clone())
+                    }
+                }
+                state.lines = updated
+                let marker_line = input_line
+                state.active_tool_call_id = id.clone()
+                state.active_tool_name = name.clone()
+                state.active_tool_arguments_json = arguments_json.clone()
+                state.active_tool_started_ns = std.time.wall_ns()
+                state.active_tool_marker_line = marker_line
+                state.active_tool_wait_line = tool_wait_line(state.lines, marker_line)
+                .Redraw
+            } else {
             if state.lines.len() > 0 && !state.lines[state.lines.len() - 1].is_empty() {
                 state.lines.push("")
             }
@@ -7974,6 +8040,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             state.active_tool_marker_line = marker_line
             state.active_tool_wait_line = tool_wait_line(state.lines, marker_line)
             .Redraw
+            }
         },
         .ToolEnd { id, name, content, is_error, metadata_json } => {
             if state.active_tool_call_id == id {
@@ -9652,7 +9719,9 @@ priv fn rebuild_markdown_stream_lines(mut state: TuiShellState) {
     while state.lines.len() > state.stream_start_index {
         let _ = state.lines.remove(state.lines.len() - 1) ?? ""
     }
-    state.lines.push("")
+    if state.lines.len() == 0 || !state.lines[state.lines.len() - 1].is_empty() {
+        state.lines.push("")
+    }
     for line in markdown_softbreak_lines(state.stream_raw) {
         state.lines.push(line.clone())
     }
@@ -9812,6 +9881,7 @@ priv fn agent_event_to_forwarded(move ev: agent_events.AgentEvent) -> ForwardedA
         .CompactDone { text, failed, cancelled, elapsed_seconds, finished_hhmm } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentOutput { text: move text, failed, cancelled, meta: true, elapsed_seconds, finished_hhmm: move finished_hhmm } },
         .Error { text } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentOutput { text: move text, failed: true, cancelled: false, meta: true, elapsed_seconds: 0u64, finished_hhmm: "00:00" } },
         .Warning { text } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.Warning { text: move text } },
+        .ToolInputStart { id, name } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolInputStart { id: move id, name: move name } },
         .ToolStart { id, name, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolStart { id: move id, name: move name, arguments_json: move arguments_json } },
         .ToolEnd { id, name, content, is_error, metadata_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolEnd { id: move id, name: move name, content: move content, is_error, metadata_json: move metadata_json } },
         .NestedToolStart { parent_id, id, name, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.NestedToolStart { parent_id: move parent_id, id: move id, name: move name, arguments_json: move arguments_json } },
@@ -12667,6 +12737,17 @@ test "streaming text appends partial lines and utf8 boundaries" {
     assert utf8_complete_prefix_len(emoji) == 0u64
     emoji.push_byte(0x80u8)
     assert utf8_complete_prefix_len(emoji) == 4u64
+}
+
+test "streaming text reuses the user-turn spacing blank" {
+    let state = TuiShellState { input: tui.TextInputState.single_line() }
+    state.lines.push("┃USER┃x")
+    state.lines.push("")
+    append_stream_text(mut state, "hello")
+    assert state.lines.len() == 3u64
+    assert state.lines[0] == "┃USER┃x"
+    assert state.lines[1] == ""
+    assert state.lines[2] == "hello"
 }
 
 test "wide transcript wraps unbroken lines at upstream content width" {
