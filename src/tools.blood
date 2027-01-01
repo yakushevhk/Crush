@@ -5301,15 +5301,30 @@ priv fn apply_permission_decision(name: str, args: std.json.Value, job_root: str
     }
 }
 
+/// Result of one interactive permission boundary. `prompt_granted_unix_ms` is
+/// nonzero only when the user actually saw a prompt and granted it; upstream
+/// uses that transition, not preapproval or permission-free execution, to
+/// restart a tool call's clock.
+pub struct InteractivePermissionOutcome {
+    pub allowed: bool = false,
+    pub prompt_granted_unix_ms: i64 = 0i64,
+}
+
 /// Serialize structured permission wait/response cycles within one agent turn.
 /// The mutex state is the turn-local in-memory grant list. A queued caller
 /// rechecks that list only after the earlier prompt is resolved and, when it
 /// became approved by that resolution, returns without publishing a second
 /// PermissionRequest. This is upstream's queued-permission shape; the on-disk
 /// grant mirror below remains useful across later turns and stdin sessions.
-priv fn structured_permission_decision_with_lock(name: str, args: std.json.Value, session_program: str, danger: str, arguments_json: str, description_override: str, grant_key: str, bash_dangerous: bool, bridge: view agent_events.AgentBridge) -> str {
+priv struct StructuredPermissionDecision {
+    decision: str = "",
+    waited_for_prior_prompt: bool = false,
+}
+
+priv fn structured_permission_decision_with_lock(name: str, args: std.json.Value, session_program: str, danger: str, arguments_json: str, description_override: str, grant_key: str, bash_dangerous: bool, bridge: view agent_events.AgentBridge) -> StructuredPermissionDecision {
     if bridge.permission_turn_lock is .Some(lock) {
-        return std.sync.Shared.with_mutex<Vec<str>, str>(lock, |mut grants: Vec<str>| -> str {
+        let waited_for_prior_prompt = std.sync.Shared.try_with_mutex<Vec<str>, u64>(lock, |mut _probe: Vec<str>| -> u64 { 0u64 }) is .None
+        let decision = std.sync.Shared.with_mutex<Vec<str>, str>(lock, |mut grants: Vec<str>| -> str {
             if grants.contains(grant_key) { return "preapproved" }
             if name == "bash" && string_field(args, "command") is .Some(command) {
                 let existing_program_key = program_permission_key_danger(command, bash_dangerous)
@@ -5331,8 +5346,9 @@ priv fn structured_permission_decision_with_lock(name: str, args: std.json.Value
             }
             decision
         })
+        return StructuredPermissionDecision { decision, waited_for_prior_prompt }
     }
-    structured_permission_decision_unlocked(name, args, session_program, danger, arguments_json, description_override, bridge)
+    StructuredPermissionDecision { decision: structured_permission_decision_unlocked(name, args, session_program, danger, arguments_json, description_override, bridge) }
 }
 
 /// Ask for one interactive permission decision. `session` persists the exact
@@ -5367,41 +5383,66 @@ priv fn confirm_permission(name: str, args: std.json.Value) -> str needs { std.s
 /// and the in-memory grant update as one critical section. This matches
 /// upstream's queued permission turn: a same-host/session tool waiting behind
 /// an approved prompt is auto-approved without ever opening a second dialog.
-priv fn interactive_permission_allowed_with_danger_view(name: str, args: std.json.Value, root: str, job_root: str, interactive: bool, bash_dangerous: bool, danger_reason: str, permission_snapshot_json: str, description_override: str, bridge: view agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+priv fn interactive_permission_outcome_with_danger_view(name: str, args: std.json.Value, root: str, job_root: str, interactive: bool, bash_dangerous: bool, danger_reason: str, permission_snapshot_json: str, description_override: str, bridge: view agent_events.AgentBridge) -> InteractivePermissionOutcome needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let grant_key = permission_key(name, args, root)
-    if permission_preapproved(name, args, job_root, grant_key, bash_dangerous) { return true }
-    if !interactive { return false }
+    if permission_preapproved(name, args, job_root, grant_key, bash_dangerous) { return InteractivePermissionOutcome { allowed: true } }
+    if !interactive { return InteractivePermissionOutcome {} }
     let session_program = ""
     if name == "bash" && string_field(args, "command") is .Some(command) {
         let grant = crush.bash_grant_key(command, bash_dangerous)
         if grant != command { session_program = grant.clone() }
     }
     let decision_params = if permission_snapshot_json.is_empty() { permission_params_json(name, args, root) } else { permission_snapshot_json.clone() }
-    let decision = structured_permission_decision_with_lock(name, args, session_program, danger_reason, decision_params, description_override, grant_key, bash_dangerous, bridge)
-    if decision == "preapproved" { return true }
+    let structured = structured_permission_decision_with_lock(name, args, session_program, danger_reason, decision_params, description_override, grant_key, bash_dangerous, bridge)
+    let decision = structured.decision.clone()
+    if decision == "preapproved" {
+        return InteractivePermissionOutcome { allowed: true, prompt_granted_unix_ms: if structured.waited_for_prior_prompt { std.time.wall_ns() / 1_000_000 } else { 0i64 } }
+    }
     if decision.is_empty() { decision = confirm_permission(name, args) }
-    apply_permission_decision(name, args, job_root, grant_key, bash_dangerous, decision)
+    let allowed = apply_permission_decision(name, args, job_root, grant_key, bash_dangerous, decision)
+    InteractivePermissionOutcome { allowed, prompt_granted_unix_ms: if allowed { std.time.wall_ns() / 1_000_000 } else { 0i64 } }
 }
 
-priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Value, root: str, job_root: str, interactive: bool, bash_dangerous: bool, danger_reason: str, permission_snapshot_json: str, description_override: str, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+priv fn interactive_permission_allowed_with_danger_view(name: str, args: std.json.Value, root: str, job_root: str, interactive: bool, bash_dangerous: bool, danger_reason: str, permission_snapshot_json: str, description_override: str, bridge: view agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    interactive_permission_outcome_with_danger_view(name, args, root, job_root, interactive, bash_dangerous, danger_reason, permission_snapshot_json, description_override, bridge).allowed
+}
+
+priv fn interactive_permission_allowed_with_danger(name: str, args: std.json.Value, root: str, job_root: str, interactive: bool, bash_dangerous: bool, danger_reason: str, permission_snapshot_json: str, description_override: str, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     defer agent_events.AgentBridge.release(move bridge)
     interactive_permission_allowed_with_danger_view(name, args, root, job_root, interactive, bash_dangerous, danger_reason, permission_snapshot_json, description_override, bridge)
 }
 
-pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root: str, interactive: bool, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+pub fn interactive_permission_allowed(name: str, args: std.json.Value, job_root: str, interactive: bool, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     interactive_permission_allowed_with_danger(name, args, "", job_root, interactive, false, "", "", "", move bridge)
+}
+
+/// Built-in tool permission outcome used by agent-level MCP resource/prompt
+/// wrappers so an actual granted prompt can restart the call clock exactly
+/// like upstream's PromptGranted callback.
+pub fn interactive_permission_outcome(name: str, args: std.json.Value, job_root: str, interactive: bool, move bridge: agent_events.AgentBridge) -> InteractivePermissionOutcome needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    defer agent_events.AgentBridge.release(move bridge)
+    interactive_permission_outcome_with_danger_view(name, args, "", job_root, interactive, false, "", "", "", bridge)
 }
 
 /// Custom tools know their configured action/command at the call site, so
 /// they pass upstream's printable summary/details instead of raw tool input.
-pub fn interactive_custom_permission_allowed(name: str, args: std.json.Value, job_root: str, interactive: bool, description: str, details: str, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+pub fn interactive_custom_permission_allowed(name: str, args: std.json.Value, job_root: str, interactive: bool, description: str, details: str, move bridge: agent_events.AgentBridge) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     interactive_permission_allowed_with_danger(name, args, "", job_root, interactive, false, "", details, description, move bridge)
 }
 
+/// Custom-tool permission outcome used by the agent so an actual granted
+/// prompt can restart the call clock exactly like upstream's PromptGranted
+/// callback while preapproval retains the original dispatch start.
+pub fn interactive_custom_permission_outcome(name: str, args: std.json.Value, job_root: str, interactive: bool, description: str, details: str, move bridge: agent_events.AgentBridge) -> InteractivePermissionOutcome needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    defer agent_events.AgentBridge.release(move bridge)
+    interactive_permission_outcome_with_danger_view(name, args, "", job_root, interactive, false, "", details, description, bridge)
+}
+
 /// Execute one built-in tool call by name with a JSON object argument.
-pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, blocked_commands: Vec<str>, safe_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>, tool_call_id: str, move bridge: agent_events.AgentBridge, max_background_jobs: u64 = 0) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, http.Client } {
+pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, blocked_commands: Vec<str>, safe_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>, tool_call_id: str, move bridge: agent_events.AgentBridge, max_background_jobs: u64 = 0, dispatch_started_unix_ms: i64 = 0) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, http.Client } {
     defer agent_events.AgentBridge.release(move bridge)
     let cancel_file = bridge.cancel_file.clone()
+    let execution_started_unix_ms = if dispatch_started_unix_ms > 0 { dispatch_started_unix_ms } else { std.time.wall_ns() / 1_000_000 }
     let saving_fetch = name == "fetch" && file_path_field(args).is_some()
     let outside_read_tool = (name == "view" || name == "ls") && file_path_field(args) is .Some(read_path) && (read_path.starts_with("/") || read_path == ".." || read_path.starts_with("../")) && !path_inside_project(root, read_path)
     if (!read_only(name) || saving_fetch || name == "fetch" || outside_read_tool) && mode == "normal" {
@@ -5432,8 +5473,15 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
             if interactive {
                 let permission_snapshot_json = if name == "write" || name == "edit" { permission_params_json(name, args, root) } else { "" }
                 let permission_name = if saving_fetch { "download" } else { name.clone() }
-                if !interactive_permission_allowed_with_danger_view(permission_name, args, root, job_root, interactive, bash_dangerous, danger_reason, permission_snapshot_json.clone(), "", bridge) {
+                let permission_outcome = interactive_permission_outcome_with_danger_view(permission_name, args, root, job_root, interactive, bash_dangerous, danger_reason, permission_snapshot_json.clone(), "", bridge)
+                if !permission_outcome.allowed {
                     return denied_file_tool_result(name, args, root, permission_snapshot_json)
+                }
+                if permission_outcome.prompt_granted_unix_ms > 0 {
+                    execution_started_unix_ms = permission_outcome.prompt_granted_unix_ms
+                    if bridge.events is .Some(sink) {
+                        let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolExecutionStart { id: tool_call_id.clone(), started_unix_ms: execution_started_unix_ms })
+                    }
                 }
             }
         }
@@ -5441,10 +5489,6 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
     if file_path_field(args) is .Some(path) {
         if protected_path(path) { return err("refusing protected credential path: $path") }
     }
-    if bridge.events is .Some(sink) {
-        let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolExecutionStart { id: tool_call_id.clone() })
-    }
-    let tool_started_unix_ms = std.time.wall_ns() / 1_000_000
     let result = match name {
         "view" => {
             let .Some(path) = file_path_field(args) else { return err("view requires file_path") }
@@ -5636,7 +5680,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
         },
         _ => err("unknown tool: $name"),
     }
-    result.started_unix_ms = tool_started_unix_ms
+    result.started_unix_ms = execution_started_unix_ms
     result.finished_unix_ms = std.time.wall_ns() / 1_000_000
     result
 }

@@ -125,7 +125,7 @@ class HiddenParallelHandler(BaseHTTPRequestHandler):
                     self.write(chunk)
                 return
             if has_tool_result:
-                time.sleep(4.0)
+                time.sleep(3.0)
             self.finish_text('parallel hidden done')
         except Exception as exc:
             type(self).errors.append(repr(exc))

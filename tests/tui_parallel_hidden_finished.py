@@ -113,7 +113,7 @@ class HiddenParallelHandler(BaseHTTPRequestHandler):
                 return
             
             if has_tool_result:
-                time.sleep(5.0)
+                time.sleep(4.0)
             self.finish_text('parallel hidden both done')
         except Exception as exc:
             type(self).errors.append(repr(exc))

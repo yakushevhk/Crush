@@ -53,11 +53,11 @@ pub enum TuiShellMsg {
     PermissionPrompt { session_id: str = "", worker_index: u64 = 0, tool: str, detail: str, description: str, session_program: str, danger: str, arguments_json: str },
     ToolInputStart { session_id: str = "", id: str, name: str },
     ToolStart { session_id: str = "", id: str, name: str, arguments_json: str },
-    ToolExecutionStart { session_id: str = "", id: str },
+    ToolExecutionStart { session_id: str = "", id: str, started_unix_ms: i64 },
     ToolProgress { session_id: str = "", id: str, output: str },
-    ToolEnd { session_id: str = "", id: str, name: str, content: str, is_error: bool, metadata_json: str },
+    ToolEnd { session_id: str = "", id: str, name: str, content: str, is_error: bool, metadata_json: str, started_unix_ms: i64, finished_unix_ms: i64 },
     NestedToolStart { session_id: str = "", parent_id: str, id: str, name: str, arguments_json: str },
-    NestedToolEnd { session_id: str = "", parent_id: str, id: str, name: str, content: str, is_error: bool, metadata_json: str },
+    NestedToolEnd { session_id: str = "", parent_id: str, id: str, name: str, content: str, is_error: bool, metadata_json: str, started_unix_ms: i64, finished_unix_ms: i64 },
     MCPPromptResult { text: str, error: str },
     JobFinished { session_id: str, shell_id: str },
     JobReport { session_id: str = "", shell_id: str, label: str, output: str, failed: bool },
@@ -3901,11 +3901,10 @@ priv fn tui_parallel_tool_arguments(state: view TuiShellState, session_id: str, 
     ""
 }
 
-priv fn tui_parallel_tool_elapsed_seconds(state: view TuiShellState, session_id: str, id: str, metadata_json: str) -> u64 {
-    if metadata_elapsed_seconds(metadata_json) is .Some(metadata_elapsed) { return metadata_elapsed }
+priv fn tui_parallel_tool_elapsed_seconds(state: view TuiShellState, session_id: str, id: str) -> u64 {
     for tool in state.hidden_tools {
-        if tool.session_id == session_id && tool.id == id && tool.started_ns > 0i64 && tool.finished_ns > tool.started_ns {
-            return ((tool.finished_ns - tool.started_ns) / 1_000_000_000i64).to_u64()
+        if tool.session_id == session_id && tool.id == id && tool.started_ns > 0i64 && tool.finished_ns >= tool.started_ns {
+            return ((tool.finished_ns / 1_000_000_000i64) - (tool.started_ns / 1_000_000_000i64)).to_u64()
         }
     }
     0u64
@@ -3945,7 +3944,7 @@ priv fn finish_unmatched_parallel_tool(mut state: TuiShellState, session_id: str
             state.active_tool_wait_line -= wait_count
         }
     }
-    let elapsed_seconds = tui_parallel_tool_elapsed_seconds(state, session_id, id, metadata_json)
+    let elapsed_seconds = tui_parallel_tool_elapsed_seconds(state, session_id, id)
     if elapsed_seconds >= 2u64 {
         let duration = format_go_duration_seconds(elapsed_seconds)
         remember_finished_tool_duration(mut state, name.clone(), param.clone(), duration.clone())
@@ -8152,13 +8151,14 @@ priv fn tui_set_hidden_tool(mut state: TuiShellState, session_id: str, id: str, 
     }
 }
 
-priv fn tui_finish_hidden_tool(mut state: TuiShellState, session_id: str, id: str, content: str, is_error: bool, metadata_json: str, finished_ns: i64) {
+priv fn tui_finish_hidden_tool(mut state: TuiShellState, session_id: str, id: str, content: str, is_error: bool, metadata_json: str, started_ns: i64, finished_ns: i64) {
     let index = tui_hidden_tool_index(state, session_id, id)
     if index < state.hidden_tools.len() && state.hidden_tools[index].id == id {
         state.hidden_tools[index].finished = true
         state.hidden_tools[index].content = content.clone()
         state.hidden_tools[index].metadata_json = metadata_json.clone()
         state.hidden_tools[index].is_error = is_error
+        if started_ns > 0 { state.hidden_tools[index].started_ns = started_ns }
         state.hidden_tools[index].finished_ns = finished_ns
     }
 }
@@ -8261,7 +8261,7 @@ priv fn tui_restore_hidden_tool(mut state: TuiShellState, session_id: str) needs
         if finished {
             state.tool_running = false
             if started_ns > 0 && finished_ns >= started_ns {
-                let elapsed_seconds = if metadata_elapsed_seconds(metadata_json) is .Some(metadata_elapsed) { metadata_elapsed } else {
+                let elapsed_seconds = {
                     let elapsed = (finished_ns / 1_000_000_000) - (started_ns / 1_000_000_000)
                     if elapsed <= 0 { 0u64 } else { elapsed.to_u64() }
                 }
@@ -8956,13 +8956,12 @@ priv fn reapply_finished_tool_durations(lines: Vec<str>, timings: Vec<FinishedTo
     out
 }
 
-priv fn finish_background_bash_active_tool(mut state: TuiShellState, content: str, metadata_json: str) needs { std.sys.Clock } {
+priv fn finish_background_bash_active_tool(mut state: TuiShellState, content: str, metadata_json: str, elapsed_seconds: u64) needs { std.sys.Clock } {
     if state.active_tool_marker_line >= state.lines.len() || state.active_tool_wait_line >= state.lines.len() { return }
     let args = std.json.Value.parse(state.active_tool_arguments_json) ?? std.json.Value.Null
     let command = tools.string_field(args, "command") ?? ""
     let description = tools.string_field(args, "description") ?? command.clone()
     let shell_id = metadata_text(metadata_json, "shell_id")
-    let elapsed_seconds = if metadata_elapsed_seconds(metadata_json) is .Some(metadata_elapsed) { metadata_elapsed } else { wall_truncated_elapsed_seconds(state.active_tool_started_ns) }
     let duration = if elapsed_seconds >= 2u64 { format_go_duration_seconds(elapsed_seconds) } else { "" }
     let job_param = job_header_param("Start", shell_id, description, duration)
     let replacement: Vec<str> = []
@@ -9323,8 +9322,8 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             .Redraw
             }
         },
-        .ToolExecutionStart { id } => {
-            let now_ns = std.time.wall_ns()
+        .ToolExecutionStart { id, started_unix_ms } => {
+            let now_ns = if started_unix_ms > 0 { started_unix_ms * 1_000_000 } else { std.time.wall_ns() }
             for index in 0u64..state.hidden_tools.len() {
                 if state.hidden_tools[index].session_id == event_session_id && state.hidden_tools[index].id == id && !state.hidden_tools[index].finished {
                     state.hidden_tools[index].started_ns = now_ns
@@ -9344,12 +9343,14 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 .None
             }
         },
-        .ToolEnd { id, name, content, is_error, metadata_json } => {
+        .ToolEnd { id, name, content, is_error, metadata_json, started_unix_ms, finished_unix_ms } => {
+            let result_started_ns = started_unix_ms * 1_000_000
+            let result_finished_ns = if finished_unix_ms > 0 { finished_unix_ms * 1_000_000 } else { std.time.wall_ns() }
             if tui_event_is_hidden(state, event_session_id) {
-                tui_finish_hidden_tool(mut state, event_session_id, id, content, is_error, metadata_json, std.time.wall_ns())
+                tui_finish_hidden_tool(mut state, event_session_id, id, content, is_error, metadata_json, result_started_ns, result_finished_ns)
                 return .None
             }
-            tui_finish_hidden_tool(mut state, event_session_id, id.clone(), content.clone(), is_error, metadata_json.clone(), std.time.wall_ns())
+            tui_finish_hidden_tool(mut state, event_session_id, id.clone(), content.clone(), is_error, metadata_json.clone(), result_started_ns, result_finished_ns)
             let parallel_card = tui_parallel_card_tool(name)
             if parallel_card && state.visible_parallel_tool_count > 0u64 {
                 state.visible_parallel_tool_count -= 1u64
@@ -9358,13 +9359,13 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             clear_active_live_output_lines(mut state)
             if state.active_tool_call_id == id {
                 if state.active_tool_started_ns > 0 {
-                    let elapsed_seconds = if metadata_elapsed_seconds(metadata_json) is .Some(metadata_elapsed) { metadata_elapsed } else { wall_truncated_elapsed_seconds(state.active_tool_started_ns) }
-                    if elapsed_seconds >= 2u64 && state.active_tool_marker_line < state.lines.len() {
+                    let result_elapsed_seconds = if unix_ms_snapped_elapsed_seconds(started_unix_ms, finished_unix_ms) is .Some(result_elapsed) { result_elapsed } else { wall_truncated_elapsed_seconds(state.active_tool_started_ns) }
+                    if result_elapsed_seconds >= 2u64 && state.active_tool_marker_line < state.lines.len() {
                         if state.lines[state.active_tool_marker_line].starts_with("┃TOOLPEND┃") {
                             let parts = state.lines[state.active_tool_marker_line].split("┃")
                             if parts.len() > 3u64 {
                                 let param = if parts.len() > 3u64 { parts[3].clone() } else { "" }
-                                let duration = format_go_duration_seconds(elapsed_seconds)
+                                let duration = format_go_duration_seconds(result_elapsed_seconds)
                                 remember_finished_tool_duration(mut state, parts[2].clone(), param.clone(), duration.clone())
                                 param = param_with_added_took(param, duration)
                                 state.lines[state.active_tool_marker_line] = "┃TOOLPEND┃${parts[2]}┃$param"
@@ -9374,14 +9375,15 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                             if description.ends_with(")") && (try description.rfind(" (took=")) is .Ok(took_at) {
                                 description = description[..took_at].clone()
                             }
-                            let duration = format_go_duration_seconds(elapsed_seconds)
+                            let duration = format_go_duration_seconds(result_elapsed_seconds)
                             description.push(" (took=$duration)")
                             state.lines[state.active_tool_marker_line] = "┃TOOLBASH┃$description"
                         }
                     }
                 }
                 if name == "bash" && !is_error && metadata_bool(metadata_json, "background") {
-                    finish_background_bash_active_tool(mut state, content.clone(), metadata_json.clone())
+                    let result_elapsed_seconds = if unix_ms_snapped_elapsed_seconds(started_unix_ms, finished_unix_ms) is .Some(result_elapsed) { result_elapsed } else { wall_truncated_elapsed_seconds(state.active_tool_started_ns) }
+                    finish_background_bash_active_tool(mut state, content.clone(), metadata_json.clone(), result_elapsed_seconds)
                 } else {
                     finish_active_tool_line(mut state, if is_error { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" }, tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: name.clone(), arguments_json: state.active_tool_arguments_json.clone(), content: content.clone(), metadata_json: metadata_json.clone(), is_error }))
                 }
@@ -9418,7 +9420,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
             .Redraw
         },
-        .NestedToolEnd { parent_id, id, name, content, is_error, metadata_json } => {
+        .NestedToolEnd { parent_id, id, name, content, is_error, metadata_json, started_unix_ms, finished_unix_ms } => {
             if tui_event_is_hidden(state, event_session_id) { return .None }
             if parent_id == state.active_tool_call_id {
                 for i in 0u64..state.lines.len() {
@@ -9436,7 +9438,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                             timing_index += 1u64
                         }
                         if started_ns > 0 {
-                            let elapsed_seconds = wall_truncated_elapsed_seconds(started_ns)
+                            let elapsed_seconds = if unix_ms_snapped_elapsed_seconds(started_unix_ms, finished_unix_ms) is .Some(result_elapsed) { result_elapsed } else { wall_truncated_elapsed_seconds(started_ns) }
                             if elapsed_seconds >= 2u64 {
                                 let duration = format_go_duration_seconds(elapsed_seconds)
                                 param.push(" (took=$duration)")
@@ -10516,19 +10518,17 @@ priv fn metadata_u64(metadata_json: str, key: str) -> Option<u64> {
     .None
 }
 
-/// Finished bash calls carry their execution timestamps in result metadata.
-/// Use those rather than UI event delivery time: upstream formats the call's
-/// own elapsed time, so a busy frame queue cannot invent a longer took= value.
-priv fn metadata_elapsed_seconds(metadata_json: str) -> Option<u64> {
-    if metadata_u64(metadata_json, "start_time") is .Some(started) {
-        if metadata_u64(metadata_json, "end_time") is .Some(finished) {
-            let start_seconds = started / 1_000u64
-            let end_seconds = finished / 1_000u64
-            if end_seconds >= start_seconds { return .Some(end_seconds - start_seconds) }
-        }
-    }
+/// Snap millisecond endpoints to whole wall-clock seconds like upstream ElapsedSince.
+priv fn unix_ms_snapped_elapsed_seconds(started_unix_ms: i64, finished_unix_ms: i64) -> Option<u64> {
+    if finished_unix_ms <= 0 { return .None }
+    if started_unix_ms <= 0 { return .Some(0u64) }
+    if finished_unix_ms < started_unix_ms { return .None }
+    let start_seconds = started_unix_ms / 1000i64
+    let end_seconds = finished_unix_ms / 1000i64
+    if end_seconds >= start_seconds { return .Some((end_seconds - start_seconds).to_u64()) }
     .None
 }
+
 
 priv fn metadata_bool(metadata_json: str, key: str) -> bool {
     if (try std.json.Value.parse(metadata_json)) is .Ok(value) {
@@ -11550,14 +11550,14 @@ priv fn agent_event_to_forwarded(move ev: agent_events.AgentEvent, event_session
         .Warning { text } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.Warning { session_id: event_session.clone(), text: move text } },
         .ToolInputStart { id, name } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolInputStart { session_id: event_session.clone(), id: move id, name: move name } },
         .ToolStart { id, name, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolStart { session_id: event_session.clone(), id: move id, name: move name, arguments_json: move arguments_json } },
-        .ToolExecutionStart { id } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolExecutionStart { session_id: event_session.clone(), id: move id } },
+        .ToolExecutionStart { id, started_unix_ms } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolExecutionStart { session_id: event_session.clone(), id: move id, started_unix_ms } },
         .ToolProgress { id, output } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolProgress { session_id: event_session.clone(), id: move id, output: move output } },
-        .ToolEnd { id, name, content, is_error, metadata_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolEnd { session_id: event_session.clone(), id: move id, name: move name, content: move content, is_error, metadata_json: move metadata_json } },
+        .ToolEnd { id, name, content, is_error, metadata_json, started_unix_ms, finished_unix_ms } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolEnd { session_id: event_session.clone(), id: move id, name: move name, content: move content, is_error, metadata_json: move metadata_json, started_unix_ms, finished_unix_ms } },
         .JobReport { shell_id, label, output, failed } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.JobReport { session_id: event_session.clone(), shell_id: move shell_id, label: move label, output: move output, failed } },
         .SessionStarted { session_id } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.SessionStarted { session_id: move session_id } },
         .QueuedPromptFolded { queue_id, prompt, attachment_names } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.QueuedPromptFolded { session_id: event_session.clone(), queue_id: move queue_id, prompt: move prompt, attachment_names: move attachment_names } },
         .NestedToolStart { parent_id, id, name, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.NestedToolStart { session_id: event_session.clone(), parent_id: move parent_id, id: move id, name: move name, arguments_json: move arguments_json } },
-        .NestedToolEnd { parent_id, id, name, content, is_error, metadata_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.NestedToolEnd { session_id: event_session.clone(), parent_id: move parent_id, id: move id, name: move name, content: move content, is_error, metadata_json: move metadata_json } },
+        .NestedToolEnd { parent_id, id, name, content, is_error, metadata_json, started_unix_ms, finished_unix_ms } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.NestedToolEnd { session_id: event_session.clone(), parent_id: move parent_id, id: move id, name: move name, content: move content, is_error, metadata_json: move metadata_json, started_unix_ms, finished_unix_ms } },
     }
 }
 
@@ -15599,11 +15599,22 @@ test "editor ctrl h and ctrl d edit ranges" {
     assert joined.text() == "firstsecond"
 }
 
-test "finished tool metadata elapsed snaps both endpoints to wall-clock seconds" {
-    assert metadata_elapsed_seconds(r#"{"start_time":1000,"end_time":1999}"#) == .Some(0u64)
-    assert metadata_elapsed_seconds(r#"{"start_time":1999,"end_time":2000}"#) == .Some(1u64)
-    assert metadata_elapsed_seconds(r#"{"start_time":999,"end_time":2000}"#) == .Some(2u64)
-    assert metadata_elapsed_seconds(r#"{"start_time":2000}"#) == .None
+test "parallel finished elapsed snaps exact endpoints to wall-clock seconds" {
+    let state = TuiShellState { input: tui.TextInputState.single_line() }
+    state.hidden_tools.push(TuiHiddenTool { session_id: "s", id: "same-second", started_ns: 1_000_000_000i64, finished: true, finished_ns: 1_999_000_000i64 })
+    state.hidden_tools.push(TuiHiddenTool { session_id: "s", id: "cross-second", started_ns: 1_999_000_000i64, finished: true, finished_ns: 2_000_000_000i64 })
+    state.hidden_tools.push(TuiHiddenTool { session_id: "s", id: "two-second", started_ns: 999_000_000i64, finished: true, finished_ns: 2_000_000_000i64 })
+    assert tui_parallel_tool_elapsed_seconds(state, "s", "same-second") == 0u64
+    assert tui_parallel_tool_elapsed_seconds(state, "s", "cross-second") == 1u64
+    assert tui_parallel_tool_elapsed_seconds(state, "s", "two-second") == 2u64
+}
+
+test "tool result elapsed uses exact result timestamps with endpoint snapping" {
+    assert unix_ms_snapped_elapsed_seconds(1000i64, 1999i64) == .Some(0u64)
+    assert unix_ms_snapped_elapsed_seconds(1999i64, 2000i64) == .Some(1u64)
+    assert unix_ms_snapped_elapsed_seconds(999i64, 2000i64) == .Some(2u64)
+    assert unix_ms_snapped_elapsed_seconds(0i64, 2000i64) == .Some(0u64)
+    assert unix_ms_snapped_elapsed_seconds(2000i64, 1999i64) == .None
 }
 
 test "streamed sibling tool input replacement collapses transient card separators" {
