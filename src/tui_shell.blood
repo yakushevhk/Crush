@@ -53,7 +53,7 @@ pub enum TuiShellMsg {
     NestedToolEnd { parent_id: str, id: str, name: str, content: str, is_error: bool, metadata_json: str },
     MCPPromptResult { text: str, error: str },
     JobFinished { session_id: str, shell_id: str },
-    JobReport { label: str, output: str, failed: bool },
+    JobReport { shell_id: str, label: str, output: str, failed: bool },
     Warning { text: str },
     AgentOutput { text: str, failed: bool, cancelled: bool, meta: bool = false, elapsed_seconds: u64 = 0, finished_hhmm: str = "", },
 }
@@ -166,6 +166,7 @@ priv struct TuiShellState {
     tool_running: bool = false,
     cancel_file: str = "",
     cancel_armed: bool = false,
+    cancel_armed_deadline_ns: u64 = 0,
     cancel_requested: bool = false,
     permission_pending: bool = false,
     permission_selected: u64 = 0,
@@ -187,6 +188,7 @@ priv struct TuiShellState {
     inprocess: bool = false,
     agent_busy: bool = false,
     pending_job_reports: Vec<str> = [],
+    dropped_job_reports: Vec<tools.JobReportData> = [],
     queued_prompts: Vec<str> = [],
     queue_expanded: bool = false,
     terminal_bg_enabled: bool = true,
@@ -1489,7 +1491,9 @@ priv fn render_compaction_pill<Msg>(mut v: tui.View<Msg>, state: TuiShellState) 
 }
 
 priv fn render_queue_pills<Msg>(mut v: tui.View<Msg>, state: TuiShellState, terminal_width: u16) {
-    let count = state.queued_prompts.len()
+    // Upstream counts hidden queued job reports in ServerQueued even though
+    // only user prompts appear in the expanded queue list.
+    let count = state.queued_prompts.len() + state.pending_job_reports.len()
     if count == 0u64 { return }
     let triangle_count = if count > 9u64 { 9u64 } else { count }
     let label = "$count Queued"
@@ -3595,7 +3599,10 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, mut state: TuiShellSta
         let sidebar_visible = state.lines.len() > 0u64 && terminal_width >= 120u16 && terminal_height >= 30u16 && !state.force_compact_mode
         let main_width = if sidebar_visible { terminal_width.to_u64() - 34u64 } else { terminal_width.to_u64() - 1u64 }
         let hints: Vec<(str, str)> = []
-        if normal_mode && running { hints.push(("esc", if state.queued_prompts.len() > 0u64 { "clear queue" } else { "cancel" })) }
+        if normal_mode && running {
+            let cancel_hint = if state.cancel_armed { "press again to cancel" } else if state.queued_prompts.len() > 0u64 || state.pending_job_reports.len() > 0u64 { "clear queue" } else { "cancel" }
+            hints.push(("esc", cancel_hint))
+        }
         if state.lines.len() == 0u64 {
             hints.push(("tab", "change focus"))
             hints.push((if state.completions_open || !state.input.text().is_empty() { "ctrl+p" } else { "/ or ctrl+p" }, "commands"))
@@ -3821,6 +3828,11 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             }
         } else {
             v.text("")
+        }
+    } else if line.starts_with("┃CANCELLED┃") {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("  ", tui.Style {})
+            v.span(line["┃CANCELLED┃".len()..line.len()], tui.Style { foreground: ansi256(102u8), italic: true })
         }
     } else if line.starts_with("┃ANIM┃") {
         render_animation_line(mut v, animation_frame, animation_label, animation_elapsed)
@@ -7592,6 +7604,87 @@ priv fn tui_session_message_count(data_dir: str, session_id: str) -> u64 needs {
 }
 
 
+/// Remove queued background-job reports from the active-turn queue without
+/// forgetting their data. Upstream queue clearing drops the report as a wakeup
+/// but still records the report itself in the transcript; Blood defers the
+/// journal append until the active child turn has written its own events so the
+/// restored transcript keeps the assistant/report ordering the model saw.
+priv fn tui_drop_queued_job_reports(mut state: TuiShellState) -> Vec<tools.JobReportData> needs { std.sys.Fs } {
+    let dropped: Vec<tools.JobReportData> = []
+    if state.pending_job_reports.len() == 0u64 || state.session.is_empty() || state.session == "-" { return dropped }
+    let job_root = std.path.join(std.path.join(state.data_dir, "jobs"), state.session)
+    let reports = tools.take_midturn_job_reports(job_root)
+    for report in reports {
+        if !state.dropped_job_reports.contains(report) { state.dropped_job_reports.push(report.clone()) }
+        dropped.push(report.clone())
+    }
+    state.pending_job_reports = []
+    dropped
+}
+
+/// Show a dropped report immediately, matching upstream's pubsub transcript
+/// insertion while the turn is still busy. Persistence stays deferred until
+/// the worker finishes so the JSONL journal keeps assistant-before-report
+/// order; a later cancellation truncation removes this transient card and
+/// the persisted card is appended after the cancellation marker.
+priv fn tui_render_dropped_job_reports(mut state: TuiShellState, reports: Vec<tools.JobReportData>) {
+    for report in reports {
+        let card: Vec<str> = []
+        push_job_report_card_lines(mut card, ParsedJobReport { label: report.label.clone(), output: report.output.clone(), failed: report.failed })
+        if card.len() == 0u64 { continue }
+        let insert_at = state.lines.len()
+        for i in 0u64..state.lines.len() {
+            if state.lines[i].starts_with("┃ANIM┃") {
+                insert_at = i
+                break
+            }
+        }
+        let insertion: Vec<str> = []
+        if insert_at == 0u64 || !state.lines[insert_at - 1u64].is_empty() { insertion.push("") }
+        for line in card { insertion.push(line.clone()) }
+        let updated: Vec<str> = []
+        for i in 0u64..state.lines.len() {
+            if i == insert_at {
+                for line in insertion { updated.push(line.clone()) }
+            }
+            updated.push(state.lines[i].clone())
+        }
+        if insert_at >= state.lines.len() {
+            for line in insertion { updated.push(line.clone()) }
+        }
+        state.lines = updated
+    }
+}
+
+/// Append dropped report messages after the active turn's own journal events.
+/// Returns the reports newly persisted so cancellation rendering can show their
+/// cards even though a cancelled turn is not rebuilt from the journal.
+priv fn tui_persist_dropped_job_reports(mut state: TuiShellState) -> Vec<tools.JobReportData> needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    let persisted: Vec<tools.JobReportData> = []
+    if state.dropped_job_reports.len() == 0u64 || state.session.is_empty() || state.session == "-" { return persisted }
+    let reports = std.mem.take(mut state.dropped_job_reports)
+    let write_failed = false
+    try {
+        let store = tui_session_store(state.data_dir)
+        for report in reports {
+            let message = session.make_message(state.session, session.Role.User, report.prompt)?
+            session.append_message(store, message)?
+            persisted.push(report.clone())
+        }
+        if persisted.len() > 0u64 { let _ = session.sync_meta(store, state.session)? }
+    } catch {
+        std.sys.IoError { .. } => { write_failed = true },
+        std.Malformed { .. } => { write_failed = true },
+        std.json.Bad { .. } => { write_failed = true },
+        std.os.Errno { .. } => { write_failed = true },
+    }
+    if write_failed {
+        state.notice = "Failed to persist job report"
+        state.notice_warning = true
+    }
+    persisted
+}
+
 priv fn tui_deliver_job_report(mut state: TuiShellState, shell_id: str, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> bool needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
     if state.session.is_empty() || state.session == "-" { return false }
     let job_root = std.path.join(std.path.join(state.data_dir, "jobs"), state.session)
@@ -8130,6 +8223,10 @@ priv fn clear_active_live_output_lines(mut state: TuiShellState) {
 priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
     match msg {
         .AnimTick => {
+            if state.cancel_armed && state.cancel_armed_deadline_ns != 0u64 && std.time.wall_ns().to_u64() >= state.cancel_armed_deadline_ns {
+                state.cancel_armed = false
+                state.cancel_armed_deadline_ns = 0u64
+            }
             if state.notice_deadline_ns != 0u64 && std.time.wall_ns().to_u64() >= state.notice_deadline_ns {
                 if state.notice_ttl_seq == state.notice_seq && state.notice == state.notice_ttl_text {
                     state.notice = ""
@@ -8459,7 +8556,12 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
             if tui_deliver_job_report(mut state, shell_id, job_sink, anim_sink) { .Redraw } else { .None }
         },
-        .JobReport { label, output, failed } => {
+        .JobReport { shell_id, label, output, failed } => {
+            let remaining_reports: Vec<str> = []
+            for pending_shell_id in state.pending_job_reports {
+                if pending_shell_id != shell_id { remaining_reports.push(pending_shell_id.clone()) }
+            }
+            state.pending_job_reports = remaining_reports
             push_job_report_card_lines(mut state.lines, ParsedJobReport { label, output, failed })
             .Redraw
         },
@@ -8478,6 +8580,9 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             if cancelling_turn && had_active_tool_call {
                 finish_active_tool_line(mut state, "┃TOOLINT┃", ["┃TOOLWARN┃Tool call interrupted."])
             }
+            let was_cancelled = cancelling_turn
+            if was_cancelled { let _ = tui_drop_queued_job_reports(mut state) }
+            let persisted_dropped_reports = tui_persist_dropped_job_reports(mut state)
             let rebuilt_transcript = false
             if !failed && !cancelled && tui_latest_session_meta(state.data_dir) is .Some(latest) {
                 state.lines = restore_nested_tool_rows(reapply_finished_tool_durations(tui_transcript_lines(state.data_dir, latest.id, state.custom_tools), state.finished_tool_durations), live_nested_rows)
@@ -8538,7 +8643,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                         append_cancelled_plan_markdown_lines(mut state, partial)
                     }
                     state.lines.push("")
-                    state.lines.push("Canceled")
+                    state.lines.push("┃CANCELLED┃Canceled")
                 } else if cancelled && state.stream_open {
                     while state.lines.len() > state.stream_start_index {
                         let _ = state.lines.remove(state.lines.len() - 1) ?? ""
@@ -8551,7 +8656,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                     }
                     if !had_active_tool_call {
                         if !partial.is_empty() { state.lines.push("") }
-                        state.lines.push("Canceled")
+                        state.lines.push("┃CANCELLED┃Canceled")
                     }
                 } else {
                     append_output_lines(mut state, text)
@@ -8560,7 +8665,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                     }
                     if cancelled && !had_active_tool_call {
                         if !text.trim().is_empty() { state.lines.push("") }
-                        state.lines.push("Canceled")
+                        state.lines.push("┃CANCELLED┃Canceled")
                     }
                 }
             }
@@ -8579,7 +8684,6 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             state.compaction_progress_last_ns = 0
             state.compaction_active = false
             state.cancel_armed = false
-            let was_cancelled = cancelled || (failed && state.cancel_requested)
             state.status = if was_cancelled { "cancelled" } else if failed { "child agent failed" } else { "ready" }
             state.cancel_requested = false
             state.agent_busy = false
@@ -8593,17 +8697,21 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             clear_animation_line(mut state)
             tui_sync_animation_clock(state, anim_sink)
             if was_cancelled {
+                if persisted_dropped_reports.len() > 0u64 { state.lines.push("") }
+                for report in persisted_dropped_reports {
+                    push_job_report_card_lines(mut state.lines, ParsedJobReport { label: report.label.clone(), output: report.output.clone(), failed: report.failed })
+                }
                 state.queued_prompts = []
                 state.queue_expanded = false
                 state.pending_job_reports = []
-            } else if state.pending_job_reports.len() > 0u64 {
-                let next_report = state.pending_job_reports.remove(0) ?? ""
-                let _ = tui_deliver_job_report(mut state, next_report, job_sink, anim_sink)
             } else if state.queued_prompts.len() > 0u64 {
                 let next = state.queued_prompts.remove(0) ?? ""
                 if tui_start_agent_prompt(mut state, next, "", true, job_sink, anim_sink) && state.queued_prompts.len() == 0u64 {
                     state.queue_expanded = false
                 }
+            } else if state.pending_job_reports.len() > 0u64 {
+                let next_report = state.pending_job_reports.remove(0) ?? ""
+                let _ = tui_deliver_job_report(mut state, next_report, job_sink, anim_sink)
             }
             .Redraw
         },
@@ -9906,7 +10014,10 @@ priv fn tui_transcript_lines(data_dir: str, id: str, custom_tools: Vec<config.Na
                     }
                     lines.push("")
                 }
-                if has_assistant_content || metadata.turn_end || message_index == last_assistant_index {
+                if metadata.cancelled {
+                    lines.push("┃CANCELLED┃Canceled")
+                    lines.push("")
+                } else if has_assistant_content || metadata.turn_end || message_index == last_assistant_index {
                     let duration = transcript_turn_duration(messages, message_index)
                     lines.push("┃META┃${if msg.model.is_empty() { "unknown" } else { msg.model.clone() }}┃${if msg.provider.is_empty() { "unknown" } else { msg.provider.clone() }}┃$duration┃${transcript_message_hhmm(msg.created_unix_ms)}")
                     lines.push("")
@@ -10317,7 +10428,7 @@ priv fn agent_event_to_forwarded(move ev: agent_events.AgentEvent) -> ForwardedA
         .ToolStart { id, name, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolStart { id: move id, name: move name, arguments_json: move arguments_json } },
         .ToolProgress { id, output } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolProgress { id: move id, output: move output } },
         .ToolEnd { id, name, content, is_error, metadata_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolEnd { id: move id, name: move name, content: move content, is_error, metadata_json: move metadata_json } },
-        .JobReport { label, output, failed } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.JobReport { label: move label, output: move output, failed } },
+        .JobReport { shell_id, label, output, failed } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.JobReport { shell_id: move shell_id, label: move label, output: move output, failed } },
         .NestedToolStart { parent_id, id, name, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.NestedToolStart { parent_id: move parent_id, id: move id, name: move name, arguments_json: move arguments_json } },
         .NestedToolEnd { parent_id, id, name, content, is_error, metadata_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.NestedToolEnd { parent_id: move parent_id, id: move id, name: move name, content: move content, is_error, metadata_json: move metadata_json } },
     }
@@ -12513,15 +12624,19 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
             if !state.chat_focused && tui_history_escape(mut state) {
                 return .Redraw
             }
-            if state.agent_enabled && state.queued_prompts.len() > 0u64 {
+            if state.agent_enabled && (state.queued_prompts.len() > 0u64 || state.pending_job_reports.len() > 0u64) {
                 state.queued_prompts = []
                 state.queue_expanded = false
                 state.cancel_armed = false
+                state.cancel_armed_deadline_ns = 0u64
+                let dropped_reports = tui_drop_queued_job_reports(mut state)
+                tui_render_dropped_job_reports(mut state, dropped_reports)
                 return .Redraw
             }
             if state.agent_enabled && (state.agent_busy || state.cancel_armed) {
                 if state.cancel_armed {
                     state.cancel_armed = false
+                    state.cancel_armed_deadline_ns = 0u64
                     state.cancel_requested = true
                     if (try std.sys.write_text(state.cancel_file, "cancel\n")).is_err() {
                         state.status = "cancel request failed"
@@ -12534,6 +12649,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                     }
                 } else {
                     state.cancel_armed = true
+                    state.cancel_armed_deadline_ns = std.time.wall_ns().to_u64() + 2_000_000_000u64
                     state.status = "press esc again to cancel"
                 }
                 return .Redraw

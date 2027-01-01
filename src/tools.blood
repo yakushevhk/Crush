@@ -4287,7 +4287,8 @@ pub fn write_midturn_job_report(job_root: str, shell_id: str, report: JobReportD
     }
 }
 
-/// Consume queued mid-turn reports in shell-ID order. A consumed report is
+/// Consume queued mid-turn reports in completion-time order, using shell ID
+/// only as the deterministic tie breaker. A consumed report is
 /// marked folded before the file is removed so the idle completion path does
 /// not deliver it again after the active turn ends.
 pub fn take_midturn_job_reports(job_root: str) -> Vec<JobReportData> needs { std.sys.Fs } {

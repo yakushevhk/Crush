@@ -13,6 +13,7 @@ pub struct AssistantMetadata {
     pub total_tokens: u64 = 0,
     pub cost: f64 = 0.0,
     pub turn_end: bool = false,
+    pub cancelled: bool = false,
 }
 
 /// One model-visible transcript event suitable for session persistence.
@@ -2618,7 +2619,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                 messages.push(provider.user_message(folded_prompt.clone()))
                 events.push(TranscriptEvent { role: session.Role.User, content: folded_prompt.clone() })
                 if bridge.events is .Some(sink) {
-                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .JobReport { label: report.label.clone(), output: report.output.clone(), failed: report.failed })
+                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .JobReport { shell_id: report.shell_id.clone(), label: report.label.clone(), output: report.output.clone(), failed: report.failed })
                 }
             }
         }
@@ -2646,8 +2647,15 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                 provider.complete_chat_streaming(selection, request, true)?
             }
         } catch {
-            provider.ProviderError { message, status } => {
-                let error = "provider returned HTTP $status: $message"
+            provider.ProviderError { message, status, partial_content } => {
+                if message == "cancelled" && !partial_content.is_empty() {
+                    events.push(TranscriptEvent {
+                        role: session.Role.Assistant,
+                        content: partial_content.clone(),
+                        metadata_json: std.json.encode(AssistantMetadata { cancelled: true }),
+                    })
+                }
+                let error = if message == "cancelled" && status == 0u16 { message.clone() } else { "provider returned HTTP $status: $message" }
                 if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, error)) }
                 return failure(error, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
             },

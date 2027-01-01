@@ -226,6 +226,7 @@ priv struct ToolBuilder {
 pub struct ProviderError {
     pub message: str,
     pub status: u16 = 0,
+    pub partial_content: str = "",
 }
 
 /// Join an OpenAI-compatible base URL with a versioned endpoint path.
@@ -1807,8 +1808,12 @@ priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_
         if !cancel_file.is_empty() {
             let cancelled = try { std.sys.Fs.exists(cancel_file)? } catch { std.sys.IoError { .. } => false }
             if cancelled {
+                let partial_content = ""
+                if latest is .Some(response) && response.choices.len() > 0u64 && response.choices[0].message.content is .Some(text) {
+                    partial_content = text.clone()
+                }
                 http.Client.close_body_quiet(move body)
-                fail ProviderError { message: "cancelled", status: 0 }
+                fail ProviderError { message: "cancelled", status: 0, partial_content }
             }
         }
         let chunk = match try http.Client.read_body(mut body, 16_384) {

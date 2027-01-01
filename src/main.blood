@@ -1189,21 +1189,10 @@ $arg_prompt" }
         if !options.defer_session_end {
             agent.run_lifecycle_hooks(agent.LifecycleHookInput { hooks: session_end_hooks, event: "SessionEnd", session_id: session_id.clone(), root: root.clone(), reason: "exit" })
         }
-        if outcome.failed {
-            if bridge_cancel_requested(bridge) {
-                if bridge.events is .Some(sink) {
-                    let elapsed_parts = run_elapsed_parts(started_ns)
-                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .Done { text: "", failed: false, cancelled: true, elapsed_seconds: elapsed_parts.0, finished_hhmm: elapsed_parts.1 })
-                }
-                return 1
-            }
-            if bridge.events is .Some(sink) {
-                let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .Done { text: outcome.error.clone(), failed: true, cancelled: false, elapsed_seconds: run_elapsed_parts(started_ns).0, finished_hhmm: run_elapsed_parts(started_ns).1 })
-            } else {
-                print_err("crush: ${outcome.error}")
-            }
-            return 1
-        }
+        let outcome_failed = outcome.failed
+        let outcome_error = outcome.error.clone()
+        let outcome_total_tokens = outcome.total_tokens
+        let outcome_streamed = outcome.streamed_output
         let answer = outcome.text.clone()
         let last_prompt_tokens: u64 = 0
         let last_completion_tokens: u64 = 0
@@ -1233,7 +1222,7 @@ $arg_prompt" }
                 session.append_message(store, message)?
             }
             session.sync_meta(store, session_id)?
-            session.add_usage(store, session_id, last_prompt_tokens, last_completion_tokens, outcome.total_tokens, run_cost)?
+            session.add_usage(store, session_id, last_prompt_tokens, last_completion_tokens, outcome_total_tokens, run_cost)?
         } catch {
             std.sys.IoError { .. } => {
                 if emit_run_failure(bridge, "crush: response received, but writing the assistant transcript failed", started_ns) { return 1 }
@@ -1256,6 +1245,21 @@ $arg_prompt" }
                 return 1
             },
         }
+        if outcome_failed {
+            if bridge_cancel_requested(bridge) {
+                if bridge.events is .Some(sink) {
+                    let elapsed_parts = run_elapsed_parts(started_ns)
+                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .Done { text: "", failed: false, cancelled: true, elapsed_seconds: elapsed_parts.0, finished_hhmm: elapsed_parts.1 })
+                }
+                return 1
+            }
+            if bridge.events is .Some(sink) {
+                let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .Done { text: outcome_error.clone(), failed: true, cancelled: false, elapsed_seconds: run_elapsed_parts(started_ns).0, finished_hhmm: run_elapsed_parts(started_ns).1 })
+            } else {
+                print_err("crush: $outcome_error")
+            }
+            return 1
+        }
         if agent.should_auto_compact(last_prompt_tokens, selection.context_window, selection.max_tokens) {
             let auto_bridge = agent_events.AgentBridge {}
             let auto_compacted = write_compaction_checkpoint(cfg, store, session_id, CompactionWriteOptions { small_model_override: small_model_override.clone(), data_root: data_dir(custom_data_dir) }, auto_bridge)
@@ -1271,7 +1275,7 @@ $arg_prompt" }
             0
         } else {
             try {
-                if outcome.streamed_output {
+                if outcome_streamed {
                     print_out("\n")?
                 } else {
                     print_out("$answer\n")?
