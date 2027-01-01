@@ -903,6 +903,53 @@ priv fn emit_compact_done(bridge: view agent_events.AgentBridge, text: str, fail
     false
 }
 
+priv fn push_repeat_space(mut out: str, count: u64) {
+    let index = 0u64
+    while index < count {
+        out.push(" ")
+        index += 1u64
+    }
+}
+
+/// Render the scoped non-interactive refusal failure with fang's fixed
+/// fallback width. Fang keeps margins/padding even when color output degrades
+/// for a pipe: 120-cell terminal fallback, two-cell left margin, and a
+/// 116-cell wrapped/padded error body.
+priv fn print_fang_refusal_error(outcome_error: str) needs { std.sys.Stdio } {
+    let text = "agent processing failed: failed to start agent processing stream: $outcome_error"
+    text.push(".")
+    if !text.is_empty() && text.byte(0) >= 'a' && text.byte(0) <= 'z' {
+        let titled = ""
+        titled.push("A")
+        titled.push(text[1u64..text.len()])
+        text = titled
+    }
+    let lines: Vec<str> = []
+    let current = ""
+    for word in text.split(" ") {
+        if word.is_empty() { continue }
+        if current.is_empty() {
+            current = word.clone()
+        } else if current.len() + 1u64 + word.len() <= 116u64 {
+            current.push(" ")
+            current.push(word)
+        } else {
+            lines.push(current.clone())
+            current = word.clone()
+        }
+    }
+    if !current.is_empty() { lines.push(current.clone()) }
+    let rendered = "          \n   ERROR  \n          \n"
+    for line in lines {
+        rendered.push("  ")
+        rendered.push(line)
+        if line.len() < 116u64 { push_repeat_space(mut rendered, 116u64 - line.len()) }
+        rendered.push("\n")
+    }
+    rendered.push("\n")
+    let _ = try { std.sys.Stdio.write_err_bytes(rendered)?; true } catch { std.sys.IoError { .. } => false }
+}
+
 priv fn run_warn(bridge: view agent_events.AgentBridge, text: str) needs { std.sys.Stdio } {
     if bridge.events is .Some(sink) {
         let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .Warning { text: text.clone() })
@@ -1274,6 +1321,7 @@ $arg_prompt" }
             agent.run_lifecycle_hooks(agent.LifecycleHookInput { hooks: session_end_hooks, event: "SessionEnd", session_id: session_id.clone(), root: root.clone(), reason: "exit" })
         }
         let outcome_failed = outcome.failed
+        let outcome_refused = outcome.refused
         let outcome_error = outcome.error.clone()
         let outcome_total_tokens = outcome.total_tokens
         let outcome_streamed = outcome.streamed_output
@@ -1344,7 +1392,15 @@ $arg_prompt" }
             if bridge.events is .Some(sink) {
                 let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .Done { text: outcome_error.clone(), failed: true, cancelled: false, elapsed_seconds: run_elapsed_parts(started_ns).0, finished_hhmm: run_elapsed_parts(started_ns).1 })
             } else {
-                print_err("crush: $outcome_error")
+                if outcome_refused {
+                    print_fang_refusal_error(outcome_error)
+                } else {
+                    print_err("crush: $outcome_error")
+                }
+                if outcome_streamed {
+                    let _ = try { print_out("
+")?; true } catch { std.sys.IoError { .. } => false }
+                }
             }
             return 1
         }

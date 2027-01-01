@@ -387,6 +387,44 @@ priv fn upstream_finish_reason(selection: view provider.Selection, reason: str) 
     "unknown"
 }
 
+/// Wait in small cancellation-aware slices. Fantasy's agent retry uses a
+/// fixed five-second first backoff for the one refusal retry owned by Crush.
+priv fn sleep_or_turn_cancel(total_ns: u64, bridge: view agent_events.AgentBridge) -> bool needs { std.sys.Clock, std.sys.Fs } {
+    let waited = 0u64
+    while waited < total_ns {
+        if bridge_cancel_requested(bridge) { return true }
+        let step = if total_ns - waited > 20_000_000u64 { 20_000_000u64 } else { total_ns - waited }
+        std.sys.Clock.sleep(std.time.nanos(step))
+        waited += step
+    }
+    bridge_cancel_requested(bridge)
+}
+
+/// Reconcile stdout for the retried second refusal attempt with upstream's
+/// answerPrinter. The first attempt may already have written bytes that
+/// cannot be retracted; the reset itself is a stale empty update, and the
+/// retried reply contributes only its delta unless it diverges.
+priv fn emit_retry_reconciled_text(prior: str, content: str) needs { std.sys.Stdio } {
+    let part = ""
+    if content.starts_with(prior) {
+        part = content[prior.len()..content.len()].clone()
+    } else if prior.starts_with(content) {
+        return
+    } else {
+        if !prior.trim().is_empty() {
+            let _ = try { std.sys.Stdio.write_out("
+")?; true } catch { std.sys.IoError { .. } => false }
+        }
+        part = content.clone()
+    }
+    if prior.is_empty() {
+        part = part.trim_start().clone()
+    }
+    if !part.is_empty() {
+        let _ = try { std.sys.Stdio.write_out(part)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
 priv fn live_stream_sql_consumer(stream_events: std.sync.Channel<agent_events.AgentEvent>, input: RunInput, assistant: session.Message) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let live_assistant = assistant.clone()
     loop {
@@ -4096,6 +4134,10 @@ pub fn run_coder(mut input: RunInput, move history: Vec<provider.ChatMessage>, m
     }
     let step_signatures: Vec<str> = []
     let refusal_retry_used = false
+    let refusal_retry_pending = false
+    let refusal_retry_assistant = session.Message {}
+    let refusal_retry_suppress_stdout = false
+    let refusal_retry_prior_text = ""
     let latest_assistant_text = ""
     let max_steps = if input.depth > 0u64 {
         if input.max_subagent_steps > 0 { input.max_subagent_steps.to_u64() } else { 350u64 }
@@ -4160,9 +4202,11 @@ pub fn run_coder(mut input: RunInput, move history: Vec<provider.ChatMessage>, m
         // before the provider request. Keep that row SQL-only while live;
         // end-of-turn reconciliation updates the same row instead of
         // inserting a duplicate.
-        let live_assistant = live_make_assistant_message(input, selection)
+        let reusing_refusal_assistant = refusal_retry_pending
+        if refusal_retry_pending { refusal_retry_pending = false }
+        let live_assistant = if reusing_refusal_assistant { refusal_retry_assistant.clone() } else { live_make_assistant_message(input, selection) }
         input.live_assistant_message_id = live_assistant.id.clone()
-        if !live_assistant.id.is_empty() {
+        if !live_assistant.id.is_empty() && !reusing_refusal_assistant {
             let _inserted_live_assistant = live_insert_assistant(input, live_assistant)
         }
         let request = provider.chat_request(selection.model, messages.clone(), request_specs.clone())
@@ -4176,7 +4220,7 @@ pub fn run_coder(mut input: RunInput, move history: Vec<provider.ChatMessage>, m
         request.presence_penalty = selection.presence_penalty
         let response = try {
             if input.depth == 0 {
-                let stream_to_stdout = !bridge.events.is_some()
+                let stream_to_stdout = !bridge.events.is_some() && !refusal_retry_suppress_stdout
                 let (live_response, did_stream) = complete_chat_streaming_persistent(input, selection, move request, stream_to_stdout, bridge, live_assistant, mut answer_state)?
                 if did_stream { streamed_output = true }
                 live_response
@@ -4252,6 +4296,12 @@ pub fn run_coder(mut input: RunInput, move history: Vec<provider.ChatMessage>, m
             return failure("provider returned no choices", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
         }
         let message = response.choices[0].message.clone()
+        if refusal_retry_suppress_stdout {
+            refusal_retry_suppress_stdout = false
+            let retry_content = if message.content is .Some(content) { content.clone() } else { "" }
+            emit_retry_reconciled_text(refusal_retry_prior_text, retry_content)
+            refusal_retry_prior_text = ""
+        }
         let finish_reason = upstream_finish_reason(selection, response.choices[0].finish_reason)
         if finish_reason == "error" || finish_reason == "unknown" || finish_reason == "length" {
             let sql_finish_reason = if finish_reason == "length" { "max_tokens" } else { finish_reason.clone() }
@@ -4271,15 +4321,57 @@ pub fn run_coder(mut input: RunInput, move history: Vec<provider.ChatMessage>, m
             stopped.last_assistant_text = abnormal_text.clone()
             return stopped
         }
-        repair_message_tool_calls(mut message, request_specs.clone())
         if finish_reason == "content_filter" {
+            // refusalRetryModel converts this finish into a provider error
+            // before fantasy can fire OnStepFinish. Neither the refused first
+            // attempt nor the final exhausted refusal contributes usage/cost;
+            // only a successful retried response reaches the normal accounting
+            // path below.
+            if response.usage is .Some(usage) {
+                prompt_tokens -= usage.prompt_tokens
+                completion_tokens -= usage.completion_tokens
+                total_tokens -= usage.total_tokens
+                cost -= response_cost
+            }
             if !refusal_retry_used {
                 refusal_retry_used = true
+                // Crush's refusalRetryModel turns the finish into a transient
+                // provider error and fantasy resets the same step before its
+                // retry. Keep the same assistant row and clear exactly the
+                // streamed content/input starts instead of leaving a duplicate
+                // partial attempt in SQL.
+                live_assistant.content = ""
+                live_assistant.metadata_json = std.json.encode(AssistantMetadata {})
+                if !live_assistant.id.is_empty() {
+                    let _reset_refused_stream = live_update_assistant(input, live_assistant)
+                }
+                if bridge.events is .Some(sink) {
+                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .StreamReset)
+                }
+                refusal_retry_assistant = live_assistant.clone()
+                refusal_retry_pending = true
+                refusal_retry_prior_text = if message.content is .Some(content) { content.clone() } else { "" }
+                refusal_retry_suppress_stdout = bridge.events.is_none()
                 steps -= 1u64
+                if sleep_or_turn_cancel(5_000_000_000u64, bridge) {
+                    let settlement_events = settle_cancelled_live_turn(input, live_assistant, "")
+                    for settlement_event in settlement_events {
+                        events.push(settlement_event.clone())
+                    }
+                    return failure("cancelled", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+                }
                 continue
             }
-            return failure("retry error: Refused: The provider's safety classifier refused this response. Rephrase the request or try a different model.", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+            let settlement_events = settle_abnormal_finish_live_turn(input, live_assistant, "content_filter", "the provider's safety classifier stopped this response before the tool call was finished, so the call was never run; rephrase the request or try a different model", LiveSettlementUsage {})
+            for settlement_event in settlement_events {
+                events.push(settlement_event.clone())
+            }
+            let refused = failure("retry error: Refused: The provider's safety classifier refused this response. Rephrase the request or try a different model.", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+            refused.refused = true
+            refused.streamed_output = streamed_output
+            return refused
         }
+        repair_message_tool_calls(mut message, request_specs.clone())
         let request_message = message.clone()
         messages.push(provider.assistant_message(move request_message))
         let assistant_text = if message.content is .Some(content) { content.clone() } else { "" }

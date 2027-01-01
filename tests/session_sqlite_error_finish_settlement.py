@@ -5,6 +5,7 @@ import json
 import os
 import pathlib
 import subprocess
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -122,7 +123,29 @@ def abnormal_settled_state(rows, finish_reason, result_text):
     return saw_error_finish and saw_finished_call and saw_abandoned_result
 
 
-def observe(binary, root, port):
+def reset_streamed_state(rows):
+    assistant_rows = 0
+    saw_empty_reset = False
+    for role, parts, *_rest in rows:
+        if role != "assistant":
+            continue
+        assistant_rows += 1
+        if json.loads(parts) == []:
+            saw_empty_reset = True
+    return assistant_rows == 1 and saw_empty_reset
+
+
+def session_usage(db):
+    con = sqlite3.connect(db)
+    try:
+        return con.execute("select prompt_tokens,completion_tokens,cost from sessions order by rowid").fetchall()
+    finally:
+        con.close()
+
+
+def observe(binary, root, port, expect_refusal_retry=False):
+    payload_start = len(ErrorFinishHandler.chat_payloads)
+    started = time.monotonic()
     proc, project, data = launch_side(binary, root, port)
     db = data / "crush.db"
     # Poll while the deterministic server holds the terminal error chunk back.
@@ -138,16 +161,33 @@ def observe(binary, root, port):
         except Exception:
             pass
         time.sleep(0.03)
+    reset_ok = False
+    if expect_refusal_retry and unfinished_ok:
+        reset_deadline = time.monotonic() + 3.0
+        while time.monotonic() < reset_deadline:
+            try:
+                if reset_streamed_state(raw_rows(db)):
+                    reset_ok = True
+                    break
+            except Exception:
+                pass
+            time.sleep(0.03)
     stdout, stderr = proc.communicate(timeout=12)
+    elapsed = time.monotonic() - started
     final_rows = raw_rows(db)
     final_normalized = normalized_rows(db, project)
+    tool_requests = sum(1 for payload in ErrorFinishHandler.chat_payloads[payload_start:] if payload.get("tools"))
     return {
         "proc": proc,
         "stdout": stdout,
         "stderr": stderr,
+        "elapsed": elapsed,
+        "tool_requests": tool_requests,
         "unfinished_rows": unfinished_rows,
         "unfinished_ok": unfinished_ok,
+        "reset_ok": reset_ok,
         "final_rows": final_rows,
+        "session_usage": session_usage(db),
         "final_normalized": final_normalized,
     }
 
@@ -167,13 +207,14 @@ def main():
         ("provider-error", "insufficient_system_resource", "error", "the turn ended before the model finished writing this tool call, so the call was never run; retry the call if the result is still needed"),
         ("unknown-finish", "error", "unknown", "the turn ended before the model finished writing this tool call, so the call was never run; retry the call if the result is still needed"),
         ("length-finish", "length", "max_tokens", "the model ran out of output tokens before it finished writing this tool call, so the call was never run; retry with smaller arguments, splitting the work across several calls if that helps"),
+        ("content-filter", "content_filter", "content_filter", "the provider\'s safety classifier stopped this response before the tool call was finished, so the call was never run; rephrase the request or try a different model"),
     ]
     results = {}
     for key, raw_finish, _sql_finish, _result_text in cases:
         ErrorFinishHandler.finish_name = raw_finish
         results[key] = {
-            "upstream": observe(upstream_bin, root / key / "upstream", server.server_port),
-            "blood": observe(blood_bin, root / key / "blood", server.server_port),
+            "upstream": observe(upstream_bin, root / key / "upstream", server.server_port, key == "content-filter"),
+            "blood": observe(blood_bin, root / key / "blood", server.server_port, key == "content-filter"),
         }
     server.shutdown()
     server.server_close()
@@ -189,9 +230,24 @@ def main():
         for side, item in (("upstream", upstream), ("blood", blood)):
             check(f"{key} {side} unfinished streamed input state persisted before abnormal finish", item["unfinished_ok"])
             check(f"{key} {side} final SQL has abnormal-finish settlement", abnormal_settled_state(item["final_rows"], sql_finish, result_text))
-            check(f"{key} {side} stderr empty", not item["stderr"], item["stderr"][-500:])
+            if key == "content-filter":
+                check(f"{key} {side} stderr has refusal failure", bool(item["stderr"]), item["stderr"][-500:])
+            else:
+                check(f"{key} {side} stderr empty", not item["stderr"], item["stderr"][-500:])
+        expected_tool_requests = 2 if key == "content-filter" else 1
+        for side, item in (("upstream", upstream), ("blood", blood)):
+            check(f"{key} {side} tool request count matches retry lifecycle", item["tool_requests"] == expected_tool_requests, item["tool_requests"])
+            expected_usage = (0, 0) if key == "content-filter" else (4, 5)
+            usage_rows = item["session_usage"]
+            usage_exact = len(usage_rows) == 1 and (usage_rows[0][0], usage_rows[0][1]) == expected_usage
+            check(f"{key} {side} session usage matches finish lifecycle", usage_exact, usage_rows)
+            if key == "content-filter":
+                check(f"{key} {side} retry reset persisted as empty SQL parts", item["reset_ok"])
+                check(f"{key} {side} refusal retry waits for backoff", item["elapsed"] >= 4.5, item["elapsed"])
         check(f"{key} upstream and blood exit statuses match", upstream["proc"].returncode == blood["proc"].returncode, {"upstream": upstream["proc"].returncode, "blood": blood["proc"].returncode})
         check(f"{key} upstream and blood stdout match", upstream["stdout"] == blood["stdout"], {"upstream": upstream["stdout"], "blood": blood["stdout"]})
+        if key == "content-filter":
+            check(f"{key} upstream and blood stderr match", upstream["stderr"] == blood["stderr"], {"upstream": upstream["stderr"], "blood": blood["stderr"]})
         check(f"{key} upstream and blood final normalized SQL rows exactly match", upstream["final_normalized"] == blood["final_normalized"], {"upstream": upstream["final_normalized"], "blood": blood["final_normalized"]})
     check("mock server errors empty", not ErrorFinishHandler.errors, ErrorFinishHandler.errors)
 
@@ -203,7 +259,7 @@ def main():
         "total": len(comparisons),
         "cases": {
             key: {
-                side: {field: results[key][side][field] for field in ("unfinished_rows", "final_normalized", "stdout")}
+                side: {field: results[key][side][field] for field in ("unfinished_rows", "final_normalized", "stdout", "elapsed", "tool_requests", "session_usage")}
                 for side in ("upstream", "blood")
             }
             for key, _raw, _finish, _text in cases

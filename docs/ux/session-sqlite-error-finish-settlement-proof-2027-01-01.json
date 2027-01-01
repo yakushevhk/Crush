@@ -1,8 +1,9 @@
 {
-  "blood_binary_sha256": "5b80807bd3c749e2cddf81c0409f480da4615ebc843b62381874736ff83e59d8",
+  "blood_binary_sha256": "82c3424c45837a375d548c910ac77a583bde23ae33c69c1c856cc8451ceed053",
   "cases": {
-    "length-finish": {
+    "content-filter": {
       "blood": {
+        "elapsed": 6.479382427001838,
         "final_normalized": [
           {
             "finished_at": null,
@@ -51,7 +52,7 @@
               },
               {
                 "data": {
-                  "reason": "max_tokens",
+                  "reason": "content_filter",
                   "time": "<TIME>"
                 },
                 "type": "finish"
@@ -68,7 +69,7 @@
             "parts": [
               {
                 "data": {
-                  "content": "the model ran out of output tokens before it finished writing this tool call, so the call was never run; retry with smaller arguments, splitting the work across several calls if that helps",
+                  "content": "the provider's safety classifier stopped this response before the tool call was finished, so the call was never run; rephrase the request or try a different model",
                   "data": "",
                   "finished_at_ms": "<TIME_MS>",
                   "is_error": true,
@@ -91,7 +92,15 @@
             "role": "tool"
           }
         ],
+        "session_usage": [
+          [
+            0,
+            0,
+            0.0
+          ]
+        ],
         "stdout": "he\n",
+        "tool_requests": 2,
         "unfinished_rows": [
           [
             "user",
@@ -114,6 +123,129 @@
         ]
       },
       "upstream": {
+        "elapsed": 6.447945140011143,
+        "final_normalized": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "he"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "finished": true,
+                  "id": "errorfinish_0",
+                  "input": "",
+                  "name": "view",
+                  "provider_executed": false
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "reason": "content_filter",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "the provider's safety classifier stopped this response before the tool call was finished, so the call was never run; rephrase the request or try a different model",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "view",
+                  "tool_call_id": "errorfinish_0"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ],
+        "session_usage": [
+          [
+            0,
+            0,
+            0.0
+          ]
+        ],
+        "stdout": "he\n",
+        "tool_requests": 2,
+        "unfinished_rows": [
+          [
+            "user",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"errorsql\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+            "",
+            null,
+            null,
+            0,
+            null
+          ],
+          [
+            "assistant",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"he\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"errorfinish_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
+            "synthetic-model",
+            "synthetic-model",
+            "local",
+            0,
+            null
+          ]
+        ]
+      }
+    },
+    "length-finish": {
+      "blood": {
+        "elapsed": 0.8371671260101721,
         "final_normalized": [
           {
             "finished_at": null,
@@ -202,7 +334,135 @@
             "role": "tool"
           }
         ],
+        "session_usage": [
+          [
+            4,
+            5,
+            0.0
+          ]
+        ],
         "stdout": "he\n",
+        "tool_requests": 1,
+        "unfinished_rows": [
+          [
+            "user",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"errorsql\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+            "",
+            null,
+            null,
+            0,
+            null
+          ],
+          [
+            "assistant",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"he\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"errorfinish_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
+            "synthetic-model",
+            "synthetic-model",
+            "local",
+            0,
+            null
+          ]
+        ]
+      },
+      "upstream": {
+        "elapsed": 0.7628378779918421,
+        "final_normalized": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "he"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "finished": true,
+                  "id": "errorfinish_0",
+                  "input": "",
+                  "name": "view",
+                  "provider_executed": false
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "reason": "max_tokens",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "the model ran out of output tokens before it finished writing this tool call, so the call was never run; retry with smaller arguments, splitting the work across several calls if that helps",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "view",
+                  "tool_call_id": "errorfinish_0"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ],
+        "session_usage": [
+          [
+            4,
+            5,
+            0.0
+          ]
+        ],
+        "stdout": "he\n",
+        "tool_requests": 1,
         "unfinished_rows": [
           [
             "user",
@@ -227,6 +487,7 @@
     },
     "provider-error": {
       "blood": {
+        "elapsed": 0.8732506429951172,
         "final_normalized": [
           {
             "finished_at": null,
@@ -317,7 +578,15 @@
             "role": "tool"
           }
         ],
+        "session_usage": [
+          [
+            4,
+            5,
+            0.0
+          ]
+        ],
         "stdout": "he\n",
+        "tool_requests": 1,
         "unfinished_rows": [
           [
             "user",
@@ -340,6 +609,7 @@
         ]
       },
       "upstream": {
+        "elapsed": 0.783698554005241,
         "final_normalized": [
           {
             "finished_at": null,
@@ -430,7 +700,15 @@
             "role": "tool"
           }
         ],
+        "session_usage": [
+          [
+            4,
+            5,
+            0.0
+          ]
+        ],
         "stdout": "he\n",
+        "tool_requests": 1,
         "unfinished_rows": [
           [
             "user",
@@ -455,6 +733,7 @@
     },
     "unknown-finish": {
       "blood": {
+        "elapsed": 1.058920417999616,
         "final_normalized": [
           {
             "finished_at": null,
@@ -543,7 +822,15 @@
             "role": "tool"
           }
         ],
+        "session_usage": [
+          [
+            4,
+            5,
+            0.0
+          ]
+        ],
         "stdout": "he\n",
+        "tool_requests": 1,
         "unfinished_rows": [
           [
             "user",
@@ -566,6 +853,7 @@
         ]
       },
       "upstream": {
+        "elapsed": 0.795711848011706,
         "final_normalized": [
           {
             "finished_at": null,
@@ -654,7 +942,15 @@
             "role": "tool"
           }
         ],
+        "session_usage": [
+          [
+            4,
+            5,
+            0.0
+          ]
+        ],
         "stdout": "he\n",
+        "tool_requests": 1,
         "unfinished_rows": [
           [
             "user",
@@ -707,6 +1003,38 @@
     {
       "detail": "",
       "name": "provider-error blood stderr empty",
+      "pass": true
+    },
+    {
+      "detail": 1,
+      "name": "provider-error upstream tool request count matches retry lifecycle",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          4,
+          5,
+          0.0
+        ]
+      ],
+      "name": "provider-error upstream session usage matches finish lifecycle",
+      "pass": true
+    },
+    {
+      "detail": 1,
+      "name": "provider-error blood tool request count matches retry lifecycle",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          4,
+          5,
+          0.0
+        ]
+      ],
+      "name": "provider-error blood session usage matches finish lifecycle",
       "pass": true
     },
     {
@@ -942,6 +1270,38 @@
       "pass": true
     },
     {
+      "detail": 1,
+      "name": "unknown-finish upstream tool request count matches retry lifecycle",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          4,
+          5,
+          0.0
+        ]
+      ],
+      "name": "unknown-finish upstream session usage matches finish lifecycle",
+      "pass": true
+    },
+    {
+      "detail": 1,
+      "name": "unknown-finish blood tool request count matches retry lifecycle",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          4,
+          5,
+          0.0
+        ]
+      ],
+      "name": "unknown-finish blood session usage matches finish lifecycle",
+      "pass": true
+    },
+    {
       "detail": {
         "blood": 0,
         "upstream": 0
@@ -1170,6 +1530,38 @@
       "pass": true
     },
     {
+      "detail": 1,
+      "name": "length-finish upstream tool request count matches retry lifecycle",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          4,
+          5,
+          0.0
+        ]
+      ],
+      "name": "length-finish upstream session usage matches finish lifecycle",
+      "pass": true
+    },
+    {
+      "detail": 1,
+      "name": "length-finish blood tool request count matches retry lifecycle",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          4,
+          5,
+          0.0
+        ]
+      ],
+      "name": "length-finish blood session usage matches finish lifecycle",
+      "pass": true
+    },
+    {
       "detail": {
         "blood": 0,
         "upstream": 0
@@ -1368,12 +1760,300 @@
       "pass": true
     },
     {
+      "detail": null,
+      "name": "content-filter upstream unfinished streamed input state persisted before abnormal finish",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "content-filter upstream final SQL has abnormal-finish settlement",
+      "pass": true
+    },
+    {
+      "detail": "          \n   ERROR  \n          \n  Agent processing failed: failed to start agent processing stream: retry error: Refused: The provider's safety       \n  classifier refused this response. Rephrase the request or try a different model..                                   \n\n",
+      "name": "content-filter upstream stderr has refusal failure",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "content-filter blood unfinished streamed input state persisted before abnormal finish",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "content-filter blood final SQL has abnormal-finish settlement",
+      "pass": true
+    },
+    {
+      "detail": "          \n   ERROR  \n          \n  Agent processing failed: failed to start agent processing stream: retry error: Refused: The provider's safety       \n  classifier refused this response. Rephrase the request or try a different model..                                   \n\n",
+      "name": "content-filter blood stderr has refusal failure",
+      "pass": true
+    },
+    {
+      "detail": 2,
+      "name": "content-filter upstream tool request count matches retry lifecycle",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          0,
+          0,
+          0.0
+        ]
+      ],
+      "name": "content-filter upstream session usage matches finish lifecycle",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "content-filter upstream retry reset persisted as empty SQL parts",
+      "pass": true
+    },
+    {
+      "detail": 6.447945140011143,
+      "name": "content-filter upstream refusal retry waits for backoff",
+      "pass": true
+    },
+    {
+      "detail": 2,
+      "name": "content-filter blood tool request count matches retry lifecycle",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          0,
+          0,
+          0.0
+        ]
+      ],
+      "name": "content-filter blood session usage matches finish lifecycle",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "content-filter blood retry reset persisted as empty SQL parts",
+      "pass": true
+    },
+    {
+      "detail": 6.479382427001838,
+      "name": "content-filter blood refusal retry waits for backoff",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": 1,
+        "upstream": 1
+      },
+      "name": "content-filter upstream and blood exit statuses match",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": "he\n",
+        "upstream": "he\n"
+      },
+      "name": "content-filter upstream and blood stdout match",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": "          \n   ERROR  \n          \n  Agent processing failed: failed to start agent processing stream: retry error: Refused: The provider's safety       \n  classifier refused this response. Rephrase the request or try a different model..                                   \n\n",
+        "upstream": "          \n   ERROR  \n          \n  Agent processing failed: failed to start agent processing stream: retry error: Refused: The provider's safety       \n  classifier refused this response. Rephrase the request or try a different model..                                   \n\n"
+      },
+      "name": "content-filter upstream and blood stderr match",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "he"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "finished": true,
+                  "id": "errorfinish_0",
+                  "input": "",
+                  "name": "view",
+                  "provider_executed": false
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "reason": "content_filter",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "the provider's safety classifier stopped this response before the tool call was finished, so the call was never run; rephrase the request or try a different model",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "view",
+                  "tool_call_id": "errorfinish_0"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ],
+        "upstream": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "he"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "finished": true,
+                  "id": "errorfinish_0",
+                  "input": "",
+                  "name": "view",
+                  "provider_executed": false
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "reason": "content_filter",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "the provider's safety classifier stopped this response before the tool call was finished, so the call was never run; rephrase the request or try a different model",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "view",
+                  "tool_call_id": "errorfinish_0"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ]
+      },
+      "name": "content-filter upstream and blood final normalized SQL rows exactly match",
+      "pass": true
+    },
+    {
       "detail": [],
       "name": "mock server errors empty",
       "pass": true
     }
   ],
-  "passed": 28,
-  "total": 28,
+  "passed": 58,
+  "total": 58,
   "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
 }
