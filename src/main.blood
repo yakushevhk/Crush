@@ -1036,11 +1036,11 @@ $arg_prompt" }
             session.save_meta(store, meta)?
         }
         let user_message = session.make_message(session_id, session.Role.User, prompt)?
-        let has_binary_attachments = false
+        let has_persisted_attachments = false
         for att in options.prompt_attachments {
-            if att.binary_content.len() > 0u64 { has_binary_attachments = true }
+            if att.binary_content.len() > 0u64 || !att.text_content.is_empty() { has_persisted_attachments = true }
         }
-        if hidden_user || options.attachment_names.len() > 0u64 || has_binary_attachments {
+        if hidden_user || options.attachment_names.len() > 0u64 || has_persisted_attachments {
             let metadata = "{"
             let parts = 0u64
             if hidden_user {
@@ -1053,12 +1053,13 @@ $arg_prompt" }
                 metadata.push(std.json.encode(options.attachment_names))
                 parts += 1u64
             }
-            if has_binary_attachments {
+            if has_persisted_attachments {
                 if parts > 0u64 { metadata.push(",") }
                 metadata.push("\"crush_binary_attachments\":[")
                 let binary_count = 0u64
                 for att in options.prompt_attachments {
-                    if att.binary_content.len() == 0u64 { continue }
+                    let attachment_data = if att.binary_content.len() > 0u64 { att.binary_content.clone() } else if !att.text_content.is_empty() { std.bytes.Bytes.into_vec(std.text.into_bytes(att.text_content.clone())) } else { [] }
+                    if attachment_data.len() == 0u64 { continue }
                     if binary_count > 0u64 { metadata.push(",") }
                     metadata.push("{\"file_path\":")
                     metadata.push(std.json.encode(att.file_path))
@@ -1067,7 +1068,7 @@ $arg_prompt" }
                     metadata.push(",\"mime_type\":")
                     metadata.push(std.json.encode(att.mime_type))
                     metadata.push(",\"data_base64\":")
-                    metadata.push(std.json.encode(std.enc.base64_str(att.binary_content, std.enc.Base64.Standard)))
+                    metadata.push(std.json.encode(std.enc.base64_str(attachment_data, std.enc.Base64.Standard)))
                     metadata.push("}")
                     binary_count += 1u64
                 }

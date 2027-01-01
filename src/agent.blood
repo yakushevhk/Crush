@@ -148,17 +148,94 @@ priv fn take_shared_queued_user_prompts(queue: view std.sync.Shared<std.sync.Mut
     })
 }
 
+
+priv fn queued_to_prompt_attachments(attachments: Vec<agent_events.QueuedPromptAttachment>) -> Vec<PromptAttachment> {
+    let out: Vec<PromptAttachment> = []
+    for att in attachments {
+        out.push(PromptAttachment { file_path: att.file_path.clone(), file_name: att.file_name.clone(), mime_type: att.mime_type.clone(), text_content: att.text_content.clone(), binary_content: att.binary_content.clone() })
+    }
+    out
+}
+
+priv fn prompt_attachment_data(att: PromptAttachment) -> Vec<u8> {
+    if att.binary_content.len() > 0u64 { return att.binary_content.clone() }
+    if att.text_content.is_empty() { return [] }
+    std.bytes.Bytes.into_vec(std.text.into_bytes(att.text_content.clone()))
+}
+
+priv fn prompt_attachment_text(att: PromptAttachment) -> str {
+    if !att.text_content.is_empty() { return att.text_content.clone() }
+    if att.binary_content.len() == 0u64 { return "" }
+    std.bytes.Bytes.into_str_lossy(std.bytes.Bytes.from_vec(att.binary_content.clone()))
+}
+
+priv fn prompt_text_attachments_wire_suffix(attachments: Vec<PromptAttachment>) -> str {
+    let out = ""
+    let added = false
+    for att in attachments {
+        if !att.mime_type.starts_with("text/") { continue }
+        if !added {
+            out.push("\n<system_info>The files below have been attached by the user, consider them in your response</system_info>\n")
+            added = true
+        }
+        if !att.file_path.is_empty() {
+            out.push("<file path='${att.file_path}'>\n")
+        } else {
+            out.push("<file>\n")
+        }
+        out.push("\n")
+        out.push(prompt_attachment_text(att))
+        out.push("\n</file>\n")
+    }
+    out
+}
+
+priv fn queued_user_metadata_json(context: str, attachment_names: Vec<str>, attachments: Vec<agent_events.QueuedPromptAttachment>) -> str {
+    let metadata = "{\"crush_user_context\":"
+    metadata.push(std.json.encode(context))
+    if attachment_names.len() > 0u64 {
+        metadata.push(",\"crush_paste_attachments\":")
+        metadata.push(std.json.encode(attachment_names))
+    }
+    let encoded_attachments = ""
+    let count = 0u64
+    for queued_att in attachments {
+        let att = PromptAttachment { file_path: queued_att.file_path.clone(), file_name: queued_att.file_name.clone(), mime_type: queued_att.mime_type.clone(), text_content: queued_att.text_content.clone(), binary_content: queued_att.binary_content.clone() }
+        let data = prompt_attachment_data(att)
+        if data.len() == 0u64 { continue }
+        if count > 0u64 { encoded_attachments.push(",") }
+        encoded_attachments.push("{\"file_path\":")
+        encoded_attachments.push(std.json.encode(att.file_path))
+        encoded_attachments.push(",\"file_name\":")
+        encoded_attachments.push(std.json.encode(att.file_name))
+        encoded_attachments.push(",\"mime_type\":")
+        encoded_attachments.push(std.json.encode(att.mime_type))
+        encoded_attachments.push(",\"data_base64\":")
+        encoded_attachments.push(std.json.encode(std.enc.base64_str(data, std.enc.Base64.Standard)))
+        encoded_attachments.push("}")
+        count += 1u64
+    }
+    if count > 0u64 {
+        metadata.push(",\"crush_binary_attachments\":[")
+        metadata.push(encoded_attachments)
+        metadata.push("]")
+    }
+    metadata.push("}")
+    metadata
+}
+
 priv fn persisted_user_wire_content(message: session.Message) -> str {
+    let out = message.content.clone()
     if !message.metadata_json.is_empty() {
         if (try std.json.Value.parse(message.metadata_json)) is .Ok(metadata) {
             if (try metadata.get("crush_user_context")) is .Ok(context_value) && context_value.as_str() is .Some(context) {
-                let out = context.clone()
+                out = context.clone()
                 out.push(message.content)
-                return out
             }
         }
+        out.push(prompt_text_attachments_wire_suffix(persisted_binary_attachments(message.metadata_json)))
     }
-    message.content.clone()
+    out
 }
 
 /// Convert persisted journal messages back into OpenAI-compatible conversation
@@ -268,7 +345,7 @@ priv fn multimodal_user_message_unfiltered(prompt: str, attachments: Vec<PromptA
     let parts: Vec<provider.ChatContentPart> = []
     let has_binary_attachment = false
     for att in attachments {
-        if att.binary_content.len() == 0u64 { continue }
+        if att.binary_content.len() == 0u64 || att.mime_type.starts_with("text/") { continue }
         has_binary_attachment = true
         if prompt_binary_content_part(att) is .Some(part) { parts.push(part) }
     }
@@ -283,7 +360,7 @@ priv fn multimodal_user_message(prompt: str, attachments: Vec<PromptAttachment>,
     let binary_parts = 0u64
     let has_binary_attachment = false
     for att in attachments {
-        if att.binary_content.len() == 0u64 { continue }
+        if att.binary_content.len() == 0u64 || att.mime_type.starts_with("text/") { continue }
         has_binary_attachment = true
         let supported = (att.mime_type.starts_with("image/") && selection.supports_vision) || ((att.mime_type == "audio/wav" || att.mime_type == "audio/mpeg" || att.mime_type == "audio/mp3") && selection.supports_audio)
         if supported && prompt_binary_content_part(att) is .Some(part) {
@@ -2634,15 +2711,20 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             // reports and drains uncanceled calls together at the next step.
             if bridge.queued_user_prompts is .Some(queue) {
                 for queued in take_shared_queued_user_prompts(queue) {
+                    let prompt_attachments = queued_to_prompt_attachments(queued.attachments)
                     let folded_prompt = MIDTURN_USER_NOTE.clone()
                     folded_prompt.push(queued.prompt)
-                    messages.push(provider.user_message(folded_prompt))
-                    let metadata_json = "{\"crush_user_context\":"
-                    metadata_json.push(std.json.encode(MIDTURN_USER_NOTE))
-                    metadata_json.push("}")
+                    folded_prompt.push(prompt_text_attachments_wire_suffix(prompt_attachments))
+                    messages.push(multimodal_user_message(folded_prompt, prompt_attachments, selection))
+                    let metadata_json = queued_user_metadata_json(MIDTURN_USER_NOTE, queued.attachment_names, queued.attachments)
                     events.push(TranscriptEvent { role: session.Role.User, content: queued.prompt.clone(), metadata_json })
+                    let attachment_names = ""
+                    for name in queued.attachment_names {
+                        if !attachment_names.is_empty() { attachment_names.push("\u{1f}") }
+                        attachment_names.push(name)
+                    }
                     if bridge.events is .Some(sink) {
-                        let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .QueuedPromptFolded { queue_id: queued.queue_id.clone(), prompt: queued.prompt.clone() })
+                        let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .QueuedPromptFolded { queue_id: queued.queue_id.clone(), prompt: queued.prompt.clone(), attachment_names })
                     }
                 }
             }
@@ -3409,6 +3491,16 @@ test "custom permission content uses upstream summary ordering and details" {
     let resolved = resolve_custom_tool(tool, args)
     assert custom_permission_summary(tool, resolved, args) == "demo comment\n\nComment on an item"
     assert custom_permission_details(tool, resolved, args) == "target: staging\nnumber: 7\nbody: hi\nzeta: z\n\nRuns:\n  printf comment"
+}
+
+test "queued prompt text attachment metadata restores exact upstream wire" {
+    let queued_att = agent_events.QueuedPromptAttachment { file_path: "paste_1.txt", file_name: "paste_1.txt", mime_type: "text/plain; charset=utf-8", text_content: "alpha\nbeta" }
+    let metadata = queued_user_metadata_json(MIDTURN_USER_NOTE, ["paste_1.txt"], [queued_att])
+    let message = session.Message { content: "while working", metadata_json: metadata }
+    let expected = MIDTURN_USER_NOTE.clone()
+    expected.push("while working")
+    expected.push("\n<system_info>The files below have been attached by the user, consider them in your response</system_info>\n<file path='paste_1.txt'>\n\nalpha\nbeta\n</file>\n")
+    assert persisted_user_wire_content(message) == expected
 }
 
 test "binary prompt parts use exact OpenAI image and audio wire shapes" {

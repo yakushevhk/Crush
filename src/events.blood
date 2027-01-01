@@ -22,7 +22,7 @@ pub enum AgentEvent {
     ToolEnd { id: str, name: str, content: str, is_error: bool, metadata_json: str },
     JobReport { shell_id: str, label: str, output: str, failed: bool },
     SessionStarted { session_id: str },
-    QueuedPromptFolded { queue_id: str, prompt: str },
+    QueuedPromptFolded { queue_id: str, prompt: str, attachment_names: str },
     NestedToolStart { parent_id: str, id: str, name: str, arguments_json: str },
     NestedToolEnd { parent_id: str, id: str, name: str, content: str, is_error: bool, metadata_json: str },
     PermissionRequest { tool: str, detail: str, description: str, session_program: str, danger: str, arguments_json: str },
@@ -30,6 +30,17 @@ pub enum AgentEvent {
     CompactDone { text: str, failed: bool, cancelled: bool, elapsed_seconds: u64, finished_hhmm: str },
     Error { text: str },
     Warning { text: str },
+}
+
+/// One attachment carried by a queued user prompt. Text attachments are
+/// expanded into the model-visible prompt wire; binary image/audio attachments
+/// become typed provider content parts after model-capability filtering.
+pub struct QueuedPromptAttachment {
+    pub file_path: str = "",
+    pub file_name: str = "",
+    pub mime_type: str = "",
+    pub text_content: str = "",
+    pub binary_content: Vec<u8> = [],
 }
 
 /// One visible user prompt waiting in the fullscreen shell's process-local
@@ -40,6 +51,8 @@ pub enum AgentEvent {
 pub struct QueuedUserPrompt {
     pub queue_id: str = "",
     pub prompt: str = "",
+    pub attachment_names: Vec<str> = [],
+    pub attachments: Vec<QueuedPromptAttachment> = [],
 }
 
 /// Process-local DuckDuckGo search throttle state. Upstream keeps this

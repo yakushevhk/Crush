@@ -77,6 +77,7 @@ def run_submit(binary, side, project, root, out_dir):
         subprocess.run(["tmux", "kill-session", "-t", session], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(0.2)
         restored_session, _restored_pid = bp.launch(binary, side, project, data, 60, 30, f"largeres{side}", global_data=root / f"global-large-submit-{side}", extra_args="--continue")
+        restored_payloads = []
         try:
             if not bp.wait_text(restored_session, "line10 line11", timeout=6)[0]:
                 raise RuntimeError(f"{side} restored transcript did not render")
@@ -84,6 +85,21 @@ def run_submit(binary, side, project, root, out_dir):
             restored_cursor = cursor_state(restored_session)
             restored_raw = capture_sgr(restored_session, out_dir / f"{side}-submit-restored.sgr.txt")
             restored_rows = terminal_rows(restored_raw, list(range(1, 13)))
+            with bp.BenchHandler.lock:
+                restart_payload_start = len(bp.BenchHandler.chat_payloads)
+            bp.type_prompt(restored_session, "after restart")
+            deadline = time.time() + 6
+            while time.time() < deadline:
+                with bp.BenchHandler.lock:
+                    restored_payloads = [payload for payload in bp.BenchHandler.chat_payloads[restart_payload_start:] if payload.get("tools")]
+                if restored_payloads:
+                    break
+                time.sleep(0.03)
+            if not restored_payloads:
+                raise RuntimeError(f"{side} restored followup provider request missing")
+            time.sleep(0.3)
+            with bp.BenchHandler.lock:
+                restored_payloads = [payload for payload in bp.BenchHandler.chat_payloads[restart_payload_start:] if payload.get("tools")]
         finally:
             subprocess.run(["tmux", "kill-session", "-t", restored_session], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return {
@@ -96,10 +112,23 @@ def run_submit(binary, side, project, root, out_dir):
             "cleared_has_paste_chip": any("paste_1.txt" in "".join(ch for ch, _style in row) for row in cleared_rows),
             "restored_rows": restored_rows,
             "restored_cursor": restored_cursor,
+            "restored_payloads": restored_payloads,
         }
     finally:
         subprocess.run(["tmux", "kill-session", "-t", session], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+
+
+def payload_contains_user_wire(payload, wire):
+    for message in payload.get("messages", []):
+        if message.get("role") != "user":
+            continue
+        content = message.get("content")
+        if isinstance(content, str) and wire in content:
+            return True
+        if isinstance(content, list) and any(isinstance(part, dict) and wire in part.get("text", "") for part in content):
+            return True
+    return False
 
 def sha256(path):
     return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
@@ -144,6 +173,10 @@ def main():
         "exactly_one_provider_request_each": len(upstream_submit["payloads"]) == 1 and len(blood_submit["payloads"]) == 1,
         "provider_payloads_exact": len(upstream_submit["payloads"]) == 1 and len(blood_submit["payloads"]) == 1 and upstream_submit["payloads"][0] == blood_submit["payloads"][0],
         "provider_user_wire_exact": len(upstream_submit["payloads"]) == 1 and upstream_submit["payloads"][0].get("messages", [{}])[-1].get("content") == EXPECTED_WIRE,
+        "exactly_one_restart_agent_payload_each": len(upstream_submit["restored_payloads"]) == 1 and len(blood_submit["restored_payloads"]) == 1,
+        "restart_provider_payloads_exact": len(upstream_submit["restored_payloads"]) == 1 and len(blood_submit["restored_payloads"]) == 1 and upstream_submit["restored_payloads"][0] == blood_submit["restored_payloads"][0],
+        "restart_user_wire_replays_attachment_upstream": len(upstream_submit["restored_payloads"]) == 1 and payload_contains_user_wire(upstream_submit["restored_payloads"][0], EXPECTED_WIRE),
+        "restart_user_wire_replays_attachment_blood": len(blood_submit["restored_payloads"]) == 1 and payload_contains_user_wire(blood_submit["restored_payloads"][0], EXPECTED_WIRE),
         "attachments_cleared_after_submit": not upstream_submit["cleared_has_paste_chip"] and not blood_submit["cleared_has_paste_chip"],
         "final_cursor_exact": upstream_submit["cursor"] == blood_submit["cursor"],
         "cleared_cursor_exact": upstream_submit["cleared_cursor"] == blood_submit["cleared_cursor"],
@@ -184,7 +217,7 @@ def main():
     report = {
         "date": "2026-12-31",
         "purpose": "Prove upstream-shaped large-paste attachments against exact upstream revision " + UPSTREAM_SHA + ".",
-        "method": "Paired real tmux sessions at 60x30 with a deterministic local mock provider. Literal bracketed paste bytes exercise the upstream thresholds: 11 lines attach, 1001 bytes in one line attach, exactly 10 lines and exactly 1000 bytes remain editor text, and a second large paste is numbered paste_2.txt. Editor chip rows and cursor x/y/visibility are compared as canonical terminal cells plus SGR state. A paste-only submission is then executed; transcript rows 1-12 are compared after masking only wall-clock digits in the metadata row, the complete provider payload is compared after JSON decoding, a typed character after completion proves the editor attachment chips were cleared, and both processes are restarted with --continue to compare the persisted transcript.",
+        "method": "Paired real tmux sessions at 60x30 with a deterministic local mock provider. Literal bracketed paste bytes exercise the upstream thresholds: 11 lines attach, 1001 bytes in one line attach, exactly 10 lines and exactly 1000 bytes remain editor text, and a second large paste is numbered paste_2.txt. Editor chip rows and cursor x/y/visibility are compared as canonical terminal cells plus SGR state. A paste-only submission is then executed; transcript rows 1-12 are compared after masking only wall-clock digits in the metadata row, the complete provider payload is compared after JSON decoding, a typed character after completion proves the editor attachment chips were cleared, and both processes are restarted with --continue to compare the persisted transcript plus a follow-up tool-bearing agent payload proving attachment-content replay.",
         "scope_limitations": [
             "Only text large-paste attachments are proven. Binary image/audio pasted file paths, attachment removal/focus/mouse hit-testing, attachment truncation and N-more behavior, over-5MiB warnings, full Go http.DetectContentType classification, structured binary persistence, and pixel parity remain open. The transcript proof is a measured 60x30 dark-theme canonical cell+SGR proof, not a pixel proof.",
         ],
