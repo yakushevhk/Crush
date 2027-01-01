@@ -47,6 +47,7 @@ pub struct TuiPermissionDecisionEnvelope {
 pub enum TuiShellMsg {
     AnimTick,
     AgentDelta { session_id: str = "", text: str },
+    AgentStepStart { session_id: str = "" },
     AgentStreamReset { session_id: str = "" },
     AgentUsage { session_id: str = "", prompt_tokens: u64, completion_tokens: u64 },
     PermissionPrompt { session_id: str = "", worker_index: u64 = 0, tool: str, detail: str, description: str, session_program: str, danger: str, arguments_json: str },
@@ -211,6 +212,7 @@ priv struct TuiShellState {
     stream_plan_card: bool = false,
     stream_compaction_card: bool = false,
     tool_running: bool = false,
+    step_had_tool_call: bool = false,
     cancel_file: str = "",
     cancel_armed: bool = false,
     cancel_armed_deadline_ns: u64 = 0,
@@ -8483,6 +8485,7 @@ priv fn tui_start_agent_prompt_ex(mut state: TuiShellState, prompt: str, instruc
     state.animation_active = true
     state.animation_frame = 0u64
     state.turn_started_ns = std.time.wall_ns()
+    state.step_had_tool_call = false
     state.animation_elapsed = "0s"
     state.animation_label = if prompt == "/compact" { "Summarizing" } else { "" }
     state.compaction_messages = if prompt == "/compact" { tui_session_message_count(state.data_dir, state.session) } else { 0u64 }
@@ -8588,6 +8591,9 @@ priv fn plain_tool_output_sentinel_lines(content: str, tail: bool) -> Vec<str> {
 priv fn tool_result_sentinel_lines(content: str, is_error: bool) -> Vec<str> {
     if is_error && content == "User denied permission" {
         return ["┃TOOLWARN┃Permission denied."]
+    }
+    if is_error && content.starts_with("tool call was interrupted and did not produce a result") {
+        return ["┃TOOLWARN┃Tool call interrupted."]
     }
     if is_error {
         return ["┃TOOLERRLINE┃${content.replace("\n", " ")}"]
@@ -9027,6 +9033,7 @@ priv fn clear_active_live_output_lines(mut state: TuiShellState) {
 priv fn tui_shell_msg_event_session(msg: view TuiShellMsg) -> str {
     match msg {
         .AgentDelta { session_id, .. } => session_id.clone(),
+        .AgentStepStart { session_id, .. } => session_id.clone(),
         .AgentStreamReset { session_id, .. } => session_id.clone(),
         .AgentUsage { session_id, .. } => session_id.clone(),
         .PermissionPrompt { session_id, .. } => session_id.clone(),
@@ -9130,6 +9137,10 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
             .Redraw
         },
+        .AgentStepStart { .. } => {
+            if !tui_event_is_hidden(state, event_session_id) { state.step_had_tool_call = false }
+            .None
+        },
         .AgentStreamReset => {
             tui_clear_hidden_tool_input(mut state, event_session_id)
             if tui_event_is_hidden(state, event_session_id) {
@@ -9195,6 +9206,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
         },
         .ToolStart { id, name, arguments_json } => {
             tui_clear_hidden_tool_input(mut state, event_session_id)
+            if !tui_event_is_hidden(state, event_session_id) { state.step_had_tool_call = true }
             if tui_event_is_hidden(state, event_session_id) {
                 tui_set_hidden_tool(mut state, event_session_id, id, name, arguments_json, std.time.wall_ns())
                 return .None
@@ -9571,7 +9583,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                     } else {
                         append_cancelled_stream_markdown_lines(mut state, partial)
                     }
-                    if !had_active_tool_call {
+                    if !had_active_tool_call && !state.step_had_tool_call {
                         if !partial.is_empty() { state.lines.push("") }
                         state.lines.push("┃CANCELLED┃Canceled")
                     }
@@ -9580,7 +9592,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                     if state.lines.len() > 0 && state.lines[state.lines.len() - 1].is_empty() {
                         let _ = state.lines.remove(state.lines.len() - 1) ?? ""
                     }
-                    if cancelled && !had_active_tool_call {
+                    if cancelled && !had_active_tool_call && !state.step_had_tool_call {
                         if !text.trim().is_empty() { state.lines.push("") }
                         state.lines.push("┃CANCELLED┃Canceled")
                     }
@@ -10008,6 +10020,7 @@ priv fn tui_switch_to_session(mut state: TuiShellState, id: str, queued_prompts:
     state.active_tool_live_lines = 0u64
     state.visible_parallel_tool_count = 0u64
     state.tool_running = false
+    state.step_had_tool_call = false
     state.cancel_armed = false
     state.cancel_armed_deadline_ns = 0u64
     state.cancel_requested = false
@@ -11448,6 +11461,7 @@ priv fn agent_event_started_session(ev: view agent_events.AgentEvent) -> str {
 priv fn agent_event_to_forwarded(move ev: agent_events.AgentEvent, event_session: str, worker_index: u64) -> ForwardedAgentEvent {
     match move ev {
         .TextDelta { text } => ForwardedAgentEvent.Text { session_id: event_session.clone(), text: move text },
+        .StepStart => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentStepStart { session_id: event_session.clone() } },
         .StreamReset => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentStreamReset { session_id: event_session.clone() } },
         .Usage { prompt_tokens, completion_tokens } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentUsage { session_id: event_session.clone(), prompt_tokens, completion_tokens } },
         .PermissionRequest { tool, detail, description, session_program, danger, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.PermissionPrompt { session_id: event_session.clone(), worker_index, tool: move tool, detail: move detail, description: move description, session_program: move session_program, danger: move danger, arguments_json: move arguments_json } },

@@ -141,6 +141,10 @@ priv fn invalid_arguments_result() -> tools.ToolResult {
     tools.ToolResult { content: "tool arguments were not valid JSON", is_error: true }
 }
 
+priv fn interrupted_tool_result_content() -> str {
+    "tool call was interrupted and did not produce a result, you may retry this call if the result is still needed"
+}
+
 
 priv fn take_shared_queued_user_prompts(queue: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, session_id: str) -> Vec<agent_events.QueuedUserPrompt> {
     std.sync.Shared.with_mutex<Vec<agent_events.QueuedUserPrompt>, Vec<agent_events.QueuedUserPrompt>>(queue, |mut entries: Vec<agent_events.QueuedUserPrompt>| -> Vec<agent_events.QueuedUserPrompt> {
@@ -2828,6 +2832,9 @@ Use the $nested_readers $nested_noun to analyze this file." }
             result.content.push("Hook feedback: ${post_outcome.deny_reason}")
         }
     }
+    if result.is_error && bridge_cancel_requested(bridge) {
+        result.content = interrupted_tool_result_content()
+    }
     if bridge.events is .Some(sink) {
         if input.parent_tool_call_id.is_empty() {
             let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolEnd { id: call.id.clone(), name: call.function.name.clone(), content: result.content.clone(), is_error: result.is_error, metadata_json: result.metadata_json.clone() })
@@ -2997,6 +3004,9 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             upstream_tool_specs.fetch_subagent(input.disabled_tools)
         } else {
             agent_tool_specs(input.custom_tools, input.depth == 0, input.agent_access == "read", mode == "plan", input.disabled_tools, input.enabled_tools, input.mcp_tools, input.mcp_servers.len() > 0u64, input.interactive, selection.context_window, input.allowed_commands, input.blocked_commands, selection.model)
+        }
+        if input.depth == 0u64 && bridge.events is .Some(sink) {
+            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .StepStart)
         }
         let request = provider.chat_request(selection.model, messages.clone(), request_specs.clone())
         let effective_effort = if reasoning_effort.is_empty() { selection.reasoning_effort.clone() } else { reasoning_effort.clone() }
