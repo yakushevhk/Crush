@@ -38,7 +38,7 @@ def make_project(root,port):
     cfg['permissions']={'safe_commands':['python3 capjob.py first','python3 capjob.py second']}
     cfg['options']={'max_background_jobs':1}
     (project/'crush.json').write_text(json.dumps(cfg))
-    (project/'capjob.py').write_text('import pathlib,sys,time\nprint(sys.argv[1]+"-start", flush=True)\ntime.sleep(8)\npathlib.Path(sys.argv[1]+"-finished").write_text("bad")\n')
+    (project/'capjob.py').write_text('import pathlib,sys,time\npathlib.Path(sys.argv[1]+"-started").write_text("yes")\nprint(sys.argv[1]+"-start", flush=True)\ntime.sleep(8)\npathlib.Path(sys.argv[1]+"-finished").write_text("bad")\n')
     return project
 
 
@@ -90,8 +90,8 @@ def main():
         'second_tool_result_exact':up_second==blood_second,
         'cap_error_exact_upstream':up_text=='Failed to start background shell: maximum number of running background jobs in this session (1) reached. Please terminate or wait for some jobs to complete',
         'cap_error_exact_blood':blood_text=='Failed to start background shell: maximum number of running background jobs in this session (1) reached. Please terminate or wait for some jobs to complete',
-        'second_not_started_upstream':not (up_project/'second-finished').exists(),
-        'second_not_started_blood':not (blood_project/'second-finished').exists(),
+        'second_not_started_upstream':not (up_project/'second-started').exists(),
+        'second_not_started_blood':not (blood_project/'second-started').exists(),
     }
     artifact={
         'date':'2027-01-01',

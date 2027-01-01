@@ -225,7 +225,7 @@ pub struct OptionsConfig {
     pub attribution: bool = true,
     pub auto_lsp: bool = true,
     pub debug: bool = false,
-    pub max_background_jobs: u64 = 0,
+    pub max_background_jobs: i64 = 0,
     pub max_subagent_steps: i64 = 0,
     pub max_cost_usd: f64 = 0.0,
     pub compaction: CompactionConfig = CompactionConfig {},
@@ -957,7 +957,7 @@ priv fn apply_shell_option(mut cfg: CrushConfig, args: Vec<str>) {
     if key == "debug" { cfg.options.debug = shell_bool(value) }
     if key == "auto-lsp" { cfg.options.auto_lsp = shell_bool(value) }
     if key == "attribution-generated-with" { cfg.options.attribution = shell_bool(value) }
-    if key == "max-background-jobs" { cfg.options.max_background_jobs = shell_u64(value, 0) }
+    if key == "max-background-jobs" { cfg.options.max_background_jobs = std.text.parse_i64(value) ?? 0 }
     if key == "context-path" && !cfg.options.context_paths.contains(value) { cfg.options.context_paths.push(value.clone()) }
     if key == "global-context-path" && !cfg.options.global_context_paths.contains(value) { cfg.options.global_context_paths.push(value.clone()) }
     if key == "skill-path" && !cfg.options.skills_paths.contains(value) { cfg.options.skills_paths.push(value.clone()) }
