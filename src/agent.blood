@@ -715,6 +715,11 @@ priv struct PreToolHookOutcome {
     context: str = "",
     updated_input: str = "",
     updated_output: str = "",
+    hook_count: u64 = 0,
+    decision: str = "none",
+    input_rewrite: bool = false,
+    output_rewrite: bool = false,
+    hook_infos: Vec<str> = [],
 }
 
 /// Shallow-merge a hook updated_input object into the current tool input.
@@ -752,14 +757,75 @@ priv fn merge_tool_input(base_json: str, patch_json: str) -> str {
     base_json.clone()
 }
 
-/// Run matching PreToolUse hooks sequentially. Input rewrite patches shallow
-/// merge in hook order. Parallel execution, halt propagation, output rewriting,
-/// hook environment variables, and post-tool events are remaining parity work.
+/// Encode one upstream hook metadata entry. False and empty optional fields
+/// are omitted in the same shape as upstream HookInfo JSON.
+priv fn hook_info_json(hook: view config.HookConfig, event: str, decision: str, halt: bool, reason: str, input_rewrite: bool, output_rewrite: bool) -> str {
+    let display_name = if hook.name.is_empty() { hook.command.clone() } else { hook.name.clone() }
+    let out = "{\"name\":${std.json.encode(display_name)},\"event\":${std.json.encode(event)}"
+    if !hook.matcher.is_empty() { out.push(",\"matcher\":${std.json.encode(hook.matcher)}") }
+    out.push(",\"decision\":${std.json.encode(decision)}")
+    if halt { out.push(",\"halt\":true") }
+    if !reason.is_empty() { out.push(",\"reason\":${std.json.encode(reason)}") }
+    if input_rewrite { out.push(",\"input_rewrite\":true") }
+    if output_rewrite { out.push(",\"output_rewrite\":true") }
+    out.push("}")
+    out
+}
+
+/// Merge pre/post hook results into upstream-shaped tool response metadata.
+/// Existing tool metadata is preserved and the raw hook object is inserted
+/// under its `hook` key.
+priv fn merge_hook_metadata(existing_json: str, pre: view PreToolHookOutcome, post: view PreToolHookOutcome) -> str {
+    let hook_count = pre.hook_count + post.hook_count
+    if hook_count == 0u64 { return existing_json.clone() }
+    let decision = if pre.decision == "deny" || post.decision == "deny" { "deny" } else if pre.decision == "allow" || post.decision == "allow" { "allow" } else { "none" }
+    let halt = pre.halt || post.halt
+    let reason = ""
+    if !pre.deny_reason.is_empty() { reason.push(pre.deny_reason) }
+    if !post.deny_reason.is_empty() {
+        if !reason.is_empty() { reason.push("\n") }
+        reason.push(post.deny_reason)
+    }
+    let input_rewrite = pre.input_rewrite || post.input_rewrite
+    let output_rewrite = pre.output_rewrite || post.output_rewrite
+    let meta = "{\"hook_count\":$hook_count,\"decision\":${std.json.encode(decision)}"
+    if halt { meta.push(",\"halt\":true") }
+    if !reason.is_empty() { meta.push(",\"reason\":${std.json.encode(reason)}") }
+    if input_rewrite { meta.push(",\"input_rewrite\":true") }
+    if output_rewrite { meta.push(",\"output_rewrite\":true") }
+    if pre.hook_infos.len() + post.hook_infos.len() > 0u64 {
+        meta.push(",\"hooks\":[")
+        let first = true
+        for info in pre.hook_infos {
+            if !first { meta.push(",") }
+            first = false
+            meta.push(info)
+        }
+        for info in post.hook_infos {
+            if !first { meta.push(",") }
+            first = false
+            meta.push(info)
+        }
+        meta.push("]")
+    }
+    meta.push("}")
+    let base = existing_json.trim().clone()
+    if !base.starts_with("{") || !base.ends_with("}") { return "{\"hook\":$meta}" }
+    if base == "{}" { return "{\"hook\":$meta}" }
+    let merged = base[..base.len() - 1u64].clone()
+    merged.push(",\"hook\":$meta}")
+    merged
+}
+
+/// Run matching tool hooks sequentially. Input rewrite patches shallow-merge
+/// in hook order. Parallel execution/aggregation, halt propagation, non-string
+/// output rewriting, and hookSpecificOutput compatibility are remaining work.
 priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { std.sys.Env, std.sys.Process } {
     let current_input = input.arguments_json.clone()
     let outcome = PreToolHookOutcome {}
+    let seen_commands: Vec<str> = []
     for hook in input.hooks {
-        if hook.command.trim().is_empty() { continue }
+        if hook.command.trim().is_empty() || seen_commands.contains(hook.command) { continue }
         let matched = hook.matcher.is_empty()
         if !matched {
             if (try regex.Matcher.compile(hook.matcher, regex.CompileOptions {})) is .Ok(matcher) {
@@ -787,8 +853,17 @@ priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { st
             payload.push(",\"reason\":${std.json.encode(input.reason)}")
         }
         payload.push("}")
+        seen_commands.push(hook.command.clone())
         let decision = run_hook(HookExecution { command: hook.command.clone(), root: input.root.clone(), payload, timeout_seconds: hook.timeout, on_error: hook.on_error.clone(), env_prefix: hook_env_prefix(input, current_input) })
-        if !decision.updated_input.is_empty() {
+        outcome.hook_count += 1u64
+        let input_rewritten = !decision.updated_input.is_empty()
+        let output_rewritten = !decision.updated_output.is_empty()
+        if input_rewritten { outcome.input_rewrite = true }
+        if output_rewritten { outcome.output_rewrite = true }
+        let decision_label = if decision.deny { "deny" } else if decision.allow { "allow" } else { "none" }
+        if decision.deny { outcome.decision = "deny" } else if decision.allow && outcome.decision != "deny" { outcome.decision = "allow" }
+        outcome.hook_infos.push(hook_info_json(hook, input.event, decision_label, decision.halt, decision.reason, input_rewritten, output_rewritten))
+        if input_rewritten {
             current_input = merge_tool_input(current_input, decision.updated_input)
         }
         if decision.allow { outcome.allow = true }
@@ -3030,6 +3105,8 @@ priv fn execute_single_tool_call(input: RunInput, call: provider.ChatToolCall, r
 {
     let ran_tool = false
     let executed_arguments_json = "{}"
+    let hook_outcome = PreToolHookOutcome {}
+    let post_hook_outcome = PreToolHookOutcome {}
     let dispatch_started_unix_ms = 0i64
     let json_parse_error = match try std.json.Value.parse(call.function.arguments) {
         .Ok(_) => "",
@@ -3045,7 +3122,7 @@ priv fn execute_single_tool_call(input: RunInput, call: provider.ChatToolCall, r
                 let _ = std.sync.Sink.send<agent_events.AgentEvent>(start_sink, .NestedToolExecutionStart { parent_id: input.parent_tool_call_id.clone(), id: call.id.clone(), started_unix_ms: dispatch_started_unix_ms })
             }
         }
-        let hook_outcome = if validation_error.is_empty() {
+        hook_outcome = if validation_error.is_empty() {
             run_tool_hooks(PreToolHookInput { hooks: input.pre_tool_hooks.clone(), session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: std.json.encode(arguments) })
         } else {
             PreToolHookOutcome { updated_input: std.json.encode(arguments) }
@@ -3196,19 +3273,20 @@ Use the $nested_readers $nested_noun to analyze this file." }
     if ran_tool {
         let post_event = if result.is_error { "PostToolUseFailure" } else { "PostToolUse" }
         let post_hooks = if result.is_error { input.post_tool_failure_hooks.clone() } else { input.post_tool_hooks.clone() }
-        let post_outcome = run_tool_hooks(PreToolHookInput { hooks: post_hooks, event: post_event, session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: executed_arguments_json.clone(), tool_response: result.content.clone(), error: if result.is_error { result.content.clone() } else { "" } })
-        if !post_outcome.updated_output.is_empty() && !result.is_error {
-            result.content = post_outcome.updated_output
+        post_hook_outcome = run_tool_hooks(PreToolHookInput { hooks: post_hooks, event: post_event, session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: executed_arguments_json.clone(), tool_response: result.content.clone(), error: if result.is_error { result.content.clone() } else { "" } })
+        if !post_hook_outcome.updated_output.is_empty() && !result.is_error {
+            result.content = post_hook_outcome.updated_output.clone()
         }
-        if !post_outcome.context.is_empty() {
+        if !post_hook_outcome.context.is_empty() {
             if !result.content.is_empty() { result.content.push("\n") }
-            result.content.push(post_outcome.context)
+            result.content.push(post_hook_outcome.context.clone())
         }
-        if !post_outcome.deny_reason.is_empty() {
+        if !post_hook_outcome.deny_reason.is_empty() {
             if !result.content.is_empty() { result.content.push("\n") }
-            result.content.push("Hook feedback: ${post_outcome.deny_reason}")
+            result.content.push("Hook feedback: ${post_hook_outcome.deny_reason}")
         }
     }
+    result.metadata_json = merge_hook_metadata(result.metadata_json, hook_outcome, post_hook_outcome)
     if result.is_error && bridge_cancel_requested(bridge) {
         result.content = interrupted_tool_result_content()
     }
@@ -4128,4 +4206,33 @@ test "permission execution clock resets only for an actual granted prompt" {
     assert permission_execution_started_unix_ms(1000i64, tools.InteractivePermissionOutcome { allowed: true }) == 1000i64
     assert permission_execution_started_unix_ms(1000i64, tools.InteractivePermissionOutcome { allowed: true, prompt_granted_unix_ms: 2500i64 }) == 2500i64
     assert permission_execution_started_unix_ms(1000i64, tools.InteractivePermissionOutcome { allowed: false, prompt_granted_unix_ms: 2500i64 }) == 1000i64
+}
+
+test "hook metadata merge emits upstream-shaped parseable object" {
+    let pre = PreToolHookOutcome { hook_count: 1u64, decision: "none" }
+    pre.hook_infos.push(r#"{"name":"pre-sleep","event":"PreToolUse","matcher":"^bash$","decision":"none"}"#)
+    let post = PreToolHookOutcome { hook_count: 1u64, decision: "none" }
+    post.hook_infos.push(r#"{"name":"post-sleep","event":"PostToolUse","matcher":"^bash$","decision":"none"}"#)
+    let merged = merge_hook_metadata(r#"{"start_time":1,"end_time":2}"#, pre, post)
+    assert merged.contains(r#""hook_count":2"#)
+    assert merged.contains(r#""name":"pre-sleep""#)
+    if (try std.json.Value.parse(merged)) is .Ok(root) {
+        if (try root.get("hook")) is .Ok(hook_meta) {
+            if (try hook_meta.get("hooks")) is .Ok(hooks) {
+                assert hooks.len() == 2u64
+                assert (tools.string_field(hooks.at(0) ?? std.json.Value.Null, "name") ?? "") == "pre-sleep"
+                assert (tools.string_field(hooks.at(1) ?? std.json.Value.Null, "matcher") ?? "") == "^bash$"
+            } else { assert false }
+        } else { assert false }
+    } else { assert false }
+}
+
+
+test "hook info helper emits parseable upstream fields" {
+    let encoded = hook_info_json(config.HookConfig { name: "pre-sleep", matcher: "^bash$", command: "printf '{}'" }, "PreToolUse", "none", false, "", false, false)
+    if (try std.json.Value.parse(encoded)) is .Ok(value) {
+        assert (tools.string_field(value, "name") ?? "") == "pre-sleep"
+        assert (tools.string_field(value, "matcher") ?? "") == "^bash$"
+        assert (tools.string_field(value, "decision") ?? "") == "none"
+    } else { assert false }
 }

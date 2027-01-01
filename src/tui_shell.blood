@@ -4151,6 +4151,44 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             let used = simple_display_width(shown)
             if bg_width > used { v.span(repeat_piece(" ", bg_width - used), fill_style) }
         }
+    } else if line.starts_with("┃TOOLHOOK┃") {
+        let parts = line.split("┃")
+        let name = if parts.len() > 2u64 { parts[2].clone() } else { "" }
+        let name_pad = if parts.len() > 3u64 { parts[3].clone() } else { "" }
+        let matcher = if parts.len() > 4u64 { parts[4].clone() } else { "" }
+        let matcher_pad = if parts.len() > 5u64 { parts[5].clone() } else { "" }
+        let decision = if parts.len() > 6u64 { parts[6].clone() } else { "none" }
+        let reason = if parts.len() > 7u64 { parts[7].clone() } else { "" }
+        let rewrite = if parts.len() > 8u64 { parts[8] == "true" } else { false }
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            let denied = decision == "deny"
+            v.span("  ", tui.Style {})
+            v.span("Hook", ansi_style(if denied { 203u8 } else { 86u8 }))
+            v.span(" ", tui.Style {})
+            v.span(name, ansi_style(255u8))
+            v.span(name_pad, tui.Style {})
+            if !matcher.is_empty() || !matcher_pad.is_empty() {
+                v.span(" ", tui.Style {})
+                v.span(matcher, ansi_style(102u8))
+                v.span(matcher_pad, tui.Style {})
+            }
+            v.span(" ", tui.Style {})
+            v.span("→", ansi_style(if denied { 203u8 } else { 86u8 }))
+            v.span(" ", tui.Style {})
+            if denied {
+                v.span("Denied", ansi_style(203u8))
+                if !reason.is_empty() {
+                    v.span(" ", tui.Style {})
+                    v.span(reason, ansi_style(255u8))
+                }
+            } else {
+                v.span("OK", ansi_style(42u8))
+                if rewrite {
+                    v.span(" ", tui.Style {})
+                    v.span("Rewrote Output", ansi_style(255u8))
+                }
+            }
+        }
     } else if line.starts_with("┃TOOLINPUT┃") {
         let parts = line.split("┃")
         let tool_name = if parts.len() > 3u64 { parts[3].clone() } else { "" }
@@ -8393,7 +8431,7 @@ priv fn tui_restore_hidden_tool(mut state: TuiShellState, session_id: str) needs
                     }
                 }
             }
-            finish_active_tool_line(mut state, if is_error { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" }, tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: name, arguments_json, content, metadata_json, is_error }))
+            finish_active_tool_line(mut state, if is_error { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" }, tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: name, arguments_json, content, metadata_json: metadata_json.clone(), is_error }), metadata_json)
             if is_last_restore && !parallel_restore { restore_animation_after_tool(mut state) }
         } else {
             state.tool_running = name != "agentic_fetch" && name != "agent"
@@ -9114,7 +9152,54 @@ priv fn finish_background_bash_active_tool(mut state: TuiShellState, content: st
     state.active_tool_call_id = ""
 }
 
-priv fn finish_active_tool_line(mut state: TuiShellState, marker: str, replacement: Vec<str>) {
+priv fn hook_json_text(value: std.json.Value, key: str) -> str {
+    if (try value.get(key)) is .Ok(child) { return child.as_str() ?? "" }
+    ""
+}
+
+priv fn hook_json_bool(value: std.json.Value, key: str) -> bool {
+    if (try value.get(key)) is .Ok(child) { return child.as_bool() ?? false }
+    false
+}
+
+/// Build upstream-shaped hook indicator rows from tool-result metadata.
+/// This scoped renderer preserves config order and aligns the name/matcher
+/// columns for ordinary terminal-width rows; long-path truncation breadth is
+/// still open.
+priv fn hook_indicator_sentinel_lines(metadata_json: str) -> Vec<str> {
+    let rows: Vec<str> = []
+    if metadata_json.is_empty() { return rows }
+    let parsed: Option<std.json.Value> = try { std.json.Value.parse(metadata_json)? }
+    if parsed is .None { return rows }
+    let root = parsed ?? std.json.Value.Null
+    let hook_meta = if (try root.get("hook")) is .Ok(found_hook) { found_hook } else { return rows }
+    let hooks = if (try hook_meta.get("hooks")) is .Ok(found_hooks) { found_hooks } else { return rows }
+    if !hooks.is_array() { return rows }
+    let max_name_width: u64 = 0
+    let max_matcher_width: u64 = 0
+    for index in 0u64..hooks.len() {
+        let item = hooks.at(index) ?? std.json.Value.Null
+        let name_width = simple_display_width(hook_json_text(item, "name"))
+        if name_width > max_name_width { max_name_width = if name_width > 30u64 { 30u64 } else { name_width } }
+        let matcher_width = simple_display_width(hook_json_text(item, "matcher"))
+        if matcher_width > max_matcher_width { max_matcher_width = matcher_width }
+    }
+    for index in 0u64..hooks.len() {
+        let item = hooks.at(index) ?? std.json.Value.Null
+        let name = hook_json_text(item, "name")
+        if simple_display_width(name) > max_name_width { name = truncate_display_cells(name, max_name_width) }
+        let matcher = hook_json_text(item, "matcher")
+        let decision = hook_json_text(item, "decision")
+        let reason = hook_json_text(item, "reason")
+        let rewrite = hook_json_bool(item, "input_rewrite") || hook_json_bool(item, "output_rewrite")
+        let name_pad = if simple_display_width(name) < max_name_width { repeat_piece(" ", max_name_width - simple_display_width(name)) } else { "" }
+        let matcher_pad = if simple_display_width(matcher) < max_matcher_width { repeat_piece(" ", max_matcher_width - simple_display_width(matcher)) } else { "" }
+        rows.push("┃TOOLHOOK┃$name┃$name_pad┃$matcher┃$matcher_pad┃$decision┃$reason┃$rewrite")
+    }
+    rows
+}
+
+priv fn finish_active_tool_line(mut state: TuiShellState, marker: str, replacement: Vec<str>, metadata_json: str = "") {
     if state.active_tool_marker_line >= state.lines.len() { return }
     let current = state.lines[state.active_tool_marker_line].clone()
     if current.starts_with("┃TOOLBASH┃") {
@@ -9134,6 +9219,11 @@ priv fn finish_active_tool_line(mut state: TuiShellState, marker: str, replaceme
         }
     }
     state.lines = replace_tool_wait_lines(state.lines, state.active_tool_wait_line, replacement)
+    let hook_rows = hook_indicator_sentinel_lines(metadata_json)
+    if hook_rows.len() > 0u64 {
+        hook_rows.push("")
+        state.lines = tui_insert_lines_at(state.lines, state.active_tool_marker_line, hook_rows)
+    }
     state.active_tool_call_id = ""
 }
 
@@ -9539,7 +9629,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                     let result_elapsed_seconds = if unix_ms_snapped_elapsed_seconds(started_unix_ms, finished_unix_ms) is .Some(result_elapsed) { result_elapsed } else { wall_truncated_elapsed_seconds(state.active_tool_started_ns) }
                     finish_background_bash_active_tool(mut state, content.clone(), metadata_json.clone(), result_elapsed_seconds)
                 } else {
-                    finish_active_tool_line(mut state, if is_error { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" }, tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: name.clone(), arguments_json: state.active_tool_arguments_json.clone(), content: content.clone(), metadata_json: metadata_json.clone(), is_error }))
+                    finish_active_tool_line(mut state, if is_error { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" }, tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: name.clone(), arguments_json: state.active_tool_arguments_json.clone(), content: content.clone(), metadata_json: metadata_json.clone(), is_error }), metadata_json.clone())
                 }
                 if parallel_card && state.visible_parallel_tool_count > 0u64 {
                     tui_append_tool_running(mut state)
@@ -10734,6 +10824,11 @@ priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Mess
     let tool_is_error = tui_tool_is_error_for(messages, tool_call_id)
     let duration_label = if done { tui_tool_duration_label(messages, tool_call_id) } else { "" }
     let result_metadata_json = tui_tool_metadata_for(messages, tool_call_id)
+    let persisted_hook_rows = hook_indicator_sentinel_lines(result_metadata_json)
+    if persisted_hook_rows.len() > 0u64 {
+        for hook_row in persisted_hook_rows { lines.push(hook_row.clone()) }
+        lines.push("")
+    }
     if tool_name == "bash" && done && metadata_bool(result_metadata_json, "background") {
         let shell_id = metadata_text(result_metadata_json, "shell_id")
         let description_meta = metadata_text(result_metadata_json, "description")
@@ -15832,4 +15927,27 @@ test "streamed sibling tool input replacement collapses transient card separator
     assert out[4] == ""
     assert out[5] == "┃TOOLBASH┃Foreground wait"
     assert out[10] == ""
+}
+
+test "hook metadata renders ordered aligned hook sentinel rows" {
+    let rows = hook_indicator_sentinel_lines(r#"{"start_time":1,"hook":{"hook_count":2,"decision":"none","hooks":[{"name":"pre-sleep","event":"PreToolUse","matcher":"^bash$","decision":"none"},{"name":"post-sleep","event":"PostToolUse","matcher":"^bash$","decision":"none"}]}}"#)
+    assert rows.len() == 2u64
+    assert rows[0] == "┃TOOLHOOK┃pre-sleep┃ ┃^bash$┃┃none┃┃false"
+    assert rows[1] == "┃TOOLHOOK┃post-sleep┃┃^bash$┃┃none┃┃false"
+    let exact = hook_indicator_sentinel_lines(r#"{"start_time":1798793851652,"end_time":1798793851754,"description":"Measure hook timing","working_directory":"/tmp/x/project","hook":{"hook_count":2,"decision":"none","hooks":[{"name":"pre-sleep","event":"PreToolUse","matcher":"^bash$","decision":"none"},{"name":"post-sleep","event":"PostToolUse","matcher":"^bash$","decision":"none"}]}}"#)
+    assert exact.len() == 2u64
+}
+
+test "finishing a hooked tool inserts indicator rows before its card" {
+    let state = TuiShellState { input: tui.TextInputState.single_line() }
+    state.lines = ["┃TOOLBASH┃Measure hook timing", "", "┃TOOLRUNNING┃"].to_vec()
+    state.active_tool_call_id = "call"
+    state.active_tool_marker_line = 0u64
+    state.active_tool_wait_line = 2u64
+    finish_active_tool_line(mut state, "┃TOOLDONE┃", ["┃TOOLOUT┃done"].to_vec(), r#"{"hook":{"hook_count":2,"decision":"none","hooks":[{"name":"pre-sleep","event":"PreToolUse","matcher":"^bash$","decision":"none"},{"name":"post-sleep","event":"PostToolUse","matcher":"^bash$","decision":"none"}]}}"#)
+    assert state.lines.len() == 6u64
+    assert state.lines[0].starts_with("┃TOOLHOOK┃pre-sleep┃")
+    assert state.lines[1].starts_with("┃TOOLHOOK┃post-sleep┃")
+    assert state.lines[2] == ""
+    assert state.lines[3] == "┃TOOLDONE┃Measure hook timing"
 }
