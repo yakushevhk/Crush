@@ -24,6 +24,10 @@ def sha256(path):
     return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 
 
+def responses_event(event):
+    return "data: " + json.dumps(event, separators=(",", ":")) + "\n\n"
+
+
 class StreamingLifecycleHandler(ft.FileToolHandler):
     first_fragment_sent = threading.Event()
 
@@ -31,25 +35,59 @@ class StreamingLifecycleHandler(ft.FileToolHandler):
         length = int(self.headers.get("content-length", "0"))
         payload = json.loads(self.rfile.read(length))
         type(self).chat_payloads.append(payload)
-        tool_count = sum(1 for message in payload.get("messages", []) if message.get("role") == "tool")
+        responses_protocol = self.path.endswith("/responses")
+        if responses_protocol:
+            tool_count = sum(1 for item in payload.get("input", []) if item.get("type") == "function_call_output")
+        else:
+            tool_count = sum(1 for message in payload.get("messages", []) if message.get("role") == "tool")
         if tool_count == 0:
             encoded = json.dumps({"file_path": "a.txt"}, separators=(",", ":"))
             split = len(encoded) // 2
             self.send_headers()
-            self.write(base.sse_chunk({"role": "assistant"}))
-            self.write(base.sse_chunk({"content": "alp"}))
-            time.sleep(0.65)
-            self.write(base.sse_chunk({"content": "ha"}))
-            time.sleep(0.65)
-            self.write(base.sse_chunk({"tool_calls": [{"id": "streamcall_0", "type": "function", "index": 0, "function": {"name": "view", "arguments": ""}}]}))
-            time.sleep(0.75)
-            self.write(base.sse_chunk({"tool_calls": [{"index": 0, "function": {"arguments": encoded[:split]}}]}))
-            type(self).first_fragment_sent.set()
-            time.sleep(0.75)
-            self.write(base.sse_chunk({"tool_calls": [{"index": 0, "function": {"arguments": encoded[split:]}}]}))
-            time.sleep(0.45)
-            self.write(base.sse_chunk({}, "tool_calls"))
-            self.write("data: [DONE]\n\n")
+            if responses_protocol:
+                self.write(responses_event({"type": "response.created", "response": {"id": "resp_stream", "model": "synthetic-model", "created_at": 1}}))
+                self.write(responses_event({"type": "response.output_item.added", "output_index": 0, "item": {"type": "message", "id": "msg_stream", "role": "assistant", "content": []}}))
+                self.write(responses_event({"type": "response.output_text.delta", "item_id": "msg_stream", "output_index": 0, "delta": "alp"}))
+                time.sleep(0.65)
+                self.write(responses_event({"type": "response.output_text.delta", "item_id": "msg_stream", "output_index": 0, "delta": "ha"}))
+                time.sleep(0.65)
+                self.write(responses_event({"type": "response.output_item.added", "output_index": 1, "item": {"type": "function_call", "id": "fc_stream", "call_id": "streamcall_0", "name": "view", "arguments": ""}}))
+                time.sleep(0.75)
+                self.write(responses_event({"type": "response.function_call_arguments.delta", "output_index": 1, "delta": encoded[:split]}))
+                type(self).first_fragment_sent.set()
+                time.sleep(0.75)
+                self.write(responses_event({"type": "response.function_call_arguments.delta", "output_index": 1, "delta": encoded[split:]}))
+                time.sleep(0.45)
+                self.write(responses_event({"type": "response.function_call_arguments.done", "output_index": 1, "arguments": encoded}))
+                self.write(responses_event({"type": "response.output_item.done", "output_index": 1, "item": {"type": "function_call", "id": "fc_stream", "call_id": "streamcall_0", "name": "view", "arguments": encoded}}))
+                self.write(responses_event({"type": "response.completed", "response": {"id": "resp_stream", "model": "synthetic-model", "created_at": 1, "usage": {"input_tokens": 4, "output_tokens": 5, "total_tokens": 9}}}))
+            else:
+                self.write(base.sse_chunk({"role": "assistant"}))
+                self.write(base.sse_chunk({"content": "alp"}))
+                time.sleep(0.65)
+                self.write(base.sse_chunk({"content": "ha"}))
+                time.sleep(0.65)
+                self.write(base.sse_chunk({"tool_calls": [{"id": "streamcall_0", "type": "function", "index": 0, "function": {"name": "view", "arguments": ""}}]}))
+                time.sleep(0.75)
+                self.write(base.sse_chunk({"tool_calls": [{"index": 0, "function": {"arguments": encoded[:split]}}]}))
+                type(self).first_fragment_sent.set()
+                time.sleep(0.75)
+                self.write(base.sse_chunk({"tool_calls": [{"index": 0, "function": {"arguments": encoded[split:]}}]}))
+                time.sleep(0.45)
+                self.write(base.sse_chunk({}, "tool_calls"))
+                self.write("data: [DONE]\n\n")
+            return
+        if responses_protocol:
+            body = "".join([
+                responses_event({"type": "response.created", "response": {"id": "resp_done", "model": "synthetic-model", "created_at": 1}}),
+                responses_event({"type": "response.output_text.delta", "item_id": "msg_done", "output_index": 0, "delta": "done"}),
+                responses_event({"type": "response.completed", "response": {"id": "resp_done", "model": "synthetic-model", "created_at": 1, "usage": {"input_tokens": 4, "output_tokens": 5, "total_tokens": 9}}}),
+            ]).encode()
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
         body = self.finish_payload("done").encode()
         self.send_response(200)
@@ -59,9 +97,13 @@ class StreamingLifecycleHandler(ft.FileToolHandler):
         self.wfile.write(body)
 
 
-def launch_side(binary, side_root, port):
+def launch_side(binary, side_root, port, provider_type):
     side_root.mkdir(parents=True)
     project = bp.make_project(side_root, port)
+    config_path = project / "crush.json"
+    config = json.loads(config_path.read_text())
+    config["providers"]["local"]["type"] = provider_type
+    config_path.write_text(json.dumps(config))
     (project / "a.txt").write_text("alpha\nbeta\ngamma\n")
     data = side_root / "data"
     data.mkdir()
@@ -141,9 +183,9 @@ def wait_for(db, predicate, timeout=7.0):
     return last, False
 
 
-def observe(binary, root, port):
+def observe(binary, root, port, provider_type):
     StreamingLifecycleHandler.first_fragment_sent.clear()
-    proc, project, data = launch_side(binary, root, port)
+    proc, project, data = launch_side(binary, root, port, provider_type)
     db = data / "crush.db"
     first_rows, first_ok = wait_for(db, live_assistant_predicate("alp"), timeout=4.0)
     alpha_rows, alpha_ok = wait_for(db, live_assistant_predicate("alpha"), timeout=4.0)
@@ -184,22 +226,29 @@ def main():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     port = server.server_port
-    upstream = observe(upstream_bin, root / "upstream", port)
-    StreamingLifecycleHandler.chat_payloads = []
-    blood = observe(blood_bin, root / "blood", port)
+    cases = {}
+    for protocol_name, provider_type in (("openai_compatible", "openai-compat"), ("openai_responses", "openai")):
+        upstream = observe(upstream_bin, root / f"{protocol_name}-upstream", port, provider_type)
+        StreamingLifecycleHandler.chat_payloads = []
+        blood = observe(blood_bin, root / f"{protocol_name}-blood", port, provider_type)
+        StreamingLifecycleHandler.chat_payloads = []
+        cases[protocol_name] = {"upstream": upstream, "blood": blood}
     server.shutdown()
 
     comparisons = []
     def check(name, ok, detail=None):
         comparisons.append({"name": name, "pass": bool(ok), "detail": detail})
 
-    for side_name, side in (("upstream", upstream), ("blood", blood)):
-        check(f"{side_name} exits successfully", side["proc"].returncode == 0, {"code": side["proc"].returncode, "stderr": side["stderr"][-500:]})
-        check(f"{side_name} first text delta persisted mid-stream", side["first_ok"])
-        check(f"{side_name} accumulated text delta persisted mid-stream", side["alpha_ok"])
-        check(f"{side_name} unfinished empty tool input persisted at input start", side["input_start_ok"])
-        check(f"{side_name} partial tool input fragments stay unpersisted", side["partial_ok"])
-    check("upstream and blood final SQL rows exactly match", upstream["final_normalized"] == blood["final_normalized"], {"upstream": upstream["final_normalized"], "blood": blood["final_normalized"]})
+    for protocol_name, case in cases.items():
+        upstream = case["upstream"]
+        blood = case["blood"]
+        for side_name, side in (("upstream", upstream), ("blood", blood)):
+            check(f"{protocol_name} {side_name} exits successfully", side["proc"].returncode == 0, {"code": side["proc"].returncode, "stderr": side["stderr"][-500:]})
+            check(f"{protocol_name} {side_name} first text delta persisted mid-stream", side["first_ok"])
+            check(f"{protocol_name} {side_name} accumulated text delta persisted mid-stream", side["alpha_ok"])
+            check(f"{protocol_name} {side_name} unfinished empty tool input persisted at input start", side["input_start_ok"])
+            check(f"{protocol_name} {side_name} partial tool input fragments stay unpersisted", side["partial_ok"])
+        check(f"{protocol_name} upstream and blood final SQL rows exactly match", upstream["final_normalized"] == blood["final_normalized"], {"upstream": upstream["final_normalized"], "blood": blood["final_normalized"]})
 
     artifact = {
         "upstream_binary_sha256": sha256(upstream_bin),
@@ -207,8 +256,13 @@ def main():
         "comparisons": comparisons,
         "passed": sum(1 for item in comparisons if item["pass"]),
         "total": len(comparisons),
-        "upstream": {key: upstream[key] for key in ("first_rows", "alpha_rows", "input_start_rows", "partial_rows", "final_normalized")},
-        "blood": {key: blood[key] for key in ("first_rows", "alpha_rows", "input_start_rows", "partial_rows", "final_normalized")},
+        "cases": {
+            protocol_name: {
+                side_name: {key: side[key] for key in ("first_rows", "alpha_rows", "input_start_rows", "partial_rows", "final_normalized")}
+                for side_name, side in case.items()
+            }
+            for protocol_name, case in cases.items()
+        },
     }
     out = pathlib.Path("docs/ux/session-sqlite-streaming-lifecycle-proof-2027-01-01.json")
     out.parent.mkdir(parents=True, exist_ok=True)

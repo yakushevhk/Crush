@@ -1823,6 +1823,7 @@ priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_
     let printed_len: u64 = 0
     let saw_message_stop = false
     let saw_stop_reason = false
+    let emitted_tool_input_ids: Vec<str> = []
     let eof = false
     while !eof {
         if !cancel_file.is_empty() {
@@ -1919,6 +1920,17 @@ priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_
                                     emit_stream_delta(delta, emit_text, event_sink)
                                 } else if emit_text {
                                     emit_stdout_answer_update(mut answer_state, text)
+                                }
+                            }
+                        }
+                        if protocol == "responses" {
+                            for call in parsed.choices[0].message.tool_calls {
+                                if !emitted_tool_input_ids.contains(call.id) {
+                                    emitted_tool_input_ids.push(call.id.clone())
+                                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(persistence_sink, .ToolInputStart { id: call.id.clone(), name: call.function.name.clone() })
+                                    if event_sink is .Some(sink) {
+                                        let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolInputStart { id: call.id.clone(), name: call.function.name.clone() })
+                                    }
                                 }
                             }
                         }
