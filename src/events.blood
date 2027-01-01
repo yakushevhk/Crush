@@ -50,6 +50,7 @@ pub struct QueuedPromptAttachment {
 /// queue lifecycle.
 pub struct QueuedUserPrompt {
     pub queue_id: str = "",
+    pub session_id: str = "",
     pub prompt: str = "",
     pub attachment_names: Vec<str> = [],
     pub attachments: Vec<QueuedPromptAttachment> = [],

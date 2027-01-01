@@ -142,12 +142,36 @@ priv fn invalid_arguments_result() -> tools.ToolResult {
 }
 
 
-priv fn take_shared_queued_user_prompts(queue: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>) -> Vec<agent_events.QueuedUserPrompt> {
+priv fn take_shared_queued_user_prompts(queue: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, session_id: str) -> Vec<agent_events.QueuedUserPrompt> {
     std.sync.Shared.with_mutex<Vec<agent_events.QueuedUserPrompt>, Vec<agent_events.QueuedUserPrompt>>(queue, |mut entries: Vec<agent_events.QueuedUserPrompt>| -> Vec<agent_events.QueuedUserPrompt> {
-        std.mem.take(mut entries)
+        let all = std.mem.take(mut entries)
+        let kept: Vec<agent_events.QueuedUserPrompt> = []
+        let taken: Vec<agent_events.QueuedUserPrompt> = []
+        for entry in all {
+            if entry.session_id == session_id { taken.push(entry.clone()) } else { kept.push(entry.clone()) }
+        }
+        for entry in kept { entries.push(entry.clone()) }
+        taken
     })
 }
 
+
+test "shared queued prompts are consumed only by their owning session" {
+    let queue = std.sync.Shared.new_mutex<Vec<agent_events.QueuedUserPrompt>>([])
+    defer std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queue)
+    std.sync.Shared.with_mutex<Vec<agent_events.QueuedUserPrompt>, ()>(queue, |mut entries: Vec<agent_events.QueuedUserPrompt>| -> () {
+        entries.push(agent_events.QueuedUserPrompt { queue_id: "a1", session_id: "sa", prompt: "alpha" })
+        entries.push(agent_events.QueuedUserPrompt { queue_id: "b1", session_id: "sb", prompt: "beta" })
+        entries.push(agent_events.QueuedUserPrompt { queue_id: "a2", session_id: "sa", prompt: "alpha two" })
+    })
+    let taken = take_shared_queued_user_prompts(queue, "sa")
+    assert taken.len() == 2u64
+    assert taken[0].queue_id == "a1"
+    assert taken[1].queue_id == "a2"
+    let remaining = take_shared_queued_user_prompts(queue, "sb")
+    assert remaining.len() == 1u64
+    assert remaining[0].queue_id == "b1"
+}
 
 priv fn queued_to_prompt_attachments(attachments: Vec<agent_events.QueuedPromptAttachment>) -> Vec<PromptAttachment> {
     let out: Vec<PromptAttachment> = []
@@ -2710,7 +2734,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             // Upstream's insertQueued keeps user prompts ahead of queued job
             // reports and drains uncanceled calls together at the next step.
             if bridge.queued_user_prompts is .Some(queue) {
-                for queued in take_shared_queued_user_prompts(queue) {
+                for queued in take_shared_queued_user_prompts(queue, input.session_id) {
                     let prompt_attachments = queued_to_prompt_attachments(queued.attachments)
                     let folded_prompt = MIDTURN_USER_NOTE.clone()
                     folded_prompt.push(queued.prompt)

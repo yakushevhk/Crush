@@ -191,6 +191,8 @@ priv struct TuiShellState {
     permission_arguments_json: str = "",
     inprocess: bool = false,
     agent_busy: bool = false,
+    session_turn_busy: bool = false,
+    active_turn_sessions: Vec<str> = [],
     pending_job_reports: Vec<str> = [],
     pending_job_report_labels: Vec<str> = [],
     dropped_job_reports: Vec<tools.JobReportData> = [],
@@ -7624,7 +7626,7 @@ priv fn tui_confirm_plan_handoff(mut state: TuiShellState, confirm: u64, job_sin
     state.chat_focused = false
     state.mode = if confirm == 1u64 { "yolo" } else { "normal" }
     state.mode_banner = if confirm == 1u64 { "System level commands stay blocked. The rest run unprompted." } else { "Back to coding. Tools that need permission ask first." }
-    if state.agent_enabled && !state.agent_busy {
+    if state.agent_enabled && !state.session_turn_busy {
         return tui_start_agent_prompt_ex(mut state, "Implement the plan.", "", true, true, job_sink, anim_sink)
     }
     true
@@ -7647,23 +7649,26 @@ priv fn tui_session_message_count(data_dir: str, session_id: str) -> u64 needs {
 /// shared with the in-process agent worker. This deliberately has no
 /// filesystem or journal lifetime: like upstream's session queue, it
 /// disappears when the process exits.
-priv fn tui_send_queued_user_prompt_full(queued_prompts: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, queue_id: str, prompt: str, attachment_names: Vec<str>, attachments: Vec<agent_events.QueuedPromptAttachment>) -> bool {
+priv fn tui_send_queued_user_prompt_full(queued_prompts: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, queue_id: str, session_id: str, prompt: str, attachment_names: Vec<str>, attachments: Vec<agent_events.QueuedPromptAttachment>) -> bool {
     std.sync.Shared.with_mutex<Vec<agent_events.QueuedUserPrompt>, bool>(queued_prompts, |mut entries: Vec<agent_events.QueuedUserPrompt>| -> bool {
-        entries.push(agent_events.QueuedUserPrompt { queue_id: queue_id.clone(), prompt: prompt.clone(), attachment_names: attachment_names.clone(), attachments: attachments.clone() })
+        entries.push(agent_events.QueuedUserPrompt { queue_id: queue_id.clone(), session_id: session_id.clone(), prompt: prompt.clone(), attachment_names: attachment_names.clone(), attachments: attachments.clone() })
         true
     })
 }
 
-priv fn tui_send_queued_user_prompt(queued_prompts: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, queue_id: str, prompt: str) -> bool {
-    tui_send_queued_user_prompt_full(queued_prompts, queue_id, prompt, [], [])
+priv fn tui_send_queued_user_prompt(queued_prompts: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, queue_id: str, session_id: str, prompt: str) -> bool {
+    tui_send_queued_user_prompt_full(queued_prompts, queue_id, session_id, prompt, [], [])
 }
 
 /// Drop every not-yet-consumed queued prompt atomically. If the agent has
 /// already taken a prompt for the current step, it is no longer in the queue
 /// and correctly cannot be cleared.
-priv fn tui_clear_queued_user_prompt_channel(queued_prompts: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>) {
+priv fn tui_clear_queued_user_prompt_channel(queued_prompts: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, session_id: str) {
     std.sync.Shared.with_mutex<Vec<agent_events.QueuedUserPrompt>, ()>(queued_prompts, |mut entries: Vec<agent_events.QueuedUserPrompt>| -> () {
-        entries.clear()
+        let all = std.mem.take(mut entries)
+        for entry in all {
+            if entry.session_id != session_id { entries.push(entry.clone()) }
+        }
     })
 }
 
@@ -7705,6 +7710,51 @@ priv fn tui_remove_queued_user_prompt_channel(queued_prompts: view std.sync.Shar
         if remove_index >= entries.len() { (false, agent_events.QueuedUserPrompt {}) } else {
             let removed = entries.remove(remove_index) ?? agent_events.QueuedUserPrompt {}
             (true, removed)
+        }
+    })
+}
+
+/// Recompute upstream's split busy state. Events stay ordered behind one
+/// worker today; the vector is a FIFO of the sessions that own those turns.
+/// `agent_busy` is global for editor/footer/mode affordances, while
+/// `session_turn_busy` decides whether a submission in the visible session
+/// starts a turn or joins that session's queue.
+priv fn tui_refresh_current_busy(mut state: TuiShellState) {
+    let session_busy = false
+    for turn_session in state.active_turn_sessions {
+        if turn_session == state.session { session_busy = true }
+    }
+    state.session_turn_busy = session_busy
+    state.agent_busy = state.active_turn_sessions.len() > 0u64
+}
+
+priv fn tui_event_is_hidden(state: TuiShellState) -> bool {
+    if state.active_turn_sessions.len() == 0u64 { return false }
+    let event_session = state.active_turn_sessions[0].clone()
+    !event_session.is_empty() && event_session != state.session
+}
+
+priv fn tui_reload_visible_queue(mut state: TuiShellState, queued_prompts: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>) {
+    let session_id = state.session.clone()
+    let visible = std.sync.Shared.with_mutex<Vec<agent_events.QueuedUserPrompt>, Vec<agent_events.QueuedUserPrompt>>(queued_prompts, |mut entries: Vec<agent_events.QueuedUserPrompt>| -> Vec<agent_events.QueuedUserPrompt> {
+        let out: Vec<agent_events.QueuedUserPrompt> = []
+        for entry in entries {
+            if entry.session_id == session_id { out.push(entry.clone()) }
+        }
+        out
+    })
+    state.queued_prompts = []
+    state.queued_prompt_ids = []
+    for entry in visible {
+        state.queued_prompts.push(entry.prompt.clone())
+        state.queued_prompt_ids.push(entry.queue_id.clone())
+    }
+}
+
+priv fn tui_assign_blank_queued_prompts(queued_prompts: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, session_id: str) {
+    std.sync.Shared.with_mutex<Vec<agent_events.QueuedUserPrompt>, ()>(queued_prompts, |mut entries: Vec<agent_events.QueuedUserPrompt>| -> () {
+        for index in 0u64..entries.len() {
+            if entries[index].session_id.is_empty() { entries[index].session_id = session_id.clone() }
         }
     })
 }
@@ -7834,6 +7884,9 @@ priv fn tui_start_agent_prompt(mut state: TuiShellState, prompt: str, instructio
 priv fn tui_start_agent_prompt_ex(mut state: TuiShellState, prompt: str, instructions: str, compaction_preview: bool, hide_user: bool, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> bool needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
     if !hide_user {
         let has_attachments = has_text_paste_attachment(state)
+        if state.lines.len() > 0u64 && !state.lines[state.lines.len() - 1].is_empty() {
+            tui_push_line(mut state, "")
+        }
         if !prompt.is_empty() || !has_attachments {
             tui_push_line(mut state, "┃USER┃$prompt")
         }
@@ -7879,14 +7932,15 @@ priv fn tui_start_agent_prompt_ex(mut state: TuiShellState, prompt: str, instruc
         tui_set_session_pin(mut state, state.session, turn_model.provider, turn_model.model)
     }
     if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone(), meta: prompt != "/compact", inprocess, prompt: prompt.clone(), data_dir: state.data_dir.clone(), requested_session, continue_recent, model: tui_large_model_override(state), small_model: tui_small_model_override(state), mode: state.mode.clone(), instructions: instructions.clone(), compaction_preview, hidden_user: hide_user, attachment_wire_suffix, attachment_names, prompt_attachments: paste_prompt_attachments(state.paste_attachments) }) is .Ok {
+        state.active_turn_sessions.push(state.session.clone())
         randomize_tui_placeholders(mut state)
         tui_sync_animation_clock(state, anim_sink)
-        state.agent_busy = true
+        tui_refresh_current_busy(mut state)
         state.status = "running child agent"
         true
     } else {
         tui_sync_animation_clock(state, anim_sink)
-        state.agent_busy = false
+        tui_refresh_current_busy(mut state)
         state.status = "agent worker unavailable"
         false
     }
@@ -8466,6 +8520,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             if state.animation_active || state.tool_running { .Redraw } else { .None }
         },
         .AgentDelta { text } => {
+            if tui_event_is_hidden(state) { return .None }
             if compaction_in_progress(state) {
                 append_compaction_stream_text(mut state, strip_usage_sentinels(text))
             } else {
@@ -8474,6 +8529,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             .Redraw
         },
         .AgentStreamReset => {
+            if tui_event_is_hidden(state) { return .None }
             let was_stream_open = state.stream_open
             let had_animation = state.animation_active
             let prior_animation_label = state.animation_label.clone()
@@ -8502,6 +8558,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             .Redraw
         },
         .AgentUsage { prompt_tokens, completion_tokens } => {
+            if tui_event_is_hidden(state) { return .None }
             state.prompt_tokens = prompt_tokens
             state.completion_tokens = completion_tokens
             state.total_tokens = prompt_tokens + completion_tokens
@@ -8515,6 +8572,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             .Redraw
         },
         .ToolInputStart { id, name } => {
+            if tui_event_is_hidden(state) { return .None }
             if state.animation_active {
                 let rebuilt: Vec<str> = []
                 for line in state.lines {
@@ -8529,6 +8587,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             .Redraw
         },
         .ToolStart { id, name, arguments_json } => {
+            if tui_event_is_hidden(state) { return .None }
             clear_animation_line(mut state)
             let input_line: u64 = state.lines.len()
             for i in 0u64..state.lines.len() {
@@ -8570,6 +8629,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
         },
         .ToolProgress { id, output } => {
+            if tui_event_is_hidden(state) { return .None }
             if id == state.active_tool_call_id && state.tool_running {
                 replace_active_live_output_lines(mut state, output)
                 .Redraw
@@ -8578,6 +8638,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
         },
         .ToolEnd { id, name, content, is_error, metadata_json } => {
+            if tui_event_is_hidden(state) { return .None }
             state.tool_running = false
             clear_active_live_output_lines(mut state)
             if state.active_tool_call_id == id {
@@ -8614,6 +8675,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             .Redraw
         },
         .NestedToolStart { parent_id, id, name, arguments_json } => {
+            if tui_event_is_hidden(state) { return .None }
             if parent_id == state.active_tool_call_id && (state.active_tool_name == "agentic_fetch" || state.active_tool_name == "agent") {
                 let args = std.json.Value.parse(arguments_json) ?? std.json.Value.Null
                 let nested_line = "┃AGENTNEST┃$id┃pending┃$name┃${nested_tool_param(name, args)}"
@@ -8633,6 +8695,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             .Redraw
         },
         .NestedToolEnd { parent_id, id, name, content, is_error, metadata_json } => {
+            if tui_event_is_hidden(state) { return .None }
             if parent_id == state.active_tool_call_id {
                 for i in 0u64..state.lines.len() {
                     if state.lines[i].starts_with("┃AGENTNEST┃$id┃") {
@@ -8664,6 +8727,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             .Redraw
         },
         .PermissionPrompt { tool, detail, description, session_program, danger, arguments_json } => {
+            if tui_event_is_hidden(state) { return .None }
             state.permission_pending = true
             state.permission_selected = if danger.is_empty() { 0u64 } else { 2u64 }
             state.permission_tool = tool.clone()
@@ -8710,7 +8774,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
         },
         .JobFinished { session_id, shell_id } => {
             if session_id != state.session { return .None }
-            if state.agent_busy {
+            if state.session_turn_busy {
                 let job_root = std.path.join(std.path.join(state.data_dir, "jobs"), state.session)
                 if tools.finished_job_report(job_root, shell_id) is .Some(report) {
                     let _ = tools.write_midturn_job_report(job_root, shell_id, report)
@@ -8724,12 +8788,24 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             if tui_deliver_job_report(mut state, shell_id, job_sink, anim_sink) { .Redraw } else { .None }
         },
         .SessionStarted { session_id } => {
+            let assigned_active = false
+            for index in 0u64..state.active_turn_sessions.len() {
+                if !assigned_active && state.active_turn_sessions[index].is_empty() {
+                    state.active_turn_sessions[index] = session_id.clone()
+                    assigned_active = true
+                }
+            }
+            if assigned_active {
+                tui_assign_blank_queued_prompts(queued_prompts, session_id)
+            }
             if state.session.is_empty() || state.session == "-" {
                 state.session = session_id.clone()
             }
+            tui_refresh_current_busy(mut state)
             .None
         },
         .QueuedPromptFolded { queue_id, prompt, attachment_names } => {
+            if tui_event_is_hidden(state) { return .None }
             let remove_index = state.queued_prompt_ids.len()
             for i in 0u64..state.queued_prompt_ids.len() {
                 if state.queued_prompt_ids[i] == queue_id {
@@ -8753,6 +8829,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             .Redraw
         },
         .JobReport { shell_id, label, output, failed } => {
+            if tui_event_is_hidden(state) { return .None }
             let remove_report_index = state.pending_job_reports.len()
             for i in 0u64..state.pending_job_reports.len() {
                 if state.pending_job_reports[i] == shell_id {
@@ -8768,10 +8845,18 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             .Redraw
         },
         .Warning { text } => {
+            if tui_event_is_hidden(state) { return .None }
             append_output_lines(mut state, text)
             .Redraw
         },
         .AgentOutput { text, failed, cancelled, meta, elapsed_seconds, finished_hhmm } => {
+            if tui_event_is_hidden(state) {
+                if state.active_turn_sessions.len() > 0u64 { let _ = state.active_turn_sessions.remove(0u64) ?? "" }
+                tui_refresh_current_busy(mut state)
+                return .None
+            }
+            if state.active_turn_sessions.len() > 0u64 { let _ = state.active_turn_sessions.remove(0u64) ?? "" }
+            tui_refresh_current_busy(mut state)
             state.tool_running = false
             let live_nested_rows: Vec<str> = []
             for line in state.lines {
@@ -8888,7 +8973,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             state.cancel_armed = false
             state.status = if was_cancelled { "cancelled" } else if failed { "child agent failed" } else { "ready" }
             state.cancel_requested = false
-            state.agent_busy = false
+            tui_refresh_current_busy(mut state)
             if state.mode == "plan" && !failed && !cancelled && plan_ready_marker_present(text) {
                 state.plan_handoff_pending = true
                 state.plan_handoff_open = true
@@ -8917,7 +9002,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                     state.queued_prompts = surviving_prompts
                     state.queued_prompt_ids = surviving_ids
                 } else {
-                    tui_clear_queued_user_prompt_channel(queued_prompts)
+                    tui_clear_queued_user_prompt_channel(queued_prompts, state.session)
                     state.queued_prompts = []
                     state.queued_prompt_ids = []
                 }
@@ -9269,10 +9354,8 @@ priv fn tui_load_sessions_picker(mut state: TuiShellState) -> bool needs { std.s
     }
 }
 
-priv fn tui_switch_to_session(mut state: TuiShellState, id: str) needs { std.sys.Fs, std.sys.Clock } {
+priv fn tui_switch_to_session(mut state: TuiShellState, id: str, queued_prompts: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, anim_sink: std.sync.Sink<bool>) needs { std.sys.Fs, std.sys.Clock } {
     let _ = tui_abandon_pending_preview(mut state)
-    state.queued_prompts = []
-    state.queued_prompt_ids = []
     state.queue_expanded = false
     state.session = id.clone()
     state.lines = tui_transcript_lines(state.data_dir, id, state.custom_tools)
@@ -9281,6 +9364,26 @@ priv fn tui_switch_to_session(mut state: TuiShellState, id: str) needs { std.sys
     state.compact_preview_focused = state.compact_preview_pending
     state.has_checkpoint = tui_compaction_checkpoint_present(state.data_dir, id)
     state.stream_open = false
+    state.stream_raw = ""
+    state.stream_plan_card = false
+    state.stream_compaction_card = false
+    state.permission_pending = false
+    state.active_tool_call_id = ""
+    state.active_tool_name = ""
+    state.active_tool_arguments_json = ""
+    state.active_tool_marker_line = 0u64
+    state.active_tool_wait_line = 0u64
+    state.active_tool_live_lines = 0u64
+    state.tool_running = false
+    state.cancel_armed = false
+    state.cancel_armed_deadline_ns = 0u64
+    state.cancel_requested = false
+    state.cancel_queue_mark_active = false
+    state.cancel_queue_mark_ids = []
+    tui_reload_visible_queue(mut state, queued_prompts)
+    tui_refresh_current_busy(mut state)
+    state.animation_active = state.agent_busy
+    tui_sync_animation_clock(state, anim_sink)
     tui_load_prompt_history(mut state)
     tui_refresh_visible_model(mut state)
 }
@@ -12433,7 +12536,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 state.sessions_rename_input = ""
                 state.sessions_rename_cursor = 0u64
                 if selected.id != state.session {
-                    tui_switch_to_session(mut state, selected.id)
+                    tui_switch_to_session(mut state, selected.id, queued_prompts, anim_sink)
                 }
                 return .Redraw
             }
@@ -12644,7 +12747,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 }
                 if code == terminal.KEY_ENTER {
                     let feedback = state.plan_handoff_feedback.trim()
-                    if !feedback.is_empty() && state.agent_enabled && !state.agent_busy {
+                    if !feedback.is_empty() && state.agent_enabled && !state.session_turn_busy {
                         state.plan_handoff_open = false
                         state.plan_handoff_editing = false
                         state.plan_handoff_feedback = ""
@@ -12947,7 +13050,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 return .Redraw
             }
             if state.agent_enabled && (state.queued_prompts.len() > 0u64 || state.pending_job_reports.len() > 0u64) {
-                tui_clear_queued_user_prompt_channel(queued_prompts)
+                tui_clear_queued_user_prompt_channel(queued_prompts, state.session)
                 state.queued_prompts = []
                 state.queued_prompt_ids = []
                 state.queue_expanded = false
@@ -13218,12 +13321,12 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 return .Redraw
             }
             let local_control = prompt == "/exit" || prompt == "/quit" || prompt == "/sessions" || prompt == "/new" || prompt == "/session" || prompt.starts_with("/session ")
-            if state.agent_enabled && state.agent_busy && !local_control {
+            if state.agent_enabled && state.session_turn_busy && !local_control {
                 let queue_id = "q${state.next_queue_id}"
                 state.next_queue_id += 1u64
                 let queued_attachment_names = paste_attachment_names(state.paste_attachments)
                 let queued_attachments = paste_queue_prompt_attachments(state.paste_attachments)
-                if tui_send_queued_user_prompt_full(queued_prompts, queue_id, prompt, queued_attachment_names, queued_attachments) {
+                if tui_send_queued_user_prompt_full(queued_prompts, queue_id, state.session, prompt, queued_attachment_names, queued_attachments) {
                     state.queued_prompts.push(prompt.clone())
                     state.queued_prompt_ids.push(queue_id)
                     state.paste_attachments = []
@@ -13284,17 +13387,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 }
                 match resolution {
                     .Ok(id) => {
-                        let _ = tui_abandon_pending_preview(mut state)
-                        state.queued_prompts = []
-                        state.queued_prompt_ids = []
-                        state.queue_expanded = false
-                        state.session = id.clone()
-                        state.lines = tui_transcript_lines(state.data_dir, id, state.custom_tools)
-                        state.compact_preview_pending = tui_compaction_preview_pending(state.data_dir, id)
-                        state.compact_preview_inline_open = state.compact_preview_pending
-                        state.compact_preview_focused = state.compact_preview_pending
-                        state.has_checkpoint = tui_compaction_checkpoint_present(state.data_dir, id)
-                        state.stream_open = false
+                        tui_switch_to_session(mut state, id, queued_prompts, anim_sink)
                         state.transcript_scrollback = 0u32
                         state.transcript_scrollbar_seen = false
                         state.chat_focused = false
@@ -13806,7 +13899,7 @@ test "double escape arms then requests child cancellation" {
         let anim_sink = anim_control.sink()
         defer std.sync.Sink.release<bool>(move anim_sink)
         let path = "/tmp/crush-tui-cancel-unit-${std.os.current_pid()}"
-        let state = TuiShellState { input: tui.TextInputState.single_line(), agent_enabled: true, agent_busy: true, status: "running child agent", cancel_file: path.clone() }
+        let state = TuiShellState { input: tui.TextInputState.single_line(), agent_enabled: true, agent_busy: true, session_turn_busy: true, status: "running child agent", cancel_file: path.clone() }
         let queued_prompts = std.sync.Shared.new_mutex<Vec<agent_events.QueuedUserPrompt>>([])
         defer std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queued_prompts)
         let first = tui_shell_event(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink, anim_sink, queued_prompts)
@@ -14583,10 +14676,10 @@ test "editor upstream word targets are whitespace-only" {
 test "queued prompt mutex queue preserves order and removes fallback selection" {
     let queued_prompts = std.sync.Shared.new_mutex<Vec<agent_events.QueuedUserPrompt>>([])
     defer std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queued_prompts)
-    assert tui_send_queued_user_prompt(queued_prompts, "q1", "first")
-    assert tui_send_queued_user_prompt(queued_prompts, "q2", "second")
-    assert tui_send_queued_user_prompt(queued_prompts, "q3", "third")
-    assert tui_send_queued_user_prompt_full(queued_prompts, "q4", "attached", ["paste_1.txt"], [agent_events.QueuedPromptAttachment { file_path: "paste_1.txt", file_name: "paste_1.txt", mime_type: "text/plain; charset=utf-8", text_content: "alpha" }])
+    assert tui_send_queued_user_prompt(queued_prompts, "q1", "s1", "first")
+    assert tui_send_queued_user_prompt(queued_prompts, "q2", "s1", "second")
+    assert tui_send_queued_user_prompt(queued_prompts, "q3", "s1", "third")
+    assert tui_send_queued_user_prompt_full(queued_prompts, "q4", "s1", "attached", ["paste_1.txt"], [agent_events.QueuedPromptAttachment { file_path: "paste_1.txt", file_name: "paste_1.txt", mime_type: "text/plain; charset=utf-8", text_content: "alpha" }])
     let (removed_attached, attached_entry) = tui_remove_queued_user_prompt_channel(queued_prompts, "q4")
     assert removed_attached
     assert attached_entry.attachment_names.len() == 1u64
@@ -14604,9 +14697,9 @@ test "queued prompt mutex queue preserves order and removes fallback selection" 
     assert drained[0].prompt == "first"
     assert drained[1].queue_id == "q3"
     assert drained[1].prompt == "third"
-    assert tui_send_queued_user_prompt(queued_prompts, "q5", "before cancel")
-    assert tui_send_queued_user_prompt(queued_prompts, "q6", "at cancel mark")
-    assert tui_send_queued_user_prompt(queued_prompts, "q7", "after cancel")
+    assert tui_send_queued_user_prompt(queued_prompts, "q5", "s1", "before cancel")
+    assert tui_send_queued_user_prompt(queued_prompts, "q6", "s1", "at cancel mark")
+    assert tui_send_queued_user_prompt(queued_prompts, "q7", "s1", "after cancel")
     tui_remove_marked_queued_user_prompts_channel(queued_prompts, ["q5", "q6"])
     let surviving = std.sync.Shared.with_mutex<Vec<agent_events.QueuedUserPrompt>, Vec<agent_events.QueuedUserPrompt>>(queued_prompts, |mut entries: Vec<agent_events.QueuedUserPrompt>| -> Vec<agent_events.QueuedUserPrompt> {
         std.mem.take(mut entries)
@@ -14614,6 +14707,15 @@ test "queued prompt mutex queue preserves order and removes fallback selection" 
     assert surviving.len() == 1u64
     assert surviving[0].queue_id == "q7"
     assert surviving[0].prompt == "after cancel"
+    assert tui_send_queued_user_prompt(queued_prompts, "q8", "s2", "other session")
+    assert tui_send_queued_user_prompt(queued_prompts, "q9", "s1", "current session")
+    tui_clear_queued_user_prompt_channel(queued_prompts, "s1")
+    let session_filtered = std.sync.Shared.with_mutex<Vec<agent_events.QueuedUserPrompt>, Vec<agent_events.QueuedUserPrompt>>(queued_prompts, |mut entries: Vec<agent_events.QueuedUserPrompt>| -> Vec<agent_events.QueuedUserPrompt> {
+        entries.clone()
+    })
+    assert session_filtered.len() == 1u64
+    assert session_filtered[0].queue_id == "q8"
+    assert session_filtered[0].session_id == "s2"
 }
 
 test "editor ctrl h and ctrl d edit ranges" {
