@@ -3720,6 +3720,7 @@ pub fn run_shell(root: str, command: str, timeout_ms: u64) -> ToolResult needs {
 pub struct BackgroundJobStart {
     pub working_root: str = "",
     pub command: str = "",
+    pub display_command: str = "",
     pub description: str = "",
     pub job_root: str = "",
     pub cancel_file: str = "",
@@ -3874,7 +3875,13 @@ priv fn start_background_job_with_id(input: BackgroundJobStart, id: str) -> Tool
     }
     let wrapped = "(\n"
     wrapped.push(inner_command)
-    wrapped.push("\n)\ncode=$$?\nprintf '%s' \"$$code\" > ")
+    wrapped.push("\n)\ncode=$$?\ncompleted_ms=$(date +%s%3N 2>/dev/null || printf 0)\nprintf '%s' \"$$completed_ms\" > ")
+    wrapped.push(shell_quote_single(std.path.join(dir, "completed_unix_ms.tmp")))
+    wrapped.push("\nmv ")
+    wrapped.push(shell_quote_single(std.path.join(dir, "completed_unix_ms.tmp")))
+    wrapped.push(" ")
+    wrapped.push(shell_quote_single(std.path.join(dir, "completed_unix_ms")))
+    wrapped.push("\nprintf '%s' \"$$code\" > ")
     wrapped.push(shell_quote_single("$exit_path.tmp"))
     wrapped.push("\nmv ")
     wrapped.push(shell_quote_single("$exit_path.tmp"))
@@ -3897,7 +3904,7 @@ priv fn start_background_job_with_id(input: BackgroundJobStart, id: str) -> Tool
         let meta = BackgroundJobMeta {
             shell_id: id.clone(),
             pid: pid.to_i64(),
-            command: input.command.clone(),
+            command: if input.display_command.is_empty() { input.command.clone() } else { input.display_command.clone() },
             description: input.description.clone(),
             working_dir: input.working_root.clone(),
             started_unix_ms: std.time.wall_ns() / 1_000_000,
@@ -4033,7 +4040,48 @@ priv fn formatted_job_result(job_root: str, shell_id: str, exit_code: str) -> st
     out
 }
 
-priv fn list_background_jobs(job_root: str) -> ToolResult needs { std.sys.Fs } {
+priv fn job_completed_unix_ms(job_root: str, shell_id: str, fallback: i64) -> i64 needs { std.sys.Fs } {
+    let path = std.path.join(job_dir(job_root, shell_id), "completed_unix_ms")
+    if try { !std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => true } { return fallback }
+    let text = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } => return fallback, std.Malformed { .. } => return fallback }
+    std.text.parse_i64(text.trim()) ?? fallback
+}
+
+/// Format a positive millisecond duration after Go's Round(time.Second) plus
+/// Duration.String for the job-list ranges relevant here.
+priv fn format_go_duration_ms(ms: i64) -> str {
+    let bounded = if ms < 0i64 { 0i64 } else { ms }
+    let seconds = ((bounded + 500i64) / 1000i64).to_u64()
+    let hours = seconds / 3600u64
+    let minutes = (seconds % 3600u64) / 60u64
+    let rest = seconds % 60u64
+    if hours > 0u64 { return "${hours}h ${minutes}m" }
+    if minutes > 0u64 { return "${minutes}m ${rest}s" }
+    "${rest}s"
+}
+
+/// ASCII-width truncation for upstream's 80-cell job-list command column.
+/// Unicode width exactness remains a documented gap; measured parity fixtures
+/// cover ASCII shell commands.
+priv fn truncate_job_list_command(text: str) -> str {
+    if text.len() <= 80u64 { return text.clone() }
+    if text.len() == 0u64 { return "" }
+    let out = text[..79u64].clone()
+    out.push("…")
+    out
+}
+
+priv fn job_list_entry_json(meta: BackgroundJobMeta, running: bool, exit_code: i64) -> std.json.Value {
+    let pairs: Vec<(str, std.json.Value)> = []
+    pairs.push(("shell_id", std.json.Value.Str { value: meta.shell_id.clone() }))
+    pairs.push(("command", std.json.Value.Str { value: meta.command.clone() }))
+    pairs.push(("description", std.json.Value.Str { value: meta.description.clone() }))
+    pairs.push(("running", if running { std.json.Value.Bool { value: true } } else { std.json.Value.Bool { value: false } }))
+    pairs.push(("exit_code", std.json.Value.Number { value: std.json.Number { text: "$exit_code" } }))
+    permission_json_object(pairs)
+}
+
+priv fn list_background_jobs(job_root: str) -> ToolResult needs { std.sys.Fs, std.sys.Clock } {
     if try { !std.sys.Fs.exists(job_root)? } catch { std.sys.IoError { .. } => true } {
         return ok("No background jobs in this session.")
     }
@@ -4046,18 +4094,62 @@ priv fn list_background_jobs(job_root: str) -> ToolResult needs { std.sys.Fs } {
         std.Malformed { .. } => true,
     }
     if scan_failed { return err("failed to list background jobs") }
-    let out = ""
+    let jobs: Vec<BackgroundJobMeta> = []
     for file in files {
         if !file.ends_with("/meta.json") { continue }
         let shell_id = try { std.text.strip_suffix(file, "/meta.json")? } catch { std.NotFound { .. } => file.clone() }
         if job_killed(job_root, shell_id) { continue }
         if load_job_meta(job_root, shell_id) is .Some(meta) {
-            let status = if job_exit_text(job_root, shell_id) is .Some(code) { "exited $code" } else { "running" }
-            let label = if meta.description.is_empty() { meta.command.clone() } else { meta.description.clone() }
-            out.push("$shell_id  $status  $label\n")
+            jobs.push(meta)
         }
     }
-    if out.is_empty() { ok("No background jobs in this session.") } else { ok(std.text.trim_end(out)) }
+    jobs.sort_by(|a: BackgroundJobMeta, b: BackgroundJobMeta| -> std.Ordering {
+        let first = a.started_unix_ms.cmp(b.started_unix_ms)
+        if first != std.Ordering.Equal { return first }
+        a.shell_id.cmp(b.shell_id)
+    })
+    if jobs.len() == 0u64 { return ok("No background jobs in this session.") }
+    let now_ms = std.time.wall_ns() / 1_000_000
+    let out = ""
+    let entries = std.buf.new<std.json.Value>()
+    for meta in jobs {
+        let exit_text = job_exit_text(job_root, meta.shell_id)
+        let running = exit_text.is_none()
+        let exit_code = if exit_text is .Some(code) { std.text.parse_i64(code) ?? 0i64 } else { 0i64 }
+        let status = if running {
+            "running for ${format_go_duration_ms(now_ms - meta.started_unix_ms)}"
+        } else {
+            let completed = job_completed_unix_ms(job_root, meta.shell_id, meta.started_unix_ms)
+            "exited $exit_code after ${format_go_duration_ms(completed - meta.started_unix_ms)}"
+        }
+        let command = redact_secrets(meta.command)
+        let newline_at = command.len()
+        let scan = 0u64
+        while scan < command.len() {
+            if command.byte(scan) == '\n' {
+                newline_at = scan
+                break
+            }
+            scan += 1u64
+        }
+        if newline_at < command.len() {
+            command = command[..newline_at].clone()
+            command.push(" …")
+        }
+        command = truncate_job_list_command(command)
+        if !meta.description.is_empty() {
+            command.push(" (")
+            command.push(meta.description)
+            command.push(")")
+        }
+        entries.push(job_list_entry_json(meta, running, exit_code))
+        out.push("${meta.shell_id}  $status  $command\n")
+    }
+    let result = ok(std.text.trim_end(out))
+    let pairs: Vec<(str, std.json.Value)> = []
+    pairs.push(("jobs", std.json.Value.List { items: entries }))
+    result.metadata_json = std.json.encode(permission_json_object(pairs))
+    result
 }
 
 priv fn job_output_metadata_json(meta: BackgroundJobMeta, done: bool) -> str {
@@ -5134,7 +5226,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
                     runtime_command.push(command)
                 }
             }
-            run_shell_managed(BackgroundJobStart { working_root, command: runtime_command, description: string_field(args, "description") ?? "", job_root: job_root.clone(), cancel_file }, bool_field(args, "run_in_background") ?? false, u64_field(args, "auto_background_after") ?? 0, u64_field(args, "timeout_ms") ?? 0, tool_call_id, move agent_events.AgentBridge.share(bridge), interactive)
+            run_shell_managed(BackgroundJobStart { working_root, command: runtime_command, display_command: command.clone(), description: string_field(args, "description") ?? "", job_root: job_root.clone(), cancel_file }, bool_field(args, "run_in_background") ?? false, u64_field(args, "auto_background_after") ?? 0, u64_field(args, "timeout_ms") ?? 0, tool_call_id, move agent_events.AgentBridge.share(bridge), interactive)
         },
         "job_output" => background_job_output_with_progress(job_root, string_field(args, "shell_id") ?? "", bool_field(args, "wait") ?? false, tool_call_id, move agent_events.AgentBridge.share(bridge), interactive),
         "job_kill" => kill_background_job(job_root, string_field(args, "shell_id") ?? ""),
