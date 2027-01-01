@@ -33,16 +33,15 @@ def normalized_terminal_rows(raw, rows):
 
 def rewrite_titles3(data, side):
     titles = ('alpha session', 'beta session', 'gamma session')
-    if side == 'upstream':
-        con = sqlite3.connect(data / 'crush.db')
-        rows = list(con.execute('select id from sessions order by created_at, rowid'))
-        if len(rows) != 3:
-            con.close()
-            raise RuntimeError(f'expected three upstream sessions, got {len(rows)}')
-        for title, (session_id,) in zip(titles, rows):
-            con.execute('update sessions set title=? where id=?', (title, session_id))
-        con.commit(); con.close()
-    else:
+    con = sqlite3.connect(data / 'crush.db')
+    rows = list(con.execute('select id from sessions order by created_at, rowid'))
+    if len(rows) != 3:
+        con.close()
+        raise RuntimeError(f'expected three {side} sessions, got {len(rows)}')
+    for title, (session_id,) in zip(titles, rows):
+        con.execute('update sessions set title=? where id=?', (title, session_id))
+    con.commit(); con.close()
+    if side == 'blood':
         metas = sorted((data / 'sessions').glob('*/session.json'), key=lambda path: json.loads(path.read_text()).get('created_unix_ms', 0))
         if len(metas) != 3:
             raise RuntimeError(f'expected three Blood sessions, got {len(metas)}')

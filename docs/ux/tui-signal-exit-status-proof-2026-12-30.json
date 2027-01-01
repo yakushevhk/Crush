@@ -1,0 +1,72 @@
+{
+  "blood": {
+    "HUP": {
+      "expected": 129,
+      "pid": 2684429,
+      "ready": true,
+      "signal": "HUP",
+      "status": 129
+    },
+    "INT": {
+      "expected": 130,
+      "pid": 2684409,
+      "ready": true,
+      "signal": "INT",
+      "status": 130
+    },
+    "TERM": {
+      "expected": 143,
+      "pid": 2684389,
+      "ready": true,
+      "signal": "TERM",
+      "status": 143
+    }
+  },
+  "blood_sha256": "852714734811be07521dbcc7a3c073b97d8284db63d8fe3469281db3d02a4255",
+  "comparisons": {
+    "hup_blood_expected_status": true,
+    "hup_status_exact": true,
+    "hup_upstream_expected_status": true,
+    "int_blood_expected_status": true,
+    "int_status_exact": true,
+    "int_upstream_expected_status": true,
+    "term_blood_expected_status": true,
+    "term_status_exact": true,
+    "term_upstream_expected_status": true
+  },
+  "expected": {
+    "HUP": 129,
+    "INT": 130,
+    "TERM": 143
+  },
+  "method": "Paired real tmux fullscreen launches on the same synthetic project. Each process reaches the TUI when possible, receives one external process signal, and its shell wrapper records the exact process exit status.",
+  "passed": true,
+  "purpose": "Prove interactive SIGTERM/SIGINT/SIGHUP exit statuses against upstream b97e2cce1646ced0bcce9429ddc1ac8035cd56e9.",
+  "scope_limitations": [
+    "Covers process-level SIGTERM/SIGINT/SIGHUP while idle at the TUI. It does not cover keyboard Ctrl+C input, in-flight agent cancellation deadlines, second-signal forced exit behavior, server-mode SIGHUP reload, or Windows console signals."
+  ],
+  "upstream": {
+    "HUP": {
+      "expected": 129,
+      "pid": 2684345,
+      "ready": true,
+      "signal": "HUP",
+      "status": 129
+    },
+    "INT": {
+      "expected": 130,
+      "pid": 2684301,
+      "ready": true,
+      "signal": "INT",
+      "status": 130
+    },
+    "TERM": {
+      "expected": 143,
+      "pid": 2684255,
+      "ready": true,
+      "signal": "TERM",
+      "status": 143
+    }
+  },
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+}

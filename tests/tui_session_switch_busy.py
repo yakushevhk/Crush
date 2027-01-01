@@ -22,17 +22,16 @@ def terminal_rows(raw, rows):
 
 
 def rewrite_titles(data, side):
-    if side == 'upstream':
-        con = sqlite3.connect(data / 'crush.db')
-        rows = list(con.execute('select id from sessions order by created_at, rowid'))
-        if len(rows) != 2:
-            con.close()
-            raise RuntimeError(f'expected two upstream sessions, got {len(rows)}')
-        for title, (session_id,) in zip(('alpha session', 'beta session'), rows):
-            con.execute('update sessions set title=? where id=?', (title, session_id))
-        con.commit(); con.close()
-    else:
-        metas = sorted((data / 'sessions').glob('*/session.json'), key=lambda path: json.loads(path.read_text()).get('created_unix_ms', 0))
+    con = sqlite3.connect(data / 'crush.db')
+    rows = list(con.execute('select id from sessions order by created_at, rowid'))
+    if len(rows) != 2:
+        con.close()
+        raise RuntimeError(f'expected two {side} sessions, got {len(rows)}')
+    for title, (session_id,) in zip(('alpha session', 'beta session'), rows):
+        con.execute('update sessions set title=? where id=?', (title, session_id))
+    con.commit(); con.close()
+    metas = sorted((data / 'sessions').glob('*/session.json'), key=lambda path: json.loads(path.read_text()).get('created_unix_ms', 0))
+    if side == 'blood':
         if len(metas) != 2:
             raise RuntimeError(f'expected two Blood sessions, got {len(metas)}')
         for title, path in zip(('alpha session', 'beta session'), metas):

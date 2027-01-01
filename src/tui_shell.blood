@@ -46,7 +46,7 @@ pub struct TuiPermissionDecisionEnvelope {
 
 pub enum TuiShellMsg {
     AnimTick,
-    ShutdownSignal,
+    ShutdownSignal { signal_number: u8 },
     AgentDelta { session_id: str = "", text: str },
     AgentStepStart { session_id: str = "" },
     AgentStreamReset { session_id: str = "" },
@@ -355,6 +355,7 @@ priv struct TuiShellState {
     compact_preview_selected: u64 = 0,
     compact_preview_redo_open: bool = false,
     compact_preview_notes: str = "",
+    exit_signal_number: u8 = 0u8,
     has_checkpoint: bool = false,
     window_width: u16 = 0,
     window_height: u16 = 0,
@@ -3652,11 +3653,7 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, mut state: TuiShellSta
                 v.span(" Let's plan", ansi_style(59u8))
             }
         } else if normal_mode {
-            if state.chat_focused {
-                v.span("::: ", ansi_style(59u8))
-            } else {
-                v.span("  > ", tui.Style { foreground: ansi256(49u8), bold: true })
-            }
+            v.span("  > ", tui.Style { foreground: ansi256(49u8), bold: true })
             if running {
                 v.span(if compaction_in_progress(state) { "Hang on..." } else { state.working_placeholder }, ansi_style(59u8))
             } else if state.input.text().is_empty() {
@@ -4102,7 +4099,7 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
     if line.is_empty() {
         if focus_line {
             v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-                v.span("▌", ansi_style(49u8))
+                v.span("▌", ansi_style(42u8))
             }
         } else {
             v.text("")
@@ -4486,34 +4483,122 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             } else {
                 for chunk in wrap_ascii_text(plain, narrow_width) {
                     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-                        v.span(if focus_line { "▌ " } else { "  " }, if focus_line { ansi_style(49u8) } else { tui.Style {} })
+                        v.span(if focus_line { "▌ " } else { "  " }, if focus_line { ansi_style(42u8) } else { tui.Style {} })
                         v.span(chunk, ansi_style(251u8))
                     }
                 }
             }
         } else {
             v.rich(tui.TextOptions { width: .Fill }) { mut v =>
-                v.span(if focus_line { "▌ " } else { "  " }, if focus_line { ansi_style(49u8) } else { tui.Style {} })
+                v.span(if focus_line { "▌ " } else { "  " }, if focus_line { ansi_style(42u8) } else { tui.Style {} })
                 push_inline_markup_spans(mut v, line, theme)
             }
         }
     }
 }
 
+priv struct AnsiAsciiWrapState {
+    rows: Vec<str> = [],
+    line: str = "",
+    word: str = "",
+    space: str = "",
+    cur_width: u64 = 0,
+    word_len: u64 = 0,
+    space_width: u64 = 0,
+    word_start: bool = true,
+}
+
+priv fn ansi_wrap_add_space(mut state: AnsiAsciiWrapState) {
+    if state.space_width == 0u64 && state.space.is_empty() { return }
+    state.cur_width += state.space_width
+    state.line.push(state.space.clone())
+    state.space = ""
+    state.space_width = 0u64
+}
+
+priv fn ansi_wrap_add_word(mut state: AnsiAsciiWrapState) {
+    if state.word.is_empty() { return }
+    ansi_wrap_add_space(mut state)
+    state.cur_width += state.word_len
+    state.line.push(state.word.clone())
+    state.word = ""
+    state.word_len = 0u64
+}
+
+priv fn ansi_wrap_add_newline(mut state: AnsiAsciiWrapState) {
+    state.rows.push(state.line.clone())
+    state.line = ""
+    state.cur_width = 0u64
+    state.space = ""
+    state.space_width = 0u64
+}
+
+priv fn ansi_wrap_break_if_full(mut state: AnsiAsciiWrapState, width: u64) {
+    if state.cur_width + state.space_width + state.word_len <= width { return }
+    if state.cur_width > 0u64 {
+        ansi_wrap_add_newline(mut state)
+    } else {
+        state.space = ""
+        state.space_width = 0u64
+    }
+}
+
+/// Wrap ASCII sidebar text with upstream x/ansi word-wrap semantics for an
+/// empty custom breakpoint set. Hyphens are breakpoints only after a letter
+/// or digit and only when the hyphen itself still fits on the current row;
+/// oversized words hard-wrap exactly at the width. This distinction decides
+/// real project paths such as `/tmp/...-memory-switch-.../project`.
+priv fn wrap_ascii_text_upstream(text: str, width: u64) -> Vec<str> {
+    if width == 0u64 { return [] }
+    let state = AnsiAsciiWrapState {}
+    let index = 0u64
+    while index < text.len() {
+        let byte = text.byte(index)
+        if byte == 32u8 || byte == 9u8 {
+            ansi_wrap_add_word(mut state)
+            state.space.push_char(std.text.Char(byte.to_u32()))
+            state.space_width += 1
+            state.word_start = true
+        } else if byte == 45u8 && !state.word_start && state.cur_width + state.space_width + state.word_len + 1u64 <= width {
+            ansi_wrap_add_space(mut state)
+            ansi_wrap_add_word(mut state)
+            state.line.push_char('-')
+            state.cur_width += 1
+            state.word_start = false
+        } else {
+            if (byte >= 48u8 && byte <= 57u8) || (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8) {
+                state.word_start = false
+            }
+            if state.cur_width == width {
+                ansi_wrap_add_newline(mut state)
+            }
+            state.word.push_char(std.text.Char(byte.to_u32()))
+            state.word_len += 1
+            ansi_wrap_break_if_full(mut state, width)
+            if state.word_len == width {
+                ansi_wrap_add_word(mut state)
+            }
+        }
+        index += 1
+    }
+    if state.word_len == 0u64 {
+        if state.cur_width + state.space_width > width {
+            state.cur_width = 0u64
+        } else {
+            state.line.push(state.space.clone())
+        }
+        state.space = ""
+        state.space_width = 0u64
+    }
+    ansi_wrap_add_word(mut state)
+    state.rows.push(state.line.clone())
+    state.rows
+}
+
 priv fn push_wrapped_ascii_lines<Msg>(mut v: tui.View<Msg>, text: str, width: u64, style: tui.Style) {
     if width == 0u64 { return }
-    let pos = 0u64
-    while pos < text.len() {
-        let end = if pos + width < text.len() { pos + width } else { text.len() }
-        if end < text.len() {
-            let break_end = 0u64
-            for i in pos..end {
-                if text.byte(i) == 45u8 { break_end = i + 1u64 }
-            }
-            if break_end > pos { end = break_end }
-        }
-        v.text_untrusted(text[pos..end], foreground: style.foreground, background: style.background, attributes: style.attributes)
-        pos = end
+    for line in wrap_ascii_text_upstream(text, width) {
+        v.text_untrusted(line, foreground: style.foreground, background: style.background, attributes: style.attributes)
     }
 }
 
@@ -7632,22 +7717,39 @@ priv fn render_transcript_lines<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
     let in_code = false
     let lexer = syntax.start("")
     let spans: Vec<syntax.Span> = []
-    let in_assistant = false
-    for line_index in 0u64..state.lines.len() {
-        let line = state.lines[line_index].clone()
-        let special = line.starts_with("┃") || line.starts_with("@@")
-        let blank_has_more_assistant_text = false
-        if line.is_empty() && in_assistant {
-            for lookahead in line_index + 1u64..state.lines.len() {
-                let future = state.lines[lookahead].clone()
-                if future.starts_with("┃META┃") { break }
-                if !future.is_empty() {
-                    blank_has_more_assistant_text = true
-                    break
+    // Upstream collapse/focus selects the latest assistant message item, not
+    // every assistant row in the transcript. Recover that item's rendered
+    // content rows by walking backward from the latest assistant-info footer;
+    // user rows, tool cards, and older assistant items remain unfocused.
+    let focus_start: u64 = 0u64
+    let focus_end: u64 = 0u64
+    let has_focused_assistant = false
+    if state.chat_focused {
+        let scan = state.lines.len()
+        while scan > 0u64 && state.lines[scan - 1u64].is_empty() {
+            scan -= 1
+        }
+        if scan > 0u64 {
+            let meta_index = scan - 1u64
+            if state.lines[meta_index].starts_with("┃META┃") {
+                let before_meta = meta_index
+                if before_meta > 0u64 && state.lines[before_meta - 1u64].is_empty() {
+                    before_meta -= 1
+                }
+                if before_meta > 0u64 {
+                    focus_end = before_meta - 1u64
+                    focus_start = focus_end
+                    while focus_start > 0u64 && !state.lines[focus_start - 1u64].is_empty() {
+                        focus_start -= 1
+                    }
+                    has_focused_assistant = true
                 }
             }
         }
-        let focus_line = state.chat_focused && (in_assistant || line.starts_with("┃PLAN")) && !line.starts_with("┃META┃") && (!line.is_empty() || blank_has_more_assistant_text)
+    }
+    for line_index in 0u64..state.lines.len() {
+        let line = state.lines[line_index].clone()
+        let focus_line = has_focused_assistant && line_index >= focus_start && line_index <= focus_end && !line.is_empty()
         if line.starts_with("```") {
             if in_code {
                 in_code = false
@@ -7662,13 +7764,6 @@ priv fn render_transcript_lines<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
             render_code_line(mut v, line, theme, mut lexer, mut spans)
         } else {
             render_transcript_markup_line(mut v, line, theme, terminal_width, wrap_width, state.animation_frame, state.animation_label, state.animation_elapsed, focus_line)
-        }
-        if line.starts_with("┃USER┃") || line.starts_with("┃ATTACH┃") || line.starts_with("┃META┃") {
-            in_assistant = false
-        } else if line.starts_with("┃PLAN") {
-            in_assistant = true
-        } else if !line.is_empty() && !special {
-            in_assistant = true
         }
     }
     if state.lines.len() > 0u64 {
@@ -9713,7 +9808,10 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
             if state.animation_active || state.tool_running || parent_agent_tool_running { .Redraw } else { .None }
         },
-        .ShutdownSignal => .Quit,
+        .ShutdownSignal { signal_number } => {
+            state.exit_signal_number = signal_number
+            .Quit
+        },
         .AgentDelta { text } => {
             if tui_event_is_hidden(state, event_session_id) {
                 tui_append_hidden_stream(mut state, event_session_id, strip_usage_sentinels(text))
@@ -10583,15 +10681,18 @@ priv fn model_picker_select_next(mut state: TuiShellState, direction: i64) {
     }
 }
 
-priv fn tui_load_sessions_picker(mut state: TuiShellState) -> bool needs { std.sys.Fs, std.sys.Clock } {
+priv fn tui_load_sessions_picker(mut state: TuiShellState) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     try {
         let store = tui_session_store(state.data_dir)
-        let ids = session.list_ids(store)?
+        // Upstream's picker is backed by the sessions service: root sessions
+        // only, most recently updated first. Read the SQL rows directly rather
+        // than the transitional JSONL mirror so external CLI/service updates
+        // and hidden turn completion cannot disagree about titles/order.
+        let rows = session.list_upstream_sessions_store(store)?
         let metas: Vec<session.Meta> = []
-        for id in ids {
-            metas.push(session.load_meta(store, id)?)
+        for row in rows {
+            metas.push(session.sql_session_to_legacy_meta(row))
         }
-        metas.sort_by(|a: session.Meta, b: session.Meta| -> std.Ordering { b.updated_unix_ms.cmp(a.updated_unix_ms) })
         let now = session.now_unix_ms()
         state.sessions_items = []
         for meta in metas {
@@ -10618,8 +10719,6 @@ priv fn tui_load_sessions_picker(mut state: TuiShellState) -> bool needs { std.s
         true
     } catch {
         std.sys.IoError { .. } => false,
-        std.Malformed { .. } => false,
-        std.json.Bad { .. } => false,
     }
 }
 
@@ -10629,6 +10728,25 @@ priv fn tui_switch_to_session(mut state: TuiShellState, id: str, queued_prompts:
     let _ = tui_abandon_pending_preview(mut state)
     state.queue_expanded = false
     state.session = id.clone()
+    let _session_meta_synced = try {
+        let store = tui_session_store(state.data_dir)
+        let meta = if session.get_upstream_session_store(store, id)? is .Some(sql_row) {
+            session.sql_session_to_legacy_meta(sql_row)
+        } else {
+            session.load_meta(store, id)?
+        }
+        state.session_title = meta.title.clone()
+        state.prompt_tokens = meta.prompt_tokens
+        state.completion_tokens = meta.completion_tokens
+        state.total_tokens = meta.total_tokens
+        state.cost = meta.cost
+        state.estimated_usage = meta.estimated_usage
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+        std.Malformed { .. } => false,
+        std.json.Bad { .. } => false,
+    }
     state.lines = tui_transcript_lines(state.data_dir, id, state.custom_tools)
     tui_clear_compaction_preview_handoff(mut state)
     state.has_checkpoint = tui_compaction_checkpoint_present(state.data_dir, id)
@@ -10717,9 +10835,24 @@ priv fn tui_tool_output_for(messages: Vec<session.Message>, tool_call_id: str) -
 priv fn tui_tool_duration_label(messages: Vec<session.Message>, tool_call_id: str) -> str {
     for msg in messages {
         if msg.role == session.Role.Tool && msg.tool_call_id == tool_call_id {
-            if msg.tool_started_unix_ms <= 0 || msg.tool_finished_unix_ms < msg.tool_started_unix_ms { return "" }
-            let elapsed = (msg.tool_finished_unix_ms / 1000i64) - (msg.tool_started_unix_ms / 1000i64)
-            if elapsed >= 2i64 { return format_go_duration_seconds(elapsed.to_u64()) }
+            if msg.tool_started_unix_ms > 0 && msg.tool_finished_unix_ms >= msg.tool_started_unix_ms {
+                let elapsed = (msg.tool_finished_unix_ms / 1000i64) - (msg.tool_started_unix_ms / 1000i64)
+                if elapsed >= 2i64 { return format_go_duration_seconds(elapsed.to_u64()) }
+            }
+            // SQL structured parts intentionally follow upstream's split
+            // representation (started_at_ms on the assistant tool call,
+            // finished_at_ms on the tool result), so the transitional Tool
+            // row may not carry both typed endpoints after reopening. Bash
+            // already persists upstream's exact start_time/end_time metadata;
+            // use those endpoints rather than dropping the restored took=
+            // label while precise per-call SQL mutation remains open.
+            if metadata_u64(msg.metadata_json, "start_time") is .Some(started) {
+                if metadata_u64(msg.metadata_json, "end_time") is .Some(finished) {
+                    if unix_ms_snapped_elapsed_seconds(started.to_i64(), finished.to_i64()) is .Some(elapsed) {
+                        if elapsed >= 2u64 { return format_go_duration_seconds(elapsed) }
+                    }
+                }
+            }
             return ""
         }
     }
@@ -11612,7 +11745,7 @@ priv fn render_plan_card_line<Msg>(mut v: tui.View<Msg>, line: str, wrap_width: 
     if line == "┃PLANTOP┃" || line == "┃PLANBOTTOM┃" {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             if focus_line {
-                v.span("▌ ", ansi_style(49u8))
+                v.span("▌ ", ansi_style(42u8))
             } else {
                 v.span("  ", tui.Style {})
             }
@@ -11652,7 +11785,7 @@ priv fn render_plan_card_line<Msg>(mut v: tui.View<Msg>, line: str, wrap_width: 
     }
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         if focus_line {
-            v.span("▌ ", ansi_style(49u8))
+            v.span("▌ ", ansi_style(42u8))
         } else {
             v.span("  ", tui.Style {})
         }
@@ -12446,7 +12579,8 @@ priv fn tui_signal_shutdown_watcher(control: std.sync.Channel<bool>, data_dir: s
         } catch {
             std.sys.IoError { .. } => .None,
         }
-        if signaled is .Some(_signal) {
+        if signaled is .Some(signal) {
+            let signal_number = std.sys.Signal.number(signal).to_u8()
             let registrations = agent_events.pending_preview_snapshot(pending_previews)
             if registrations.len() > 0u64 {
                 let store = tui_session_store(data_dir)
@@ -12460,7 +12594,7 @@ priv fn tui_signal_shutdown_watcher(control: std.sync.Channel<bool>, data_dir: s
                     }
                 }
             }
-            if std.sync.Sink.send<TuiShellMsg>(out_sink, .ShutdownSignal) is .Ok {
+            if std.sync.Sink.send<TuiShellMsg>(out_sink, .ShutdownSignal { signal_number }) is .Ok {
                 let _ = waker.wake()
             }
             break
@@ -14014,9 +14148,21 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                     if matches.len() > 0u64 {
                         let index = if state.sessions_selected >= matches.len() { 0u64 } else { state.sessions_selected }
                         let selected = matches[index].clone()
-                        let _ = try { session.delete(tui_session_store(state.data_dir), selected.id)? } catch {
+                        let store = tui_session_store(state.data_dir)
+                        let deleted = try {
+                            session.delete_upstream_session_tree_store(store, selected.id)?
+                            true
+                        } catch {
                             std.sys.IoError { .. } => false,
-                            std.Malformed { .. } => false,
+                        }
+                        if deleted {
+                            // SQL is authoritative; the transitional journal is
+                            // only compatibility state and must not gate
+                            // deletion of SQL-only sessions.
+                            let _jsonl_removed = try { session.delete_jsonl(store, selected.id)? } catch {
+                                std.sys.IoError { .. } => false,
+                                std.Malformed { .. } => false,
+                            }
                         }
                         let kept: Vec<SessionPickerItem> = []
                         for item in state.sessions_items {
@@ -14046,15 +14192,29 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                     if matches.len() > 0u64 && !new_title.is_empty() {
                         let index = if state.sessions_selected >= matches.len() { 0u64 } else { state.sessions_selected }
                         let selected = matches[index].clone()
+                        let store = tui_session_store(state.data_dir)
                         let renamed = try {
-                            let meta = session.load_meta(tui_session_store(state.data_dir), selected.id)?
-                            meta.title = new_title.clone()
-                            let _ = session.save_meta(tui_session_store(state.data_dir), meta)?
-                            true
+                            if session.rename_upstream_session_store(store, selected.id, new_title)? is .Some(_row) {
+                                // Keep the transitional JSONL mirror readable
+                                // without routing through save_meta, which
+                                // would mirror stale bootstrap counters back
+                                // into authoritative SQL.
+                                let _jsonl_mirrored = try {
+                                    let meta = session.load_meta(store, selected.id)?
+                                    meta.title = new_title.clone()
+                                    let _ = session.save_meta_jsonl(store, meta)?
+                                    true
+                                } catch {
+                                    std.sys.IoError { .. } => false,
+                                    std.Malformed { .. } => false,
+                                    std.json.Bad { .. } => false,
+                                }
+                                true
+                            } else {
+                                false
+                            }
                         } catch {
                             std.sys.IoError { .. } => false,
-                            std.Malformed { .. } => false,
-                            std.json.Bad { .. } => false,
                         }
                         if renamed {
                             for item_index in 0u64..state.sessions_items.len() {
@@ -14342,8 +14502,12 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
             } else if code == terminal.KEY_ENTER {
                 choice = state.compact_preview_selected
             } else if code == terminal.KEY_ESCAPE {
+                // Upstream dismissal is not an answer and does not remove the
+                // inline prompt: focus moves from the handoff to the transcript,
+                // whose last assistant item is selected. The staged preview
+                // remains pending for palette actions or session abandonment.
                 state.compact_preview_focused = false
-                state.status = "checkpoint preview collapsed"
+                state.chat_focused = state.lines.len() > 0u64
                 return .Redraw
             }
             if choice == 2u64 {
@@ -15372,7 +15536,9 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     event_transfer3.close_drain(|move leftover: std.sync.Sink<agent_events.AgentEvent>| { std.sync.Sink.release<agent_events.AgentEvent>(move leftover) })
     event_transfer4.close_drain(|move leftover: std.sync.Sink<agent_events.AgentEvent>| { std.sync.Sink.release<agent_events.AgentEvent>(move leftover) })
     let _ = tui_restore_terminal_background(state)
-    if status == 0 { 0 } else { 1 }
+    if state.exit_signal_number != 0u8 {
+        (128u64 + state.exit_signal_number.to_u64()).to_u8()
+    } else if status == 0 { 0 } else { 1 }
 }
 
 test "upstream logo letterforms compose deterministic stretched word" {
@@ -15815,6 +15981,19 @@ test "compaction card extracts visible body and deterministic note" {
     assert compaction_card_body(legacy) == "legacy summary"
 }
 
+test "sidebar ascii wrapping matches upstream hyphen overflow semantics" {
+    let wrapped = wrap_ascii_text_upstream("/tmp/compaction-memory-switch-keeh8atr/project/project", 29u64)
+    assert wrapped.len() == 3u64
+    assert wrapped[0] == "/tmp/compaction-memory-"
+    assert wrapped[1] == "switch-keeh8atr/project/proje"
+    assert wrapped[2] == "ct"
+    let spaced = wrap_ascii_text_upstream("alpha beta gamma", 9u64)
+    assert spaced.len() == 3u64
+    assert spaced[0] == "alpha"
+    assert spaced[1] == "beta"
+    assert spaced[2] == "gamma"
+}
+
 test "compaction note wrapping prefers path separators" {
     let wrapped = wrap_path_note_text("Full transcript: /tmp/compaction-progress-proof-hb9y1flx/data-progress-upstream/compaction/f0f792d0-0798-4c1d-855a-3cc914cc3c64/1798669335-d1a90f6d0373.txt", 82u64)
     assert wrapped.len() == 2u64
@@ -16082,10 +16261,14 @@ test "sessions picker loader sorts metadata newest first" {
         let data_dir = "/tmp/crush-tui-sessions-${std.os.current_pid()}"
         let store = tui_session_store(data_dir)
         let old = session.make_meta("01a2c871-0000-7000-8000-000000000001", "old", "/tmp/project")
-        old.updated_unix_ms = 1000i64
+        // Use future timestamps: upstream's sessions trigger legitimately
+        // rewrites updated_at when bootstrap counters are mirrored, while the
+        // picker ordering contract being tested here is the SQL ORDER BY.
+        let now_ms = session.now_unix_ms()
+        old.updated_unix_ms = now_ms + 100_000i64
         session.save_meta(store, old)?
         let newer = session.make_meta("01a2c871-0000-7000-8000-000000000002", "new", "/tmp/project")
-        newer.updated_unix_ms = 2000i64
+        newer.updated_unix_ms = now_ms + 200_000i64
         session.save_meta(store, newer)?
         let state = TuiShellState { input: tui.TextInputState.single_line(), data_dir, session: "01a2c871-0000-7000-8000-000000000002" }
         assert session.load_meta(store, "01a2c871-0000-7000-8000-000000000001")?.title == "old"

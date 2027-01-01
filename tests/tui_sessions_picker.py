@@ -35,6 +35,15 @@ def rewrite_upstream(data, now):
 
 
 def rewrite_blood(data, now):
+    con = sqlite3.connect(data / "crush.db")
+    rows = list(con.execute("select id from sessions order by created_at, rowid"))
+    if len(rows) != 3:
+        con.close()
+        raise RuntimeError(f"expected 3 Blood SQL sessions, got {len(rows)}")
+    for index, (session_id,) in enumerate(rows):
+        con.execute("update sessions set title=?, updated_at=? where id=?", (TITLES[index], now - OFFSETS[index], session_id))
+    con.commit()
+    con.close()
     root = data / "sessions"
     metas = sorted(root.glob("*/session.json"), key=lambda path: json.loads(path.read_text()).get("created_unix_ms", 0))
     if len(metas) != 3:
@@ -112,8 +121,11 @@ def run(binary, label):
             con.close()
             checks["rename_persisted"] = len(rows) == 1
         else:
+            con = sqlite3.connect(data / "crush.db")
+            rows = list(con.execute("select title from sessions where title=?", (renamed_title,)))
+            con.close()
             metas = list((data / "sessions").glob("*/session.json"))
-            checks["rename_persisted"] = any(json.loads(path.read_text()).get("title") == renamed_title for path in metas)
+            checks["rename_persisted"] = len(rows) == 1 and any(json.loads(path.read_text()).get("title") == renamed_title for path in metas)
         bp.send(session, "C-x")
         time.sleep(0.18)
         out["delete_mode"] = bp.capture(session)
@@ -128,8 +140,11 @@ def run(binary, label):
             con.close()
             checks["delete_persisted"] = len(rows) == 0
         else:
+            con = sqlite3.connect(data / "crush.db")
+            rows = list(con.execute("select title from sessions where title=?", (renamed_title,)))
+            con.close()
             metas = list((data / "sessions").glob("*/session.json"))
-            checks["delete_persisted"] = not any(json.loads(path.read_text()).get("title") == renamed_title for path in metas)
+            checks["delete_persisted"] = len(rows) == 0 and not any(json.loads(path.read_text()).get("title") == renamed_title for path in metas)
         out["passed"] = all(checks.values())
         out["checks"] = checks
     finally:
