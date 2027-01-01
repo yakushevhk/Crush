@@ -8325,7 +8325,9 @@ priv fn tui_restore_hidden_tool(mut state: TuiShellState, session_id: str) needs
             clean_index += 1u64
         }
         state.lines = cleaned
-        if !running_restore_id.is_empty() {
+        if running_restore_id.is_empty() {
+            restore_animation_after_tool(mut state)
+        } else {
             let running_line = state.lines.len()
             tui_append_tool_running(mut state)
             let marker_line = state.lines.len()
