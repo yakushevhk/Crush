@@ -2385,7 +2385,7 @@ priv fn fetch_reader_phrase(has_view: bool, has_grep: bool) -> str {
 /// search-mode prompt shape; background moves, resume,
 /// and real DuckDuckGo search execution remain separate parity work.
 priv fn run_agentic_fetch_tool(input: RunInput, args: std.json.Value, parent_call_id: str, parent_bridge: view agent_events.AgentBridge) -> tools.ToolResult
-    needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks }
 {
     let .Some(prompt) = tools.string_field(args, "prompt") else {
         return tools.ToolResult { content: "prompt is required", is_error: true }
@@ -2466,7 +2466,7 @@ Use the $readers $noun to analyze this file and extract the requested informatio
 
 /// Run a bounded synchronous subagent and return only its final answer to the parent.
 priv fn run_agent_tool(input: RunInput, args: std.json.Value) -> tools.ToolResult
-    needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks }
 {
     if input.depth >= 1 {
         return tools.ToolResult { content: "subagents cannot delegate to nested subagents", is_error: true }
@@ -2559,14 +2559,14 @@ priv fn run_timed_mcp_call(server: config.McpServerConfig, root: str, remote_nam
 }
 
 priv fn run_timed_agentic_fetch_tool(input: RunInput, args: std.json.Value, parent_call_id: str, parent_bridge: view agent_events.AgentBridge) -> tools.ToolResult
-    needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks }
 {
     let started_unix_ms = std.time.wall_ns() / 1_000_000
     stamped_tool_result(run_agentic_fetch_tool(input, args, parent_call_id, parent_bridge), started_unix_ms)
 }
 
 priv fn run_timed_agent_tool(input: RunInput, args: std.json.Value) -> tools.ToolResult
-    needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks }
 {
     let started_unix_ms = std.time.wall_ns() / 1_000_000
     stamped_tool_result(run_agent_tool(input, args), started_unix_ms)
@@ -2657,11 +2657,249 @@ priv fn root_is_git_repo(root: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.exists(std.path.join(root, ".git"))? } catch { std.sys.IoError { .. } => false }
 }
 
+priv struct ToolExecutionOutput {
+    pub result: tools.ToolResult = tools.ToolResult { content: "" },
+    pub ran_tool: bool = false,
+    pub executed_arguments_json: str = "",
+}
+
+/// Execute one validated tool call. This helper is the sequential execution
+/// boundary today and the worker entry point for upstream-parallel tools.
+priv fn execute_single_tool_call(input: RunInput, call: provider.ChatToolCall, request_specs: Vec<provider.ChatTool>, root: str, mode: str, allowed_commands: Vec<str>, blocked_commands: Vec<str>, safe_commands: Vec<str>, allowed_write_paths: Vec<str>, allowed_tools: Vec<str>, verbose: bool, bridge: view agent_events.AgentBridge) -> ToolExecutionOutput
+    needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks }
+{
+    let ran_tool = false
+    let executed_arguments_json = "{}"
+    let dispatch_started_unix_ms = std.time.wall_ns() / 1_000_000
+    let result = if (try std.json.Value.parse(call.function.arguments)) is .Ok(arguments) {
+        let validation_error = validate_tool_arguments(request_specs, call.function.name.clone(), arguments.clone())
+        let hook_outcome = if validation_error.is_empty() {
+            run_tool_hooks(PreToolHookInput { hooks: input.pre_tool_hooks.clone(), session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: std.json.encode(arguments) })
+        } else {
+            PreToolHookOutcome { updated_input: std.json.encode(arguments) }
+        }
+        executed_arguments_json = hook_outcome.updated_input.clone()
+        let effective_arguments = if (try std.json.Value.parse(hook_outcome.updated_input)) is .Ok(rewritten) { rewritten } else { arguments }
+        if !validation_error.is_empty() {
+            tools.ToolResult { content: validation_error, is_error: true }
+        } else if hook_outcome.deny_reason.is_empty() {
+            ran_tool = true
+            if bridge.events is .Some(sink) {
+                if input.parent_tool_call_id.is_empty() {
+                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolStart { id: call.id.clone(), name: call.function.name.clone(), arguments_json: executed_arguments_json.clone() })
+                } else {
+                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .NestedToolStart { parent_id: input.parent_tool_call_id.clone(), id: call.id.clone(), name: call.function.name.clone(), arguments_json: executed_arguments_json.clone() })
+                    let dbg: Vec<u8> = []
+                    dbg.push_bytes(std.bytes.of_str("nested-start ${input.parent_tool_call_id} ${call.id} ${call.function.name}\n"))
+                    let _ = try { std.sys.Fs.write("/tmp/crush-nested-debug.log", dbg)?; true } catch { std.sys.IoError { .. } => false }
+                }
+            }
+            if input.disabled_tools.contains(call.function.name) {
+                tools.ToolResult { content: "tool ${call.function.name} is disabled by configuration", is_error: true }
+            } else if call.function.name == "agent" {
+                run_timed_agent_tool(input, effective_arguments)
+            } else if input.agent_access == "read" && !read_subagent_builtin(call.function.name) {
+                tools.ToolResult { content: "tool ${call.function.name} is unavailable to a read-only subagent", is_error: true }
+            } else if call.function.name == "agentic_fetch" {
+                if input.interactive && mode == "normal" && !hook_outcome.allow && !allowed_tools.contains(call.function.name) {
+                    let fetch_permission_bridge = agent_events.AgentBridge.share(bridge)
+                    let fetch_url = tools.string_field(effective_arguments, "url") ?? ""
+                    let fetch_permission_description = if fetch_url.is_empty() { "Search the web and analyze results" } else { "Fetch and analyze content from URL: $fetch_url" }
+                    if tools.interactive_custom_permission_allowed(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, fetch_permission_description, executed_arguments_json, move fetch_permission_bridge) {
+                        run_timed_agentic_fetch_tool(input, effective_arguments, call.id.clone(), bridge)
+                    } else {
+                        tools.ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
+                    }
+                } else {
+                    run_timed_agentic_fetch_tool(input, effective_arguments, call.id.clone(), bridge)
+                }
+            } else if call.function.name == "web_fetch" && input.agent_access == "fetch" {
+                let fetch_url = tools.string_field(effective_arguments, "url") ?? ""
+                if fetch_url.is_empty() {
+                    tools.ToolResult { content: "url is required", is_error: true }
+                } else {
+                    let page = tools.fetch_page_content(fetch_url)
+                    if page.is_error {
+                        tools.ToolResult { content: "Failed to fetch URL: ${page.content}", is_error: true }
+                    } else if page.content.len() <= 50_000u64 {
+                        tools.ToolResult { content: "Fetched content from $fetch_url:
+
+${page.content}" }
+                    } else if input.disabled_tools.contains("view") {
+                        let kept = tools.truncate_bytes_boundary(page.content, 50_000u64)
+                        tools.ToolResult { content: "Fetched content from $fetch_url:
+
+$kept
+
+The page was truncated to its first ${kept.len()} of ${page.content.len()} bytes." }
+                    } else {
+                        let spill_path = std.path.join(root, "page-${spill_file_stem(call.id)}.md")
+                        let spill_bytes: Vec<u8> = []
+                        spill_bytes.push_bytes(std.bytes.of_str(page.content))
+                        let wrote = try { std.sys.Fs.write(spill_path, spill_bytes)?; true } catch { std.sys.IoError { .. } => false }
+                        if wrote {
+                            let nested_readers = fetch_reader_phrase(!input.disabled_tools.contains("view"), !input.disabled_tools.contains("grep"))
+                            let nested_noun = if input.disabled_tools.contains("grep") { "tool" } else { "tools" }
+                            tools.ToolResult { content: "Fetched content from $fetch_url (large page)
+
+Content saved to: $spill_path
+
+Use the $nested_readers $nested_noun to analyze this file." }
+                        } else {
+                            tools.ToolResult { content: "Failed to write content to file", is_error: true }
+                        }
+                    }
+                }
+            } else if call.function.name == "web_search" && input.agent_access == "fetch" {
+                let query = tools.string_field(effective_arguments, "query") ?? ""
+                let max_results = tools.u64_field(effective_arguments, "max_results") ?? 0u64
+                if bridge.websearch_throttle is .Some(throttle) {
+                    tools.web_search(query, max_results, throttle)
+                } else {
+                    tools.ToolResult { content: "web search throttle is unavailable", is_error: true }
+                }
+            } else if call.function.name == "sourcegraph" {
+                tools.sourcegraph_search(tools.string_field(effective_arguments, "query") ?? "", tools.u64_field(effective_arguments, "count") ?? 0u64, tools.u64_field(effective_arguments, "context_window") ?? 0u64, tools.u64_field(effective_arguments, "timeout") ?? 0u64)
+            } else if call.function.name == "agent_dispatch" || call.function.name == "agent_send" || call.function.name == "agent_status" || call.function.name == "agent_stop" || call.function.name == "terminal" {
+                tools.ToolResult { content: "tool ${call.function.name} is exposed for upstream wire compatibility but its execution lifecycle is not implemented in the Blood port yet", is_error: true }
+            } else if call.function.name == "question" {
+                question_result(input, effective_arguments)
+            } else if call.function.name == "todos" {
+                todos_result(input, effective_arguments)
+            } else if call.function.name == "crush_info" {
+                let discovered_count = skills.discover_project(root).len() + skills.discover_global(input.global_skills_paths).len()
+                crush_info_result(input, effective_arguments, discovered_count)
+            } else if call.function.name == "list_mcp_resources" || call.function.name == "read_mcp_resource" || call.function.name == "list_mcp_prompts" || call.function.name == "get_mcp_prompt" {
+                mcp_server_result(input, call.function.name, effective_arguments, root, hook_outcome.allow, mode, allowed_tools, bridge)
+            } else if find_mcp_tool(input.mcp_tools, call.function.name) is .Some(remote_tool) {
+                if input.agent_access == "read" {
+                    tools.ToolResult { content: "MCP tools are unavailable to a read-only subagent", is_error: true }
+                } else if find_mcp_server(input.mcp_servers, remote_tool.server) is .Some(mcp_server) {
+                    if input.interactive && mode == "normal" && !hook_outcome.allow && !allowed_tools.contains(call.function.name) {
+                        let mcp_permission_bridge = agent_events.AgentBridge.share(bridge)
+                        let mcp_permission_description = "execute ${call.function.name} with the following parameters:"
+                        if tools.interactive_custom_permission_allowed(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, mcp_permission_description, executed_arguments_json, move mcp_permission_bridge) {
+                            run_timed_mcp_call(mcp_server.config, root, remote_tool.remote_name, effective_arguments)
+                        } else {
+                            tools.ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
+                        }
+                    } else {
+                        run_timed_mcp_call(mcp_server.config, root, remote_tool.remote_name, effective_arguments)
+                    }
+                } else {
+                    tools.ToolResult { content: "MCP server not found: ${remote_tool.server}", is_error: true }
+                }
+            } else if find_custom_tool(input.custom_tools, call.function.name) is .Some(custom_tool) {
+                let resolved_custom = resolve_custom_tool(custom_tool, effective_arguments)
+                let action_allow_key = "${call.function.name}:${resolved_custom.action}"
+                if input.interactive && mode == "normal" && !resolved_custom.skip_permission && resolved_custom.problem.is_empty() && !hook_outcome.allow && !allowed_tools.contains(call.function.name) && !allowed_tools.contains(action_allow_key) {
+                    let custom_permission_bridge = agent_events.AgentBridge.share(bridge)
+                    let custom_permission_description = custom_permission_summary(custom_tool, resolved_custom, effective_arguments)
+                    let custom_permission_details_text = custom_permission_details(custom_tool, resolved_custom, effective_arguments)
+                    if tools.interactive_custom_permission_allowed(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, custom_permission_description, custom_permission_details_text, move custom_permission_bridge) {
+                        run_timed_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root, input.session_id, resolved_custom)
+                    } else {
+                        tools.ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
+                    }
+                } else {
+                    run_timed_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root, input.session_id, resolved_custom)
+                }
+            } else {
+                let tool_bridge = agent_events.AgentBridge.share(bridge)
+                provide { std.sys.ProcSys } { tools.execute(call.function.name, effective_arguments, root, if input.agent_access == "fetch" || ((hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal") { "sysadmin" } else { mode }, allowed_commands, blocked_commands, safe_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, input.lsp_servers, call.id.clone(), move tool_bridge, input.max_background_jobs) }
+            }
+        } else {
+            if hook_outcome.halt {
+                tools.ToolResult { content: "Turn halted by hook. Reason: ${hook_outcome.deny_reason}", is_error: true, stop_turn: true }
+            } else {
+                tools.ToolResult { content: "Tool call blocked by hook. Reason: ${hook_outcome.deny_reason}", is_error: true }
+            }
+        }
+    } else {
+        invalid_arguments_result()
+    }
+    if result.started_unix_ms == 0 {
+        result.started_unix_ms = dispatch_started_unix_ms
+        result.finished_unix_ms = std.time.wall_ns() / 1_000_000
+    }
+    if ran_tool {
+        let post_event = if result.is_error { "PostToolUseFailure" } else { "PostToolUse" }
+        let post_hooks = if result.is_error { input.post_tool_failure_hooks.clone() } else { input.post_tool_hooks.clone() }
+        let post_outcome = run_tool_hooks(PreToolHookInput { hooks: post_hooks, event: post_event, session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: executed_arguments_json.clone(), tool_response: result.content.clone(), error: if result.is_error { result.content.clone() } else { "" } })
+        if !post_outcome.updated_output.is_empty() && !result.is_error {
+            result.content = post_outcome.updated_output
+        }
+        if !post_outcome.context.is_empty() {
+            if !result.content.is_empty() { result.content.push("\n") }
+            result.content.push(post_outcome.context)
+        }
+        if !post_outcome.deny_reason.is_empty() {
+            if !result.content.is_empty() { result.content.push("\n") }
+            result.content.push("Hook feedback: ${post_outcome.deny_reason}")
+        }
+    }
+    if bridge.events is .Some(sink) {
+        if input.parent_tool_call_id.is_empty() {
+            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolEnd { id: call.id.clone(), name: call.function.name.clone(), content: result.content.clone(), is_error: result.is_error, metadata_json: result.metadata_json.clone() })
+        } else {
+            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .NestedToolEnd { parent_id: input.parent_tool_call_id.clone(), id: call.id.clone(), name: call.function.name.clone(), content: result.content.clone(), is_error: result.is_error, metadata_json: result.metadata_json.clone() })
+        }
+    }
+    ToolExecutionOutput { result, ran_tool, executed_arguments_json }
+}
+
+priv struct ParallelToolJob {
+    pub index: u64 = 0,
+    pub id: str = "",
+    pub name: str = "",
+    pub arguments_json: str = "",
+    pub input: RunInput = RunInput { selection: provider.Selection {} },
+    pub request_specs: Vec<provider.ChatTool> = [],
+    pub root: str = "",
+    pub mode: str = "",
+    pub allowed_commands: Vec<str> = [],
+    pub blocked_commands: Vec<str> = [],
+    pub safe_commands: Vec<str> = [],
+    pub allowed_write_paths: Vec<str> = [],
+    pub allowed_tools: Vec<str> = [],
+    pub verbose: bool = false,
+}
+
+priv struct ParallelToolCompletion {
+    pub index: u64 = 0,
+    pub execution: ToolExecutionOutput = ToolExecutionOutput {},
+}
+
+/// Upstream fantasy ToolInfo.Parallel markings at the pinned revision.
+priv fn upstream_parallel_tool(name: str) -> bool {
+    name == "agent" || name == "agent_dispatch" || name == "agent_send" || name == "agent_status" || name == "agent_stop" || name == "agentic_fetch" || name == "fetch" || name == "web_fetch" || name == "web_search" || name == "sourcegraph" || name == "list_mcp_resources" || name == "read_mcp_resource"
+}
+
+/// Run parallel-marked calls from one assistant step. Upstream uses a
+/// five-slot semaphore; worker count rather than call count is therefore the
+/// concurrency bound. Calls without the parallel bit still execute inline in
+/// provider call order while earlier parallel calls continue in the workers.
+priv fn parallel_tool_worker(jobs: std.sync.Channel<ParallelToolJob>, completions: std.sync.Channel<ParallelToolCompletion>, permits: std.sync.Semaphore, move bridge: agent_events.AgentBridge) -> u8
+    needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks }
+{
+    defer agent_events.AgentBridge.release(move bridge)
+    let out_sink = completions.sink()
+    defer std.sync.Sink.release<ParallelToolCompletion>(move out_sink)
+    loop {
+        let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+        let call = provider.ChatToolCall { id: job.id.clone(), function: provider.ToolCallFunction { name: job.name.clone(), arguments: job.arguments_json.clone() } }
+        let execution = execute_single_tool_call(job.input, call, job.request_specs, job.root, job.mode, job.allowed_commands, job.blocked_commands, job.safe_commands, job.allowed_write_paths, job.allowed_tools, job.verbose, bridge)
+        std.sync.Semaphore.release(permits, 1)
+        if std.sync.Sink.send<ParallelToolCompletion>(out_sink, ParallelToolCompletion { index: job.index, execution }) is .Err { break }
+    }
+    0
+}
+
 /// Execute the first bounded coder-agent loop. It is intentionally small: one
 /// agent, one model, non-streaming requests, and a fixed step ceiling. It is
 /// nevertheless a real tool-use loop rather than a provider-only completion.
 pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move bridge: agent_events.AgentBridge) -> AgentOutcome
-    needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks }
 {
     let existing_websearch_throttle = move bridge.websearch_throttle
     bridge.websearch_throttle = match move existing_websearch_throttle {
@@ -2897,194 +3135,92 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             return success(assistant_text, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens, streamed_output)
         }
         let step_signature_material = ""
+        let executions: Vec<ToolExecutionOutput> = []
+        let has_parallel_tool = false
         for call in message.tool_calls {
-            tool_calls += 1
-            if verbose {
-                std.sys.Stdio.eprintln("[crush] tool ${call.id}: ${call.function.name} ${call.function.arguments}")
-            }
-            let ran_tool = false
-            let executed_arguments_json = "{}"
-            let dispatch_started_unix_ms = std.time.wall_ns() / 1_000_000
-            let result = if (try std.json.Value.parse(call.function.arguments)) is .Ok(arguments) {
-                let validation_error = validate_tool_arguments(request_specs, call.function.name.clone(), arguments.clone())
-                let hook_outcome = if validation_error.is_empty() {
-                    run_tool_hooks(PreToolHookInput { hooks: input.pre_tool_hooks.clone(), session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: std.json.encode(arguments) })
-                } else {
-                    PreToolHookOutcome { updated_input: std.json.encode(arguments) }
-                }
-                executed_arguments_json = hook_outcome.updated_input.clone()
-                let effective_arguments = if (try std.json.Value.parse(hook_outcome.updated_input)) is .Ok(rewritten) { rewritten } else { arguments }
-                if !validation_error.is_empty() {
-                    tools.ToolResult { content: validation_error, is_error: true }
-                } else if hook_outcome.deny_reason.is_empty() {
-                    ran_tool = true
-                    if bridge.events is .Some(sink) {
-                        if input.parent_tool_call_id.is_empty() {
-                            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolStart { id: call.id.clone(), name: call.function.name.clone(), arguments_json: executed_arguments_json.clone() })
-                        } else {
-                            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .NestedToolStart { parent_id: input.parent_tool_call_id.clone(), id: call.id.clone(), name: call.function.name.clone(), arguments_json: executed_arguments_json.clone() })
-                            let dbg: Vec<u8> = []
-                            dbg.push_bytes(std.bytes.of_str("nested-start ${input.parent_tool_call_id} ${call.id} ${call.function.name}\n"))
-                            let _ = try { std.sys.Fs.write("/tmp/crush-nested-debug.log", dbg)?; true } catch { std.sys.IoError { .. } => false }
-                        }
+            if upstream_parallel_tool(call.function.name) { has_parallel_tool = true }
+        }
+        if has_parallel_tool {
+            let parallel_permits = std.sync.Semaphore.new(5)
+            let parallel_jobs = std.sync.Channel.new<ParallelToolJob>(0)
+            defer std.sync.Channel.release(parallel_jobs)
+            let parallel_completions = std.sync.Channel.new<ParallelToolCompletion>(0)
+            defer std.sync.Channel.release(parallel_completions)
+            let parallel_job_sink = parallel_jobs.sink()
+            defer std.sync.Sink.release<ParallelToolJob>(move parallel_job_sink)
+            let parallel_count = 0u64
+            scope {
+                let _parallel_worker1 = fork { parallel_tool_worker(parallel_jobs, parallel_completions, parallel_permits, agent_events.AgentBridge.share(bridge)) }
+                let _parallel_worker2 = fork { parallel_tool_worker(parallel_jobs, parallel_completions, parallel_permits, agent_events.AgentBridge.share(bridge)) }
+                let _parallel_worker3 = fork { parallel_tool_worker(parallel_jobs, parallel_completions, parallel_permits, agent_events.AgentBridge.share(bridge)) }
+                let _parallel_worker4 = fork { parallel_tool_worker(parallel_jobs, parallel_completions, parallel_permits, agent_events.AgentBridge.share(bridge)) }
+                let _parallel_worker5 = fork { parallel_tool_worker(parallel_jobs, parallel_completions, parallel_permits, agent_events.AgentBridge.share(bridge)) }
+                let dispatch_index = 0u64
+                for call in message.tool_calls {
+                    tool_calls += 1
+                    if verbose {
+                        std.sys.Stdio.eprintln("[crush] tool ${call.id}: ${call.function.name} ${call.function.arguments}")
                     }
-                    if input.disabled_tools.contains(call.function.name) {
-                        tools.ToolResult { content: "tool ${call.function.name} is disabled by configuration", is_error: true }
-                    } else if call.function.name == "agent" {
-                        run_timed_agent_tool(input, effective_arguments)
-                    } else if input.agent_access == "read" && !read_subagent_builtin(call.function.name) {
-                        tools.ToolResult { content: "tool ${call.function.name} is unavailable to a read-only subagent", is_error: true }
-                    } else if call.function.name == "agentic_fetch" {
-                        if input.interactive && mode == "normal" && !hook_outcome.allow && !allowed_tools.contains(call.function.name) {
-                            let fetch_permission_bridge = agent_events.AgentBridge.share(bridge)
-                            let fetch_url = tools.string_field(effective_arguments, "url") ?? ""
-                            let fetch_permission_description = if fetch_url.is_empty() { "Search the web and analyze results" } else { "Fetch and analyze content from URL: $fetch_url" }
-                            if tools.interactive_custom_permission_allowed(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, fetch_permission_description, executed_arguments_json, move fetch_permission_bridge) {
-                                run_timed_agentic_fetch_tool(input, effective_arguments, call.id.clone(), bridge)
-                            } else {
-                                tools.ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
-                            }
-                        } else {
-                            run_timed_agentic_fetch_tool(input, effective_arguments, call.id.clone(), bridge)
+                    if upstream_parallel_tool(call.function.name) {
+                        executions.push(ToolExecutionOutput {})
+                        let job = ParallelToolJob {
+                            index: dispatch_index,
+                            id: call.id.clone(),
+                            name: call.function.name.clone(),
+                            arguments_json: call.function.arguments.clone(),
+                            input: input.clone(),
+                            request_specs: request_specs.clone(),
+                            root: root.clone(),
+                            mode: mode.clone(),
+                            allowed_commands: allowed_commands.clone(),
+                            blocked_commands: blocked_commands.clone(),
+                            safe_commands: safe_commands.clone(),
+                            allowed_write_paths: allowed_write_paths.clone(),
+                            allowed_tools: allowed_tools.clone(),
+                            verbose,
                         }
-                    } else if call.function.name == "web_fetch" && input.agent_access == "fetch" {
-                        let fetch_url = tools.string_field(effective_arguments, "url") ?? ""
-                        if fetch_url.is_empty() {
-                            tools.ToolResult { content: "url is required", is_error: true }
-                        } else {
-                            let page = tools.fetch_page_content(fetch_url)
-                            if page.is_error {
-                                tools.ToolResult { content: "Failed to fetch URL: ${page.content}", is_error: true }
-                            } else if page.content.len() <= 50_000u64 {
-                                tools.ToolResult { content: "Fetched content from $fetch_url:
-
-${page.content}" }
-                            } else if input.disabled_tools.contains("view") {
-                                let kept = tools.truncate_bytes_boundary(page.content, 50_000u64)
-                                tools.ToolResult { content: "Fetched content from $fetch_url:
-
-$kept
-
-The page was truncated to its first ${kept.len()} of ${page.content.len()} bytes." }
-                            } else {
-                                let spill_path = std.path.join(root, "page-${spill_file_stem(call.id)}.md")
-                                let spill_bytes: Vec<u8> = []
-                                spill_bytes.push_bytes(std.bytes.of_str(page.content))
-                                let wrote = try { std.sys.Fs.write(spill_path, spill_bytes)?; true } catch { std.sys.IoError { .. } => false }
-                                if wrote {
-                                    let nested_readers = fetch_reader_phrase(!input.disabled_tools.contains("view"), !input.disabled_tools.contains("grep"))
-                                    let nested_noun = if input.disabled_tools.contains("grep") { "tool" } else { "tools" }
-                                    tools.ToolResult { content: "Fetched content from $fetch_url (large page)
-
-Content saved to: $spill_path
-
-Use the $nested_readers $nested_noun to analyze this file." }
-                                } else {
-                                    tools.ToolResult { content: "Failed to write content to file", is_error: true }
-                                }
-                            }
-                        }
-                    } else if call.function.name == "web_search" && input.agent_access == "fetch" {
-                        let query = tools.string_field(effective_arguments, "query") ?? ""
-                        let max_results = tools.u64_field(effective_arguments, "max_results") ?? 0u64
-                        if bridge.websearch_throttle is .Some(throttle) {
-                            tools.web_search(query, max_results, throttle)
-                        } else {
-                            tools.ToolResult { content: "web search throttle is unavailable", is_error: true }
-                        }
-                    } else if call.function.name == "sourcegraph" {
-                        tools.sourcegraph_search(tools.string_field(effective_arguments, "query") ?? "", tools.u64_field(effective_arguments, "count") ?? 0u64, tools.u64_field(effective_arguments, "context_window") ?? 0u64, tools.u64_field(effective_arguments, "timeout") ?? 0u64)
-                    } else if call.function.name == "agent_dispatch" || call.function.name == "agent_send" || call.function.name == "agent_status" || call.function.name == "agent_stop" || call.function.name == "terminal" {
-                        tools.ToolResult { content: "tool ${call.function.name} is exposed for upstream wire compatibility but its execution lifecycle is not implemented in the Blood port yet", is_error: true }
-                    } else if call.function.name == "question" {
-                        question_result(input, effective_arguments)
-                    } else if call.function.name == "todos" {
-                        todos_result(input, effective_arguments)
-                    } else if call.function.name == "crush_info" {
-                        let discovered_count = skills.discover_project(root).len() + skills.discover_global(input.global_skills_paths).len()
-                        crush_info_result(input, effective_arguments, discovered_count)
-                    } else if call.function.name == "list_mcp_resources" || call.function.name == "read_mcp_resource" || call.function.name == "list_mcp_prompts" || call.function.name == "get_mcp_prompt" {
-                        mcp_server_result(input, call.function.name, effective_arguments, root, hook_outcome.allow, mode, allowed_tools, bridge)
-                    } else if find_mcp_tool(input.mcp_tools, call.function.name) is .Some(remote_tool) {
-                        if input.agent_access == "read" {
-                            tools.ToolResult { content: "MCP tools are unavailable to a read-only subagent", is_error: true }
-                        } else if find_mcp_server(input.mcp_servers, remote_tool.server) is .Some(mcp_server) {
-                            if input.interactive && mode == "normal" && !hook_outcome.allow && !allowed_tools.contains(call.function.name) {
-                                let mcp_permission_bridge = agent_events.AgentBridge.share(bridge)
-                                let mcp_permission_description = "execute ${call.function.name} with the following parameters:"
-                                if tools.interactive_custom_permission_allowed(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, mcp_permission_description, executed_arguments_json, move mcp_permission_bridge) {
-                                    run_timed_mcp_call(mcp_server.config, root, remote_tool.remote_name, effective_arguments)
-                                } else {
-                                    tools.ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
-                                }
-                            } else {
-                                run_timed_mcp_call(mcp_server.config, root, remote_tool.remote_name, effective_arguments)
-                            }
-                        } else {
-                            tools.ToolResult { content: "MCP server not found: ${remote_tool.server}", is_error: true }
-                        }
-                    } else if find_custom_tool(input.custom_tools, call.function.name) is .Some(custom_tool) {
-                        let resolved_custom = resolve_custom_tool(custom_tool, effective_arguments)
-                        let action_allow_key = "${call.function.name}:${resolved_custom.action}"
-                        if input.interactive && mode == "normal" && !resolved_custom.skip_permission && resolved_custom.problem.is_empty() && !hook_outcome.allow && !allowed_tools.contains(call.function.name) && !allowed_tools.contains(action_allow_key) {
-                            let custom_permission_bridge = agent_events.AgentBridge.share(bridge)
-                            let custom_permission_description = custom_permission_summary(custom_tool, resolved_custom, effective_arguments)
-                            let custom_permission_details_text = custom_permission_details(custom_tool, resolved_custom, effective_arguments)
-                            if tools.interactive_custom_permission_allowed(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, custom_permission_description, custom_permission_details_text, move custom_permission_bridge) {
-                                run_timed_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root, input.session_id, resolved_custom)
-                            } else {
-                                tools.ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
-                            }
-                        } else {
-                            run_timed_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root, input.session_id, resolved_custom)
+                        if std.sync.Sink.send<ParallelToolJob>(parallel_job_sink, move job) is .Ok {
+                            parallel_count += 1u64
                         }
                     } else {
-                        let tool_bridge = agent_events.AgentBridge.share(bridge)
-                        provide { std.sys.ProcSys } { tools.execute(call.function.name, effective_arguments, root, if input.agent_access == "fetch" || ((hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal") { "sysadmin" } else { mode }, allowed_commands, blocked_commands, safe_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, input.lsp_servers, call.id.clone(), move tool_bridge, input.max_background_jobs) }
+                        executions.push(execute_single_tool_call(input, call, request_specs, root, mode, allowed_commands, blocked_commands, safe_commands, allowed_write_paths, allowed_tools, verbose, bridge))
                     }
-                } else {
-                    if hook_outcome.halt {
-                        tools.ToolResult { content: "Turn halted by hook. Reason: ${hook_outcome.deny_reason}", is_error: true, stop_turn: true }
-                    } else {
-                        tools.ToolResult { content: "Tool call blocked by hook. Reason: ${hook_outcome.deny_reason}", is_error: true }
+                    dispatch_index += 1u64
+                }
+                std.sync.Sink.close<ParallelToolJob>(parallel_job_sink)
+                let completed_parallel = 0u64
+                while completed_parallel < parallel_count {
+                    let completion = try { parallel_completions.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+                    if completion.index < executions.len() {
+                        executions[completion.index] = completion.execution.clone()
                     }
+                    completed_parallel += 1u64
                 }
-            } else {
-                invalid_arguments_result()
+                let _ = std.tasks.Task.join_ok<u8>(move _parallel_worker1)
+                let _ = std.tasks.Task.join_ok<u8>(move _parallel_worker2)
+                let _ = std.tasks.Task.join_ok<u8>(move _parallel_worker3)
+                let _ = std.tasks.Task.join_ok<u8>(move _parallel_worker4)
+                let _ = std.tasks.Task.join_ok<u8>(move _parallel_worker5)
             }
-            if result.started_unix_ms == 0 {
-                result.started_unix_ms = dispatch_started_unix_ms
-                result.finished_unix_ms = std.time.wall_ns() / 1_000_000
-            }
-            if ran_tool {
-                let post_event = if result.is_error { "PostToolUseFailure" } else { "PostToolUse" }
-                let post_hooks = if result.is_error { input.post_tool_failure_hooks.clone() } else { input.post_tool_hooks.clone() }
-                let post_outcome = run_tool_hooks(PreToolHookInput { hooks: post_hooks, event: post_event, session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: executed_arguments_json.clone(), tool_response: result.content.clone(), error: if result.is_error { result.content.clone() } else { "" } })
-                if !post_outcome.updated_output.is_empty() && !result.is_error {
-                    result.content = post_outcome.updated_output
+        } else {
+            for call in message.tool_calls {
+                tool_calls += 1
+                if verbose {
+                    std.sys.Stdio.eprintln("[crush] tool ${call.id}: ${call.function.name} ${call.function.arguments}")
                 }
-                if !post_outcome.context.is_empty() {
-                    if !result.content.is_empty() { result.content.push("\n") }
-                    result.content.push(post_outcome.context)
-                }
-                if !post_outcome.deny_reason.is_empty() {
-                    if !result.content.is_empty() { result.content.push("\n") }
-                    result.content.push("Hook feedback: ${post_outcome.deny_reason}")
-                }
+                executions.push(execute_single_tool_call(input, call, request_specs, root, mode, allowed_commands, blocked_commands, safe_commands, allowed_write_paths, allowed_tools, verbose, bridge))
             }
-            if bridge_cancel_requested(bridge) {
-                return failure("cancelled", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
-            }
+        }
+        if bridge_cancel_requested(bridge) {
+            return failure("cancelled", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+        }
+        let result_index = 0u64
+        let stop_turn_seen = false
+        for call in message.tool_calls {
+            let result = if result_index < executions.len() { executions[result_index].result.clone() } else { tools.ToolResult { content: "parallel tool execution worker unavailable", is_error: true } }
             if verbose {
                 let state = if result.is_error { "error" } else { "ok" }
                 std.sys.Stdio.eprintln("[crush] tool ${call.id}: $state")
-            }
-            if bridge.events is .Some(sink) {
-                if input.parent_tool_call_id.is_empty() {
-                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolEnd { id: call.id.clone(), name: call.function.name.clone(), content: result.content.clone(), is_error: result.is_error, metadata_json: result.metadata_json.clone() })
-                } else {
-                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .NestedToolEnd { parent_id: input.parent_tool_call_id.clone(), id: call.id.clone(), name: call.function.name.clone(), content: result.content.clone(), is_error: result.is_error, metadata_json: result.metadata_json.clone() })
-                }
             }
             events.push(TranscriptEvent {
                 role: session.Role.Tool,
@@ -3103,24 +3239,26 @@ Use the $nested_readers $nested_noun to analyze this file." }
             step_signature_material.push(result.content)
             step_signature_material.push("\x00")
             messages.push(provider.tool_message_with_error(call.id, result.content, result.is_error))
-            if result.stop_turn {
-                let event_index = events.len()
-                while event_index > 0u64 {
-                    event_index -= 1u64
-                    if events[event_index].role == session.Role.Assistant {
-                        let metadata = std.json.decode<AssistantMetadata>(events[event_index].metadata_json) ?? AssistantMetadata {}
-                        metadata.turn_end = true
-                        events[event_index].metadata_json = std.json.encode(metadata)
-                        event_index = 0u64
-                    }
+            if result.stop_turn { stop_turn_seen = true }
+            result_index += 1u64
+        }
+        if stop_turn_seen {
+            let event_index = events.len()
+            while event_index > 0u64 {
+                event_index -= 1u64
+                if events[event_index].role == session.Role.Assistant {
+                    let metadata = std.json.decode<AssistantMetadata>(events[event_index].metadata_json) ?? AssistantMetadata {}
+                    metadata.turn_end = true
+                    events[event_index].metadata_json = std.json.encode(metadata)
+                    event_index = 0u64
                 }
-                if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "TurnEnd", input.turn_end_hooks, assistant_text)) }
-                let stopped = success(assistant_text, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens, streamed_output)
-                stopped.halted = true
-                stopped.final_messages = messages.clone()
-                stopped.last_assistant_text = assistant_text.clone()
-                return stopped
             }
+            if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "TurnEnd", input.turn_end_hooks, assistant_text)) }
+            let stopped = success(assistant_text, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens, streamed_output)
+            stopped.halted = true
+            stopped.final_messages = messages.clone()
+            stopped.last_assistant_text = assistant_text.clone()
+            return stopped
         }
         step_signatures.push(std.enc.hex_32(std.crypto.sha256(step_signature_material)))
         if step_signatures.len() >= 10u64 {

@@ -5248,7 +5248,7 @@ priv fn denied_file_tool_result(name: str, args: std.json.Value, root: str, perm
     result
 }
 
-priv fn structured_permission_decision(name: str, args: std.json.Value, session_program: str, danger: str, arguments_json: str, description_override: str, bridge: view agent_events.AgentBridge) -> str {
+priv fn structured_permission_decision_unlocked(name: str, args: std.json.Value, session_program: str, danger: str, arguments_json: str, description_override: str, bridge: view agent_events.AgentBridge) -> str {
     if bridge.events is .Some(sink) {
         if bridge.permission_decisions is .Some(receiver) {
             let (detail, default_description) = permission_parts(name, args)
@@ -5266,6 +5266,19 @@ priv fn structured_permission_decision(name: str, args: std.json.Value, session_
         }
     }
     ""
+}
+
+/// Serialize structured permission wait/response cycles within one agent turn.
+/// Parallel upstream tools may otherwise have two receivers waiting on the
+/// same decision channel; the mutex makes the first request the only possible
+/// receiver until its UI answer arrives, matching upstream's prompt ordering.
+priv fn structured_permission_decision(name: str, args: std.json.Value, session_program: str, danger: str, arguments_json: str, description_override: str, bridge: view agent_events.AgentBridge) -> str {
+    if bridge.permission_turn_lock is .Some(lock) {
+        return std.sync.Shared.with_mutex<bool, str>(lock, |mut _held: bool| -> str {
+            structured_permission_decision_unlocked(name, args, session_program, danger, arguments_json, description_override, bridge)
+        })
+    }
+    structured_permission_decision_unlocked(name, args, session_program, danger, arguments_json, description_override, bridge)
 }
 
 /// Ask for one interactive permission decision. `session` persists the exact

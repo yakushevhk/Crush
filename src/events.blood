@@ -72,6 +72,7 @@ pub struct AgentBridge {
     pub cancel_file: str = "",
     pub websearch_throttle: Option<std.sync.Shared<std.sync.Mutex<WebSearchThrottle>>> = .None,
     pub queued_user_prompts: Option<std.sync.Shared<std.sync.Mutex<Vec<QueuedUserPrompt>>>> = .None,
+    pub permission_turn_lock: Option<std.sync.Shared<std.sync.Mutex<bool>>> = .None,
 }
 
 
@@ -85,13 +86,14 @@ pub fn AgentBridge.share(bridge: view AgentBridge) -> AgentBridge {
         cancel_file: bridge.cancel_file.clone(),
         websearch_throttle: if bridge.websearch_throttle is .Some(throttle) { .Some(throttle.share()) } else { .None },
         queued_user_prompts: if bridge.queued_user_prompts is .Some(queue) { .Some(queue.share()) } else { .None },
+        permission_turn_lock: if bridge.permission_turn_lock is .Some(lock) { .Some(lock.share()) } else { .None },
     }
 }
 
 /// Consume the agent-side bridge endpoints without closing the UI-side
 /// channel handles they were shared from.
 pub fn AgentBridge.release(move bridge: AgentBridge) {
-    let AgentBridge { events, permission_decisions, websearch_throttle, queued_user_prompts, .. } = move bridge
+    let AgentBridge { events, permission_decisions, websearch_throttle, queued_user_prompts, permission_turn_lock, .. } = move bridge
     match move events {
         .Some(sink) => std.sync.Sink.release<agent_events.AgentEvent>(move sink),
         .None => {},
@@ -106,6 +108,10 @@ pub fn AgentBridge.release(move bridge: AgentBridge) {
     }
     match move queued_user_prompts {
         .Some(queue) => std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queue),
+        .None => {},
+    }
+    match move permission_turn_lock {
+        .Some(lock) => std.sync.Shared.release_mutex<bool>(move lock),
         .None => {},
     }
 }
