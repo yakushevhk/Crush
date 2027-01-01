@@ -1207,6 +1207,48 @@ pub fn rename_upstream_session_store(store: Store, id: str, title: str) -> Optio
     }
 }
 
+/// Apply upstream `UpdateSessionTitleAndUsage`: retitle the row while adding
+/// utility-model usage and cost atomically instead of load-modify-saving the
+/// whole session. The token counters are additive here even though regular
+/// assistant steps replace them with the latest context-window measurement.
+pub fn update_title_usage_sql(id: str, title: str, prompt_tokens: i64, completion_tokens: i64, cost: f64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE sessions SET title = $title, prompt_tokens = prompt_tokens + $prompt_tokens, completion_tokens = completion_tokens + $completion_tokens, cost = cost + $cost, updated_at = strftime('%s', 'now') WHERE id = $id".exec()?
+}
+
+/// Store-level wrapper for upstream title/usage mutation. SQL is authoritative;
+/// the legacy JSONL metadata is updated afterward only for transitional resume
+/// compatibility and never feeds values back into the SQL row.
+pub fn update_title_usage_store(store: Store, id: str, title: str, prompt_tokens: u64, completion_tokens: u64, cost: f64) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            update_title_usage_sql(id, title, prompt_tokens.to_i64(), completion_tokens.to_i64(), cost)?
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+    let _legacy_updated = try {
+        let legacy_path = meta_path(store, id)?
+        if std.sys.Fs.exists(legacy_path)? {
+            let meta = load_meta(store, id)?
+            meta.title = title.clone()
+            meta.prompt_tokens += prompt_tokens
+            meta.completion_tokens += completion_tokens
+            meta.total_tokens += prompt_tokens + completion_tokens
+            meta.cost += cost
+            meta.updated_unix_ms = now_unix_ms()
+            let _ = save_meta_jsonl(store, meta)?
+        }
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+        std.Malformed { .. } => false,
+        std.json.Bad { .. } => false,
+    }
+    true
+}
+
 pub fn delete_upstream_session_tree_store(store: Store, id: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
     with_upstream_schema(store)?
     let path = upstream_db_path(store)

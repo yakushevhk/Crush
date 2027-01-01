@@ -1237,7 +1237,7 @@ $arg_prompt" }
                 return 1
             },
         }
-        meta = session.make_meta(session_id, prompt[..std.num.min(prompt.len(), 80u64)].clone(), root)
+        meta = session.make_meta(session_id, "non-interactive", root)
     }
     try {
         if !resumed {
@@ -1361,25 +1361,17 @@ $arg_prompt" }
             small_selection = small_model_result.unwrap_or(small_selection)
         }
         small_selection.session_id = session_id.clone()
-        if !resumed && !prompt.is_empty() {
-            let generated = agent.generate_session_title(small_selection, prompt)
-            if !generated.title.is_empty() {
-                meta.title = generated.title
-                if generated.total_tokens > 0u64 {
-                    meta.prompt_tokens += generated.prompt_tokens
-                    meta.completion_tokens += generated.completion_tokens
-                    meta.total_tokens += generated.total_tokens
-                    meta.cost += generated.cost
-                }
-                try { let _ = session.save_meta(store, meta)? } catch {
-                    std.sys.IoError { .. } => run_warn(bridge, "crush: warning: could not persist generated session title"),
-                    std.Malformed { .. } => run_warn(bridge, "crush: warning: generated a malformed session path"),
-                }
-                if generated.total_tokens > 0u64 && bridge.events is .Some(sink) {
-                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .Usage { prompt_tokens: generated.prompt_tokens, completion_tokens: generated.completion_tokens })
-                }
-            }
-        }
+        let title_run = scope {
+        // Upstream starts first-prompt title generation in the background
+        // from the session agent and explicitly does not let Run wait for it.
+        // Keep the coding turn on the main task and use a standalone cancel
+        // source for shutdown-style title cancellation: Blood intentionally
+        // has scope cancellation rather than per-task cancellation.
+        let title_cancel_source = std.tasks.CancelSource.new()
+        let title_selection = small_selection.clone()
+        let title_prompt = prompt.clone()
+        let title_enabled = !resumed && !prompt.is_empty()
+        let title_task = fork { agent.generate_session_title_cancellable(title_selection, title_prompt, title_cancel_source.share(), title_enabled) }
         let custom_tools: Vec<config.NamedCustomTool> = []
         for name in cfg.custom_tools.keys_view() {
             if cfg.custom_tools.lookup(name) is .Some(tool_config) {
@@ -1399,6 +1391,16 @@ $arg_prompt" }
         let mcp_tools = mcp_client.discover_all(mcp_servers, root)
         let run_bridge = agent_events.AgentBridge.share(bridge)
         let outcome = agent.run_coder(mut agent.RunInput { selection: selection.clone(), prompt: effective_prompt, attachments: options.prompt_attachments.clone(), root: root.clone(), mode: mode.clone(), reasoning_effort, verbose: options.verbose, allowed_commands: cfg.permissions.allowed_commands.clone(), blocked_commands: cfg.permissions.blocked_commands.clone(), safe_commands: cfg.permissions.safe_commands.clone(), allowed_write_paths: cfg.permissions.allowed_write_paths.clone(), allowed_tools: cfg.permissions.allowed_tools.clone(), disabled_tools: cfg.options.disabled_tools.clone(), enabled_tools: cfg.options.enabled_tools.clone(), mcp_servers, mcp_tools, lsp_servers, context_paths: cfg.options.context_paths.clone(), global_context_paths: cfg.options.global_context_paths.clone(), pre_tool_hooks, post_tool_hooks, post_tool_failure_hooks, turn_start_hooks, turn_end_hooks, stop_failure_hooks, custom_tools, skills_paths: cfg.options.skills_paths.clone(), global_skills_paths: cfg.options.global_skills_paths.clone(), disabled_skills: cfg.options.disabled_skills.clone(), small_model: small_model_text, small_selection, data_dir: data_dir(custom_data_dir), session_id: session_id.clone(), interactive: options.interactive || std.sys.Env.var("CRUSH_RUN_INTERACTIVE_PERMISSIONS") is .Some(_), prune_tool_results: cfg.options.compaction.prune_tool_results, compaction_tail_tokens: cfg.options.compaction.tail_tokens, max_cost_usd: cfg.options.max_cost_usd, max_subagent_steps: cfg.options.max_subagent_steps, max_background_jobs: if cfg.options.max_background_jobs > 0 { cfg.options.max_background_jobs.to_u64() } else { 0u64 }, starting_cost_usd: meta.cost }, move agent.transcript_history(prior), move run_bridge)
+        let title_finished_before_turn_end = std.tasks.Task.is_finished(title_task)
+        std.tasks.CancelSource.cancel(title_cancel_source)
+        let generated_title = std.tasks.Task.join_ok<agent.GeneratedTitle>(move title_task)
+        std.tasks.CancelSource.close(move title_cancel_source)
+        (outcome, generated_title, title_enabled, title_finished_before_turn_end)
+        }
+        let outcome = title_run.0
+        let generated_title = title_run.1
+        let title_enabled = title_run.2
+        let title_finished_before_turn_end = title_run.3
         if !options.defer_session_end {
             agent.run_lifecycle_hooks(agent.LifecycleHookInput { hooks: session_end_hooks, event: "SessionEnd", session_id: session_id.clone(), root: root.clone(), reason: "exit" })
         }
@@ -1441,6 +1443,25 @@ $arg_prompt" }
             }
             session.sync_meta(store, session_id)?
             session.add_usage(store, session_id, last_prompt_tokens, last_completion_tokens, outcome_total_tokens, run_cost)?
+            if title_enabled {
+                let generated_title_text = if generated_title.title.is_empty() { "Untitled Session" } else { generated_title.title.clone() }
+                // Upstream writes title usage as soon as the background
+                // generation finishes, but each later assistant step reloads
+                // the session and replaces prompt/completion with that step's
+                // context-window measurement. A title completed during the
+                // coding turn therefore keeps its additive cost while its
+                // token increment is normally superseded by the final step.
+                let title_prompt_usage = if title_finished_before_turn_end { 0u64 } else { generated_title.prompt_tokens }
+                let title_completion_usage = if title_finished_before_turn_end { 0u64 } else { generated_title.completion_tokens }
+                let title_applied = try {
+                    session.update_title_usage_store(store, session_id, generated_title_text, title_prompt_usage, title_completion_usage, generated_title.cost)?
+                } catch {
+                    std.sys.IoError { .. } => false,
+                }
+                if title_applied && generated_title.total_tokens > 0u64 && bridge.events is .Some(sink) {
+                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .Usage { prompt_tokens: generated_title.prompt_tokens, completion_tokens: generated_title.completion_tokens })
+                }
+            }
         } catch {
             std.sys.IoError { .. } => {
                 if emit_run_failure(bridge, "crush: response received, but writing the assistant transcript failed", started_ns) { return 1 }

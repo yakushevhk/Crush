@@ -3062,11 +3062,13 @@ pub struct GeneratedTitle {
 }
 
 /// Generate the concise session title upstream requests from the small model.
-/// Failure deliberately falls back to the user's prompt so a title subsystem
-/// outage never blocks the coding agent itself.
+/// A provider failure leaves the title empty so the caller can apply upstream's
+/// generic fallback; a successful but empty model response falls back to the
+/// prompt exactly like upstream.
 pub fn generate_session_title(selection: provider.Selection, prompt: str) -> GeneratedTitle needs { http.Client, std.sys.Clock } {
-    let fallback = prompt[..std.num.min(prompt.len(), 80u64)].trim()
-    let result = GeneratedTitle { title: fallback.clone() }
+    let fallback = prompt.replace("\n", " ").trim()
+    if fallback.len() > 50u64 { fallback = fallback[..50u64].trim_end() }
+    let result = GeneratedTitle {}
     let system = "You will generate a short title based on the first message a user begins a conversation with.
 
 <rules>
@@ -3108,8 +3110,39 @@ $prompt
             if title.len() > 50 { title = title[..50].trim_end() }
             if !title.is_empty() { result.title = title }
         }
+        if result.title.is_empty() && !fallback.is_empty() {
+            result.title = fallback.clone()
+        }
     }
     result
+}
+
+/// Run title generation in a child task scope that the caller can stop without
+/// cancelling the main coding turn. The watcher translates the standalone
+/// CancelSource into cancellation of only this nested scope; cancellation is
+/// idempotent and is also used to release the watcher after a fast successful
+/// generation, so both completion paths converge without a per-task cancel
+/// primitive.
+pub fn generate_session_title_cancellable(selection: provider.Selection, prompt: str, move cancel: std.tasks.CancelSource, enabled: bool) -> GeneratedTitle needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
+    scope {
+        let title_scope_token = std.tasks.scope_token()
+        let watcher = fork {
+            let cancel_for_watcher = cancel.share()
+            defer std.tasks.CancelSource.close(move cancel_for_watcher)
+            cancel_for_watcher.token().wait()
+            title_scope_token.cancel()
+            0u8
+        }
+        let generated = if enabled {
+            generate_session_title(selection, prompt)
+        } else {
+            GeneratedTitle {}
+        }
+        cancel.cancel()
+        let _joined_title_watcher = std.tasks.Task.join_ok<u8>(move watcher)
+        std.tasks.CancelSource.close(move cancel)
+        generated
+    }
 }
 
 pub struct ConversationSummary {
