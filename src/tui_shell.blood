@@ -380,7 +380,31 @@ priv fn tui_push_line(mut state: TuiShellState, move line: str) {
 
 
 priv fn ansi256(idx: u8) -> ui.tokens.PackedColor {
+    if idx == 42u8 { return ui.tokens.PackedColor.rgb(18u8, 199u8, 143u8) }
+    if idx == 49u8 { return ui.tokens.PackedColor.rgb(0u8, 255u8, 178u8) }
+    if idx == 59u8 { return ui.tokens.PackedColor.rgb(96u8, 95u8, 107u8) }
+    if idx == 63u8 { return ui.tokens.PackedColor.rgb(107u8, 80u8, 255u8) }
+    if idx == 99u8 { return ui.tokens.PackedColor.rgb(152u8, 84u8, 255u8) }
+    if idx == 102u8 { return ui.tokens.PackedColor.rgb(133u8, 131u8, 146u8) }
+    if idx == 135u8 { return ui.tokens.PackedColor.rgb(190u8, 88u8, 255u8) }
+    if idx == 171u8 { return ui.tokens.PackedColor.rgb(224u8, 92u8, 255u8) }
+    if idx == 207u8 { return ui.tokens.PackedColor.rgb(255u8, 96u8, 255u8) }
+    if idx == 237u8 { return ui.tokens.PackedColor.rgb(58u8, 57u8, 67u8) }
+    if idx == 255u8 { return ui.tokens.PackedColor.rgb(236u8, 235u8, 240u8) }
     ui.tokens.PackedColor.from_raw(terminal.pack_color(terminal.Color.Ansi { idx }))
+}
+
+priv fn ansi256_depth(idx: u8, depth: std.sys.ColorDepth) -> ui.tokens.PackedColor {
+    if idx == 251u8 && depth == std.sys.ColorDepth.Truecolor { return ui.tokens.PackedColor.rgb(191u8, 188u8, 200u8) }
+    ansi256(idx)
+}
+
+priv fn ansi_style_depth(idx: u8, depth: std.sys.ColorDepth) -> tui.Style {
+    tui.Style { foreground: ansi256_depth(idx, depth) }
+}
+
+priv fn ansi_style_view<Msg>(v: tui.View<Msg>, idx: u8) -> tui.Style {
+    ansi_style_depth(idx, v.color_depth())
 }
 
 priv fn ansi_style(idx: u8) -> tui.Style {
@@ -578,10 +602,10 @@ priv fn inline_markup_len(kind: InlineMarkupKind) -> u64 {
 
 priv fn inline_markup_style(theme: tui.Theme, kind: InlineMarkupKind) -> tui.Style {
     match kind {
-        .Bold => tui.Style { foreground: ansi256(251u8), bold: true },
-        .Italic => tui.Style { foreground: ansi256(251u8), italic: true },
+        .Bold => tui.Style { foreground: ansi256_depth(251u8, theme.depth), bold: true },
+        .Italic => tui.Style { foreground: ansi256_depth(251u8, theme.depth), italic: true },
         .Code => tui.Style { foreground: ansi256(204u8), background: ansi256(237u8) },
-        .Strike => tui.Style { foreground: ansi256(251u8), strike: true },
+        .Strike => tui.Style { foreground: ansi256_depth(251u8, theme.depth), strike: true },
         .Link => tui.Style { foreground: ansi256(42u8), bold: true },
     }
 }
@@ -730,7 +754,7 @@ priv fn push_inline_segment_range(mut segments: Vec<InlineSegment>, line: str, s
 
 priv fn inline_markup_segments_input(line: str, theme: tui.Theme) -> Vec<InlineSegment> {
     let segments: Vec<InlineSegment> = []
-    let plain = tui.Style { foreground: ansi256(251u8) }
+    let plain = tui.Style { foreground: ansi256_depth(251u8, theme.depth) }
     let pos: u64 = 0
     while pos < line.len() {
         let found = line.len()
@@ -2890,9 +2914,41 @@ priv fn unix_parse_pasted_files(text: str) -> Vec<str> {
     paths
 }
 
-priv fn parse_pasted_files(raw: str) -> Vec<str> needs { std.sys.Fs } {
+
+priv fn windows_terminal_parse_pasted_files(text: str) -> Vec<str> {
+    if text.trim().is_empty() { return [] }
+    let paths: Vec<str> = []
+    let current = std.bytes.Bytes.new()
+    let in_quotes = false
+    let i = 0u64
+    while i < text.len() {
+        let ch = text.byte(i)
+        if ch == 0x22u8 {
+            if in_quotes {
+                if current.len() > 0u64 {
+                    paths.push(pasted_bytes_to_string(move current))
+                    current = std.bytes.Bytes.new()
+                }
+                in_quotes = false
+            } else {
+                in_quotes = true
+            }
+        } else if in_quotes {
+            current.push_byte(ch)
+        } else if ch != 0x20u8 {
+            return []
+        }
+        i += 1u64
+    }
+    if current.len() > 0u64 && !in_quotes { paths.push(pasted_bytes_to_string(move current)) }
+    if in_quotes { return [] }
+    paths
+}
+
+priv fn parse_pasted_files(raw: str) -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
     let text = raw.trim().replace("\x00", "")
     if pasted_attempt_stat(text) { return text.split("\n") }
+    if std.sys.Env.var("WT_SESSION") is .Some(wt_session) && !wt_session.is_empty() { return windows_terminal_parse_pasted_files(text) }
     unix_parse_pasted_files(text)
 }
 
@@ -3275,7 +3331,7 @@ priv fn render_attachment_chip<Msg>(mut v: tui.View<Msg>, att: TuiAttachment, in
         let remove_bg = if hover_remove && hovered && !deleting { 204u8 } else { 237u8 }
         let remove_fg = if hover_remove && hovered && !deleting { 255u8 } else { 251u8 }
         v.span(" ", tui.Style { background: ansi256(remove_bg) })
-        v.span("✕", tui.Style { foreground: ansi256(remove_fg), background: ansi256(remove_bg) })
+        v.span("✕", tui.Style { foreground: ansi256_depth(remove_fg, v.color_depth()), background: ansi256(remove_bg) })
         v.span(" ", tui.Style { background: ansi256(remove_bg) })
     }
     v.span(" ", tui.Style {})
@@ -3956,7 +4012,7 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span("│", ansi_style(63u8))
             v.span(" ", tui.Style {})
-            v.span(line[10u64..line.len()], ansi_style(251u8))
+            v.span(line[10u64..line.len()], ansi_style_view(v, 251u8))
         }
     } else if line.starts_with("@@") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -10328,7 +10384,7 @@ priv fn show_timed_warning(mut state: TuiShellState, text: str) needs { std.sys.
     state.notice_deadline_ns = std.time.wall_ns().to_u64() + 5_000_000_000u64
 }
 
-priv fn tui_apply_paste_text(mut state: TuiShellState, raw: str) -> tui.Action needs { std.sys.Clock, std.sys.Fs } {
+priv fn tui_apply_paste_text(mut state: TuiShellState, raw: str) -> tui.Action needs { std.sys.Clock, std.sys.Fs, std.sys.Env } {
     let normalized_raw = raw.replace("\r\n", "\n")
     let dialog_input_open = state.commands_dialog_open || state.mcp_arguments_dialog_open || state.sessions_dialog_open || state.models_dialog_open || state.api_key_dialog_open || state.compact_dialog_open
     if !state.chat_focused && !dialog_input_open && !compact_inline_active(state) {
@@ -12318,7 +12374,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         std.Malformed { .. } => provider = "invalid-config",
         std.json.Bad { .. } => provider = "invalid-config",
     }
-    let run_config = tui.RunConfig { title: "Crush", mouse: initial_mouse_enabled }
+    let run_config = tui.RunConfig { title: "Crush", mouse: initial_mouse_enabled, probes: false }
     let rt = tui.Runtime.new<TuiShellMsg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), run_config)
     rt.keys.cursor.options.streaming_paste = true
     let upstream_theme = rt.theme()

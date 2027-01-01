@@ -555,7 +555,7 @@ def proc_stats(pid):
         return None
 
 
-def launch(binary, side, project, data, width, height, unique, global_data=None, extra_args=""):
+def launch(binary, side, project, data, width, height, unique, global_data=None, extra_args="", extra_env=""):
     session = f"bench-{side}-{unique}-{os.getpid()}"
     pidfile = pathlib.Path(f"/tmp/{session}.pid")
     try:
@@ -573,6 +573,8 @@ def launch(binary, side, project, data, width, height, unique, global_data=None,
     if global_data is not None:
         pathlib.Path(global_data).mkdir(parents=True, exist_ok=True)
         env += f" CRUSH_GLOBAL_DATA={shlex.quote(str(global_data))}"
+    if extra_env:
+        env += " " + extra_env
     command = f"cd {shlex.quote(str(project))} && echo $$ > {shlex.quote(str(pidfile))} && exec env {env} {args}"
     result = tmux("new-session", "-d", "-s", session, "-x", width, "-y", height, command)
     if result.returncode != 0 and "server exited unexpectedly" in result.stderr:

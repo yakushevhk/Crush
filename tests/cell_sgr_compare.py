@@ -72,6 +72,12 @@ def parse_cells(text):
                     elif code == 48 and j + 2 < len(parts) and parts[j + 1] == 5:
                         style["bg"] = parts[j + 2]
                         j += 2
+                    elif code == 38 and j + 4 < len(parts) and parts[j + 1] == 2:
+                        style["fg"] = ("rgb", parts[j + 2], parts[j + 3], parts[j + 4])
+                        j += 4
+                    elif code == 48 and j + 4 < len(parts) and parts[j + 1] == 2:
+                        style["bg"] = ("rgb", parts[j + 2], parts[j + 3], parts[j + 4])
+                        j += 4
                     j += 1
                 i += len(match.group(0))
                 continue
