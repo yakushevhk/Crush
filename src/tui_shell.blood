@@ -119,6 +119,10 @@ priv struct AttachmentPreviewGeometry {
 priv struct TuiActiveTurn {
     session_id: str = "",
     cancel_file: str = "",
+    /// Number of durable message rows that belong to the turn's visible user
+    /// boundary. While that turn is only hidden in memory, SQL rows after this
+    /// boundary must not be rendered as a second persisted copy.
+    restore_message_count: u64 = 0,
 }
 
 priv struct TuiPermissionPromptData {
@@ -9021,8 +9025,11 @@ priv fn tui_start_agent_prompt_ex(mut state: TuiShellState, prompt: str, instruc
     }
     state.next_turn_id += 1u64
     let turn_cancel_file = "${state.cancel_file}-turn-${state.next_turn_id}"
+    let prior_message_count = if requested_session.is_empty() { 0u64 } else { tui_session_message_count(state.data_dir, requested_session) }
+    let turn_user_message_count = if prompt == "/compact" { 0u64 } else { 1u64 }
+    let restore_message_count = prior_message_count + turn_user_message_count
     if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: turn_cancel_file.clone(), meta: prompt != "/compact", inprocess, prompt: prompt.clone(), data_dir: state.data_dir.clone(), requested_session, continue_recent, model: tui_large_model_override(state), small_model: tui_small_model_override(state), mode: state.mode.clone(), instructions: instructions.clone(), compaction_preview, hidden_user: hide_user, attachment_wire_suffix, attachment_names, prompt_attachments: paste_prompt_attachments(state.paste_attachments) }) is .Ok {
-        state.active_turn_sessions.push(TuiActiveTurn { session_id: state.session.clone(), cancel_file: turn_cancel_file.clone() })
+        state.active_turn_sessions.push(TuiActiveTurn { session_id: state.session.clone(), cancel_file: turn_cancel_file.clone(), restore_message_count })
         randomize_tui_placeholders(mut state)
         tui_sync_animation_clock(state, anim_sink)
         tui_refresh_current_busy(mut state)
@@ -10750,7 +10757,13 @@ priv fn tui_switch_to_session(mut state: TuiShellState, id: str, queued_prompts:
         std.Malformed { .. } => false,
         std.json.Bad { .. } => false,
     }
-    state.lines = tui_transcript_lines(state.data_dir, id, state.custom_tools)
+    let active_restore_message_count = 0u64
+    for turn in state.active_turn_sessions {
+        if turn.session_id == id && turn.restore_message_count > 0u64 {
+            active_restore_message_count = turn.restore_message_count
+        }
+    }
+    state.lines = tui_transcript_lines_limited(state.data_dir, id, state.custom_tools, active_restore_message_count)
     tui_clear_compaction_preview_handoff(mut state)
     state.has_checkpoint = tui_compaction_checkpoint_present(state.data_dir, id)
     state.stream_open = false
@@ -11956,11 +11969,22 @@ priv fn tui_open_session_transcript(data_dir: str, id: str) -> session.Opened ne
 }
 
 priv fn tui_transcript_lines(data_dir: str, id: str, custom_tools: Vec<config.NamedCustomTool>) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    tui_transcript_lines_limited(data_dir, id, custom_tools, 0u64)
+}
+
+/// Render durable transcript rows, optionally stopping at a process-local
+/// active-turn boundary. Upstream keeps hidden in-process turns in memory;
+/// their live SQL rows are durability state, not a second copy to append to
+/// the same runtime transcript.
+priv fn tui_transcript_lines_limited(data_dir: str, id: str, custom_tools: Vec<config.NamedCustomTool>, message_limit: u64) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let lines: Vec<str> = []
     try {
         let opened = tui_open_session_transcript(data_dir, id)?
         let session_meta = opened.meta
         let messages = opened.messages
+        if message_limit > 0u64 && messages.len() > message_limit {
+            messages = messages[..message_limit].to_vec()
+        }
         let last_assistant_index = messages.len()
         let scan = messages.len()
         while scan > 0u64 {

@@ -1,0 +1,337 @@
+{
+  "blood_binary_sha256": "8abeac023897bd37d595b160aee586749f72359bb5204c071315adb00386bcdb",
+  "comparisons": {
+    "empty_assistant_before_provider_each": true,
+    "final_normalized_rows_exact_after_time_path_normalization": true,
+    "final_tool_result_present_each": true,
+    "live_normalized_rows_exact_after_time_path_normalization": true,
+    "live_started_at_ms_while_tool_running_each": true,
+    "live_tool_call_has_no_finish_part_each": true,
+    "live_tool_call_rows_present_each": true,
+    "live_tool_result_absent_while_running_each": true,
+    "returncodes_zero": true,
+    "stderr_empty_exact": true,
+    "stdout_exact": true
+  },
+  "final_blood_rows": [
+    {
+      "finished_at": null,
+      "is_summary_message": 0,
+      "model": "",
+      "model_name": null,
+      "parts": [
+        {
+          "data": {
+            "text": "x"
+          },
+          "type": "text"
+        },
+        {
+          "data": {
+            "reason": "stop",
+            "time": 0
+          },
+          "type": "finish"
+        }
+      ],
+      "provider": null,
+      "role": "user"
+    },
+    {
+      "finished_at": "<TIME>",
+      "is_summary_message": 0,
+      "model": "synthetic-model",
+      "model_name": "synthetic-model",
+      "parts": [
+        {
+          "data": {
+            "finished": true,
+            "id": "filecall_0",
+            "input": "{\"command\":\"sleep 4\",\"description\":\"Sleep for live SQL proof\"}",
+            "name": "bash",
+            "provider_executed": false,
+            "started_at_ms": "<TIME_MS>"
+          },
+          "type": "tool_call"
+        },
+        {
+          "data": {
+            "reason": "tool_use",
+            "time": "<TIME>"
+          },
+          "type": "finish"
+        }
+      ],
+      "provider": "local",
+      "role": "assistant"
+    },
+    {
+      "finished_at": null,
+      "is_summary_message": 0,
+      "model": "",
+      "model_name": null,
+      "parts": [
+        {
+          "data": {
+            "content": "no output",
+            "data": "",
+            "finished_at_ms": "<TIME_MS>",
+            "is_error": false,
+            "metadata": {
+              "description": "Sleep for live SQL proof",
+              "end_time": "<TIME_MS>",
+              "start_time": "<TIME_MS>",
+              "working_directory": "<PROJECT>"
+            },
+            "mime_type": "",
+            "name": "bash",
+            "tool_call_id": "filecall_0"
+          },
+          "type": "tool_result"
+        },
+        {
+          "data": {
+            "reason": "stop",
+            "time": 0
+          },
+          "type": "finish"
+        }
+      ],
+      "provider": null,
+      "role": "tool"
+    },
+    {
+      "finished_at": "<TIME>",
+      "is_summary_message": 0,
+      "model": "synthetic-model",
+      "model_name": "synthetic-model",
+      "parts": [
+        {
+          "data": {
+            "text": "done"
+          },
+          "type": "text"
+        },
+        {
+          "data": {
+            "reason": "end_turn",
+            "time": "<TIME>"
+          },
+          "type": "finish"
+        }
+      ],
+      "provider": "local",
+      "role": "assistant"
+    }
+  ],
+  "final_upstream_rows": [
+    {
+      "finished_at": null,
+      "is_summary_message": 0,
+      "model": "",
+      "model_name": null,
+      "parts": [
+        {
+          "data": {
+            "text": "x"
+          },
+          "type": "text"
+        },
+        {
+          "data": {
+            "reason": "stop",
+            "time": 0
+          },
+          "type": "finish"
+        }
+      ],
+      "provider": null,
+      "role": "user"
+    },
+    {
+      "finished_at": "<TIME>",
+      "is_summary_message": 0,
+      "model": "synthetic-model",
+      "model_name": "synthetic-model",
+      "parts": [
+        {
+          "data": {
+            "finished": true,
+            "id": "filecall_0",
+            "input": "{\"command\":\"sleep 4\",\"description\":\"Sleep for live SQL proof\"}",
+            "name": "bash",
+            "provider_executed": false,
+            "started_at_ms": "<TIME_MS>"
+          },
+          "type": "tool_call"
+        },
+        {
+          "data": {
+            "reason": "tool_use",
+            "time": "<TIME>"
+          },
+          "type": "finish"
+        }
+      ],
+      "provider": "local",
+      "role": "assistant"
+    },
+    {
+      "finished_at": null,
+      "is_summary_message": 0,
+      "model": "",
+      "model_name": null,
+      "parts": [
+        {
+          "data": {
+            "content": "no output",
+            "data": "",
+            "finished_at_ms": "<TIME_MS>",
+            "is_error": false,
+            "metadata": {
+              "description": "Sleep for live SQL proof",
+              "end_time": "<TIME_MS>",
+              "start_time": "<TIME_MS>",
+              "working_directory": "<PROJECT>"
+            },
+            "mime_type": "",
+            "name": "bash",
+            "tool_call_id": "filecall_0"
+          },
+          "type": "tool_result"
+        },
+        {
+          "data": {
+            "reason": "stop",
+            "time": 0
+          },
+          "type": "finish"
+        }
+      ],
+      "provider": null,
+      "role": "tool"
+    },
+    {
+      "finished_at": "<TIME>",
+      "is_summary_message": 0,
+      "model": "synthetic-model",
+      "model_name": "synthetic-model",
+      "parts": [
+        {
+          "data": {
+            "text": "done"
+          },
+          "type": "text"
+        },
+        {
+          "data": {
+            "reason": "end_turn",
+            "time": "<TIME>"
+          },
+          "type": "finish"
+        }
+      ],
+      "provider": "local",
+      "role": "assistant"
+    }
+  ],
+  "known_gaps": [
+    "this covers one synchronous bash tool in a top-level non-interactive run; streaming text deltas, cancellation/error settlement, permission-reset concurrency, parallel-call ordering, crash recovery, and interactive session lifecycle remain open"
+  ],
+  "live_blood_rows": [
+    {
+      "finished_at": null,
+      "is_summary_message": 0,
+      "model": "",
+      "model_name": null,
+      "parts": [
+        {
+          "data": {
+            "text": "x"
+          },
+          "type": "text"
+        },
+        {
+          "data": {
+            "reason": "stop",
+            "time": 0
+          },
+          "type": "finish"
+        }
+      ],
+      "provider": null,
+      "role": "user"
+    },
+    {
+      "finished_at": null,
+      "is_summary_message": 0,
+      "model": "synthetic-model",
+      "model_name": "synthetic-model",
+      "parts": [
+        {
+          "data": {
+            "finished": true,
+            "id": "filecall_0",
+            "input": "{\"command\":\"sleep 4\",\"description\":\"Sleep for live SQL proof\"}",
+            "name": "bash",
+            "provider_executed": false,
+            "started_at_ms": "<TIME_MS>"
+          },
+          "type": "tool_call"
+        }
+      ],
+      "provider": "local",
+      "role": "assistant"
+    }
+  ],
+  "live_upstream_rows": [
+    {
+      "finished_at": null,
+      "is_summary_message": 0,
+      "model": "",
+      "model_name": null,
+      "parts": [
+        {
+          "data": {
+            "text": "x"
+          },
+          "type": "text"
+        },
+        {
+          "data": {
+            "reason": "stop",
+            "time": 0
+          },
+          "type": "finish"
+        }
+      ],
+      "provider": null,
+      "role": "user"
+    },
+    {
+      "finished_at": null,
+      "is_summary_message": 0,
+      "model": "synthetic-model",
+      "model_name": "synthetic-model",
+      "parts": [
+        {
+          "data": {
+            "finished": true,
+            "id": "filecall_0",
+            "input": "{\"command\":\"sleep 4\",\"description\":\"Sleep for live SQL proof\"}",
+            "name": "bash",
+            "provider_executed": false,
+            "started_at_ms": "<TIME_MS>"
+          },
+          "type": "tool_call"
+        }
+      ],
+      "provider": "local",
+      "role": "assistant"
+    }
+  ],
+  "passed": true,
+  "scope": "physical paired loopback proof that SQLite assistant rows are created before the provider request, updated in progress with structured tool calls and execution starts while bash is still running, and reconciled to finished final rows without duplicate message rows. Exact UUIDs, wall-clock values, temporary paths, and independent process timing are normalized; row order, part order, roles, model/provider fields, live absence of finish/result rows, and final structure are strict.",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

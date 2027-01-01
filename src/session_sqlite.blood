@@ -182,6 +182,11 @@ pub struct SqlMessageRead {
     pub finished_at: Option<i64>,
 }
 
+@derive(sql.Row)
+pub struct SqlPartsRead {
+    pub parts: str,
+}
+
 /// Read a session's messages in the upstream sqlc ordering. created_at has
 /// one-second resolution in the upstream schema, so exact ties inherit the
 /// database's ordering behavior rather than a fabricated timestamp.
@@ -278,6 +283,9 @@ pub fn sql_message_to_legacy(session_id: str, row: SqlMessageRead) -> Message fa
         message.metadata_json = std.json.encode(AssistantPartsMetadata { tool_calls, tool_call_started_unix_ms, cancelled, turn_end })
     } else if hidden {
         message.metadata_json = r#"{"crush_hidden_user_message":true}"#
+    }
+    if row.finished_at is .Some(finished) {
+        message.finished_unix_ms = finished * 1000i64
     }
     message
 }
@@ -772,9 +780,10 @@ pub fn mirror_message_sql(message: Message) needs { sql.Db, std.sys.Clock } fail
     let created_at = unix_seconds(message.created_unix_ms)
     let finished_unix = if message.role == Role.Assistant {
         // Summary rows are created before the summarization stream starts and
-        // finish when the checkpoint is appended; ordinary assistant rows are
-        // already created at completion in the transitional journal.
-        if is_summary { unix_seconds(now_unix_ms()) } else { unix_seconds(message.created_unix_ms) }
+        // finish when the checkpoint is appended. Ordinary live assistant rows
+        // carry their OnStepFinish endpoint separately from creation; legacy
+        // end-of-turn journals fall back to creation time.
+        if is_summary { unix_seconds(now_unix_ms()) } else if message.finished_unix_ms > 0 { unix_seconds(message.finished_unix_ms) } else { unix_seconds(message.created_unix_ms) }
     } else {
         0
     }
@@ -894,11 +903,19 @@ pub fn upstream_parts(message: Message) -> str {
 }
 
 priv fn upstream_parts_with_finish(message: Message, finish_unix: i64) -> str {
+    upstream_parts_with_finish_inclusion(message, finish_unix, true)
+}
+
+pub fn upstream_parts_in_progress(message: Message) -> str {
+    upstream_parts_with_finish_inclusion(message, 0, false)
+}
+
+priv fn upstream_parts_with_finish_inclusion(message: Message, finish_unix: i64, include_finish: bool) -> str {
     let out = "["
     let first = true
     if message.role == Role.Tool && !message.tool_call_id.is_empty() {
         push_part(mut out, tool_result_part(message), mut first)
-        push_part(mut out, finish_part("stop", 0), mut first)
+        if include_finish { push_part(mut out, finish_part("stop", 0), mut first) }
     } else if message.role == Role.Assistant {
         if !message.content.is_empty() { push_part(mut out, text_part(message.content), mut first) }
         let metadata = std.json.decode<AssistantPartsMetadata>(message.metadata_json) ?? AssistantPartsMetadata {}
@@ -909,10 +926,10 @@ priv fn upstream_parts_with_finish(message: Message, finish_unix: i64) -> str {
             call_index += 1u64
         }
         let reason = if metadata.cancelled { "canceled" } else if metadata.tool_calls.len() > 0u64 { "tool_use" } else { "end_turn" }
-        push_part(mut out, finish_part(reason, if finish_unix > 0 { finish_unix } else { unix_seconds(message.created_unix_ms) }), mut first)
+        if include_finish { push_part(mut out, finish_part(reason, if finish_unix > 0 { finish_unix } else { unix_seconds(message.created_unix_ms) }), mut first) }
     } else {
         push_part(mut out, text_part(message.content), mut first)
-        push_part(mut out, finish_part("stop", 0), mut first)
+        if include_finish { push_part(mut out, finish_part("stop", 0), mut first) }
     }
     out.push("]")
     out
@@ -1178,6 +1195,157 @@ pub fn mirror_meta_store(store: Store, meta: Meta) needs { std.sys.Fs, std.sys.C
     try {
         provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
             mirror_meta_sql(meta)?
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
+priv fn assistant_storage_fields(message: Message) -> (str, Option<str>, Option<str>) {
+    let model = if message.role == Role.Assistant { message.model.clone() } else { "" }
+    let model_name: Option<str> = if message.role == Role.Assistant && !message.model.is_empty() { .Some(message.model.clone()) } else { .None }
+    let provider: Option<str> = if message.role == Role.Assistant && !message.provider.is_empty() { .Some(message.provider.clone()) } else { .None }
+    (model, model_name, provider)
+}
+
+priv fn insert_live_assistant_sql(message: Message) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let id = message.id.clone()
+    let session_id = message.session_id.clone()
+    let (model, model_name, provider) = assistant_storage_fields(message)
+    let created_at = unix_seconds(message.created_unix_ms)
+    let empty_parts = "[]"
+    let empty_finish: Option<i64> = .None
+    let changed = sql"UPDATE messages SET session_id = $session_id, role = 'assistant', parts = $empty_parts, model = $model, model_name = $model_name, provider = $provider, is_summary_message = 0, updated_at = $created_at, finished_at = $empty_finish WHERE id = $id".exec()?
+    if changed == 0 {
+        let _ = sql"INSERT INTO messages (id, session_id, role, parts, model, model_name, provider, is_summary_message, created_at, updated_at, finished_at) VALUES ($id, $session_id, 'assistant', $empty_parts, $model, $model_name, $provider, 0, $created_at, $created_at, $empty_finish)".exec()?
+    }
+}
+
+/// Insert upstream's empty PrepareStep assistant row before the provider
+/// request. This is SQL-only while the turn is live; the transitional JSONL
+/// journal is reconciled once at end-of-turn without duplicate SQL rows.
+pub fn insert_live_assistant_store(store: Store, message: Message) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            insert_live_assistant_sql(message)?
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
+priv fn update_live_assistant_sql(message: Message) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let id = message.id.clone()
+    let parts = upstream_parts_in_progress(message)
+    let updated_at = unix_seconds(now_unix_ms())
+    let empty_finish: Option<i64> = .None
+    let changed = sql"UPDATE messages SET parts = $parts, updated_at = $updated_at, finished_at = $empty_finish WHERE id = $id".exec()?
+    if changed == 0 {
+        insert_live_assistant_sql(message)?
+        let _ = sql"UPDATE messages SET parts = $parts, updated_at = $updated_at, finished_at = $empty_finish WHERE id = $id".exec()?
+    }
+}
+
+/// Write the in-progress assistant text/tool-call shape without a finish part
+/// or finished_at timestamp, matching upstream before OnStepFinish.
+pub fn update_live_assistant_store(store: Store, message: Message) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            update_live_assistant_sql(message)?
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
+priv fn json_object_get(value: std.json.Value, wanted: str) -> Option<std.json.Value> {
+    if value is .Object { keys, values } {
+        for index in 0u64..keys.len() {
+            if keys[index] == wanted { return .Some(values[index].clone()) }
+        }
+    }
+    .None
+}
+
+priv fn json_object_set(move base: std.json.Value, wanted: str, child: std.json.Value) -> std.json.Value {
+    if move base is .Object { keys, values } {
+        let replaced = false
+        for index in 0u64..keys.len() {
+            if keys[index] == wanted {
+                values[index] = child.clone()
+                replaced = true
+            }
+        }
+        if !replaced {
+            keys.push(wanted.clone())
+            values.push(child.clone())
+        }
+        return .Object { keys, values }
+    }
+    let keys = std.buf.new<str>()
+    let values = std.buf.new<std.json.Value>()
+    keys.push(wanted.clone())
+    values.push(child.clone())
+    .Object { keys, values }
+}
+
+priv fn parts_with_tool_start(parts_json: str, tool_call_id: str, started_unix_ms: i64) -> Option<str> {
+    if (try std.json.Value.parse(parts_json)) is .Ok(root) {
+        if root is .List { items } {
+            let out = std.buf.new<std.json.Value>()
+            let changed = false
+            for item_index in 0u64..items.len() {
+                let item = items[item_index].clone()
+                let updated = item.clone()
+                if json_object_get(item.clone(), "type") is .Some(type_value) && type_value.as_str() is .Some(part_type) && part_type == "tool_call" {
+                    if json_object_get(item.clone(), "data") is .Some(data) {
+                        if json_object_get(data.clone(), "id") is .Some(id_value) && id_value.as_str() is .Some(id) && id == tool_call_id {
+                            let new_data = json_object_set(move data, "started_at_ms", show_json_i64(started_unix_ms))
+                            updated = json_object_set(move item, "data", new_data)
+                            changed = true
+                        }
+                    }
+                }
+                out.push(updated)
+            }
+            if changed { return .Some(std.json.encode(std.json.Value.List { items: out })) }
+        }
+    }
+    .None
+}
+
+priv fn update_assistant_tool_start_sql(message_id: str, tool_call_id: str, started_unix_ms: i64) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let row = sql"SELECT parts FROM messages WHERE id = $message_id".query_opt<SqlPartsRead>()?
+    if row is .Some(existing) {
+        if parts_with_tool_start(existing.parts, tool_call_id, started_unix_ms) is .Some(parts) {
+            let updated_at = unix_seconds(now_unix_ms())
+            let changed = sql"UPDATE messages SET parts = $parts, updated_at = $updated_at WHERE id = $message_id".exec()?
+            return changed == 1
+        }
+    }
+    false
+}
+
+/// Serialize one execution-start mutation inside an immediate write
+/// transaction. Parallel tool workers can therefore race their starts without
+/// losing sibling `started_at_ms` fields during read-modify-write.
+pub fn update_assistant_tool_start_store(store: Store, message_id: str, tool_call_id: str, started_unix_ms: i64) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    if message_id.is_empty() || tool_call_id.is_empty() || started_unix_ms <= 0 { return false }
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            let updated = false
+            sql.tx_write(|mut tx: sql.Tx| -> () {
+                provide { sql.InTx(tx.id()) } {
+                    updated = update_assistant_tool_start_sql(message_id, tool_call_id, started_unix_ms)?
+                }
+            })?
+            updated
         }
     } catch {
         e => fail sql_storage_error(path, e),

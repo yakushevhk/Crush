@@ -26,6 +26,9 @@ pub struct AssistantMetadata {
 @derive(std.Eq, std.Show)
 pub struct TranscriptEvent {
     pub role: session.Role = session.Role.Assistant,
+    pub message_id: str = "",
+    pub created_unix_ms: i64 = 0,
+    pub finished_unix_ms: i64 = 0,
     pub content: str = "",
     pub tool_call_id: str = "",
     pub tool_name: str = "",
@@ -145,6 +148,76 @@ pub fn global_context(extra_paths: Vec<str>) -> str needs { std.sys.Env, std.sys
 priv fn invalid_json_input_error(bad: std.json.Bad) -> str {
     if bad.found is .End { return "invalid JSON input: unexpected end of JSON input" }
     "invalid JSON input: invalid JSON"
+}
+
+priv fn live_sql_enabled(input: view RunInput) -> bool {
+    input.depth == 0u64 && !input.session_id.is_empty() && !input.data_dir.is_empty()
+}
+
+priv fn live_session_store(input: view RunInput) -> session.Store {
+    session.Store.at(std.path.join(input.data_dir, "sessions"))
+}
+
+priv fn live_insert_assistant(input: view RunInput, message: session.Message) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if !live_sql_enabled(input) || message.id.is_empty() { return false }
+    try {
+        session.insert_live_assistant_store(live_session_store(input), message)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn live_update_assistant(input: view RunInput, message: session.Message) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if !live_sql_enabled(input) || message.id.is_empty() { return false }
+    try {
+        session.update_live_assistant_store(live_session_store(input), message)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn live_mirror_message(input: view RunInput, message: session.Message) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if !live_sql_enabled(input) || message.id.is_empty() { return false }
+    try {
+        session.mirror_message_store(live_session_store(input), message)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn live_update_tool_start(input: view RunInput, assistant_message_id: str, tool_call_id: str, started_unix_ms: i64) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if !live_sql_enabled(input) || assistant_message_id.is_empty() { return false }
+    try {
+        session.update_assistant_tool_start_store(live_session_store(input), assistant_message_id, tool_call_id, started_unix_ms)?
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn live_make_assistant_message(input: view RunInput, selection: view provider.Selection) -> session.Message needs { std.sys.Clock, std.sys.Random } {
+    if !live_sql_enabled(input) { return session.Message {} }
+    if (try session.make_message(input.session_id, session.Role.Assistant, "")) is .Ok(message) {
+        message.provider = selection.provider.clone()
+        message.model = selection.model.clone()
+        return message
+    }
+    session.Message {}
+}
+
+priv fn live_make_tool_message(input: view RunInput, call: view provider.ChatToolCall, result: view tools.ToolResult) -> session.Message needs { std.sys.Clock, std.sys.Random } {
+    if (try session.make_message(input.session_id, session.Role.Tool, result.content)) is .Ok(message) {
+        message.tool_call_id = call.id.clone()
+        message.tool_name = call.function.name.clone()
+        message.metadata_json = result.metadata_json.clone()
+        message.tool_started_unix_ms = result.started_unix_ms
+        message.tool_finished_unix_ms = result.finished_unix_ms
+        message.tool_is_error = result.is_error
+        return message
+    }
+    session.Message {}
 }
 
 priv fn invalid_arguments_result(move content: str) -> tools.ToolResult {
@@ -458,6 +531,9 @@ pub struct RunInput {
     pub system_prompt_override: str = "",
     pub force_todo_reminder: bool = false,
     pub parent_tool_call_id: str = "",
+    /// Current top-level step's live assistant row. Internal persistence
+    /// state copied into parallel workers; not provider/configuration input.
+    pub live_assistant_message_id: str = "",
 }
 
 
@@ -2929,7 +3005,7 @@ priv fn crush_info_result(input: RunInput, args: std.json.Value, skill_count: u6
 }
 
 
-priv fn mcp_server_result(input: RunInput, name: str, args: std.json.Value, root: str, hook_allow: bool, mode: str, allowed_tools: Vec<str>, bridge: view agent_events.AgentBridge, dispatch_started_unix_ms: i64, tool_call_id: str, parent_tool_call_id: str) -> tools.ToolResult needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio, http.Client } {
+priv fn mcp_server_result(input: RunInput, name: str, args: std.json.Value, root: str, hook_allow: bool, mode: str, allowed_tools: Vec<str>, bridge: view agent_events.AgentBridge, dispatch_started_unix_ms: i64, tool_call_id: str, parent_tool_call_id: str) -> tools.ToolResult needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, http.Client } {
     let .Some(server_name) = tools.string_field(args, "mcp_name") else {
         return tools.ToolResult { content: "mcp_name parameter is required", is_error: true }
     }
@@ -2955,7 +3031,7 @@ priv fn mcp_server_result(input: RunInput, name: str, args: std.json.Value, root
             return tools.ToolResult { content: "permission denied in normal mode; approve interactively, allow $name, or use a PreToolUse allow hook", is_error: true }
         }
         execution_started_unix_ms = permission_execution_started_unix_ms(dispatch_started_unix_ms, permission_outcome)
-        emit_permission_execution_reset(bridge, parent_tool_call_id, tool_call_id, permission_outcome.prompt_granted_unix_ms)
+        emit_permission_execution_reset(input, bridge, parent_tool_call_id, tool_call_id, permission_outcome.prompt_granted_unix_ms)
     }
     let result = if find_mcp_server(input.mcp_servers, server_name) is .Some(server) {
         if name == "list_mcp_resources" {
@@ -3230,7 +3306,7 @@ Use the $readers $noun to analyze this file and extract the requested informatio
     child.system_prompt_override = agentic_fetch_system_prompt(tmp_dir, prompt_date(), has_view, has_grep)
     child.force_todo_reminder = true
     child.parent_tool_call_id = parent_call_id.clone()
-    let outcome = run_coder(child, [], agent_events.AgentBridge.share(parent_bridge))
+    let outcome = run_coder(mut child, [], agent_events.AgentBridge.share(parent_bridge))
     let _ = try { std.sys.Fs.remove_tree(tmp_dir)?; true } catch { std.sys.IoError { .. } => false }
     if outcome.failed {
         tools.ToolResult { content: "Failed to generate response: ${outcome.error}", is_error: true }
@@ -3263,7 +3339,7 @@ priv fn run_agent_tool(input: RunInput, args: std.json.Value) -> tools.ToolResul
     }
     let child_input = subagent_input(input, prompt, access)
     child_input.system_prompt_override = task_system_prompt(child_input.root, prompt_date(), root_is_git_repo(child_input.root), access == "write")
-    let outcome = run_coder(child_input, [], agent_events.AgentBridge {})
+    let outcome = run_coder(mut child_input, [], agent_events.AgentBridge {})
     if outcome.refused || outcome.truncated || outcome.halted {
         let content = if outcome.refused {
             "Subagent stopped early: the provider's safety classifier refused its response, so it never finished the task. The same task on the same model will likely be refused again; rephrase it or dispatch a new subagent on a different model."
@@ -3329,7 +3405,10 @@ priv fn permission_execution_started_unix_ms(dispatch_started_unix_ms: i64, outc
     if outcome.allowed && outcome.prompt_granted_unix_ms > 0 { outcome.prompt_granted_unix_ms } else { dispatch_started_unix_ms }
 }
 
-priv fn emit_permission_execution_reset(bridge: view agent_events.AgentBridge, parent_tool_call_id: str, id: str, started_unix_ms: i64) {
+priv fn emit_permission_execution_reset(input: view RunInput, bridge: view agent_events.AgentBridge, parent_tool_call_id: str, id: str, started_unix_ms: i64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if started_unix_ms > 0 {
+        let _updated_live_permission_start = live_update_tool_start(input, input.live_assistant_message_id, id.clone(), started_unix_ms)
+    }
     if started_unix_ms > 0 && bridge.events is .Some(sink) {
         if parent_tool_call_id.is_empty() {
             let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolExecutionStart { id: id.clone(), started_unix_ms })
@@ -3448,6 +3527,8 @@ priv struct ToolExecutionOutput {
     pub result: tools.ToolResult = tools.ToolResult { content: "" },
     pub ran_tool: bool = false,
     pub executed_arguments_json: str = "",
+    pub message_id: str = "",
+    pub created_unix_ms: i64 = 0,
 }
 
 /// Execute one validated tool call. This helper is the sequential execution
@@ -3470,7 +3551,10 @@ priv fn execute_single_tool_call(input: RunInput, call: provider.ChatToolCall, r
         // only an invocation accepted for execution enters upstream's
         // start-reporting wrapper. Permission grants emit a second reset
         // timestamp later.
-        if validation_error.is_empty() { dispatch_started_unix_ms = std.time.wall_ns() / 1_000_000 }
+        if validation_error.is_empty() {
+            dispatch_started_unix_ms = std.time.wall_ns() / 1_000_000
+            let _updated_live_start = live_update_tool_start(input, input.live_assistant_message_id, call.id.clone(), dispatch_started_unix_ms)
+        }
         if validation_error.is_empty() && bridge.events is .Some(start_sink) {
             if input.parent_tool_call_id.is_empty() {
                 let _ = std.sync.Sink.send<agent_events.AgentEvent>(start_sink, .ToolExecutionStart { id: call.id.clone(), started_unix_ms: dispatch_started_unix_ms })
@@ -3503,7 +3587,7 @@ priv fn execute_single_tool_call(input: RunInput, call: provider.ChatToolCall, r
                     let permission_outcome = tools.interactive_custom_permission_outcome(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, fetch_permission_description, executed_arguments_json, move fetch_permission_bridge)
                     if permission_outcome.allowed {
                         let execution_started_unix_ms = permission_execution_started_unix_ms(dispatch_started_unix_ms, permission_outcome)
-                        emit_permission_execution_reset(bridge, input.parent_tool_call_id, call.id.clone(), permission_outcome.prompt_granted_unix_ms)
+                        emit_permission_execution_reset(input, bridge, input.parent_tool_call_id, call.id.clone(), permission_outcome.prompt_granted_unix_ms)
                         run_timed_agentic_fetch_tool(input, effective_arguments, call.id.clone(), bridge, execution_started_unix_ms)
                     } else {
                         tools.ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
@@ -3579,7 +3663,7 @@ Use the $nested_readers $nested_noun to analyze this file." }
                         let permission_outcome = tools.interactive_custom_permission_outcome(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, mcp_permission_description, executed_arguments_json, move mcp_permission_bridge)
                         if permission_outcome.allowed {
                             let execution_started_unix_ms = permission_execution_started_unix_ms(dispatch_started_unix_ms, permission_outcome)
-                            emit_permission_execution_reset(bridge, input.parent_tool_call_id, call.id.clone(), permission_outcome.prompt_granted_unix_ms)
+                            emit_permission_execution_reset(input, bridge, input.parent_tool_call_id, call.id.clone(), permission_outcome.prompt_granted_unix_ms)
                             run_timed_mcp_call(mcp_server.config, root, remote_tool.remote_name, effective_arguments, execution_started_unix_ms)
                         } else {
                             tools.ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
@@ -3600,7 +3684,7 @@ Use the $nested_readers $nested_noun to analyze this file." }
                     let permission_outcome = tools.interactive_custom_permission_outcome(call.function.name, effective_arguments, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, custom_permission_description, custom_permission_details_text, move custom_permission_bridge)
                     if permission_outcome.allowed {
                         let execution_started_unix_ms = permission_execution_started_unix_ms(dispatch_started_unix_ms, permission_outcome)
-                        emit_permission_execution_reset(bridge, input.parent_tool_call_id, call.id.clone(), permission_outcome.prompt_granted_unix_ms)
+                        emit_permission_execution_reset(input, bridge, input.parent_tool_call_id, call.id.clone(), permission_outcome.prompt_granted_unix_ms)
                         run_timed_custom_tool(custom_tool, effective_arguments, executed_arguments_json, root, input.session_id, resolved_custom, execution_started_unix_ms)
                     } else {
                         tools.ToolResult { content: "User denied permission", is_error: true, stop_turn: true }
@@ -3652,6 +3736,10 @@ Use the $nested_readers $nested_noun to analyze this file." }
         result.content = interrupted_tool_result_content()
     }
     result.finished_unix_ms = std.time.wall_ns() / 1_000_000
+    let persisted_tool_message = live_make_tool_message(input, call, result)
+    if !persisted_tool_message.id.is_empty() {
+        let _mirrored_tool_result = live_mirror_message(input, persisted_tool_message)
+    }
     if bridge.events is .Some(sink) {
         if input.parent_tool_call_id.is_empty() {
             let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolEnd { id: call.id.clone(), name: call.function.name.clone(), content: result.content.clone(), is_error: result.is_error, metadata_json: result.metadata_json.clone(), started_unix_ms: result.started_unix_ms, finished_unix_ms: result.finished_unix_ms })
@@ -3659,7 +3747,7 @@ Use the $nested_readers $nested_noun to analyze this file." }
             let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .NestedToolEnd { parent_id: input.parent_tool_call_id.clone(), id: call.id.clone(), name: call.function.name.clone(), content: result.content.clone(), is_error: result.is_error, metadata_json: result.metadata_json.clone(), started_unix_ms: result.started_unix_ms, finished_unix_ms: result.finished_unix_ms })
         }
     }
-    ToolExecutionOutput { result, ran_tool, executed_arguments_json }
+    ToolExecutionOutput { result, ran_tool, executed_arguments_json, message_id: persisted_tool_message.id.clone(), created_unix_ms: persisted_tool_message.created_unix_ms }
 }
 
 priv struct ParallelToolJob {
@@ -3712,7 +3800,7 @@ priv fn parallel_tool_worker(jobs: std.sync.Channel<ParallelToolJob>, completion
 /// Execute the first bounded coder-agent loop. It is intentionally small: one
 /// agent, one model, non-streaming requests, and a fixed step ceiling. It is
 /// nevertheless a real tool-use loop rather than a provider-only completion.
-pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move bridge: agent_events.AgentBridge) -> AgentOutcome
+pub fn run_coder(mut input: RunInput, move history: Vec<provider.ChatMessage>, move bridge: agent_events.AgentBridge) -> AgentOutcome
     needs { http.Client, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks }
 {
     let existing_websearch_throttle = move bridge.websearch_throttle
@@ -3825,6 +3913,15 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
         if input.depth == 0u64 && bridge.events is .Some(sink) {
             let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .StepStart)
         }
+        // Upstream creates the step's empty assistant row in PrepareStep,
+        // before the provider request. Keep that row SQL-only while live;
+        // end-of-turn reconciliation updates the same row instead of
+        // inserting a duplicate.
+        let live_assistant = live_make_assistant_message(input, selection)
+        input.live_assistant_message_id = live_assistant.id.clone()
+        if !live_assistant.id.is_empty() {
+            let _inserted_live_assistant = live_insert_assistant(input, live_assistant)
+        }
         let request = provider.chat_request(selection.model, messages.clone(), request_specs.clone())
         let effective_effort = if reasoning_effort.is_empty() { selection.reasoning_effort.clone() } else { reasoning_effort.clone() }
         if !effective_effort.is_empty() { request.reasoning_effort = .Some(effective_effort) }
@@ -3910,16 +4007,24 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
         messages.push(provider.assistant_message(move request_message))
         let assistant_text = if message.content is .Some(content) { content.clone() } else { "" }
         latest_assistant_text = assistant_text.clone()
+        let assistant_metadata = AssistantMetadata {
+            tool_calls: message.tool_calls.clone(),
+            prompt_tokens: response_prompt_tokens,
+            completion_tokens: response_completion_tokens,
+            total_tokens: response_total_tokens,
+            cost: response_cost,
+        }
+        live_assistant.content = assistant_text.clone()
+        live_assistant.metadata_json = std.json.encode(assistant_metadata)
+        if !live_assistant.id.is_empty() {
+            let _updated_live_assistant = live_update_assistant(input, live_assistant)
+        }
         events.push(TranscriptEvent {
             role: session.Role.Assistant,
+            message_id: live_assistant.id.clone(),
+            created_unix_ms: live_assistant.created_unix_ms,
             content: assistant_text.clone(),
-            metadata_json: std.json.encode(AssistantMetadata {
-                tool_calls: message.tool_calls.clone(),
-                prompt_tokens: response_prompt_tokens,
-                completion_tokens: response_completion_tokens,
-                total_tokens: response_total_tokens,
-                cost: response_cost,
-            }),
+            metadata_json: live_assistant.metadata_json.clone(),
         })
         if response.choices[0].finish_reason == "length" {
             if input.depth == 0 {
@@ -3928,6 +4033,11 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                     let metadata = std.json.decode<AssistantMetadata>(events[event_index].metadata_json) ?? AssistantMetadata {}
                     metadata.turn_end = true
                     events[event_index].metadata_json = std.json.encode(metadata)
+                    let finished_unix_ms = std.time.wall_ns() / 1_000_000
+                    events[event_index].finished_unix_ms = finished_unix_ms
+                    live_assistant.finished_unix_ms = finished_unix_ms
+                    live_assistant.metadata_json = events[event_index].metadata_json.clone()
+                    let _mirrored_finished_assistant = live_mirror_message(input, live_assistant)
                 }
                 let stopped = success(assistant_text, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens, streamed_output)
                 stopped.truncated = true
@@ -3947,6 +4057,11 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                 let metadata = std.json.decode<AssistantMetadata>(events[event_index].metadata_json) ?? AssistantMetadata {}
                 metadata.turn_end = true
                 events[event_index].metadata_json = std.json.encode(metadata)
+                let finished_unix_ms = std.time.wall_ns() / 1_000_000
+                events[event_index].finished_unix_ms = finished_unix_ms
+                live_assistant.finished_unix_ms = finished_unix_ms
+                live_assistant.metadata_json = events[event_index].metadata_json.clone()
+                let _mirrored_finished_assistant = live_mirror_message(input, live_assistant)
             }
             if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "TurnEnd", input.turn_end_hooks, assistant_text)) }
             return success(assistant_text, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens, streamed_output)
@@ -4050,6 +4165,8 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             }
             events.push(TranscriptEvent {
                 role: session.Role.Tool,
+                message_id: if result_index < executions.len() { executions[result_index].message_id.clone() } else { "" },
+                created_unix_ms: if result_index < executions.len() { executions[result_index].created_unix_ms } else { 0i64 },
                 content: result.content.clone(),
                 tool_call_id: call.id.clone(),
                 tool_name: call.function.name.clone(),
@@ -4087,6 +4204,11 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
                         metadata.tool_call_started_unix_ms.push(started_unix_ms)
                     }
                     events[event_index].metadata_json = std.json.encode(metadata)
+                    let finished_unix_ms = std.time.wall_ns() / 1_000_000
+                    events[event_index].finished_unix_ms = finished_unix_ms
+                    live_assistant.finished_unix_ms = finished_unix_ms
+                    live_assistant.metadata_json = events[event_index].metadata_json.clone()
+                    let _mirrored_step_finished_assistant = live_mirror_message(input, live_assistant)
                     event_index = 0u64
                 }
             }
