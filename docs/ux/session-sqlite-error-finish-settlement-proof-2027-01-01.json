@@ -3,7 +3,7 @@
   "cases": {
     "content-filter": {
       "blood": {
-        "elapsed": 6.479382427001838,
+        "elapsed": 6.463042696996126,
         "final_normalized": [
           {
             "finished_at": null,
@@ -123,7 +123,7 @@
         ]
       },
       "upstream": {
-        "elapsed": 6.447945140011143,
+        "elapsed": 6.441985261015361,
         "final_normalized": [
           {
             "finished_at": null,
@@ -245,7 +245,7 @@
     },
     "length-finish": {
       "blood": {
-        "elapsed": 0.8371671260101721,
+        "elapsed": 0.7612361370120198,
         "final_normalized": [
           {
             "finished_at": null,
@@ -365,7 +365,7 @@
         ]
       },
       "upstream": {
-        "elapsed": 0.7628378779918421,
+        "elapsed": 0.7841526510019321,
         "final_normalized": [
           {
             "finished_at": null,
@@ -487,7 +487,7 @@
     },
     "provider-error": {
       "blood": {
-        "elapsed": 0.8732506429951172,
+        "elapsed": 0.7439151839935221,
         "final_normalized": [
           {
             "finished_at": null,
@@ -609,7 +609,7 @@
         ]
       },
       "upstream": {
-        "elapsed": 0.783698554005241,
+        "elapsed": 0.7860342839849181,
         "final_normalized": [
           {
             "finished_at": null,
@@ -731,9 +731,333 @@
         ]
       }
     },
+    "refusal-divergent": {
+      "blood": {
+        "elapsed": 5.994555052020587,
+        "final_normalized": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "xy"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ],
+        "session_usage": [
+          [
+            4,
+            5,
+            0.0
+          ]
+        ],
+        "stdout": "he\nxy\n",
+        "tool_requests": 2,
+        "unfinished_rows": [
+          [
+            "user",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"errorsql\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+            "",
+            null,
+            null,
+            0,
+            null
+          ],
+          [
+            "assistant",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"he\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"errorfinish_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
+            "synthetic-model",
+            "synthetic-model",
+            "local",
+            0,
+            null
+          ]
+        ]
+      },
+      "upstream": {
+        "elapsed": 5.882314687012695,
+        "final_normalized": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "xy"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ],
+        "session_usage": [
+          [
+            4,
+            5,
+            0.0
+          ]
+        ],
+        "stdout": "he\nxy\n",
+        "tool_requests": 2,
+        "unfinished_rows": [
+          [
+            "user",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"errorsql\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+            "",
+            null,
+            null,
+            0,
+            null
+          ],
+          [
+            "assistant",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"he\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"errorfinish_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
+            "synthetic-model",
+            "synthetic-model",
+            "local",
+            0,
+            null
+          ]
+        ]
+      }
+    },
+    "refusal-success": {
+      "blood": {
+        "elapsed": 5.870115801022621,
+        "final_normalized": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "hello"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ],
+        "session_usage": [
+          [
+            4,
+            5,
+            0.0
+          ]
+        ],
+        "stdout": "hello\n",
+        "tool_requests": 2,
+        "unfinished_rows": [
+          [
+            "user",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"errorsql\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+            "",
+            null,
+            null,
+            0,
+            null
+          ],
+          [
+            "assistant",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"he\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"errorfinish_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
+            "synthetic-model",
+            "synthetic-model",
+            "local",
+            0,
+            null
+          ]
+        ]
+      },
+      "upstream": {
+        "elapsed": 5.79842148598982,
+        "final_normalized": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "hello"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ],
+        "session_usage": [
+          [
+            4,
+            5,
+            0.0
+          ]
+        ],
+        "stdout": "hello\n",
+        "tool_requests": 2,
+        "unfinished_rows": [
+          [
+            "user",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"errorsql\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+            "",
+            null,
+            null,
+            0,
+            null
+          ],
+          [
+            "assistant",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"he\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"errorfinish_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
+            "synthetic-model",
+            "synthetic-model",
+            "local",
+            0,
+            null
+          ]
+        ]
+      }
+    },
     "unknown-finish": {
       "blood": {
-        "elapsed": 1.058920417999616,
+        "elapsed": 0.9552327000128571,
         "final_normalized": [
           {
             "finished_at": null,
@@ -853,7 +1177,7 @@
         ]
       },
       "upstream": {
-        "elapsed": 0.795711848011706,
+        "elapsed": 0.7741231270192657,
         "final_normalized": [
           {
             "finished_at": null,
@@ -1811,7 +2135,7 @@
       "pass": true
     },
     {
-      "detail": 6.447945140011143,
+      "detail": 6.441985261015361,
       "name": "content-filter upstream refusal retry waits for backoff",
       "pass": true
     },
@@ -1837,7 +2161,7 @@
       "pass": true
     },
     {
-      "detail": 6.479382427001838,
+      "detail": 6.463042696996126,
       "name": "content-filter blood refusal retry waits for backoff",
       "pass": true
     },
@@ -2048,12 +2372,412 @@
       "pass": true
     },
     {
+      "detail": null,
+      "name": "refusal-success upstream unfinished streamed input state persisted before abnormal finish",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "refusal-success upstream final SQL has successful retried response",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "refusal-success upstream stderr empty",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "refusal-success blood unfinished streamed input state persisted before abnormal finish",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "refusal-success blood final SQL has successful retried response",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "refusal-success blood stderr empty",
+      "pass": true
+    },
+    {
+      "detail": 2,
+      "name": "refusal-success upstream tool request count matches retry lifecycle",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          4,
+          5,
+          0.0
+        ]
+      ],
+      "name": "refusal-success upstream session usage matches finish lifecycle",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "refusal-success upstream retry reset persisted as empty SQL parts",
+      "pass": true
+    },
+    {
+      "detail": 5.79842148598982,
+      "name": "refusal-success upstream refusal retry waits for backoff",
+      "pass": true
+    },
+    {
+      "detail": 2,
+      "name": "refusal-success blood tool request count matches retry lifecycle",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          4,
+          5,
+          0.0
+        ]
+      ],
+      "name": "refusal-success blood session usage matches finish lifecycle",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "refusal-success blood retry reset persisted as empty SQL parts",
+      "pass": true
+    },
+    {
+      "detail": 5.870115801022621,
+      "name": "refusal-success blood refusal retry waits for backoff",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": 0,
+        "upstream": 0
+      },
+      "name": "refusal-success upstream and blood exit statuses match",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": "hello\n",
+        "upstream": "hello\n"
+      },
+      "name": "refusal-success upstream and blood stdout match",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "hello"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ],
+        "upstream": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "hello"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ]
+      },
+      "name": "refusal-success upstream and blood final normalized SQL rows exactly match",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "refusal-divergent upstream unfinished streamed input state persisted before abnormal finish",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "refusal-divergent upstream final SQL has successful retried response",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "refusal-divergent upstream stderr empty",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "refusal-divergent blood unfinished streamed input state persisted before abnormal finish",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "refusal-divergent blood final SQL has successful retried response",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "refusal-divergent blood stderr empty",
+      "pass": true
+    },
+    {
+      "detail": 2,
+      "name": "refusal-divergent upstream tool request count matches retry lifecycle",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          4,
+          5,
+          0.0
+        ]
+      ],
+      "name": "refusal-divergent upstream session usage matches finish lifecycle",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "refusal-divergent upstream retry reset persisted as empty SQL parts",
+      "pass": true
+    },
+    {
+      "detail": 5.882314687012695,
+      "name": "refusal-divergent upstream refusal retry waits for backoff",
+      "pass": true
+    },
+    {
+      "detail": 2,
+      "name": "refusal-divergent blood tool request count matches retry lifecycle",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          4,
+          5,
+          0.0
+        ]
+      ],
+      "name": "refusal-divergent blood session usage matches finish lifecycle",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "refusal-divergent blood retry reset persisted as empty SQL parts",
+      "pass": true
+    },
+    {
+      "detail": 5.994555052020587,
+      "name": "refusal-divergent blood refusal retry waits for backoff",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": 0,
+        "upstream": 0
+      },
+      "name": "refusal-divergent upstream and blood exit statuses match",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": "he\nxy\n",
+        "upstream": "he\nxy\n"
+      },
+      "name": "refusal-divergent upstream and blood stdout match",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "xy"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ],
+        "upstream": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "xy"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ]
+      },
+      "name": "refusal-divergent upstream and blood final normalized SQL rows exactly match",
+      "pass": true
+    },
+    {
       "detail": [],
       "name": "mock server errors empty",
       "pass": true
     }
   ],
-  "passed": 58,
-  "total": 58,
+  "passed": 92,
+  "total": 92,
   "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
 }

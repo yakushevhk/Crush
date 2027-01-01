@@ -26,6 +26,7 @@ class ErrorFinishHandler(BaseHTTPRequestHandler):
     errors = []
     chat_payloads = []
     finish_name = "insufficient_system_resource"
+    refusal_success_attempts = 0
 
     def log_message(self, *args):
         pass
@@ -51,8 +52,28 @@ class ErrorFinishHandler(BaseHTTPRequestHandler):
             self.send_header("content-type", "text/event-stream")
             self.send_header("cache-control", "no-cache")
             self.end_headers()
+            retry_success = type(self).finish_name in {"content_filter_then_success", "content_filter_then_divergent"}
+            if retry_success:
+                type(self).refusal_success_attempts += 1
+            second_refusal_retry = retry_success and type(self).refusal_success_attempts % 2 == 0
             self.wfile.write(base.sse_chunk({"role": "assistant"}).encode())
             self.wfile.flush()
+            if second_refusal_retry:
+                if type(self).finish_name == "content_filter_then_divergent":
+                    self.wfile.write(base.sse_chunk({"content": "x"}).encode())
+                    self.wfile.flush()
+                    self.wfile.write(base.sse_chunk({"content": "y"}).encode())
+                    self.wfile.flush()
+                else:
+                    self.wfile.write(base.sse_chunk({"content": "he"}).encode())
+                    self.wfile.flush()
+                    self.wfile.write(base.sse_chunk({"content": "llo"}).encode())
+                    self.wfile.flush()
+                self.wfile.write(base.sse_chunk({}, "stop", usage={"prompt_tokens": 4, "completion_tokens": 5, "total_tokens": 9}).encode())
+                self.wfile.flush()
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
+                return
             self.wfile.write(base.sse_chunk({"content": "he"}).encode())
             self.wfile.flush()
             first = {"id": "errorfinish_0", "type": "function", "index": 0, "function": {"name": "view", "arguments": ""}}
@@ -62,7 +83,8 @@ class ErrorFinishHandler(BaseHTTPRequestHandler):
             self.wfile.write(base.sse_chunk({"tool_calls": [piece]}).encode())
             self.wfile.flush()
             time.sleep(0.65)
-            self.wfile.write(base.sse_chunk({}, type(self).finish_name, usage={"prompt_tokens": 4, "completion_tokens": 5, "total_tokens": 9}).encode())
+            first_finish = "content_filter" if retry_success else type(self).finish_name
+            self.wfile.write(base.sse_chunk({}, first_finish, usage={"prompt_tokens": 4, "completion_tokens": 5, "total_tokens": 9}).encode())
             self.wfile.flush()
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()
@@ -123,6 +145,30 @@ def abnormal_settled_state(rows, finish_reason, result_text):
     return saw_error_finish and saw_finished_call and saw_abandoned_result
 
 
+def successful_retry_state(rows, expected_text):
+    assistant_rows = 0
+    tool_rows = 0
+    saw_hello = False
+    saw_stop_finish = False
+    saw_streamed_tool_call = False
+    for role, parts, *_rest in rows:
+        parsed = json.loads(parts)
+        if role == "assistant":
+            assistant_rows += 1
+            text = "".join(part.get("data", {}).get("text", "") for part in parsed if part.get("type") == "text")
+            if text == expected_text:
+                saw_hello = True
+            for part in parsed:
+                data = part.get("data", {})
+                if part.get("type") == "finish" and data.get("reason") in {"stop", "end_turn"}:
+                    saw_stop_finish = True
+                if part.get("type") == "tool_call" and data.get("id") == "errorfinish_0":
+                    saw_streamed_tool_call = True
+        elif role == "tool":
+            tool_rows += 1
+    return assistant_rows == 1 and tool_rows == 0 and saw_hello and saw_stop_finish and not saw_streamed_tool_call
+
+
 def reset_streamed_state(rows):
     assistant_rows = 0
     saw_empty_reset = False
@@ -144,6 +190,8 @@ def session_usage(db):
 
 
 def observe(binary, root, port, expect_refusal_retry=False):
+    if ErrorFinishHandler.finish_name in {"content_filter_then_success", "content_filter_then_divergent"}:
+        ErrorFinishHandler.refusal_success_attempts = 0
     payload_start = len(ErrorFinishHandler.chat_payloads)
     started = time.monotonic()
     proc, project, data = launch_side(binary, root, port)
@@ -208,13 +256,15 @@ def main():
         ("unknown-finish", "error", "unknown", "the turn ended before the model finished writing this tool call, so the call was never run; retry the call if the result is still needed"),
         ("length-finish", "length", "max_tokens", "the model ran out of output tokens before it finished writing this tool call, so the call was never run; retry with smaller arguments, splitting the work across several calls if that helps"),
         ("content-filter", "content_filter", "content_filter", "the provider\'s safety classifier stopped this response before the tool call was finished, so the call was never run; rephrase the request or try a different model"),
+        ("refusal-success", "content_filter_then_success", "", ""),
+        ("refusal-divergent", "content_filter_then_divergent", "", ""),
     ]
     results = {}
     for key, raw_finish, _sql_finish, _result_text in cases:
         ErrorFinishHandler.finish_name = raw_finish
         results[key] = {
-            "upstream": observe(upstream_bin, root / key / "upstream", server.server_port, key == "content-filter"),
-            "blood": observe(blood_bin, root / key / "blood", server.server_port, key == "content-filter"),
+            "upstream": observe(upstream_bin, root / key / "upstream", server.server_port, key in {"content-filter", "refusal-success", "refusal-divergent"}),
+            "blood": observe(blood_bin, root / key / "blood", server.server_port, key in {"content-filter", "refusal-success", "refusal-divergent"}),
         }
     server.shutdown()
     server.server_close()
@@ -229,19 +279,23 @@ def main():
         blood = results[key]["blood"]
         for side, item in (("upstream", upstream), ("blood", blood)):
             check(f"{key} {side} unfinished streamed input state persisted before abnormal finish", item["unfinished_ok"])
-            check(f"{key} {side} final SQL has abnormal-finish settlement", abnormal_settled_state(item["final_rows"], sql_finish, result_text))
+            if key in {"refusal-success", "refusal-divergent"}:
+                expected_text = "xy" if key == "refusal-divergent" else "hello"
+                check(f"{key} {side} final SQL has successful retried response", successful_retry_state(item["final_rows"], expected_text))
+            else:
+                check(f"{key} {side} final SQL has abnormal-finish settlement", abnormal_settled_state(item["final_rows"], sql_finish, result_text))
             if key == "content-filter":
                 check(f"{key} {side} stderr has refusal failure", bool(item["stderr"]), item["stderr"][-500:])
             else:
                 check(f"{key} {side} stderr empty", not item["stderr"], item["stderr"][-500:])
-        expected_tool_requests = 2 if key == "content-filter" else 1
+        expected_tool_requests = 2 if key in {"content-filter", "refusal-success", "refusal-divergent"} else 1
         for side, item in (("upstream", upstream), ("blood", blood)):
             check(f"{key} {side} tool request count matches retry lifecycle", item["tool_requests"] == expected_tool_requests, item["tool_requests"])
             expected_usage = (0, 0) if key == "content-filter" else (4, 5)
             usage_rows = item["session_usage"]
             usage_exact = len(usage_rows) == 1 and (usage_rows[0][0], usage_rows[0][1]) == expected_usage
             check(f"{key} {side} session usage matches finish lifecycle", usage_exact, usage_rows)
-            if key == "content-filter":
+            if key in {"content-filter", "refusal-success", "refusal-divergent"}:
                 check(f"{key} {side} retry reset persisted as empty SQL parts", item["reset_ok"])
                 check(f"{key} {side} refusal retry waits for backoff", item["elapsed"] >= 4.5, item["elapsed"])
         check(f"{key} upstream and blood exit statuses match", upstream["proc"].returncode == blood["proc"].returncode, {"upstream": upstream["proc"].returncode, "blood": blood["proc"].returncode})
