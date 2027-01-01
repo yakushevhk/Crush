@@ -142,15 +142,10 @@ priv fn invalid_arguments_result() -> tools.ToolResult {
 }
 
 
-priv fn take_channel_queued_user_prompts(receiver: std.sync.Receiver<agent_events.QueuedUserPrompt>) -> Vec<agent_events.QueuedUserPrompt> {
-    let prompts: Vec<agent_events.QueuedUserPrompt> = []
-    loop {
-        match receiver.try_recv() {
-            .Ok(queued) => prompts.push(queued),
-            .Err(_) => break,
-        }
-    }
-    prompts
+priv fn take_shared_queued_user_prompts(queue: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>) -> Vec<agent_events.QueuedUserPrompt> {
+    std.sync.Shared.with_mutex<Vec<agent_events.QueuedUserPrompt>, Vec<agent_events.QueuedUserPrompt>>(queue, |mut entries: Vec<agent_events.QueuedUserPrompt>| -> Vec<agent_events.QueuedUserPrompt> {
+        std.mem.take(mut entries)
+    })
 }
 
 priv fn persisted_user_wire_content(message: session.Message) -> str {
@@ -2637,8 +2632,8 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
         if input.depth == 0 && input.interactive && !input.session_id.is_empty() {
             // Upstream's insertQueued keeps user prompts ahead of queued job
             // reports and drains uncanceled calls together at the next step.
-            if bridge.queued_user_prompts is .Some(queue_receiver) {
-                for queued in take_channel_queued_user_prompts(queue_receiver) {
+            if bridge.queued_user_prompts is .Some(queue) {
+                for queued in take_shared_queued_user_prompts(queue) {
                     let folded_prompt = MIDTURN_USER_NOTE.clone()
                     folded_prompt.push(queued.prompt)
                     messages.push(provider.user_message(folded_prompt))

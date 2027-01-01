@@ -7608,33 +7608,45 @@ priv fn tui_session_message_count(data_dir: str, session_id: str) -> u64 needs {
 }
 
 
-/// Send one visible user prompt through the process-local channel shared with
-/// the in-process agent worker. This deliberately has no filesystem or journal
-/// lifetime: like upstream's session queue, it disappears when the process exits.
-priv fn tui_send_queued_user_prompt(queued_prompts: std.sync.Channel<agent_events.QueuedUserPrompt>, queue_id: str, prompt: str) -> bool {
-    queued_prompts.send(agent_events.QueuedUserPrompt { queue_id: queue_id.clone(), prompt: prompt.clone() }) is .Ok
+/// Add one visible user prompt to the process-local mutex-protected queue
+/// shared with the in-process agent worker. This deliberately has no
+/// filesystem or journal lifetime: like upstream's session queue, it
+/// disappears when the process exits.
+priv fn tui_send_queued_user_prompt(queued_prompts: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, queue_id: str, prompt: str) -> bool {
+    std.sync.Shared.with_mutex<Vec<agent_events.QueuedUserPrompt>, bool>(queued_prompts, |mut entries: Vec<agent_events.QueuedUserPrompt>| -> bool {
+        entries.push(agent_events.QueuedUserPrompt { queue_id: queue_id.clone(), prompt: prompt.clone() })
+        true
+    })
 }
 
-/// Drop every not-yet-consumed queued prompt. If the agent has already taken a
-/// prompt for the current step, it is no longer in the channel and correctly
-/// cannot be cleared.
-priv fn tui_clear_queued_user_prompt_channel(queued_prompts: std.sync.Channel<agent_events.QueuedUserPrompt>) {
-    let drained: Vec<agent_events.QueuedUserPrompt> = []
-    let _ = queued_prompts.drain(mut drained)
+/// Drop every not-yet-consumed queued prompt atomically. If the agent has
+/// already taken a prompt for the current step, it is no longer in the queue
+/// and correctly cannot be cleared.
+priv fn tui_clear_queued_user_prompt_channel(queued_prompts: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>) {
+    std.sync.Shared.with_mutex<Vec<agent_events.QueuedUserPrompt>, ()>(queued_prompts, |mut entries: Vec<agent_events.QueuedUserPrompt>| -> () {
+        entries.clear()
+    })
 }
 
-/// Remove one not-yet-consumed prompt while preserving the order of the rest.
-/// This runs only after the active worker has finished, so draining and
-/// re-sending cannot race an agent-side step drain.
-priv fn tui_remove_queued_user_prompt_channel(queued_prompts: std.sync.Channel<agent_events.QueuedUserPrompt>, queue_id: str) {
-    if queue_id.is_empty() { return }
-    let drained: Vec<agent_events.QueuedUserPrompt> = []
-    let _ = queued_prompts.drain(mut drained)
-    for entry in move drained {
-        if entry.queue_id != queue_id {
-            let _ = queued_prompts.send(move entry)
+/// Atomically remove one not-yet-consumed prompt while preserving the order
+/// of the rest. The boolean tells the end-of-turn fallback whether the agent
+/// had already consumed this entry; starting it again after a false result
+/// would duplicate a folded prompt.
+priv fn tui_remove_queued_user_prompt_channel(queued_prompts: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, queue_id: str) -> bool {
+    if queue_id.is_empty() { return false }
+    std.sync.Shared.with_mutex<Vec<agent_events.QueuedUserPrompt>, bool>(queued_prompts, |mut entries: Vec<agent_events.QueuedUserPrompt>| -> bool {
+        let remove_index = entries.len()
+        for i in 0u64..entries.len() {
+            if entries[i].queue_id == queue_id {
+                remove_index = i
+                break
+            }
         }
-    }
+        if remove_index >= entries.len() { false } else {
+            let _ = entries.remove(remove_index) ?? agent_events.QueuedUserPrompt {}
+            true
+        }
+    })
 }
 
 priv fn tui_push_folded_user_prompt_lines(mut state: TuiShellState, prompt: str) {
@@ -8317,7 +8329,7 @@ priv fn clear_active_live_output_lines(mut state: TuiShellState) {
     state.active_tool_wait_line = tool_wait_line(state.lines, state.active_tool_marker_line)
 }
 
-priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Channel<agent_events.QueuedUserPrompt>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
     match msg {
         .AnimTick => {
             if state.cancel_armed && state.cancel_armed_deadline_ns != 0u64 && std.time.wall_ns().to_u64() >= state.cancel_armed_deadline_ns {
@@ -8827,9 +8839,18 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             } else if state.queued_prompts.len() > 0u64 {
                 let next = state.queued_prompts.remove(0) ?? ""
                 let next_queue_id = if state.queued_prompt_ids.len() > 0u64 { state.queued_prompt_ids.remove(0) ?? "" } else { "" }
-                tui_remove_queued_user_prompt_channel(queued_prompts, next_queue_id)
-                if tui_start_agent_prompt(mut state, next, "", true, job_sink, anim_sink) && state.queued_prompts.len() == 0u64 {
-                    state.queue_expanded = false
+                let still_pending = tui_remove_queued_user_prompt_channel(queued_prompts, next_queue_id)
+                let continued_turn_started_ns = state.turn_started_ns
+                let continued_animation_frame = state.animation_frame
+                if still_pending && state.lines.len() > 0u64 && !state.lines[state.lines.len() - 1].is_empty() {
+                    tui_push_line(mut state, "")
+                }
+                if still_pending && tui_start_agent_prompt(mut state, next, "", false, job_sink, anim_sink) {
+                    state.turn_started_ns = continued_turn_started_ns
+                    state.animation_frame = continued_animation_frame
+                    if state.queued_prompts.len() == 0u64 {
+                        state.queue_expanded = false
+                    }
                 }
             } else if state.pending_job_reports.len() > 0u64 {
                 let next_report = state.pending_job_reports.remove(0) ?? ""
@@ -10732,7 +10753,7 @@ priv fn tui_animation_clock(control: std.sync.Channel<bool>, inbox: std.sync.Cha
     0
 }
 
-priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.Channel<str>, decisions: std.sync.Channel<agent_events.PermissionDecision>, queued_prompts: std.sync.Channel<agent_events.QueuedUserPrompt>, event_transfer: std.sync.Channel<std.sync.Sink<agent_events.AgentEvent>>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, http.Client, std.sys.Dns, terminal.TermWakeSys, std.tasks.Tasks } {
+priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.Channel<str>, decisions: std.sync.Channel<agent_events.PermissionDecision>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, event_transfer: std.sync.Channel<std.sync.Sink<agent_events.AgentEvent>>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, http.Client, std.sys.Dns, terminal.TermWakeSys, std.tasks.Tasks } {
     let out_sink = inbox.sink()
     defer std.sync.Sink.release<TuiShellMsg>(move out_sink)
     let event_sink = try { event_transfer.recv()? } catch { std.sync.ChannelClosed { .. } => return 0 }
@@ -10741,8 +10762,6 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
     defer std.sync.Receiver.release<agent_events.PermissionDecision>(move decision_receiver)
     let websearch_throttle = std.sync.Shared.new_mutex<agent_events.WebSearchThrottle>(agent_events.WebSearchThrottle {})
     defer std.sync.Shared.release_mutex<agent_events.WebSearchThrottle>(move websearch_throttle)
-    let queued_prompt_receiver = queued_prompts.with_receiver(|receiver: std.sync.Receiver<agent_events.QueuedUserPrompt>| -> std.sync.Receiver<agent_events.QueuedUserPrompt> { receiver.share() })
-    defer std.sync.Receiver.release<agent_events.QueuedUserPrompt>(move queued_prompt_receiver)
     loop {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
         if job.mcp_prompt_request {
@@ -10778,7 +10797,7 @@ priv fn tui_agent_worker(jobs: std.sync.Channel<TuiAgentJob>, answers: std.sync.
                         permission_decisions: .Some(decision_receiver.share()),
                         cancel_file: job.cancel_file.clone(),
                         websearch_throttle: .Some(websearch_throttle.share()),
-                        queued_user_prompts: .Some(queued_prompt_receiver.share()),
+                        queued_user_prompts: .Some(queued_prompts.share()),
                     }
                     run_cmd(RunOptions {
                         words: [job.prompt.clone()],
@@ -11344,7 +11363,7 @@ priv fn tui_apply_paste_text(mut state: TuiShellState, raw: str) -> tui.Action n
     .None
 }
 
-priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<agent_events.PermissionDecision>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Channel<agent_events.QueuedUserPrompt>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc } {
+priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<agent_events.PermissionDecision>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc } {
     if !state.terminal_bg_query_sent {
         state.terminal_bg_query_sent = true
         let _ = write_terminal_control("\u{1b}]11;?\u{1b}\\")
@@ -13348,8 +13367,8 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     defer std.sync.Channel.release(answers)
     let decisions = std.sync.Channel.new<agent_events.PermissionDecision>(16)
     defer std.sync.Channel.release(decisions)
-    let queued_prompts = std.sync.Channel.unbounded<agent_events.QueuedUserPrompt>()
-    defer std.sync.Channel.release(queued_prompts)
+    let queued_prompts = std.sync.Shared.new_mutex<Vec<agent_events.QueuedUserPrompt>>([])
+    defer std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queued_prompts)
     let agent_events_channel = std.sync.Channel.new<agent_events.AgentEvent>(1024)
     defer std.sync.Channel.release(agent_events_channel)
     let event_transfer = std.sync.Channel.new<std.sync.Sink<agent_events.AgentEvent>>(1)
@@ -13384,7 +13403,6 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         std.sync.Channel.close(jobs)
         std.sync.Channel.close(answers)
         std.sync.Channel.close(decisions)
-        std.sync.Channel.close(queued_prompts)
         std.sync.Channel.close(agent_events_channel)
         std.sync.Channel.close(event_transfer)
         std.sync.Channel.close(anim_control)
@@ -13448,8 +13466,8 @@ test "tui shell enter records a submission" {
         defer std.sync.Channel.release(anim_control)
         let anim_sink = anim_control.sink()
         defer std.sync.Sink.release<bool>(move anim_sink)
-        let queued_prompts = std.sync.Channel.unbounded<agent_events.QueuedUserPrompt>()
-        defer std.sync.Channel.release(queued_prompts)
+        let queued_prompts = std.sync.Shared.new_mutex<Vec<agent_events.QueuedUserPrompt>>([])
+        defer std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queued_prompts)
         let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink, anim_sink, queued_prompts)
         assert action is .Redraw
     }
@@ -13650,14 +13668,14 @@ test "double escape arms then requests child cancellation" {
         defer std.sync.Sink.release<bool>(move anim_sink)
         let path = "/tmp/crush-tui-cancel-unit-${std.os.current_pid()}"
         let state = TuiShellState { input: tui.TextInputState.single_line(), agent_enabled: true, agent_busy: true, status: "running child agent", cancel_file: path.clone() }
-        let queued_prompts = std.sync.Channel.unbounded<agent_events.QueuedUserPrompt>()
-        defer std.sync.Channel.release(queued_prompts)
+        let queued_prompts = std.sync.Shared.new_mutex<Vec<agent_events.QueuedUserPrompt>>([])
+        defer std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queued_prompts)
         let first = tui_shell_event(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink, anim_sink, queued_prompts)
         assert first is .Redraw
         assert state.cancel_armed
         assert state.status == "press esc again to cancel"
-        let queued_prompts = std.sync.Channel.unbounded<agent_events.QueuedUserPrompt>()
-        defer std.sync.Channel.release(queued_prompts)
+        let queued_prompts = std.sync.Shared.new_mutex<Vec<agent_events.QueuedUserPrompt>>([])
+        defer std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queued_prompts)
         let second = tui_shell_event(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink, anim_sink, queued_prompts)
         assert second is .Redraw
         assert !state.cancel_armed
@@ -13686,8 +13704,8 @@ test "plain escape in idle editor redraws without quitting" {
         let anim_sink = anim_control.sink()
         defer std.sync.Sink.release<bool>(move anim_sink)
         let state = TuiShellState { input: tui.TextInputState.multiline().with_text("draft") }
-        let queued_prompts = std.sync.Channel.unbounded<agent_events.QueuedUserPrompt>()
-        defer std.sync.Channel.release(queued_prompts)
+        let queued_prompts = std.sync.Shared.new_mutex<Vec<agent_events.QueuedUserPrompt>>([])
+        defer std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queued_prompts)
         let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink, anim_sink, queued_prompts)
         assert action is .Redraw
         assert state.input.text() == "draft"
@@ -13713,8 +13731,8 @@ test "ctrl c remains the fullscreen quit key" {
         let anim_sink = anim_control.sink()
         defer std.sync.Sink.release<bool>(move anim_sink)
         let state = TuiShellState { input: tui.TextInputState.single_line() }
-        let queued_prompts = std.sync.Channel.unbounded<agent_events.QueuedUserPrompt>()
-        defer std.sync.Channel.release(queued_prompts)
+        let queued_prompts = std.sync.Shared.new_mutex<Vec<agent_events.QueuedUserPrompt>>([])
+        defer std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queued_prompts)
         let action = tui_shell_event(mut state, .Key { code: 'c', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink, anim_sink, queued_prompts)
         assert action is .Quit
     }
@@ -13758,8 +13776,8 @@ test "fullscreen session slash commands list switch and restore transcript" {
         defer std.sync.Sink.release<bool>(move anim_sink)
         let prefix = session.hash_id(id)[..7]
         let state = TuiShellState { input: tui.TextInputState.single_line().with_text("/session $prefix"), data_dir: data_dir.clone(), agent_enabled: true }
-        let queued_prompts = std.sync.Channel.unbounded<agent_events.QueuedUserPrompt>()
-        defer std.sync.Channel.release(queued_prompts)
+        let queued_prompts = std.sync.Shared.new_mutex<Vec<agent_events.QueuedUserPrompt>>([])
+        defer std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queued_prompts)
         let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink, anim_sink, queued_prompts)
         assert action is .Redraw
         assert state.session == id
@@ -13807,8 +13825,8 @@ test "fullscreen permission enter confirms the selected allow action" {
         let anim_sink = anim_control.sink()
         defer std.sync.Sink.release<bool>(move anim_sink)
         let state = TuiShellState { input: tui.TextInputState.single_line().with_text("s"), agent_enabled: true, permission_pending: true, status: "permission required" }
-        let queued_prompts = std.sync.Channel.unbounded<agent_events.QueuedUserPrompt>()
-        defer std.sync.Channel.release(queued_prompts)
+        let queued_prompts = std.sync.Shared.new_mutex<Vec<agent_events.QueuedUserPrompt>>([])
+        defer std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queued_prompts)
         let action = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink, anim_sink, queued_prompts)
         assert action is .Redraw
         assert !state.permission_pending
@@ -13876,8 +13894,8 @@ test "cancelled streaming compaction drops the open card without partial text" {
         defer std.sync.Channel.release(anim_control)
         let anim_sink = anim_control.sink()
         defer std.sync.Sink.release<bool>(move anim_sink)
-        let queued_prompts = std.sync.Channel.unbounded<agent_events.QueuedUserPrompt>()
-        defer std.sync.Channel.release(queued_prompts)
+        let queued_prompts = std.sync.Shared.new_mutex<Vec<agent_events.QueuedUserPrompt>>([])
+        defer std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queued_prompts)
         let _ = tui_shell_message(mut state, .AgentOutput { text: "", failed: false, cancelled: true, meta: true, elapsed_seconds: 2u64, finished_hhmm: "00:00" }, job_sink, anim_sink, queued_prompts)
         assert state.lines.len() == 1u64
         assert state.lines[0] == "before"
@@ -13902,8 +13920,8 @@ test "failed streaming compaction renders upstream error and warning state" {
         defer std.sync.Channel.release(anim_control)
         let anim_sink = anim_control.sink()
         defer std.sync.Sink.release<bool>(move anim_sink)
-        let queued_prompts = std.sync.Channel.unbounded<agent_events.QueuedUserPrompt>()
-        defer std.sync.Channel.release(queued_prompts)
+        let queued_prompts = std.sync.Shared.new_mutex<Vec<agent_events.QueuedUserPrompt>>([])
+        defer std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queued_prompts)
         let _ = tui_shell_message(mut state, .AgentOutput { text: "crush: bad request: synthetic checkpoint failure", failed: true, cancelled: false, meta: true, elapsed_seconds: 0u64, finished_hhmm: "00:00" }, job_sink, anim_sink, queued_prompts)
         assert state.lines == ["before", "", "┃COMPACTERRHEAD┃Summarization Error", "", "┃COMPACTERRTEXT┃bad request: synthetic checkpoint failure"]
         assert state.notice == "Compaction failed"
@@ -13928,8 +13946,8 @@ test "failed streaming compaction retains partial text before the upstream error
         defer std.sync.Channel.release(anim_control)
         let anim_sink = anim_control.sink()
         defer std.sync.Sink.release<bool>(move anim_sink)
-        let queued_prompts = std.sync.Channel.unbounded<agent_events.QueuedUserPrompt>()
-        defer std.sync.Channel.release(queued_prompts)
+        let queued_prompts = std.sync.Shared.new_mutex<Vec<agent_events.QueuedUserPrompt>>([])
+        defer std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queued_prompts)
         let _ = tui_shell_message(mut state, .AgentOutput { text: "crush: invalid character '}' after object key", failed: true, cancelled: false, meta: true, elapsed_seconds: 0u64, finished_hhmm: "00:00" }, job_sink, anim_sink, queued_prompts)
         assert state.lines == ["before", "", "compact-", "", "┃COMPACTERRHEAD┃Summarization Error", "", "┃COMPACTERRTEXT┃invalid character '}' after object key"]
         assert state.notice == "Compaction failed"
@@ -14414,15 +14432,18 @@ test "editor upstream word targets are whitespace-only" {
     assert editor_delete_word_right_end("alpha beta gamma", 5u64) == 10u64
 }
 
-test "queued prompt channel preserves order and removes fallback selection" {
-    let queued_prompts = std.sync.Channel.unbounded<agent_events.QueuedUserPrompt>()
-    defer std.sync.Channel.release(queued_prompts)
+test "queued prompt mutex queue preserves order and removes fallback selection" {
+    let queued_prompts = std.sync.Shared.new_mutex<Vec<agent_events.QueuedUserPrompt>>([])
+    defer std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queued_prompts)
     assert tui_send_queued_user_prompt(queued_prompts, "q1", "first")
     assert tui_send_queued_user_prompt(queued_prompts, "q2", "second")
     assert tui_send_queued_user_prompt(queued_prompts, "q3", "third")
-    tui_remove_queued_user_prompt_channel(queued_prompts, "q2")
-    let drained: Vec<agent_events.QueuedUserPrompt> = []
-    assert queued_prompts.drain(mut drained) == 2u64
+    assert tui_remove_queued_user_prompt_channel(queued_prompts, "q2")
+    assert !tui_remove_queued_user_prompt_channel(queued_prompts, "q2")
+    let drained = std.sync.Shared.with_mutex<Vec<agent_events.QueuedUserPrompt>, Vec<agent_events.QueuedUserPrompt>>(queued_prompts, |mut entries: Vec<agent_events.QueuedUserPrompt>| -> Vec<agent_events.QueuedUserPrompt> {
+        std.mem.take(mut entries)
+    })
+    assert drained.len() == 2u64
     assert drained[0].queue_id == "q1"
     assert drained[0].prompt == "first"
     assert drained[1].queue_id == "q3"

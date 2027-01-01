@@ -33,9 +33,10 @@ pub enum AgentEvent {
 }
 
 /// One visible user prompt waiting in the fullscreen shell's process-local
-/// interactive queue. The queue itself is a channel shared with the in-process
-/// agent worker; unlike session journal entries, these objects intentionally
-/// vanish when the process exits, matching upstream's in-memory queue lifecycle.
+/// interactive queue. The queue itself is a mutex-protected vector shared with
+/// the in-process agent worker; unlike session journal entries, these objects
+/// intentionally vanish when the process exits, matching upstream's in-memory
+/// queue lifecycle.
 pub struct QueuedUserPrompt {
     pub queue_id: str = "",
     pub prompt: str = "",
@@ -56,7 +57,7 @@ pub struct AgentBridge {
     pub permission_decisions: Option<std.sync.Receiver<PermissionDecision>> = .None,
     pub cancel_file: str = "",
     pub websearch_throttle: Option<std.sync.Shared<std.sync.Mutex<WebSearchThrottle>>> = .None,
-    pub queued_user_prompts: Option<std.sync.Receiver<QueuedUserPrompt>> = .None,
+    pub queued_user_prompts: Option<std.sync.Shared<std.sync.Mutex<Vec<QueuedUserPrompt>>>> = .None,
 }
 
 
@@ -69,7 +70,7 @@ pub fn AgentBridge.share(bridge: view AgentBridge) -> AgentBridge {
         permission_decisions: if bridge.permission_decisions is .Some(receiver) { .Some(receiver.share()) } else { .None },
         cancel_file: bridge.cancel_file.clone(),
         websearch_throttle: if bridge.websearch_throttle is .Some(throttle) { .Some(throttle.share()) } else { .None },
-        queued_user_prompts: if bridge.queued_user_prompts is .Some(receiver) { .Some(receiver.share()) } else { .None },
+        queued_user_prompts: if bridge.queued_user_prompts is .Some(queue) { .Some(queue.share()) } else { .None },
     }
 }
 
@@ -90,7 +91,7 @@ pub fn AgentBridge.release(move bridge: AgentBridge) {
         .None => {},
     }
     match move queued_user_prompts {
-        .Some(receiver) => std.sync.Receiver.release<agent_events.QueuedUserPrompt>(move receiver),
+        .Some(queue) => std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queue),
         .None => {},
     }
 }
