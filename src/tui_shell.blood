@@ -39,12 +39,17 @@ pub struct TuiAgentJob {
     pub mcp_prompt_args: Vec<(str, str)> = [],
 }
 
+pub struct TuiPermissionDecisionEnvelope {
+    pub worker_index: u64 = 0,
+    pub decision: agent_events.PermissionDecision = .Deny,
+}
+
 pub enum TuiShellMsg {
     AnimTick,
     AgentDelta { session_id: str = "", text: str },
     AgentStreamReset { session_id: str = "" },
     AgentUsage { session_id: str = "", prompt_tokens: u64, completion_tokens: u64 },
-    PermissionPrompt { session_id: str = "", tool: str, detail: str, description: str, session_program: str, danger: str, arguments_json: str },
+    PermissionPrompt { session_id: str = "", worker_index: u64 = 0, tool: str, detail: str, description: str, session_program: str, danger: str, arguments_json: str },
     ToolInputStart { session_id: str = "", id: str, name: str },
     ToolStart { session_id: str = "", id: str, name: str, arguments_json: str },
     ToolProgress { session_id: str = "", id: str, output: str },
@@ -110,6 +115,17 @@ priv struct AttachmentPreviewGeometry {
 priv struct TuiActiveTurn {
     session_id: str = "",
     cancel_file: str = "",
+}
+
+priv struct TuiPermissionPromptData {
+    session_id: str = "",
+    worker_index: u64 = 0,
+    tool: str = "",
+    detail: str = "",
+    description: str = "",
+    session_program: str = "",
+    danger: str = "",
+    arguments_json: str = "",
 }
 
 priv struct TuiShellState {
@@ -179,6 +195,8 @@ priv struct TuiShellState {
     cancel_queue_mark_ids: Vec<str> = [],
     permission_pending: bool = false,
     permission_selected: u64 = 0,
+    permission_worker_index: u64 = 0,
+    queued_permission_prompts: Vec<TuiPermissionPromptData> = [],
     permission_diff_scroll: u64 = 0,
     permission_diff_x_scroll: u64 = 0,
     permission_simple_scroll: u64 = 0,
@@ -7738,6 +7756,49 @@ priv fn tui_event_is_hidden(state: TuiShellState, event_session: str) -> bool {
     !event_session.is_empty() && event_session != state.session
 }
 
+priv fn tui_show_permission_prompt(mut state: TuiShellState, prompt: TuiPermissionPromptData) {
+    state.permission_pending = true
+    state.permission_worker_index = prompt.worker_index
+    state.permission_selected = if prompt.danger.is_empty() { 0u64 } else { 2u64 }
+    state.permission_tool = prompt.tool.clone()
+    state.permission_detail = prompt.detail.clone()
+    state.permission_description = prompt.description.clone()
+    state.permission_session_program = prompt.session_program.clone()
+    state.permission_danger = prompt.danger.clone()
+    state.permission_arguments_json = prompt.arguments_json.clone()
+    state.permission_diff_scroll = 0u64
+    state.permission_diff_x_scroll = 0u64
+    state.permission_simple_scroll = 0u64
+    state.permission_simple_x_scroll = 0u64
+    state.permission_diff_width_cached = false
+    state.permission_fullscreen = false
+    state.permission_split_override = false
+    state.permission_split_enabled = false
+    state.permission_reopen_frames = 0u64
+    if prompt.session_id.is_empty() || prompt.session_id == state.session {
+        state.tool_running = false
+        if state.active_tool_wait_line < state.lines.len() && state.lines[state.active_tool_wait_line].starts_with("┃TOOLRUNNING┃") {
+            state.lines[state.active_tool_wait_line] = "┃TOOLWAIT┃Requesting permission..."
+        }
+    }
+}
+
+priv fn tui_offer_permission_prompt(mut state: TuiShellState, prompt: TuiPermissionPromptData) -> bool {
+    if state.permission_pending {
+        state.queued_permission_prompts.push(prompt.clone())
+        false
+    } else {
+        tui_show_permission_prompt(mut state, prompt)
+        true
+    }
+}
+
+priv fn tui_advance_permission_queue(mut state: TuiShellState) {
+    if state.permission_pending || state.queued_permission_prompts.len() == 0u64 { return }
+    let next = state.queued_permission_prompts.remove(0u64) ?? TuiPermissionPromptData {}
+    tui_show_permission_prompt(mut state, next)
+}
+
 priv fn tui_remove_active_turn_session(mut state: TuiShellState, session_id: str) {
     for index in 0u64..state.active_turn_sessions.len() {
         if state.active_turn_sessions[index].session_id == session_id {
@@ -8772,30 +8833,11 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
             .Redraw
         },
-        .PermissionPrompt { tool, detail, description, session_program, danger, arguments_json } => {
-            if tui_event_is_hidden(state, event_session_id) { return .None }
-            state.permission_pending = true
-            state.permission_selected = if danger.is_empty() { 0u64 } else { 2u64 }
-            state.permission_tool = tool.clone()
-            state.permission_detail = detail.clone()
-            state.permission_description = description.clone()
-            state.permission_session_program = session_program.clone()
-            state.permission_danger = danger.clone()
-            state.permission_arguments_json = arguments_json.clone()
-            state.permission_diff_scroll = 0u64
-            state.permission_diff_x_scroll = 0u64
-            state.permission_simple_scroll = 0u64
-            state.permission_simple_x_scroll = 0u64
-            state.permission_diff_width_cached = false
-            state.permission_fullscreen = false
-            state.permission_split_override = false
-            state.permission_split_enabled = false
-            state.permission_reopen_frames = 0u64
-            state.tool_running = false
-            if state.active_tool_wait_line < state.lines.len() && state.lines[state.active_tool_wait_line].starts_with("┃TOOLRUNNING┃") {
-                state.lines[state.active_tool_wait_line] = "┃TOOLWAIT┃Requesting permission..."
+        .PermissionPrompt { worker_index, tool, detail, description, session_program, danger, arguments_json } => {
+            let activated = tui_offer_permission_prompt(mut state, TuiPermissionPromptData { session_id: event_session_id.clone(), worker_index, tool: move tool, detail: detail.clone(), description: description.clone(), session_program: move session_program, danger: move danger, arguments_json: move arguments_json })
+            if activated && !tui_event_is_hidden(state, event_session_id) {
+                replace_permission_prompt_with_tool_card(mut state, detail, description)
             }
-            replace_permission_prompt_with_tool_card(mut state, detail, description)
             if tui_latest_session_meta(state.data_dir) is .Some(latest) {
                 state.session_title = latest.title.clone()
                 if state.session.is_empty() { state.session = latest.id.clone() }
@@ -10851,12 +10893,12 @@ priv fn agent_event_started_session(ev: view agent_events.AgentEvent) -> str {
     }
 }
 
-priv fn agent_event_to_forwarded(move ev: agent_events.AgentEvent, event_session: str) -> ForwardedAgentEvent {
+priv fn agent_event_to_forwarded(move ev: agent_events.AgentEvent, event_session: str, worker_index: u64) -> ForwardedAgentEvent {
     match move ev {
         .TextDelta { text } => ForwardedAgentEvent.Text { session_id: event_session.clone(), text: move text },
         .StreamReset => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentStreamReset { session_id: event_session.clone() } },
         .Usage { prompt_tokens, completion_tokens } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentUsage { session_id: event_session.clone(), prompt_tokens, completion_tokens } },
-        .PermissionRequest { tool, detail, description, session_program, danger, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.PermissionPrompt { session_id: event_session.clone(), tool: move tool, detail: move detail, description: move description, session_program: move session_program, danger: move danger, arguments_json: move arguments_json } },
+        .PermissionRequest { tool, detail, description, session_program, danger, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.PermissionPrompt { session_id: event_session.clone(), worker_index, tool: move tool, detail: move detail, description: move description, session_program: move session_program, danger: move danger, arguments_json: move arguments_json } },
         .Done { text, failed, cancelled, elapsed_seconds, finished_hhmm } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentOutput { session_id: event_session.clone(), text: move text, failed, cancelled, meta: true, elapsed_seconds, finished_hhmm: move finished_hhmm } },
         .CompactDone { text, failed, cancelled, elapsed_seconds, finished_hhmm } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentOutput { session_id: event_session.clone(), text: move text, failed, cancelled, meta: true, elapsed_seconds, finished_hhmm: move finished_hhmm } },
         .Error { text } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentOutput { session_id: event_session.clone(), text: move text, failed: true, cancelled: false, meta: true, elapsed_seconds: 0u64, finished_hhmm: "00:00" } },
@@ -10883,7 +10925,7 @@ priv fn send_pending_delta(pending_delta: str, session_id: str, out_sink: std.sy
 /// token made high-rate streams spend most of their time in synchronization
 /// rather than rendering. Batching preserves every event and ordering while
 /// letting the TUI drain up to its own runtime batch before painting.
-priv fn agent_event_forwarder(events_channel: std.sync.Channel<agent_events.AgentEvent>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { terminal.TermWakeSys } {
+priv fn agent_event_forwarder(events_channel: std.sync.Channel<agent_events.AgentEvent>, worker_index: u64, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { terminal.TermWakeSys } {
     let out_sink = inbox.sink()
     defer std.sync.Sink.release<TuiShellMsg>(move out_sink)
     let current_session = ""
@@ -10903,7 +10945,7 @@ priv fn agent_event_forwarder(events_channel: std.sync.Channel<agent_events.Agen
         let failed = for ev in move batch {
             let started_session = agent_event_started_session(ev)
             if !started_session.is_empty() { current_session = started_session.clone() }
-            match agent_event_to_forwarded(move ev, current_session.clone()) {
+            match agent_event_to_forwarded(move ev, current_session.clone(), worker_index) {
                 .Text { session_id, text } => {
                     if !pending_delta.is_empty() && session_id != pending_session {
                         if send_pending_delta(pending_delta, pending_session, out_sink) {
@@ -11034,6 +11076,33 @@ priv fn tui_animation_clock(control: std.sync.Channel<bool>, inbox: std.sync.Cha
             if std.sync.Sink.send<TuiShellMsg>(out_sink, TuiShellMsg.AnimTick) is .Err { break }
             let _ = waker.wake()
         }
+    }
+    0
+}
+
+priv fn tui_permission_decision_router(input: std.sync.Channel<TuiPermissionDecisionEnvelope>, output1: std.sync.Channel<agent_events.PermissionDecision>, output2: std.sync.Channel<agent_events.PermissionDecision>, output3: std.sync.Channel<agent_events.PermissionDecision>, output4: std.sync.Channel<agent_events.PermissionDecision>) -> u8 {
+    let sink1 = output1.sink()
+    defer std.sync.Sink.release<agent_events.PermissionDecision>(move sink1)
+    let sink2 = output2.sink()
+    defer std.sync.Sink.release<agent_events.PermissionDecision>(move sink2)
+    let sink3 = output3.sink()
+    defer std.sync.Sink.release<agent_events.PermissionDecision>(move sink3)
+    let sink4 = output4.sink()
+    defer std.sync.Sink.release<agent_events.PermissionDecision>(move sink4)
+    loop {
+        let envelope = try { input.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+        let sent = if envelope.worker_index == 1u64 {
+            std.sync.Sink.send<agent_events.PermissionDecision>(sink1, envelope.decision) is .Ok
+        } else if envelope.worker_index == 2u64 {
+            std.sync.Sink.send<agent_events.PermissionDecision>(sink2, envelope.decision) is .Ok
+        } else if envelope.worker_index == 3u64 {
+            std.sync.Sink.send<agent_events.PermissionDecision>(sink3, envelope.decision) is .Ok
+        } else if envelope.worker_index == 4u64 {
+            std.sync.Sink.send<agent_events.PermissionDecision>(sink4, envelope.decision) is .Ok
+        } else {
+            false
+        }
+        if !sent { break }
     }
     0
 }
@@ -11296,7 +11365,7 @@ priv fn randomize_tui_placeholders(mut state: TuiShellState) needs { std.sys.Ran
     state.ready_placeholder = ready[ri].clone()
 }
 
-priv fn tui_send_permission_answer(mut state: TuiShellState, move answer: str, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<agent_events.PermissionDecision>) -> bool needs { std.sys.Clock } {
+priv fn tui_send_permission_answer(mut state: TuiShellState, move answer: str, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<TuiPermissionDecisionEnvelope>) -> bool needs { std.sys.Clock } {
     if state.inprocess {
         let approved = answer == "y" || answer == "a" || answer == "s" || answer == "p"
         let decision = if answer == "y" || answer == "a" {
@@ -11317,7 +11386,7 @@ priv fn tui_send_permission_answer(mut state: TuiShellState, move answer: str, a
         } else {
             state.tool_running = false
         }
-        std.sync.Sink.send<agent_events.PermissionDecision>(decision_sink, decision) is .Ok
+        std.sync.Sink.send<TuiPermissionDecisionEnvelope>(decision_sink, TuiPermissionDecisionEnvelope { worker_index: state.permission_worker_index, decision }) is .Ok
     } else {
         std.sync.Sink.send<str>(answer_sink, move answer) is .Ok
     }
@@ -11647,7 +11716,7 @@ priv fn tui_apply_paste_text(mut state: TuiShellState, raw: str) -> tui.Action n
     .None
 }
 
-priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<agent_events.PermissionDecision>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc } {
+priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<TuiPermissionDecisionEnvelope>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc } {
     if !state.terminal_bg_query_sent {
         state.terminal_bg_query_sent = true
         let _ = write_terminal_control("\u{1b}]11;?\u{1b}\\")
@@ -12959,6 +13028,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
             if !answer.is_empty() {
                 if tui_send_permission_answer(mut state, move answer, answer_sink, decision_sink) {
                     state.permission_pending = false
+                    tui_advance_permission_queue(mut state)
                     state.status = "running child agent"
                 } else {
                     state.permission_pending = false
@@ -13112,8 +13182,10 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                     state.queued_prompt_ids = surviving_ids
                     state.queue_expanded = false
                     if state.permission_pending {
-                        let _ = tui_send_permission_answer(mut state, "n", answer_sink, decision_sink)
-                        state.permission_pending = false
+                        if tui_send_permission_answer(mut state, "n", answer_sink, decision_sink) {
+                            state.permission_pending = false
+                            tui_advance_permission_queue(mut state)
+                        }
                     }
                     state.status = "cancelling child agent"
                 }
@@ -13408,6 +13480,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 let answer = if prompt.is_empty() { "n" } else { prompt.clone() }
                 if tui_send_permission_answer(mut state, move answer, answer_sink, decision_sink) {
                     state.permission_pending = false
+                    tui_advance_permission_queue(mut state)
                     state.status = "running child agent"
                 } else {
                     state.permission_pending = false
@@ -13667,8 +13740,16 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     defer std.sync.Channel.release(jobs)
     let answers = std.sync.Channel.new<str>(16)
     defer std.sync.Channel.release(answers)
-    let decisions = std.sync.Channel.new<agent_events.PermissionDecision>(16)
-    defer std.sync.Channel.release(decisions)
+    let decision_input = std.sync.Channel.new<TuiPermissionDecisionEnvelope>(16)
+    defer std.sync.Channel.release(decision_input)
+    let worker_decisions1 = std.sync.Channel.new<agent_events.PermissionDecision>(4)
+    defer std.sync.Channel.release(worker_decisions1)
+    let worker_decisions2 = std.sync.Channel.new<agent_events.PermissionDecision>(4)
+    defer std.sync.Channel.release(worker_decisions2)
+    let worker_decisions3 = std.sync.Channel.new<agent_events.PermissionDecision>(4)
+    defer std.sync.Channel.release(worker_decisions3)
+    let worker_decisions4 = std.sync.Channel.new<agent_events.PermissionDecision>(4)
+    defer std.sync.Channel.release(worker_decisions4)
     let queued_prompts = std.sync.Shared.new_mutex<Vec<agent_events.QueuedUserPrompt>>([])
     defer std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queued_prompts)
     let agent_events_channel1 = std.sync.Channel.new<agent_events.AgentEvent>(1024)
@@ -13694,7 +13775,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     defer std.sync.Channel.release(job_report_control)
     let job_sink = jobs.sink()
     let answer_sink = answers.sink()
-    let decision_sink = decisions.sink()
+    let decision_sink = decision_input.sink()
     let websearch_throttle = std.sync.Shared.new_mutex<agent_events.WebSearchThrottle>(agent_events.WebSearchThrottle {})
     defer std.sync.Shared.release_mutex<agent_events.WebSearchThrottle>(move websearch_throttle)
     let agent_event_sink1 = agent_events_channel1.sink()
@@ -13703,14 +13784,15 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let agent_event_sink4 = agent_events_channel4.sink()
     let status = scope {
         let waker = wake.waker()
-        let worker1 = fork { tui_agent_worker(jobs, answers, decisions, queued_prompts, websearch_throttle.share(), event_transfer1, inbox, waker) }
-        let worker2 = fork { tui_agent_worker(jobs, answers, decisions, queued_prompts, websearch_throttle.share(), event_transfer2, inbox, waker) }
-        let worker3 = fork { tui_agent_worker(jobs, answers, decisions, queued_prompts, websearch_throttle.share(), event_transfer3, inbox, waker) }
-        let worker4 = fork { tui_agent_worker(jobs, answers, decisions, queued_prompts, websearch_throttle.share(), event_transfer4, inbox, waker) }
-        let forwarder1 = fork { agent_event_forwarder(agent_events_channel1, inbox, waker) }
-        let forwarder2 = fork { agent_event_forwarder(agent_events_channel2, inbox, waker) }
-        let forwarder3 = fork { agent_event_forwarder(agent_events_channel3, inbox, waker) }
-        let forwarder4 = fork { agent_event_forwarder(agent_events_channel4, inbox, waker) }
+        let permission_router = fork { tui_permission_decision_router(decision_input, worker_decisions1, worker_decisions2, worker_decisions3, worker_decisions4) }
+        let worker1 = fork { tui_agent_worker(jobs, answers, worker_decisions1, queued_prompts, websearch_throttle.share(), event_transfer1, inbox, waker) }
+        let worker2 = fork { tui_agent_worker(jobs, answers, worker_decisions2, queued_prompts, websearch_throttle.share(), event_transfer2, inbox, waker) }
+        let worker3 = fork { tui_agent_worker(jobs, answers, worker_decisions3, queued_prompts, websearch_throttle.share(), event_transfer3, inbox, waker) }
+        let worker4 = fork { tui_agent_worker(jobs, answers, worker_decisions4, queued_prompts, websearch_throttle.share(), event_transfer4, inbox, waker) }
+        let forwarder1 = fork { agent_event_forwarder(agent_events_channel1, 1u64, inbox, waker) }
+        let forwarder2 = fork { agent_event_forwarder(agent_events_channel2, 2u64, inbox, waker) }
+        let forwarder3 = fork { agent_event_forwarder(agent_events_channel3, 3u64, inbox, waker) }
+        let forwarder4 = fork { agent_event_forwarder(agent_events_channel4, 4u64, inbox, waker) }
         let animator = fork { tui_animation_clock(anim_control, inbox, waker) }
         let job_reports = fork { tui_job_report_watcher(job_report_data_dir, job_report_control, inbox, waker) }
         release_agent_sink_send(std.sync.Sink.send<std.sync.Sink<agent_events.AgentEvent>>(event_transfer_sink1, move agent_event_sink1))
@@ -13730,7 +13812,11 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         )
         std.sync.Channel.close(jobs)
         std.sync.Channel.close(answers)
-        std.sync.Channel.close(decisions)
+        std.sync.Channel.close(decision_input)
+        std.sync.Channel.close(worker_decisions1)
+        std.sync.Channel.close(worker_decisions2)
+        std.sync.Channel.close(worker_decisions3)
+        std.sync.Channel.close(worker_decisions4)
         std.sync.Channel.close(agent_events_channel1)
         std.sync.Channel.close(agent_events_channel2)
         std.sync.Channel.close(agent_events_channel3)
@@ -13744,12 +13830,13 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         std.sync.Channel.close(inbox)
         std.sync.Sink.release<TuiAgentJob>(move job_sink)
         std.sync.Sink.release<str>(move answer_sink)
-        std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
+        std.sync.Sink.release<TuiPermissionDecisionEnvelope>(move decision_sink)
         std.sync.Sink.release<std.sync.Sink<agent_events.AgentEvent>>(move event_transfer_sink1)
         std.sync.Sink.release<std.sync.Sink<agent_events.AgentEvent>>(move event_transfer_sink2)
         std.sync.Sink.release<std.sync.Sink<agent_events.AgentEvent>>(move event_transfer_sink3)
         std.sync.Sink.release<std.sync.Sink<agent_events.AgentEvent>>(move event_transfer_sink4)
         std.sync.Sink.release<bool>(move anim_sink)
+        let _ = std.tasks.Task.join_ok<u8>(move permission_router)
         let _ = std.tasks.Task.join_ok<u8>(move worker1)
         let _ = std.tasks.Task.join_ok<u8>(move worker2)
         let _ = std.tasks.Task.join_ok<u8>(move worker3)
@@ -13804,10 +13891,10 @@ test "tui shell enter records a submission" {
         defer std.sync.Channel.release(answers)
         let answer_sink = answers.sink()
         defer std.sync.Sink.release<str>(move answer_sink)
-        let decisions = std.sync.Channel.new<agent_events.PermissionDecision>(1)
+        let decisions = std.sync.Channel.new<TuiPermissionDecisionEnvelope>(1)
         defer std.sync.Channel.release(decisions)
         let decision_sink = decisions.sink()
-        defer std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
+        defer std.sync.Sink.release<TuiPermissionDecisionEnvelope>(move decision_sink)
         let anim_control = std.sync.Channel.new<bool>(1)
         defer std.sync.Channel.release(anim_control)
         let anim_sink = anim_control.sink()
@@ -14004,10 +14091,10 @@ test "double escape arms then requests child cancellation" {
         defer std.sync.Channel.release(answers)
         let answer_sink = answers.sink()
         defer std.sync.Sink.release<str>(move answer_sink)
-        let decisions = std.sync.Channel.new<agent_events.PermissionDecision>(1)
+        let decisions = std.sync.Channel.new<TuiPermissionDecisionEnvelope>(1)
         defer std.sync.Channel.release(decisions)
         let decision_sink = decisions.sink()
-        defer std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
+        defer std.sync.Sink.release<TuiPermissionDecisionEnvelope>(move decision_sink)
         let anim_control = std.sync.Channel.new<bool>(1)
         defer std.sync.Channel.release(anim_control)
         let anim_sink = anim_control.sink()
@@ -14052,10 +14139,10 @@ test "plain escape in idle editor redraws without quitting" {
         defer std.sync.Channel.release(answers)
         let answer_sink = answers.sink()
         defer std.sync.Sink.release<str>(move answer_sink)
-        let decisions = std.sync.Channel.new<agent_events.PermissionDecision>(1)
+        let decisions = std.sync.Channel.new<TuiPermissionDecisionEnvelope>(1)
         defer std.sync.Channel.release(decisions)
         let decision_sink = decisions.sink()
-        defer std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
+        defer std.sync.Sink.release<TuiPermissionDecisionEnvelope>(move decision_sink)
         let anim_control = std.sync.Channel.new<bool>(1)
         defer std.sync.Channel.release(anim_control)
         let anim_sink = anim_control.sink()
@@ -14079,10 +14166,10 @@ test "ctrl c remains the fullscreen quit key" {
         defer std.sync.Channel.release(answers)
         let answer_sink = answers.sink()
         defer std.sync.Sink.release<str>(move answer_sink)
-        let decisions = std.sync.Channel.new<agent_events.PermissionDecision>(1)
+        let decisions = std.sync.Channel.new<TuiPermissionDecisionEnvelope>(1)
         defer std.sync.Channel.release(decisions)
         let decision_sink = decisions.sink()
-        defer std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
+        defer std.sync.Sink.release<TuiPermissionDecisionEnvelope>(move decision_sink)
         let anim_control = std.sync.Channel.new<bool>(1)
         defer std.sync.Channel.release(anim_control)
         let anim_sink = anim_control.sink()
@@ -14123,10 +14210,10 @@ test "fullscreen session slash commands list switch and restore transcript" {
         defer std.sync.Channel.release(answers)
         let answer_sink = answers.sink()
         defer std.sync.Sink.release<str>(move answer_sink)
-        let decisions = std.sync.Channel.new<agent_events.PermissionDecision>(1)
+        let decisions = std.sync.Channel.new<TuiPermissionDecisionEnvelope>(1)
         defer std.sync.Channel.release(decisions)
         let decision_sink = decisions.sink()
-        defer std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
+        defer std.sync.Sink.release<TuiPermissionDecisionEnvelope>(move decision_sink)
         let anim_control = std.sync.Channel.new<bool>(1)
         defer std.sync.Channel.release(anim_control)
         let anim_sink = anim_control.sink()
@@ -14173,10 +14260,10 @@ test "fullscreen permission enter confirms the selected allow action" {
         defer std.sync.Channel.release(answers)
         let answer_sink = answers.sink()
         defer std.sync.Sink.release<str>(move answer_sink)
-        let decisions = std.sync.Channel.new<agent_events.PermissionDecision>(1)
+        let decisions = std.sync.Channel.new<TuiPermissionDecisionEnvelope>(1)
         defer std.sync.Channel.release(decisions)
         let decision_sink = decisions.sink()
-        defer std.sync.Sink.release<agent_events.PermissionDecision>(move decision_sink)
+        defer std.sync.Sink.release<TuiPermissionDecisionEnvelope>(move decision_sink)
         let anim_control = std.sync.Channel.new<bool>(1)
         defer std.sync.Channel.release(anim_control)
         let anim_sink = anim_control.sink()

@@ -74,6 +74,7 @@ class BenchHandler(BaseHTTPRequestHandler):
     request_models = []
     compaction_payloads = []
     chat_payloads = []
+    tool_prompt_delays = {}
 
     def log_message(self, *args):
         pass
@@ -378,6 +379,9 @@ class BenchHandler(BaseHTTPRequestHandler):
                 return
             if text.startswith("tool") and not has_tool_result:
                 index = text.strip().replace("tool", "") or "0"
+                delay = type(self).tool_prompt_delays.get(text.strip(), 0)
+                if delay:
+                    time.sleep(delay)
                 self.send_headers()
                 self.write(base.sse_chunk({"role": "assistant"}))
                 args = json.dumps({"description": "benchmark permission tool", "command": f"printf tool-complete-{index}"})
