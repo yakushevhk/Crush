@@ -1983,7 +1983,8 @@ priv fn wrap_attachment_preview_text(text: str, limit: u64) -> Vec<str> {
 priv fn attachment_preview_lines(att: TuiAttachment, terminal_width: u16) -> Vec<str> {
     let normalized = normalize_attachment_preview_text(att.text_content)
     if normalized.is_empty() { return [] }
-    let max_content_width = std.num.max(1u64, terminal_width.to_u64() * 9u64 / 10u64 - 2u64)
+    let nine_width = terminal_width.to_u64() * 9u64 / 10u64
+    let max_content_width = if nine_width > 2u64 { nine_width - 2u64 } else { 1u64 }
     let wrap_at = std.num.min(120u64, if max_content_width > 3u64 { max_content_width - 3u64 } else { 1u64 })
     wrap_attachment_preview_text(normalized, wrap_at)
 }
@@ -2007,7 +2008,8 @@ priv fn attachment_preview_text_metrics(att: TuiAttachment, terminal_width: u16,
 }
 
 priv fn attachment_preview_content_width(att: TuiAttachment, terminal_width: u16, terminal_height: u16) -> u64 {
-    let max_width = std.num.max(1u64, terminal_width.to_u64() * 9u64 / 10u64 - 2u64)
+    let nine_width = terminal_width.to_u64() * 9u64 / 10u64
+    let max_width = if nine_width > 2u64 { nine_width - 2u64 } else { 1u64 }
     let min_width = std.num.min(max_width, 40u64)
     let wrap_at = std.num.min(120u64, if max_width > 3u64 { max_width - 3u64 } else { 1u64 })
     let metrics = attachment_preview_text_metrics(att, terminal_width, terminal_height)
@@ -2027,7 +2029,7 @@ priv fn attachment_preview_dialog_height(state: TuiShellState, terminal_width: u
 }
 
 priv fn render_attachment_preview_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
-    if width < 42u16 || height < 6u16 { return }
+    if height < 6u16 { return }
     let att = state.attachment_preview_attachment
     let inner_width = if !att.text_content.is_empty() { attachment_preview_content_width(att, width, height) } else { 40u64 }
     let outer_width = (inner_width + 2u64).to_u16()
@@ -3166,9 +3168,9 @@ priv fn humanize_attachment_size(size: u64) -> str {
 }
 
 priv fn preview_gradient_color(index: u64, count: u64) -> u8 {
-    if count == 0u64 { return 63u8 }
-    let scaled = index * 20u64 / count
-    if scaled == 0u64 { 63u8 } else if scaled < 5u64 { 99u8 } else if scaled < 10u64 || (count == 18u64 && scaled == 10u64) { 135u8 } else if scaled < 16u64 { 171u8 } else { 207u8 }
+    if count <= 1u64 { return 63u8 }
+    let scaled = index * 1_000_000u64 / (count - 1u64)
+    if scaled < 40_000u64 { 63u8 } else if scaled < 265_000u64 { 99u8 } else if scaled < 533_000u64 { 135u8 } else if scaled < 840_000u64 { 171u8 } else { 207u8 }
 }
 
 priv fn render_attachment_more<Msg>(mut v: tui.View<Msg>, count: u64, max_cells: u64) {
@@ -10405,7 +10407,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 }
                 return .Redraw
             }
-            if kind == terminal.MOUSE_RELEASE && button == 0u8 && state.window_width >= 42u16 && state.window_height >= 6u16 {
+            if kind == terminal.MOUSE_RELEASE && button == 0u8 && state.window_height >= 6u16 {
                 let dialog_width = if !state.attachment_preview_attachment.text_content.is_empty() { attachment_preview_content_width(state.attachment_preview_attachment, state.window_width, state.window_height) + 2u64 } else { 42u64 }.to_u32()
                 let dialog_height = attachment_preview_dialog_height(state, state.window_width, state.window_height)
                 let left = state.window_width.to_u32() / 2u32 - dialog_width / 2u32
