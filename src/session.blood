@@ -27,6 +27,9 @@ pub struct Message {
     pub metadata_json: str = "",
     pub tool_started_unix_ms: i64 = 0,
     pub tool_finished_unix_ms: i64 = 0,
+    /// Upstream tool-result outcome (`denied`, `cancelled`, or `interrupted`).
+    /// Empty means the field is omitted, matching upstream JSON omitempty.
+    pub tool_outcome: str = "",
     /// Assistant step finish in milliseconds. Upstream creates assistant rows
     /// before the provider request and finishes them at OnStepFinish, so this
     /// cannot be derived from created_unix_ms once live rows keep their real

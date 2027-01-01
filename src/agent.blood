@@ -39,6 +39,7 @@ pub struct TranscriptEvent {
     pub tool_started_unix_ms: i64 = 0,
     pub tool_finished_unix_ms: i64 = 0,
     pub tool_is_error: bool = false,
+    pub tool_outcome: str = "",
 }
 
 /// Bounded outcome of one non-interactive coding-agent run.
@@ -221,6 +222,90 @@ priv fn live_make_tool_message(input: view RunInput, call: view provider.ChatToo
         return message
     }
     session.Message {}
+}
+
+
+/// Read the current durable state of the live assistant row. Streaming text
+/// and input-start updates are owned by the SQL consumer task, so the local
+/// assistant value in the provider loop is only a fallback identity/model row.
+priv fn live_current_assistant(input: view RunInput, fallback: session.Message) -> session.Message needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let fallback_copy = fallback.clone()
+    if fallback.id.is_empty() { return fallback_copy }
+    try {
+        let rows = session.list_upstream_messages_store(live_session_store(input), input.session_id)?
+        for row in rows {
+            if row.id == fallback.id {
+                return session.sql_message_to_legacy(input.session_id, row)?
+            }
+        }
+    } catch {
+        // A transient SQL read failure must not turn cancellation into a
+        // second failure; fall back to the row identity/model already held by
+        // the provider loop. Settlement still writes the upstream cancel
+        // finish even when no streamed state can be recovered.
+        std.sys.IoError { .. } => return fallback_copy,
+        std.Malformed { .. } => return fallback_copy,
+    }
+    fallback_copy
+}
+
+/// Persist upstream's cancellation settlement for a turn canceled while the
+/// provider stream was still producing the assistant message: unfinished
+/// streamed calls are marked finished, each unanswered call receives one
+/// synthetic cancelled tool-result row, and the assistant row receives the
+/// canceled finish marker. The synthetic rows are what the model would read
+/// on a later resume, not merely UI annotations.
+priv fn settle_cancelled_live_turn(input: view RunInput, fallback: session.Message, partial_content: str) -> Vec<TranscriptEvent> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let events: Vec<TranscriptEvent> = []
+    if !live_sql_enabled(input) || fallback.id.is_empty() { return events }
+    let current = live_current_assistant(input, fallback)
+    if current.id.is_empty() { return events }
+    let metadata = std.json.decode<AssistantMetadata>(current.metadata_json) ?? AssistantMetadata {}
+    while metadata.tool_call_finished.len() < metadata.tool_calls.len() {
+        metadata.tool_call_finished.push(true)
+    }
+    for index in 0u64..metadata.tool_call_finished.len() {
+        metadata.tool_call_finished[index] = true
+    }
+    metadata.cancelled = true
+    if current.content.is_empty() && !partial_content.is_empty() {
+        current.content = partial_content.clone()
+    }
+    let finished_unix_ms = std.time.wall_ns() / 1_000_000
+    current.finished_unix_ms = finished_unix_ms
+    current.metadata_json = std.json.encode(metadata)
+    let _mirrored_cancelled_assistant = live_mirror_message(input, current)
+    events.push(TranscriptEvent {
+        role: session.Role.Assistant,
+        message_id: current.id.clone(),
+        created_unix_ms: current.created_unix_ms,
+        finished_unix_ms,
+        content: current.content.clone(),
+        metadata_json: current.metadata_json.clone(),
+    })
+    for call in metadata.tool_calls {
+        if (try session.make_message(input.session_id, session.Role.Tool, "Error: user cancelled assistant tool calling")) is .Ok(tool_message) {
+            tool_message.tool_call_id = call.id.clone()
+            tool_message.tool_name = call.function.name.clone()
+            tool_message.tool_is_error = true
+            tool_message.tool_outcome = "cancelled"
+            tool_message.tool_finished_unix_ms = finished_unix_ms
+            let _mirrored_cancelled_tool = live_mirror_message(input, tool_message)
+            events.push(TranscriptEvent {
+                role: session.Role.Tool,
+                message_id: tool_message.id.clone(),
+                created_unix_ms: tool_message.created_unix_ms,
+                content: tool_message.content.clone(),
+                tool_call_id: tool_message.tool_call_id.clone(),
+                tool_name: tool_message.tool_name.clone(),
+                metadata_json: tool_message.metadata_json.clone(),
+                tool_finished_unix_ms: finished_unix_ms,
+                tool_is_error: true,
+                tool_outcome: "cancelled",
+            })
+        }
+    }
+    events
 }
 
 priv fn live_stream_sql_consumer(stream_events: std.sync.Channel<agent_events.AgentEvent>, input: RunInput, assistant: session.Message) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
@@ -4021,18 +4106,33 @@ pub fn run_coder(mut input: RunInput, move history: Vec<provider.ChatMessage>, m
             }
         } catch {
             provider.ProviderError { message, status, partial_content } => {
-                if message == "cancelled" && !partial_content.is_empty() {
-                    events.push(TranscriptEvent {
-                        role: session.Role.Assistant,
-                        content: partial_content.clone(),
-                        metadata_json: std.json.encode(AssistantMetadata { cancelled: true }),
-                    })
+                if message == "cancelled" {
+                    let settlement_events = settle_cancelled_live_turn(input, live_assistant, partial_content)
+                    if settlement_events.len() > 0u64 {
+                        for settlement_event in settlement_events {
+                            events.push(settlement_event.clone())
+                        }
+                    } else if !partial_content.is_empty() {
+                        events.push(TranscriptEvent {
+                            role: session.Role.Assistant,
+                            content: partial_content.clone(),
+                            metadata_json: std.json.encode(AssistantMetadata { cancelled: true }),
+                        })
+                    }
                 }
                 let error = if message == "cancelled" && status == 0u16 { message.clone() } else { "provider returned HTTP $status: $message" }
                 if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, error)) }
                 return failure(error, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
             },
             http.ClientError.Request { .. } => {
+                if bridge_cancel_requested(bridge) {
+                    let settlement_events = settle_cancelled_live_turn(input, live_assistant, "")
+                    for settlement_event in settlement_events {
+                        events.push(settlement_event.clone())
+                    }
+                    if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, "cancelled")) }
+                    return failure("cancelled", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+                }
                 if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, "provider request failed")) }
                 return failure("provider request failed", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
             },

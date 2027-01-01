@@ -1,0 +1,513 @@
+{
+  "blood": {
+    "cancel_rows": [
+      [
+        "user",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"cancelsql\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+        "",
+        null,
+        null,
+        0,
+        null
+      ],
+      [
+        "assistant",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"he\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"cancelstream_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":true}},{\"type\":\"finish\",\"data\":{\"reason\":\"canceled\",\"time\":1798828863,\"message\":\"User canceled request\"}}]",
+        "synthetic-model",
+        "synthetic-model",
+        "local",
+        0,
+        1798828863
+      ],
+      [
+        "tool",
+        "[{\"type\":\"tool_result\",\"data\":{\"tool_call_id\":\"cancelstream_0\",\"name\":\"view\",\"content\":\"Error: user cancelled assistant tool calling\",\"data\":\"\",\"mime_type\":\"\",\"metadata\":\"\",\"is_error\":true,\"outcome\":\"cancelled\",\"finished_at_ms\":1798828863513}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+        "",
+        null,
+        null,
+        0,
+        null
+      ]
+    ],
+    "capture": "\n   Charm\u2122 CRUSH \u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571 /tmp/crush-cancel-sql-proof-cj99i73r/project \u2022 ctrl+d open\n\n \u2502 cancelsql\n\n   he\n\n   Canceled\n   Canceled\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n   > Ready...\n :::\n :::\n\n  \u25bc NORMAL   tab focus chat \u2022 shift+tab mode \u2022 / or ctrl+p commands \u2022 ctrl+l models \u2026\n\n",
+    "final_normalized": [
+      {
+        "finished_at": null,
+        "is_summary_message": 0,
+        "model": "",
+        "model_name": null,
+        "parts": [
+          {
+            "data": {
+              "text": "cancelsql"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "reason": "stop",
+              "time": 0
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": null,
+        "role": "user"
+      },
+      {
+        "finished_at": "<TIME>",
+        "is_summary_message": 0,
+        "model": "synthetic-model",
+        "model_name": "synthetic-model",
+        "parts": [
+          {
+            "data": {
+              "text": "he"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "finished": true,
+              "id": "cancelstream_0",
+              "input": "",
+              "name": "view",
+              "provider_executed": false
+            },
+            "type": "tool_call"
+          },
+          {
+            "data": {
+              "message": "User canceled request",
+              "reason": "canceled",
+              "time": "<TIME>"
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": "local",
+        "role": "assistant"
+      },
+      {
+        "finished_at": null,
+        "is_summary_message": 0,
+        "model": "",
+        "model_name": null,
+        "parts": [
+          {
+            "data": {
+              "content": "Error: user cancelled assistant tool calling",
+              "data": "",
+              "finished_at_ms": "<TIME_MS>",
+              "is_error": true,
+              "metadata": "",
+              "mime_type": "",
+              "name": "view",
+              "outcome": "cancelled",
+              "tool_call_id": "cancelstream_0"
+            },
+            "type": "tool_result"
+          },
+          {
+            "data": {
+              "reason": "stop",
+              "time": 0
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": null,
+        "role": "tool"
+      }
+    ],
+    "partial_rows": [
+      [
+        "user",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"cancelsql\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+        "",
+        null,
+        null,
+        0,
+        null
+      ],
+      [
+        "assistant",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"he\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"cancelstream_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
+        "synthetic-model",
+        "synthetic-model",
+        "local",
+        0,
+        null
+      ]
+    ]
+  },
+  "blood_binary_sha256": "1662c07ef66820bf2e22cc2ff55bef2d4259e1e6e031f8797ed5d25c9d1ba1fd",
+  "comparisons": [
+    {
+      "detail": null,
+      "name": "upstream partial streamed text/input state persisted before cancellation",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "upstream cancellation settles unfinished streamed call in SQL",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "upstream final SQL contains cancellation finish",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "blood partial streamed text/input state persisted before cancellation",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "blood cancellation settles unfinished streamed call in SQL",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "blood final SQL contains cancellation finish",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "cancelsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "he"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "finished": true,
+                  "id": "cancelstream_0",
+                  "input": "",
+                  "name": "view",
+                  "provider_executed": false
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "message": "User canceled request",
+                  "reason": "canceled",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "Error: user cancelled assistant tool calling",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "view",
+                  "outcome": "cancelled",
+                  "tool_call_id": "cancelstream_0"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ],
+        "upstream": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "cancelsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "he"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "finished": true,
+                  "id": "cancelstream_0",
+                  "input": "",
+                  "name": "view",
+                  "provider_executed": false
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "message": "User canceled request",
+                  "reason": "canceled",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "Error: user cancelled assistant tool calling",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "view",
+                  "outcome": "cancelled",
+                  "tool_call_id": "cancelstream_0"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ]
+      },
+      "name": "upstream and blood final normalized SQL rows exactly match",
+      "pass": true
+    },
+    {
+      "detail": [],
+      "name": "mock server errors empty",
+      "pass": true
+    }
+  ],
+  "passed": 8,
+  "total": 8,
+  "upstream": {
+    "cancel_rows": [
+      [
+        "user",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"cancelsql\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+        "",
+        null,
+        null,
+        0,
+        null
+      ],
+      [
+        "assistant",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"he\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"cancelstream_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":true}},{\"type\":\"finish\",\"data\":{\"reason\":\"canceled\",\"time\":1798828862,\"message\":\"User canceled request\"}}]",
+        "synthetic-model",
+        "synthetic-model",
+        "local",
+        0,
+        1798828862
+      ],
+      [
+        "tool",
+        "[{\"type\":\"tool_result\",\"data\":{\"tool_call_id\":\"cancelstream_0\",\"name\":\"view\",\"content\":\"Error: user cancelled assistant tool calling\",\"data\":\"\",\"mime_type\":\"\",\"metadata\":\"\",\"is_error\":true,\"outcome\":\"cancelled\",\"finished_at_ms\":1798828862760}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+        "",
+        null,
+        null,
+        0,
+        null
+      ]
+    ],
+    "capture": "\n   Charm\u2122 CRUSH \u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571 /tmp/crush-cancel-sql-proof-cj99i73r/project \u2022 ctrl+d open\n\n \u2502 cancelsql\n\n   he\n\n   \u00d7 View\n\n    WARN  Cancelled.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n   > Ready...\n :::\n :::\n\n  \u25bc NORMAL   tab focus chat \u2022 shift+tab mode \u2022 / or ctrl+p commands \u2022 ctrl+l models \u2026\n\n",
+    "final_normalized": [
+      {
+        "finished_at": null,
+        "is_summary_message": 0,
+        "model": "",
+        "model_name": null,
+        "parts": [
+          {
+            "data": {
+              "text": "cancelsql"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "reason": "stop",
+              "time": 0
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": null,
+        "role": "user"
+      },
+      {
+        "finished_at": "<TIME>",
+        "is_summary_message": 0,
+        "model": "synthetic-model",
+        "model_name": "synthetic-model",
+        "parts": [
+          {
+            "data": {
+              "text": "he"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "finished": true,
+              "id": "cancelstream_0",
+              "input": "",
+              "name": "view",
+              "provider_executed": false
+            },
+            "type": "tool_call"
+          },
+          {
+            "data": {
+              "message": "User canceled request",
+              "reason": "canceled",
+              "time": "<TIME>"
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": "local",
+        "role": "assistant"
+      },
+      {
+        "finished_at": null,
+        "is_summary_message": 0,
+        "model": "",
+        "model_name": null,
+        "parts": [
+          {
+            "data": {
+              "content": "Error: user cancelled assistant tool calling",
+              "data": "",
+              "finished_at_ms": "<TIME_MS>",
+              "is_error": true,
+              "metadata": "",
+              "mime_type": "",
+              "name": "view",
+              "outcome": "cancelled",
+              "tool_call_id": "cancelstream_0"
+            },
+            "type": "tool_result"
+          },
+          {
+            "data": {
+              "reason": "stop",
+              "time": 0
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": null,
+        "role": "tool"
+      }
+    ],
+    "partial_rows": [
+      [
+        "user",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"cancelsql\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+        "",
+        null,
+        null,
+        0,
+        null
+      ],
+      [
+        "assistant",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"he\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"cancelstream_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
+        "synthetic-model",
+        "synthetic-model",
+        "local",
+        0,
+        null
+      ]
+    ]
+  },
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+}

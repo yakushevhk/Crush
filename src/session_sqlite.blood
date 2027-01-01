@@ -260,6 +260,7 @@ pub fn sql_message_to_legacy(session_id: str, row: SqlMessageRead) -> Message fa
             message.content = show_json_text(data, "content")
             message.metadata_json = show_json_text(data, "metadata")
             message.tool_is_error = show_json_bool_field(data, "is_error")
+            message.tool_outcome = show_json_text(data, "outcome")
             message.tool_finished_unix_ms = show_json_u64(data, "finished_at_ms").to_i64()
         } else if part_type == "finish" {
             let reason = show_json_text(data, "reason")
@@ -852,10 +853,18 @@ priv fn text_part(text: str) -> str {
 }
 
 priv fn finish_part(reason: str, time: i64) -> str {
+    finish_part_message(reason, time, if reason == "canceled" { "User canceled request" } else { "" })
+}
+
+priv fn finish_part_message(reason: str, time: i64, message: str) -> str {
     let part = r##"{"type":"finish","data":{"reason":"##
     part.push(json_text_field(reason))
     part.push(r##","time":"##)
     part.push_i64(time)
+    if !message.is_empty() {
+        part.push(r##","message":"##)
+        part.push(json_text_field(message))
+    }
     part.push("}}")
     part
 }
@@ -888,6 +897,10 @@ priv fn tool_result_part(message: Message) -> str {
     part.push(json_text_field(message.metadata_json))
     part.push(r##","is_error":"##)
     part.push(if message.tool_is_error { "true" } else { "false" })
+    if !message.tool_outcome.is_empty() {
+        part.push(r##","outcome":"##)
+        part.push(json_text_field(message.tool_outcome))
+    }
     if message.tool_finished_unix_ms != 0 {
         part.push(r##","finished_at_ms":"##)
         part.push_i64(message.tool_finished_unix_ms)
