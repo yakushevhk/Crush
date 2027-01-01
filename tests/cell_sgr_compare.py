@@ -20,8 +20,7 @@ DEFAULT_STYLE = {
 }
 
 
-def parse_cells(text):
-    style = dict(DEFAULT_STYLE)
+def parse_cells_with_state(text, style):
     out = []
     i = 0
     while i < len(text):
@@ -83,7 +82,12 @@ def parse_cells(text):
                 continue
         out.append((text[i], dict(style)))
         i += 1
-    return out
+    return out, style
+
+
+def parse_cells(text):
+    cells, _ = parse_cells_with_state(text, dict(DEFAULT_STYLE))
+    return cells
 
 
 def canonical_cell(cell):
@@ -145,9 +149,15 @@ def blank_dynamic_placeholders(cells):
 def compare_sgr_lines(upstream_lines, blood_lines, canonical=False, normalize_placeholders=False):
     rows = []
     total = 0
+    # tmux serializes SGR pen state across captured rows instead of resetting
+    # it at every line boundary. Track it per side, otherwise a correctly
+    # styled glyph at the start of a row can look unstyled merely because the
+    # previous row ended with the same pen and tmux omitted a redundant SGR.
+    left_state = dict(DEFAULT_STYLE)
+    right_state = dict(DEFAULT_STYLE)
     for row, (upstream, blood) in enumerate(zip(upstream_lines, blood_lines)):
-        left = parse_cells(upstream)
-        right = parse_cells(blood)
+        left, left_state = parse_cells_with_state(upstream, left_state)
+        right, right_state = parse_cells_with_state(blood, right_state)
         if normalize_placeholders:
             left = blank_dynamic_placeholders(left)
             right = blank_dynamic_placeholders(right)

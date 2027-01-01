@@ -258,7 +258,21 @@ pub fn sql_message_to_legacy(session_id: str, row: SqlMessageRead) -> Message fa
             if reason == "end_turn" { turn_end = true }
         }
     }
-    if message.role == Role.Assistant && (tool_calls.len() > 0u64 || cancelled || turn_end) {
+    if row.is_summary_message != 0 {
+        // SQL is_summary_message covers active, superseded, and abandoned
+        // summary rows alike. Mark the inverse row as an inactive checkpoint
+        // here; open_upstream_session_row_store removes that inactive state
+        // only for the session row's current summary_message_id. This keeps
+        // abandoned previews visible as historical checkpoint cards without
+        // letting them re-enter the provider view.
+        message.metadata_json = r#"{"crush_compaction_checkpoint":true,"crush_compaction_inactive":true,"format":"blood-bootstrap-v1""#
+        if row.finished_at is .Some(finished) {
+            message.metadata_json = message.metadata_json.clone()
+            message.metadata_json.push(",\"finished_at\":")
+            message.metadata_json.push_i64(finished)
+        }
+        message.metadata_json.push("}")
+    } else if message.role == Role.Assistant && (tool_calls.len() > 0u64 || cancelled || turn_end) {
         message.metadata_json = std.json.encode(AssistantPartsMetadata { tool_calls, cancelled, turn_end })
     } else if hidden {
         message.metadata_json = r#"{"crush_hidden_user_message":true}"#
@@ -304,16 +318,6 @@ pub fn open_upstream_session_row_store(store: Store, row: SqlSession) -> Opened 
     // are filtered out. Present the active checkpoint as the user turn that
     // carries it, matching upstream getSessionMessages/preparePrompt.
     let active_summary = if row.summary_message_id is .Some(id) { id.clone() } else { "" }
-    if active_summary.is_empty() {
-        let scan = sql_rows.len()
-        while scan > 0u64 {
-            scan -= 1u64
-            if sql_rows[scan].is_summary_message != 0 {
-                active_summary = sql_rows[scan].id.clone()
-                break
-            }
-        }
-    }
     if !active_summary.is_empty() {
         for message in mut messages {
             if message.id == active_summary {
@@ -341,6 +345,57 @@ pub fn open_upstream_session_row_store(store: Store, row: SqlSession) -> Opened 
         }
     }
     Opened { meta: sql_session_to_legacy_meta(row), messages }
+}
+
+/// Find one message row index by id.
+priv fn sql_message_index(rows: Vec<SqlMessageRead>, id: str) -> Option<u64> {
+    for index in 0u64..rows.len() {
+        if rows[index].id == id { return .Some(index) }
+    }
+    .None
+}
+
+/// Predict the provider-visible transcript after undoing the session's active
+/// checkpoint. This mirrors upstream RestoreSummarize's pointer semantics:
+/// the current checkpoint row is deleted, the previous checkpoint becomes
+/// active only when its row still exists, and every other summary row stays
+/// out of the model view. created_at tie ordering is still a disclosed SQL
+/// inverse gap; normal append-ordered compactions use the vector order here.
+pub fn restored_provider_view(session_row: SqlSession, input_rows: Vec<SqlMessageRead>) -> Vec<Message> fails { std.Malformed } {
+    let active_id = if session_row.summary_message_id is .Some(id) { id.clone() } else { "" }
+    let survivors: Vec<SqlMessageRead> = []
+    for row in input_rows {
+        if row.id != active_id { survivors.push(row.clone()) }
+    }
+    let previous_id = if session_row.prev_summary_message_id is .Some(id) { id.clone() } else { "" }
+    let previous_valid = !previous_id.is_empty() && sql_message_index(survivors, previous_id).is_some()
+    let selected: Vec<SqlMessageRead> = []
+    if previous_valid {
+        let summary_index = sql_message_index(survivors, previous_id) ?? 0u64
+        let cut_id = if session_row.prev_summary_cut_message_id is .Some(id) { id.clone() } else { "" }
+        if cut_id.is_empty() {
+            for index in summary_index..survivors.len() {
+                if index == summary_index || survivors[index].is_summary_message == 0 {
+                    selected.push(survivors[index].clone())
+                }
+            }
+        } else if sql_message_index(survivors, cut_id) is .Some(cut_index) {
+            selected.push(survivors[summary_index].clone())
+            for index in cut_index..survivors.len() {
+                if index == summary_index || survivors[index].is_summary_message != 0 { continue }
+                selected.push(survivors[index].clone())
+            }
+        } else {
+            for row in survivors {
+                if row.is_summary_message == 0 { selected.push(row.clone()) }
+            }
+        }
+    } else {
+        for row in survivors {
+            if row.is_summary_message == 0 { selected.push(row.clone()) }
+        }
+    }
+    sql_messages_to_legacy(session_row.id, selected)?
 }
 
 /// Count one session's upstream SQL messages. This count is authoritative
@@ -445,6 +500,40 @@ pub fn delete_upstream_session_tree_sql(id: str) needs { sql.Db } fails { sql.Er
             }
         }
     })?
+}
+
+/// Undo the active checkpoint in one immediate write transaction. The pointer
+/// shape matches upstream SetSessionCheckpoint after RestoreSummarize: delete
+/// only the active checkpoint row, restore a still-existing previous
+/// checkpoint and its cut, clear the previous pointers, and replace usage with
+/// the caller's re-estimated prompt count plus zero completions. updated_at,
+/// title, cost, todos, and channel are deliberately untouched.
+pub fn restore_checkpoint_sql(session_id: str, prompt_tokens: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    let restored = false
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        provide { sql.InTx(tx.id()) } {
+            if get_upstream_session_sql(session_id)? is .Some(current) {
+                if current.summary_message_id is .Some(active_id) && !active_id.is_empty() {
+                    let _ = sql"DELETE FROM messages WHERE id = $active_id".exec()?
+                    let next_active: Option<str> = .None
+                    let next_cut: Option<str> = .None
+                    if current.prev_summary_message_id is .Some(prev_id) && !prev_id.is_empty() {
+                        let count = sql"SELECT count(*) FROM messages WHERE id = $prev_id".scalar<i64>()?
+                        if count == 1 {
+                            next_active = .Some(prev_id.clone())
+                            next_cut = current.prev_summary_cut_message_id.clone()
+                        }
+                    }
+                    let empty_previous: Option<str> = .None
+                    let empty_previous_cut: Option<str> = .None
+                    let completion_tokens: i64 = 0
+                    let _ = sql"UPDATE sessions SET summary_message_id = $next_active, summary_cut_message_id = $next_cut, prev_summary_message_id = $empty_previous, prev_summary_cut_message_id = $empty_previous_cut, prompt_tokens = $prompt_tokens, completion_tokens = $completion_tokens WHERE id = $session_id".exec()?
+                    restored = true
+                }
+            }
+        }
+    })?
+    restored
 }
 
 priv fn upstream_data_dir(db_path: str) -> str {
@@ -1121,6 +1210,20 @@ pub fn mirror_todos_store(store: Store, id: str, todos_json: str) needs { std.sy
     try {
         provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
             mirror_todos_sql(id, todos_json)?
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
+/// Restore one session checkpoint through the upstream database. Returning
+/// false means there was no active checkpoint; storage failures remain errors.
+pub fn restore_checkpoint_store(store: Store, id: str, prompt_tokens: u64) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            restore_checkpoint_sql(id, prompt_tokens.to_i64())?
         }
     } catch {
         e => fail sql_storage_error(path, e),

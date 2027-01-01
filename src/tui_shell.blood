@@ -6179,7 +6179,80 @@ priv fn filtered_command_palette_items(state: TuiShellState) -> Vec<CommandPalet
 }
 
 
-priv fn render_command_palette_row<Msg>(mut v: tui.View<Msg>, title: str, shortcut: str, selected: bool, content_width: u64, scrollbar_mode: u64) {
+priv fn command_title_match_positions(pattern: str, text: str) -> Vec<u64> {
+    let positions: Vec<u64> = []
+    if pattern.is_empty() || text.is_empty() { return positions }
+    let score: i64 = 0i64
+    let best_score: i64 = -1i64
+    let matched_index: i64 = -1i64
+    let match_count: u64 = 0u64
+    let pattern_index: u64 = 0u64
+    let last_match_index: i64 = -1i64
+    let adjacent_bonus: i64 = 0i64
+    let last: u8 = 0u8
+    for j in 0u64..text.len() {
+        let candidate = text.byte(j)
+        if pattern_index < pattern.len() && ascii_equal_fold(candidate, pattern.byte(pattern_index)) {
+            score = 0i64
+            if j == 0u64 { score += 10i64 }
+            if std.text.is_ascii_lower(last) && std.text.is_ascii_upper(candidate) { score += 20i64 }
+            if j != 0u64 && fuzzy_separator(last) { score += 20i64 }
+            if match_count > 0u64 {
+                let bonus = if last_match_index + 1i64 == j.to_i64() { adjacent_bonus * 2i64 + 5i64 } else { 0i64 }
+                score += bonus
+                adjacent_bonus += bonus
+            }
+            if score > best_score {
+                best_score = score
+                matched_index = j.to_i64()
+            }
+        }
+        let nextc = if j + 1u64 < text.len() { text.byte(j + 1u64) } else { 0u8 }
+        let nextp = if pattern_index + 1u64 < pattern.len() { pattern.byte(pattern_index + 1u64) } else { 0u8 }
+        if ascii_equal_fold(nextp, nextc) || nextc == 0u8 {
+            if matched_index >= 0i64 {
+                positions.push(matched_index.to_u64())
+                match_count += 1u64
+                last_match_index = matched_index
+                score = 0i64
+                best_score = -1i64
+                matched_index = -1i64
+                pattern_index += 1u64
+            }
+        }
+        last = candidate
+    }
+    if match_count == pattern.len() { positions } else { [] }
+}
+
+priv fn u64_positions_contain(positions: Vec<u64>, value: u64) -> bool {
+    for position in positions {
+        if position == value { return true }
+    }
+    false
+}
+
+priv fn push_command_palette_title<Msg>(mut v: tui.View<Msg>, title: str, base: tui.Style, positions: Vec<u64>) {
+    if positions.len() == 0u64 {
+        v.span(title, base)
+        return
+    }
+    let start = 0u64
+    let active = u64_positions_contain(positions, 0u64)
+    for index in 1u64..title.len() {
+        let matched = u64_positions_contain(positions, index)
+        if matched != active {
+            let style = if active { tui.Style { foreground: base.foreground, background: base.background, bold: base.bold, italic: base.italic, underline: true } } else { base }
+            v.span(title[start..index], style)
+            start = index
+            active = matched
+        }
+    }
+    let style = if active { tui.Style { foreground: base.foreground, background: base.background, bold: base.bold, italic: base.italic, underline: true } } else { base }
+    v.span(title[start..title.len()], style)
+}
+
+priv fn render_command_palette_row<Msg>(mut v: tui.View<Msg>, title: str, shortcut: str, selected: bool, filter: str, matches_filter_text: str, content_width: u64, scrollbar_mode: u64) {
     let row_width = if scrollbar_mode > 0u64 { content_width + 1u64 } else { content_width }
     let visible_title = if title.len() > row_width { title[..row_width].clone() } else { title.clone() }
     let trailing = if scrollbar_mode > 0u64 { 3u64 } else { 1u64 }
@@ -6187,7 +6260,7 @@ priv fn render_command_palette_row<Msg>(mut v: tui.View<Msg>, title: str, shortc
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         let style = if selected { tui.Style { foreground: ansi256(231u8), background: ansi256(63u8) } } else { tui.Style { foreground: ansi256(255u8) } }
         v.span(" ", if selected { style } else { tui.Style {} })
-        v.span(visible_title, style)
+        push_command_palette_title(mut v, visible_title, style, command_title_match_positions(filter, matches_filter_text))
         v.span(repeat_piece(" ", gap), style)
         v.span(shortcut, if selected { style } else { ansi_style(59u8) })
         if scrollbar_mode > 0u64 {
@@ -6644,7 +6717,7 @@ priv fn render_commands_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, 
                 let item_index = first + row
                 if item_index < matches.len() {
                     let scrollbar_mode = if matches.len() > 14u64 { if row >= thumb_pos && row < thumb_pos + thumb_size { 1u64 } else { 2u64 } } else { 0u64 }
-                    render_command_palette_row(mut v, matches[item_index].title, matches[item_index].shortcut, item_index == state.commands_selected, content_width, scrollbar_mode)
+                    render_command_palette_row(mut v, matches[item_index].title, matches[item_index].shortcut, item_index == state.commands_selected, state.commands_filter, matches[item_index].filter_text, content_width, scrollbar_mode)
                 }
             }
         }
@@ -11096,10 +11169,24 @@ priv fn tui_compaction_preview_pending(data_dir: str, session_id: str) -> bool n
 
 priv fn tui_compaction_checkpoint_present(data_dir: str, session_id: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     if session_id.is_empty() { return false }
+    let store = tui_session_store(data_dir)
+    let sql_known = false
+    let sql_present = false
     try {
-        let messages = tui_open_session_transcript(data_dir, session_id)?.messages
+        if session.get_upstream_session_store(store, session_id)? is .Some(row) {
+            sql_known = true
+            sql_present = row.summary_message_id is .Some(active) && !active.is_empty()
+        }
+    } catch {
+        // A missing/corrupt SQL database is not proof that no checkpoint
+        // exists; fall through to the transitional journal below.
+        std.sys.IoError { .. } => sql_known = false,
+    }
+    if sql_known { return sql_present }
+    try {
+        let messages = session.load_messages(store, session_id)?
         for message in messages {
-            if message.metadata_json.contains("\"crush_compaction_checkpoint\":true") { return true }
+            if message.metadata_json.contains("\"crush_compaction_checkpoint\":true") && !message.metadata_json.contains("\"crush_compaction_inactive\":true") { return true }
         }
         false
     } catch {
@@ -11111,8 +11198,44 @@ priv fn tui_compaction_checkpoint_present(data_dir: str, session_id: str) -> boo
 
 priv fn tui_restore_checkpoint(data_dir: str, session_id: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     if session_id.is_empty() { return false }
+    let store = tui_session_store(data_dir)
+    let sql_known = false
+    let sql_restored = try {
+        if session.get_upstream_session_store(store, session_id)? is .Some(row) {
+            sql_known = true
+            if row.summary_message_id is .Some(active_id) && !active_id.is_empty() {
+                let sql_rows = session.list_upstream_messages_store(store, session_id)?
+                let restored_view = session.restored_provider_view(row, sql_rows)?
+                let prompt_tokens = compaction.estimate_all(restored_view)
+                if !session.restore_checkpoint_store(store, session_id, prompt_tokens)? { return false }
+                if session.get_upstream_session_store(store, session_id)? is .Some(updated_row) {
+                    let opened = session.open_upstream_session_row_store(store, updated_row)?
+                    session.save_messages_jsonl(store, session_id, opened.messages)?
+                    let compat = opened.meta
+                    let legacy_meta: Option<session.Meta> = try { session.load_meta(store, session_id)? }
+                    if legacy_meta is .Some(legacy) {
+                        compat.cwd = legacy.cwd
+                        compat.large_model = legacy.large_model
+                        compat.small_model = legacy.small_model
+                        compat.total_tokens = legacy.total_tokens
+                        compat.cost = legacy.cost
+                    }
+                    compat.estimated_usage = true
+                    let _ = session.save_meta_jsonl(store, compat)?
+                }
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    } catch {
+        std.sys.IoError { .. } => false,
+        std.Malformed { .. } => false,
+    }
+    if sql_known { return sql_restored }
     try {
-        let store = tui_session_store(data_dir)
         let messages = session.load_messages(store, session_id)?
         let remove_index: u64 = messages.len()
         let scan = messages.len()
@@ -12482,6 +12605,13 @@ priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync
     if matches.len() == 0u64 { return .Redraw }
     let index = if state.commands_selected >= matches.len() { 0u64 } else { state.commands_selected }
     let item = matches[index].clone()
+    if item.id == "restore" && state.agent_busy {
+        // Upstream leaves the command dialog open on this rejection; the
+        // warning is the only feedback, and no checkpoint mutation is
+        // attempted while a turn can still write the session.
+        show_timed_warning(mut state, "Agent is busy, please wait before restoring the checkpoint...")
+        return .Redraw
+    }
     state.commands_dialog_open = false
     state.commands_filter = ""
     state.commands_filter_cursor = 0u64
@@ -15628,6 +15758,15 @@ test "commands palette exposes queue toggle only when prompts are queued" {
         }
     }
     assert found
+}
+
+test "commands palette fuzzy positions include alias matches beyond the title" {
+    let positions = command_title_match_positions("undo", "Restore Checkpoint uncompact undo")
+    assert positions.len() == 4u64
+    assert positions[0] == 19u64
+    assert positions[1] == 20u64
+    assert positions[2] == 31u64
+    assert positions[3] == 32u64
 }
 
 test "commands palette fuzzy aliases order clear and undo like upstream" {

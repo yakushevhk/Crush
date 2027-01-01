@@ -157,10 +157,18 @@ pub fn decode_messages_jsonl(text: str) -> Vec<Message> fails { std.json.Bad } {
     messages
 }
 
-pub fn save_messages(store: Store, id: str, messages: Vec<Message>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed } {
+/// Write only the transitional JSONL message journal. SQL-owned mutations use
+/// this after their authoritative transaction; routing through save_messages
+/// would mirror inactive/superseded checkpoints back into newer SQL-owned
+/// checkpoint pointers.
+pub fn save_messages_jsonl(store: Store, id: str, messages: Vec<Message>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let dir = session_dir(store, id)?
     std.sys.Fs.make_dir_all(dir)?
     std.sys.write_text(messages_path(store, id)?, encode_messages_jsonl(messages))?
+}
+
+pub fn save_messages(store: Store, id: str, messages: Vec<Message>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed } {
+    save_messages_jsonl(store, id, messages)?
     mirror_messages_store(store, id, messages)?
 }
 
@@ -197,6 +205,7 @@ pub fn append_message(store: Store, message: Message) needs { std.sys.Fs, std.sy
 pub struct CompactionMetadata {
     pub crush_compaction_checkpoint: bool = false,
     pub crush_compaction_preview: bool = false,
+    pub crush_compaction_inactive: bool = false,
     pub format: str = "",
     pub cut_message_id: str = "",
     pub prompt_tokens: u64 = 0,
@@ -226,7 +235,7 @@ pub fn active_view(messages: Vec<Message>) -> Vec<Message> {
     let scan = messages.len()
     while scan > 0 {
         scan -= 1
-        if is_compaction_checkpoint(messages[scan]) {
+        if is_compaction_checkpoint(messages[scan]) && !compaction_metadata(messages[scan]).crush_compaction_inactive {
             checkpoint_index = .Some(scan)
             break
         }
@@ -477,6 +486,20 @@ test "compaction metadata decodes cut prompt tokens" {
     assert metadata.crush_compaction_checkpoint
     assert metadata.cut_message_id == "u-tail"
     assert metadata.prompt_tokens == 123u64
+}
+
+test "inactive checkpoint rows stay visible but never become provider-active" {
+    let old = Message { id: "old-summary", role: Role.Assistant, content: "old checkpoint", metadata_json: r#"{"crush_compaction_checkpoint":true,"crush_compaction_inactive":true}"# }
+    let user = Message { id: "user", role: Role.User, content: "kept" }
+    let old_again = old.clone()
+    let user_again = user.clone()
+    let inactive_only = active_view([old, user])
+    assert inactive_only.len() == 2u64
+    assert inactive_only[0].id == "old-summary"
+    let active = Message { id: "active-summary", role: Role.Assistant, content: "active checkpoint", metadata_json: r#"{"crush_compaction_checkpoint":true}"# }
+    let with_active = active_view([old_again, user_again, active])
+    assert with_active.len() == 1u64
+    assert with_active[0].id == "active-summary"
 }
 
 test "session timestamps format as UTC RFC3339" {
