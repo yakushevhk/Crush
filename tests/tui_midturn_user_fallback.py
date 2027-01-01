@@ -129,7 +129,7 @@ class FallbackQueueHandler(BaseHTTPRequestHandler):
                 pass
 
 
-def run_side(binary, side, project, root, out_dir):
+def run_side(binary, side, project, root, out_dir, before_queued=None):
     data = root / f'data-{side}'
     data.mkdir()
     session, _ = bp.launch(binary, side, project, data, 80, 30, 'qfallback' + side, global_data=root / f'global-{side}')
@@ -143,6 +143,8 @@ def run_side(binary, side, project, root, out_dir):
         if not first_seen:
             raise RuntimeError(side + ' first partial missing')
         time.sleep(0.2)
+        if before_queued is not None:
+            before_queued(session)
         bp.type_prompt(session, QUEUED_PROMPT)
         time.sleep(0.3)
         queued_raw = capture_sgr(session, out_dir / f'{side}-queued.sgr.txt')
