@@ -108,7 +108,7 @@ class AttachmentFoldHandler(BaseHTTPRequestHandler):
                 pass
 
 
-def run_side(binary, side, project, root, out_dir):
+def run_side(binary, side, project, root, out_dir, before_queued=None):
     data = root / f'data-{side}'
     data.mkdir()
     session, _ = bp.launch(binary, side, project, data, 80, 30, 'foldattach' + side, global_data=root / f'global-{side}')
@@ -122,8 +122,11 @@ def run_side(binary, side, project, root, out_dir):
         if not bp.wait_text(session, 'Running', timeout=5)[0]:
             raise RuntimeError(side + ' foreground tool did not start')
         time.sleep(0.2)
-        paste_text(session, PASTE_CONTENT)
-        time.sleep(0.25)
+        if before_queued is not None:
+            before_queued(session)
+        else:
+            paste_text(session, PASTE_CONTENT)
+            time.sleep(0.25)
         bp.type_prompt(session, QUEUED_PROMPT)
         time.sleep(0.25)
         queued_raw = capture_sgr(session, out_dir / f'{side}-queued.sgr.txt')
