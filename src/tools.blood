@@ -5444,6 +5444,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
     let cancel_file = bridge.cancel_file.clone()
     let execution_started_unix_ms = if dispatch_started_unix_ms > 0 { dispatch_started_unix_ms } else { std.time.wall_ns() / 1_000_000 }
     let saving_fetch = name == "fetch" && file_path_field(args).is_some()
+    if name == "bash" && string_field(args, "command") is .Some(command) && command.is_empty() { return err("missing command") }
     let outside_read_tool = (name == "view" || name == "ls") && file_path_field(args) is .Some(read_path) && (read_path.starts_with("/") || read_path == ".." || read_path.starts_with("../")) && !path_inside_project(root, read_path)
     if (!read_only(name) || saving_fetch || name == "fetch" || outside_read_tool) && mode == "normal" {
         let denied = false

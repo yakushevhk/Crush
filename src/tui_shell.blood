@@ -10940,7 +10940,8 @@ priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Mess
         lines.push("┃AGENTPROMPT┃$prompt_text")
         lines.push("")
     }
-    if !command.is_empty() {
+    let has_bash_command = tool_name == "bash" && tools.string_field(args, "command").is_some()
+    if has_bash_command || !command.is_empty() {
         lines.push(if tool_is_error { "┃TOOLCMDERR┃$command" } else { "┃TOOLCMD┃$command" })
         lines.push("")
     }

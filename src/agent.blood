@@ -780,6 +780,7 @@ priv struct PreToolHookInput {
     tool_call_id: str = "",
     arguments_json: str = "{}",
     tool_response: str = "",
+    has_tool_response: bool = false,
     error: str = "",
     last_assistant_message: str = "",
     source: str = "",
@@ -956,7 +957,7 @@ priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { st
         if !input.tool_name.is_empty() {
             payload.push(",\"tool_name\":${std.json.encode(input.tool_name)},\"tool_use_id\":${std.json.encode(input.tool_call_id)},\"tool_input\":$current_input")
         }
-        if !input.tool_response.is_empty() {
+        if input.has_tool_response {
             payload.push(",\"tool_response\":${std.json.encode(input.tool_response)}")
         }
         if !input.error.is_empty() {
@@ -3417,7 +3418,7 @@ Use the $nested_readers $nested_noun to analyze this file." }
     if ran_tool {
         let post_event = if result.is_error { "PostToolUseFailure" } else { "PostToolUse" }
         let post_hooks = if result.is_error { input.post_tool_failure_hooks.clone() } else { input.post_tool_hooks.clone() }
-        post_hook_outcome = run_tool_hooks(PreToolHookInput { hooks: post_hooks, event: post_event, session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: executed_arguments_json.clone(), tool_response: result.content.clone(), error: if result.is_error { result.content.clone() } else { "" } })
+        post_hook_outcome = run_tool_hooks(PreToolHookInput { hooks: post_hooks, event: post_event, session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: executed_arguments_json.clone(), tool_response: if result.is_error { "" } else { result.content.clone() }, has_tool_response: !result.is_error, error: if result.is_error { result.content.clone() } else { "" } })
         if !post_hook_outcome.updated_output.is_empty() && !result.is_error {
             result.content = post_hook_outcome.updated_output.clone()
         }
