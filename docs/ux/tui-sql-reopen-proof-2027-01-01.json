@@ -1,0 +1,107 @@
+{
+  "artifact": "docs/ux/tui-sql-reopen-proof-2027-01-01.json",
+  "blood_binary": {
+    "path": "/tmp/crush-blood-tuisql10",
+    "sha256": "27e430b68bd097f7f2ed46ed19d66087a21e8c92d562bd3838e1f71e44db6e2d"
+  },
+  "blood_checks": {
+    "blood_jsonl_moved_before_reopen": true,
+    "blood_jsonl_still_absent_at_reopen": true,
+    "first_idle": [
+      true,
+      0.1039595409820322
+    ],
+    "first_turn_complete": true,
+    "initial_ready": true,
+    "reopen_ready": true,
+    "reopen_transcript_visible": true,
+    "run_passed": true,
+    "second_idle": [
+      true,
+      0.10370617001899518
+    ],
+    "second_request_latest_prompt": true,
+    "second_request_replays_first_assistant": true,
+    "second_request_replays_first_user": true,
+    "second_request_role_sequence": true,
+    "second_turn_complete": true,
+    "two_agent_requests": true
+  },
+  "capture_details": {
+    "final": {
+      "cells": 0,
+      "details": [],
+      "rows": 0
+    },
+    "initial": {
+      "cells": 0,
+      "details": [],
+      "rows": 0
+    },
+    "reopen": {
+      "cells": 0,
+      "details": [],
+      "rows": 0
+    }
+  },
+  "check_count": 5,
+  "checks": {
+    "blood_run_passed": true,
+    "final_cell_sgr_exact": true,
+    "initial_cell_sgr_exact": true,
+    "reopen_cell_sgr_exact": true,
+    "upstream_run_passed": true
+  },
+  "fixture": "fullscreen tmux 100x30 deterministic loopback streamone restart --continue streamtwo; Blood transitional JSONL directory moved away before reopen",
+  "notes": [
+    "Cell+SGR equality is canonical terminal-cell evidence, not pixel parity.",
+    "Scoped to simple text-only streaming sessions. Compaction, rich attachments, shell/subagent cards, long history truncation, and session-picker reopen breadth remain separate gaps."
+  ],
+  "passed": true,
+  "passed_check_count": 5,
+  "second_roles": {
+    "blood": [
+      "system",
+      "user",
+      "user",
+      "assistant",
+      "user"
+    ],
+    "upstream": [
+      "system",
+      "user",
+      "user",
+      "assistant",
+      "user"
+    ]
+  },
+  "suite": "tui_sql_reopen",
+  "upstream_binary": {
+    "path": "/tmp/crush-upstream-bin",
+    "sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+  },
+  "upstream_checks": {
+    "blood_jsonl_moved_before_reopen": true,
+    "blood_jsonl_still_absent_at_reopen": true,
+    "first_idle": [
+      true,
+      0.103466637985548
+    ],
+    "first_turn_complete": true,
+    "initial_ready": true,
+    "reopen_ready": true,
+    "reopen_transcript_visible": true,
+    "run_passed": true,
+    "second_idle": [
+      true,
+      0.10492180901928805
+    ],
+    "second_request_latest_prompt": true,
+    "second_request_replays_first_assistant": true,
+    "second_request_replays_first_user": true,
+    "second_request_role_sequence": true,
+    "second_turn_complete": true,
+    "two_agent_requests": true
+  },
+  "upstream_sha": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

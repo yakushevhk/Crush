@@ -296,7 +296,14 @@ priv struct CompactionWriteResult {
 /// journal remains append-only; the checkpoint is a provider-view boundary.
 priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Store, session_id: str, options: CompactionWriteOptions, bridge: view agent_events.AgentBridge) -> CompactionWriteResult needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, http.Client } {
     let maybe_opened: Option<session.Opened> = try {
-        .Some(session.open(store, session_id)?)
+        if session.get_upstream_session_store(store, session_id)? is .Some(sql_row) {
+            // Compaction planning must not depend on the transitional JSONL
+            // cache after a SQL-only interactive reopen. Read the same typed
+            // upstream rows that the fullscreen transcript restore uses.
+            .Some(session.open_upstream_session_row_store(store, sql_row)?)
+        } else {
+            .Some(session.open(store, session_id)?)
+        }
     } catch {
         std.sys.IoError { .. } => .None,
         std.Malformed { .. } => .None,
@@ -326,7 +333,7 @@ priv fn write_compaction_checkpoint(cfg: config.CrushConfig, store: session.Stor
         }
         selection = overridden.unwrap_or(selection)
     }
-    let message = try { session.make_message(session_id, session.Role.System, "")? } catch {
+    let message = try { session.make_message(session_id, session.Role.Assistant, "")? } catch {
         std.os.Errno { .. } => return CompactionWriteResult { error: "could not allocate a compaction checkpoint id" },
     }
     // Plan against the live body after any active checkpoint. The checkpoint
@@ -415,6 +422,10 @@ When you need an exact quote, error message, or file body from before this check
     message.provider = selection.provider.clone()
     let checkpoint_prompt_tokens = if cut.found { compaction.tokens(checkpoint) + cut.kept_tokens + overhead_tokens } else { 0u64 }
     message.metadata_json = if options.preview { r#"{"crush_compaction_preview":true,"format":"blood-bootstrap-v1"}"# } else { r#"{"crush_compaction_checkpoint":true,"format":"blood-bootstrap-v1"}"# }
+    message.metadata_json = message.metadata_json[..message.metadata_json.len() - 1u64].clone()
+    message.metadata_json.push(",\"finished_at\":")
+    message.metadata_json.push_i64(session.now_unix_ms() / 1000i64)
+    message.metadata_json.push("}")
     if cut.found && !cut.message_id.is_empty() {
         message.metadata_json = message.metadata_json[..message.metadata_json.len() - 1u64].clone()
         message.metadata_json.push(",\"cut_message_id\":\"")
@@ -2280,18 +2291,14 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
         if initial_session.is_empty() && parsed.continue_recent {
             let store = session.Store.at(sessions_root(parsed.data_dir))
             let maybe_latest: Option<str> = try {
-                .Some(most_recent_session_id(store)?)
+                if session.last_upstream_session_store(store)? is .Some(row) {
+                    .Some(row.id.clone())
+                } else {
+                    .None
+                }
             } catch {
                 std.sys.IoError { .. } => {
                     print_err("crush: warning: could not inspect sessions")
-                    .None
-                },
-                std.Malformed { .. } => {
-                    print_err("crush: warning: a session id is malformed")
-                    .None
-                },
-                std.json.Bad { .. } => {
-                    print_err("crush: warning: a session contains invalid JSON")
                     .None
                 },
             }

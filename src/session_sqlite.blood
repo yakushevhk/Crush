@@ -99,7 +99,7 @@ priv fn load_legacy_sessions(store: Store) -> Vec<LegacySessionRows> needs { std
     rows
 }
 
-priv fn write_legacy_sessions(rows: Vec<LegacySessionRows>) needs { sql.Db } fails { sql.Error } {
+priv fn write_legacy_sessions(rows: Vec<LegacySessionRows>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     sql.tx_write(|mut tx: sql.Tx| -> () {
         provide { sql.InTx(tx.id()) } {
             for row in rows {
@@ -128,7 +128,7 @@ priv fn write_legacy_sessions(rows: Vec<LegacySessionRows>) needs { sql.Db } fai
 /// deliberately lossless with respect to the journal: files remain in place,
 /// and the import is only a compatibility mirror until SQL-backed service
 /// reads replace the bootstrap store.
-priv fn import_legacy_jsonl(store: Store) needs { std.sys.Fs, sql.Db } fails { std.sys.IoError } {
+priv fn import_legacy_jsonl(store: Store) needs { std.sys.Fs, std.sys.Clock, sql.Db } fails { std.sys.IoError } {
     let count = try {
         sql"SELECT count(*) FROM sessions".scalar<i64>()?
     } catch {
@@ -179,13 +179,14 @@ pub struct SqlMessageRead {
     pub provider: Option<str>,
     pub parts: str,
     pub is_summary_message: i64,
+    pub finished_at: Option<i64>,
 }
 
 /// Read a session's messages in the upstream sqlc ordering. created_at has
 /// one-second resolution in the upstream schema, so exact ties inherit the
 /// database's ordering behavior rather than a fabricated timestamp.
 pub fn list_upstream_messages_sql(session_id: str) -> Vec<SqlMessageRead> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT id, role, created_at, model, provider, parts, is_summary_message FROM messages WHERE session_id = $session_id ORDER BY created_at ASC".query_as<SqlMessageRead>()?
+    sql"SELECT id, role, created_at, model, provider, parts, is_summary_message, finished_at FROM messages WHERE session_id = $session_id ORDER BY created_at ASC".query_as<SqlMessageRead>()?
 }
 
 pub fn list_upstream_messages_store(store: Store, session_id: str) -> Vec<SqlMessageRead> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
@@ -227,6 +228,7 @@ pub fn sql_message_to_legacy(session_id: str, row: SqlMessageRead) -> Message fa
     let root = human_message_root(row)?
     let tool_calls: Vec<provider.ChatToolCall> = []
     let cancelled = false
+    let turn_end = false
     let hidden = false
     for index in 0..root.len() {
         let part = root.at(index) ?? std.json.Value.Null
@@ -250,12 +252,14 @@ pub fn sql_message_to_legacy(session_id: str, row: SqlMessageRead) -> Message fa
             message.metadata_json = show_json_text(data, "metadata")
             message.tool_is_error = show_json_bool_field(data, "is_error")
             message.tool_finished_unix_ms = show_json_u64(data, "finished_at_ms").to_i64()
-        } else if part_type == "finish" && show_json_text(data, "reason") == "canceled" {
-            cancelled = true
+        } else if part_type == "finish" {
+            let reason = show_json_text(data, "reason")
+            if reason == "canceled" { cancelled = true }
+            if reason == "end_turn" { turn_end = true }
         }
     }
-    if message.role == Role.Assistant && (tool_calls.len() > 0u64 || cancelled) {
-        message.metadata_json = std.json.encode(AssistantPartsMetadata { tool_calls, cancelled })
+    if message.role == Role.Assistant && (tool_calls.len() > 0u64 || cancelled || turn_end) {
+        message.metadata_json = std.json.encode(AssistantPartsMetadata { tool_calls, cancelled, turn_end })
     } else if hidden {
         message.metadata_json = r#"{"crush_hidden_user_message":true}"#
     }
@@ -313,11 +317,23 @@ pub fn open_upstream_session_row_store(store: Store, row: SqlSession) -> Opened 
     if !active_summary.is_empty() {
         for message in mut messages {
             if message.id == active_summary {
-                message.role = Role.User
+                // Keep the stored/transitional role for renderers. The
+                // provider-view conversion already special-cases checkpoint
+                // metadata and sends it as the user turn, as upstream does.
                 let metadata = r#"{"crush_compaction_checkpoint":true,"format":"blood-bootstrap-v1""#
                 if row.summary_cut_message_id is .Some(cut) && !cut.is_empty() {
                     metadata.push(",\"cut_message_id\":")
                     metadata.push(json_text_field(cut))
+                }
+                let finished_unix: i64 = 0
+                for sql_row in sql_rows {
+                    if sql_row.id == active_summary && sql_row.finished_at is .Some(finished) {
+                        finished_unix = finished
+                    }
+                }
+                if finished_unix > 0 {
+                    metadata.push(",\"finished_at\":")
+                    metadata.push_i64(finished_unix)
                 }
                 metadata.push("}")
                 message.metadata_json = metadata
@@ -645,18 +661,26 @@ pub fn bootstrap_text_parts(content: str) -> str {
 
 /// Mirror one current bootstrap message row. Empty provider/model values are
 /// SQL NULL, matching sqlc's nullable fields in the upstream service.
-pub fn mirror_message_sql(message: Message) needs { sql.Db } fails { sql.Error } {
+pub fn mirror_message_sql(message: Message) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let id = message.id.clone()
     let session_id = message.session_id.clone()
     let role = role_name(message.role)
-    let parts = upstream_parts(message)
     let model = if message.role == Role.Assistant { message.model.clone() } else { "" }
     let model_name: Option<str> = if message.role == Role.Assistant && !message.model.is_empty() { .Some(message.model.clone()) } else { .None }
     let provider: Option<str> = if message.role == Role.Assistant && !message.provider.is_empty() { .Some(message.provider.clone()) } else { .None }
     let is_summary = is_compaction_checkpoint(message)
     let created_at = unix_seconds(message.created_unix_ms)
-    let updated_at = created_at
-    let finished_at: Option<i64> = if message.role == Role.Assistant { .Some(unix_seconds(message.created_unix_ms)) } else { .None }
+    let finished_unix = if message.role == Role.Assistant {
+        // Summary rows are created before the summarization stream starts and
+        // finish when the checkpoint is appended; ordinary assistant rows are
+        // already created at completion in the transitional journal.
+        if is_summary { unix_seconds(now_unix_ms()) } else { unix_seconds(message.created_unix_ms) }
+    } else {
+        0
+    }
+    let updated_at = if finished_unix > 0 { finished_unix } else { created_at }
+    let finished_at: Option<i64> = if finished_unix > 0 { .Some(finished_unix) } else { .None }
+    let parts = upstream_parts_with_finish(message, finished_unix)
     let changed = sql"UPDATE messages SET session_id = $session_id, role = $role, parts = $parts, model = $model, model_name = $model_name, provider = $provider, is_summary_message = $is_summary, updated_at = $updated_at, finished_at = $finished_at WHERE id = $id".exec()?
     if changed == 0 {
         let _ = sql"INSERT INTO messages (id, session_id, role, parts, model, model_name, provider, is_summary_message, created_at, updated_at, finished_at) VALUES ($id, $session_id, $role, $parts, $model, $model_name, $provider, $is_summary, $created_at, $updated_at, $finished_at)".exec()?
@@ -698,6 +722,7 @@ pub fn delete_session_sql(id: str) needs { sql.Db } fails { sql.Error } {
 pub struct AssistantPartsMetadata {
     pub tool_calls: Vec<provider.ChatToolCall> = [],
     pub cancelled: bool = false,
+    pub turn_end: bool = false,
 }
 
 priv fn push_part(mut out: str, part: str, mut first: bool) {
@@ -764,6 +789,10 @@ priv fn tool_result_part(message: Message) -> str {
 /// commands, subagent reports, precise per-call start times, and streamed
 /// partial-update states remain explicit parity gaps.
 pub fn upstream_parts(message: Message) -> str {
+    upstream_parts_with_finish(message, 0)
+}
+
+priv fn upstream_parts_with_finish(message: Message, finish_unix: i64) -> str {
     let out = "["
     let first = true
     if message.role == Role.Tool && !message.tool_call_id.is_empty() {
@@ -776,7 +805,7 @@ pub fn upstream_parts(message: Message) -> str {
             push_part(mut out, tool_call_part(call, message.created_unix_ms), mut first)
         }
         let reason = if metadata.cancelled { "canceled" } else if metadata.tool_calls.len() > 0u64 { "tool_use" } else { "end_turn" }
-        push_part(mut out, finish_part(reason, unix_seconds(message.created_unix_ms)), mut first)
+        push_part(mut out, finish_part(reason, if finish_unix > 0 { finish_unix } else { unix_seconds(message.created_unix_ms) }), mut first)
     } else {
         push_part(mut out, text_part(message.content), mut first)
         push_part(mut out, finish_part("stop", 0), mut first)

@@ -1023,6 +1023,9 @@ priv fn transcript_visual_line_rows(line: str, width: u64) -> u64 {
     if width == 0u64 { return 1u64 }
     if line.is_empty() { return 1u64 }
     if line.starts_with("> ") { return 2u64 }
+    if line.starts_with("┃COMPACTNOTE┃") {
+        return wrap_path_note_text(line["┃COMPACTNOTE┃".len()..line.len()].clone(), width).len()
+    }
     if line.starts_with("┃") || line.starts_with("@@") || line.starts_with("- ") || line.starts_with("#") || line.starts_with("```") { return 1u64 }
     let plain = inline_plain_text(line)
     if plain.len() <= width { return 1u64 }
@@ -4095,20 +4098,20 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             let dash_total = if width > scissors.len() { width - scissors.len() } else { 0u64 }
             let left = dash_total / 2u64
             v.span("  ", tui.Style {})
-            v.span(repeat_piece("-", left), ansi_style(237u8))
+            v.span(repeat_piece("-", left), ansi_style(59u8))
             v.span(scissors, ansi_style(59u8))
-            v.span(repeat_piece("-", dash_total - left), ansi_style(237u8))
+            v.span(repeat_piece("-", dash_total - left), ansi_style(59u8))
         }
     } else if line.starts_with("┃COMPACTHEAD┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span("  ", tui.Style {})
-            v.span(line[17u64..line.len()], tui.Style { foreground: ansi256(255u8), bold: true })
+            v.span(line[17u64..line.len()], tui.Style { foreground: ansi256(39u8), bold: true })
         }
     } else if line.starts_with("┃COMPACTNOTE┃") {
         for wrapped in wrap_path_note_text(line[17u64..line.len()].clone(), wrap_width) {
             v.rich(tui.TextOptions { width: .Fill }) { mut v =>
                 v.span("  ", tui.Style {})
-                v.span(wrapped, ansi_style(59u8))
+                v.span(wrapped, ansi_style(102u8))
             }
         }
     } else if line.starts_with("┃COMPACTERRHEAD┃") {
@@ -11074,8 +11077,12 @@ priv fn compaction_card_note(content: str) -> str {
 priv fn tui_compaction_preview_pending(data_dir: str, session_id: str) -> bool needs { std.sys.Fs } {
     if session_id.is_empty() { return false }
     try {
-        let store = tui_session_store(data_dir)
-        let messages = session.load_messages(store, session_id)?
+        // Upstream pending previews are in-memory runtime state and are not
+        // reconstructed after a process restart. The transitional JSONL cache
+        // is therefore the correct compatibility source here; SQL-only reopen
+        // intentionally treats inactive summary rows as abandoned rather than
+        // reviving them as pending previews.
+        let messages = session.load_messages(tui_session_store(data_dir), session_id)?
         for message in messages {
             if message.metadata_json.contains("\"crush_compaction_preview\":true") { return true }
         }
@@ -11087,10 +11094,10 @@ priv fn tui_compaction_preview_pending(data_dir: str, session_id: str) -> bool n
     }
 }
 
-priv fn tui_compaction_checkpoint_present(data_dir: str, session_id: str) -> bool needs { std.sys.Fs } {
+priv fn tui_compaction_checkpoint_present(data_dir: str, session_id: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     if session_id.is_empty() { return false }
     try {
-        let messages = session.load_messages(tui_session_store(data_dir), session_id)?
+        let messages = tui_open_session_transcript(data_dir, session_id)?.messages
         for message in messages {
             if message.metadata_json.contains("\"crush_compaction_checkpoint\":true") { return true }
         }
@@ -11441,12 +11448,52 @@ priv fn push_job_report_card_lines(mut lines: Vec<str>, report: ParsedJobReport)
     lines.push("")
 }
 
-priv fn tui_transcript_lines(data_dir: str, id: str, custom_tools: Vec<config.NamedCustomTool>) -> Vec<str> needs { std.sys.Fs } {
+priv fn transcript_checkpoint_finished_unix_ms(message: session.Message) -> i64 {
+    let finished = session.compaction_metadata(message).finished_at
+    if finished > 0u64 { return finished.to_i64() * 1000i64 }
+    message.created_unix_ms
+}
+
+priv fn transcript_checkpoint_hhmm(message: session.Message) -> str {
+    transcript_message_hhmm(transcript_checkpoint_finished_unix_ms(message))
+}
+
+priv fn transcript_checkpoint_duration(messages: Vec<session.Message>, assistant_index: u64) -> str {
+    if assistant_index >= messages.len() { return "0s" }
+    let assistant = messages[assistant_index]
+    let finished = transcript_checkpoint_finished_unix_ms(assistant) / 1000i64
+    let scan = assistant_index
+    while scan > 0u64 {
+        scan -= 1u64
+        if messages[scan].role == session.Role.User {
+            let started = messages[scan].created_unix_ms / 1000i64
+            if finished >= started {
+                return format_go_duration_seconds((finished - started).to_u64())
+            }
+            return "0s"
+        }
+    }
+    "0s"
+}
+
+priv fn tui_open_session_transcript(data_dir: str, id: str) -> session.Opened needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let store = tui_session_store(data_dir)
+    if session.get_upstream_session_store(store, id)? is .Some(sql_row) {
+        // SQLite is authoritative for reopened interactive transcripts. The
+        // inverse row conversion preserves the simple structured
+        // text/tool/checkpoint shapes Blood writes; JSONL remains only the
+        // legacy fallback for pre-SQL stores.
+        return session.open_upstream_session_row_store(store, sql_row)?
+    }
+    session.Opened { meta: session.load_meta(store, id)?, messages: session.load_messages(store, id)? }
+}
+
+priv fn tui_transcript_lines(data_dir: str, id: str, custom_tools: Vec<config.NamedCustomTool>) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let lines: Vec<str> = []
     try {
-        let store = tui_session_store(data_dir)
-        let session_meta = session.load_meta(store, id)?
-        let messages = session.load_messages(store, id)?
+        let opened = tui_open_session_transcript(data_dir, id)?
+        let session_meta = opened.meta
+        let messages = opened.messages
         let last_assistant_index = messages.len()
         let scan = messages.len()
         while scan > 0u64 {
@@ -11458,12 +11505,33 @@ priv fn tui_transcript_lines(data_dir: str, id: str, custom_tools: Vec<config.Na
         }
         let message_index: u64 = 0
         for msg in messages {
-            if msg.role == session.Role.User {
+            if session.is_compaction_checkpoint(msg) || session.is_compaction_preview(msg) {
+                lines.push("┃COMPACTSCI┃")
+                lines.push("")
+                lines.push(if session.is_compaction_preview(msg) { "┃COMPACTHEAD┃Session Summary Preview" } else { "┃COMPACTHEAD┃Session Summary" })
+                let body = compaction_card_body(msg.content)
+                if !body.is_empty() {
+                    lines.push("")
+                    for line in body.lines() { lines.push(line.clone()) }
+                }
+                let note = compaction_card_note(msg.content)
+                if !note.is_empty() {
+                    lines.push("")
+                    for note_line in note.lines() { lines.push("┃COMPACTNOTE┃$note_line") }
+                }
+                lines.push("")
+                lines.push("┃META┃${if msg.model.is_empty() { "unknown" } else { msg.model.clone() }}┃${if msg.provider.is_empty() { "unknown" } else { msg.provider.clone() }}┃${transcript_checkpoint_duration(messages, message_index)}┃${transcript_checkpoint_hhmm(msg)}")
+                lines.push("")
+            } else if msg.role == session.Role.User {
                 if parse_job_report_prompt(msg.content) is .Some(report) {
                     push_job_report_card_lines(mut lines, report)
+                    message_index += 1u64
                     continue
                 }
-                if msg.metadata_json.contains("crush_hidden_user_message") { continue }
+                if msg.metadata_json.contains("crush_hidden_user_message") {
+                    message_index += 1u64
+                    continue
+                }
                 let first = true
                 for line in msg.content.lines() {
                     lines.push(if first { "┃USER┃$line" } else { line.clone() })
@@ -11522,7 +11590,7 @@ priv fn tui_transcript_lines(data_dir: str, id: str, custom_tools: Vec<config.Na
                     for note_line in note.lines() { lines.push("┃COMPACTNOTE┃$note_line") }
                 }
                 lines.push("")
-                lines.push("┃META┃${if msg.model.is_empty() { "unknown" } else { msg.model.clone() }}┃${if msg.provider.is_empty() { "unknown" } else { msg.provider.clone() }}┃0s┃${transcript_message_hhmm(msg.created_unix_ms)}")
+                lines.push("┃META┃${if msg.model.is_empty() { "unknown" } else { msg.model.clone() }}┃${if msg.provider.is_empty() { "unknown" } else { msg.provider.clone() }}┃${transcript_checkpoint_duration(messages, message_index)}┃${transcript_checkpoint_hhmm(msg)}")
                 lines.push("")
             }
             message_index += 1u64
@@ -14742,7 +14810,12 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         state.compact_preview_focused = state.compact_preview_pending
         state.has_checkpoint = tui_compaction_checkpoint_present(state.data_dir, state.session)
         let _restored_meta_loaded = try {
-            let meta = session.load_meta(tui_session_store(state.data_dir), state.session)?
+            let store = tui_session_store(state.data_dir)
+            let meta = if session.get_upstream_session_store(store, state.session)? is .Some(sql_row) {
+                session.sql_session_to_legacy_meta(sql_row)
+            } else {
+                session.load_meta(store, state.session)?
+            }
             state.session_title = meta.title.clone()
             state.prompt_tokens = meta.prompt_tokens
             state.completion_tokens = meta.completion_tokens
