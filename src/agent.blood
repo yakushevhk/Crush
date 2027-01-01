@@ -23,6 +23,9 @@ pub struct AssistantMetadata {
     pub cost: f64 = 0.0,
     pub turn_end: bool = false,
     pub cancelled: bool = false,
+    /// Upstream-mapped terminal finish reason for abnormal provider stops.
+    /// Empty preserves the derived end_turn/tool_use/canceled behavior.
+    pub finish_reason: str = "",
 }
 
 /// One model-visible transcript event suitable for session persistence.
@@ -255,6 +258,13 @@ priv fn live_current_assistant(input: view RunInput, fallback: session.Message) 
 /// synthetic cancelled tool-result row, and the assistant row receives the
 /// canceled finish marker. The synthetic rows are what the model would read
 /// on a later resume, not merely UI annotations.
+priv struct LiveSettlementUsage {
+    prompt_tokens: u64 = 0,
+    completion_tokens: u64 = 0,
+    total_tokens: u64 = 0,
+    cost: f64 = 0.0,
+}
+
 priv fn settle_cancelled_live_turn(input: view RunInput, fallback: session.Message, partial_content: str) -> Vec<TranscriptEvent> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let events: Vec<TranscriptEvent> = []
     if !live_sql_enabled(input) || fallback.id.is_empty() { return events }
@@ -306,6 +316,75 @@ priv fn settle_cancelled_live_turn(input: view RunInput, fallback: session.Messa
         }
     }
     events
+}
+
+/// Persist upstream settlement when the provider completes a stream with an
+/// abnormal error/unknown finish while a tool input is still unfinished. The
+/// final response may contain repaired-looking accumulated arguments, but
+/// upstream never fires OnToolCall for that abnormal finish; durable state
+/// keeps only the input-start shape, marks it finished during settlement, and
+/// adds the synthetic abandoned-call reply instead of executing the tool.
+priv fn settle_abnormal_finish_live_turn(input: view RunInput, fallback: session.Message, finish_reason: str, usage: LiveSettlementUsage) -> Vec<TranscriptEvent> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let events: Vec<TranscriptEvent> = []
+    if !live_sql_enabled(input) || fallback.id.is_empty() { return events }
+    let current = live_current_assistant(input, fallback)
+    if current.id.is_empty() { return events }
+    let metadata = std.json.decode<AssistantMetadata>(current.metadata_json) ?? AssistantMetadata {}
+    while metadata.tool_call_finished.len() < metadata.tool_calls.len() {
+        metadata.tool_call_finished.push(true)
+    }
+    for index in 0u64..metadata.tool_call_finished.len() {
+        metadata.tool_call_finished[index] = true
+    }
+    metadata.finish_reason = finish_reason.clone()
+    metadata.prompt_tokens = usage.prompt_tokens
+    metadata.completion_tokens = usage.completion_tokens
+    metadata.total_tokens = usage.total_tokens
+    metadata.cost = usage.cost
+    let finished_unix_ms = std.time.wall_ns() / 1_000_000
+    current.finished_unix_ms = finished_unix_ms
+    current.metadata_json = std.json.encode(metadata)
+    let _mirrored_abnormal_assistant = live_mirror_message(input, current)
+    events.push(TranscriptEvent {
+        role: session.Role.Assistant,
+        message_id: current.id.clone(),
+        created_unix_ms: current.created_unix_ms,
+        finished_unix_ms,
+        content: current.content.clone(),
+        metadata_json: current.metadata_json.clone(),
+    })
+    for call in metadata.tool_calls {
+        if (try session.make_message(input.session_id, session.Role.Tool, "the turn ended before the model finished writing this tool call, so the call was never run; retry the call if the result is still needed")) is .Ok(tool_message) {
+            tool_message.tool_call_id = call.id.clone()
+            tool_message.tool_name = call.function.name.clone()
+            tool_message.tool_is_error = true
+            tool_message.tool_finished_unix_ms = finished_unix_ms
+            let _mirrored_abandoned_tool = live_mirror_message(input, tool_message)
+            events.push(TranscriptEvent {
+                role: session.Role.Tool,
+                message_id: tool_message.id.clone(),
+                created_unix_ms: tool_message.created_unix_ms,
+                content: tool_message.content.clone(),
+                tool_call_id: tool_message.tool_call_id.clone(),
+                tool_name: tool_message.tool_name.clone(),
+                metadata_json: tool_message.metadata_json.clone(),
+                tool_finished_unix_ms: finished_unix_ms,
+                tool_is_error: true,
+            })
+        }
+    }
+    events
+}
+
+/// Map provider-specific terminal finish strings to upstream fantasy's
+/// normalized reasons. OpenAI-compatible unknown strings are abnormal unknown
+/// finishes, and DeepSeek's insufficient_system_resource maps to error.
+priv fn upstream_finish_reason(selection: view provider.Selection, reason: str) -> str {
+    if selection.provider_type == "anthropic" || reason.is_empty() { return reason.clone() }
+    if reason == "stop" || reason == "length" || reason == "content_filter" || reason == "tool_calls" { return reason.clone() }
+    if reason == "function_call" { return "tool_calls" }
+    if reason == "insufficient_system_resource" { return "error" }
+    "unknown"
 }
 
 priv fn live_stream_sql_consumer(stream_events: std.sync.Channel<agent_events.AgentEvent>, input: RunInput, assistant: session.Message) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
@@ -4173,8 +4252,20 @@ pub fn run_coder(mut input: RunInput, move history: Vec<provider.ChatMessage>, m
             return failure("provider returned no choices", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
         }
         let message = response.choices[0].message.clone()
+        let finish_reason = upstream_finish_reason(selection, response.choices[0].finish_reason)
+        if finish_reason == "error" || finish_reason == "unknown" {
+            let settlement_events = settle_abnormal_finish_live_turn(input, live_assistant, finish_reason, LiveSettlementUsage { prompt_tokens: response_prompt_tokens, completion_tokens: response_completion_tokens, total_tokens: response_total_tokens, cost: response_cost })
+            for settlement_event in settlement_events {
+                events.push(settlement_event.clone())
+            }
+            let abnormal_text = if message.content is .Some(content) { content.clone() } else { "" }
+            let stopped = success(abnormal_text, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens, streamed_output)
+            stopped.final_messages = messages.clone()
+            stopped.last_assistant_text = abnormal_text.clone()
+            return stopped
+        }
         repair_message_tool_calls(mut message, request_specs.clone())
-        if response.choices[0].finish_reason == "content_filter" {
+        if finish_reason == "content_filter" {
             if !refusal_retry_used {
                 refusal_retry_used = true
                 steps -= 1u64
@@ -4205,7 +4296,7 @@ pub fn run_coder(mut input: RunInput, move history: Vec<provider.ChatMessage>, m
             content: assistant_text.clone(),
             metadata_json: live_assistant.metadata_json.clone(),
         })
-        if response.choices[0].finish_reason == "length" {
+        if finish_reason == "length" {
             if input.depth == 0 {
                 if events.len() > 0u64 {
                     let event_index = events.len() - 1u64

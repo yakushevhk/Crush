@@ -236,6 +236,7 @@ pub fn sql_message_to_legacy(session_id: str, row: SqlMessageRead) -> Message fa
     let tool_call_finished: Vec<bool> = []
     let cancelled = false
     let turn_end = false
+    let finish_reason_override = ""
     let hidden = false
     for index in 0..root.len() {
         let part = root.at(index) ?? std.json.Value.Null
@@ -266,6 +267,7 @@ pub fn sql_message_to_legacy(session_id: str, row: SqlMessageRead) -> Message fa
             let reason = show_json_text(data, "reason")
             if reason == "canceled" { cancelled = true }
             if reason == "end_turn" { turn_end = true }
+            if reason != "canceled" && reason != "end_turn" && reason != "tool_use" && reason != "stop" { finish_reason_override = reason.clone() }
         }
     }
     if row.is_summary_message != 0 {
@@ -282,8 +284,8 @@ pub fn sql_message_to_legacy(session_id: str, row: SqlMessageRead) -> Message fa
             message.metadata_json.push_i64(finished)
         }
         message.metadata_json.push("}")
-    } else if message.role == Role.Assistant && (tool_calls.len() > 0u64 || cancelled || turn_end) {
-        message.metadata_json = std.json.encode(AssistantPartsMetadata { tool_calls, tool_call_started_unix_ms, tool_call_finished, cancelled, turn_end })
+    } else if message.role == Role.Assistant && (tool_calls.len() > 0u64 || cancelled || turn_end || !finish_reason_override.is_empty()) {
+        message.metadata_json = std.json.encode(AssistantPartsMetadata { tool_calls, tool_call_started_unix_ms, tool_call_finished, cancelled, turn_end, finish_reason: finish_reason_override.clone() })
     } else if hidden {
         message.metadata_json = r#"{"crush_hidden_user_message":true}"#
     }
@@ -837,6 +839,7 @@ pub struct AssistantPartsMetadata {
     pub tool_call_finished: Vec<bool> = [],
     pub cancelled: bool = false,
     pub turn_end: bool = false,
+    pub finish_reason: str = "",
 }
 
 priv fn push_part(mut out: str, part: str, mut first: bool) {
@@ -853,10 +856,16 @@ priv fn text_part(text: str) -> str {
 }
 
 priv fn finish_part(reason: str, time: i64) -> str {
-    finish_part_message(reason, time, if reason == "canceled" { "User canceled request" } else { "" })
+    if reason == "canceled" {
+        return finish_part_message_details(reason, time, "User canceled request", "")
+    }
+    if reason == "error" {
+        return finish_part_message_details(reason, time, "Provider stopped the response", "The provider ended this response before it was complete (finish_reason=error). Try again, or use a different model.")
+    }
+    finish_part_message_details(reason, time, "", "")
 }
 
-priv fn finish_part_message(reason: str, time: i64, message: str) -> str {
+priv fn finish_part_message_details(reason: str, time: i64, message: str, details: str) -> str {
     let part = r##"{"type":"finish","data":{"reason":"##
     part.push(json_text_field(reason))
     part.push(r##","time":"##)
@@ -864,6 +873,10 @@ priv fn finish_part_message(reason: str, time: i64, message: str) -> str {
     if !message.is_empty() {
         part.push(r##","message":"##)
         part.push(json_text_field(message))
+    }
+    if !details.is_empty() {
+        part.push(r##","details":"##)
+        part.push(json_text_field(details))
     }
     part.push("}}")
     part
@@ -943,7 +956,7 @@ priv fn upstream_parts_with_finish_inclusion(message: Message, finish_unix: i64,
             push_part(mut out, tool_call_part(call, started_unix_ms, call_finished), mut first)
             call_index += 1u64
         }
-        let reason = if metadata.cancelled { "canceled" } else if metadata.tool_calls.len() > 0u64 { "tool_use" } else { "end_turn" }
+        let reason = if !metadata.finish_reason.is_empty() { metadata.finish_reason.clone() } else if metadata.cancelled { "canceled" } else if metadata.tool_calls.len() > 0u64 { "tool_use" } else { "end_turn" }
         if include_finish { push_part(mut out, finish_part(reason, if finish_unix > 0 { finish_unix } else { unix_seconds(message.created_unix_ms) }), mut first) }
     } else {
         push_part(mut out, text_part(message.content), mut first)
