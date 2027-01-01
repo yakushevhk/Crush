@@ -263,8 +263,27 @@ pub fn active_view(messages: Vec<Message>) -> Vec<Message> {
 /// these fields transactionally later; the JSONL bootstrap derives them after
 /// writes instead.
 pub fn sync_meta(store: Store, id: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    let meta = load_meta(store, id)?
-    meta.message_count = load_messages(store, id)?.len()
+    let path = meta_path(store, id)?
+    let meta = if std.sys.Fs.exists(path)? {
+        load_meta(store, id)?
+    } else {
+        // SQL-only resume intentionally starts without the transitional JSONL
+        // metadata file. Rehydrate this compatibility copy from the upstream
+        // row, then count SQL rows below rather than trusting the partial
+        // journal recreated by subsequent appends.
+        let row = get_upstream_session_store(store, id)?
+        if row is .Some(sql_row) {
+            sql_session_to_legacy_meta(sql_row)
+        } else {
+            load_meta(store, id)?
+        }
+    }
+    let sql_count: Option<i64> = try { count_upstream_messages_store(store, id)? }
+    if sql_count is .Some(count) {
+        meta.message_count = count.to_u64()
+    } else {
+        meta.message_count = load_messages(store, id)?.len()
+    }
     meta.updated_unix_ms = now_unix_ms()
     let _ = save_meta(store, meta)?
 }

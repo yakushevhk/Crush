@@ -149,6 +149,9 @@ A skill's `<description>` only says when it applies; the procedure lives in its 
         out.push(input.skills_xml)
         out.push("\n<skills_usage>\nA skill's `<description>` only says when it applies; the procedure lives in its SKILL.md. When one matches the task, call the view tool with its `<location>` exactly as shown (`crush://` locations are internal; pass them verbatim) before doing the task, then follow it. Files it mentions sit next to SKILL.md.\n</skills_usage>")
     }
+    if input.project_context.is_empty() && input.global_context.is_empty() {
+        out.push("\n\n\n\n\n")
+    }
     if !input.project_context.is_empty() {
         out.push("\n\n\n\n# Project-Specific Context\nMake sure to follow the instructions in the context below.\n<project_context>\n")
         out.push(input.project_context)

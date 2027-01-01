@@ -199,6 +199,134 @@ pub fn list_upstream_messages_store(store: Store, session_id: str) -> Vec<SqlMes
     }
 }
 
+/// Convert one typed upstream SQL message row back into the transitional
+/// in-memory journal shape used by the agent/TUI. This is deliberately
+/// lossless for the structured text/tool-call/tool-result/finish shapes that
+/// Blood currently writes; reasoning signatures, attachments, shell-command
+/// rows and subagent-report replay are remaining typed-model gaps.
+pub fn sql_message_to_legacy(session_id: str, row: SqlMessageRead) -> Message fails { std.Malformed } {
+    let message = Message {
+        id: row.id.clone(),
+        session_id: session_id.clone(),
+        created_unix_ms: row.created_at * 1000,
+    }
+    if row.role == "system" {
+        message.role = Role.System
+    } else if row.role == "user" {
+        message.role = Role.User
+    } else if row.role == "assistant" {
+        message.role = Role.Assistant
+        if row.model is .Some(model) { message.model = model.clone() }
+        if row.provider is .Some(provider_name) { message.provider = provider_name.clone() }
+    } else if row.role == "tool" {
+        message.role = Role.Tool
+    } else {
+        fail std.Malformed { at: 0 }
+    }
+    let root = human_message_root(row)?
+    let tool_calls: Vec<provider.ChatToolCall> = []
+    let cancelled = false
+    let hidden = false
+    for index in 0..root.len() {
+        let part = root.at(index) ?? std.json.Value.Null
+        let part_type = show_json_text(part, "type")
+        let data = show_json_child(part, "data") ?? std.json.Value.Null
+        if part_type == "text" {
+            if message.content.is_empty() { message.content = show_json_text(data, "text") }
+            if show_json_bool_field(data, "hidden") { hidden = true }
+        } else if part_type == "tool_call" {
+            tool_calls.push(provider.ChatToolCall {
+                id: show_json_text(data, "id"),
+                function: provider.ToolCallFunction {
+                    name: show_json_text(data, "name"),
+                    arguments: show_json_text(data, "input"),
+                },
+            })
+        } else if part_type == "tool_result" {
+            message.tool_call_id = show_json_text(data, "tool_call_id")
+            message.tool_name = show_json_text(data, "name")
+            message.content = show_json_text(data, "content")
+            message.metadata_json = show_json_text(data, "metadata")
+            message.tool_is_error = show_json_bool_field(data, "is_error")
+            message.tool_finished_unix_ms = show_json_u64(data, "finished_at_ms").to_i64()
+        } else if part_type == "finish" && show_json_text(data, "reason") == "canceled" {
+            cancelled = true
+        }
+    }
+    if message.role == Role.Assistant && (tool_calls.len() > 0u64 || cancelled) {
+        message.metadata_json = std.json.encode(AssistantPartsMetadata { tool_calls, cancelled })
+    } else if hidden {
+        message.metadata_json = r#"{"crush_hidden_user_message":true}"#
+    }
+    message
+}
+
+/// Rebuild the transitional in-memory journal from upstream SQL rows. The
+/// upstream database is authoritative in this path; no JSONL files are read.
+pub fn sql_messages_to_legacy(session_id: str, rows: Vec<SqlMessageRead>) -> Vec<Message> fails { std.Malformed } {
+    let messages: Vec<Message> = []
+    for row in rows {
+        messages.push(sql_message_to_legacy(session_id, row)?)
+    }
+    messages
+}
+
+/// Convert upstream's SQL session metadata into the bootstrap metadata shape.
+/// Upstream has no cwd/model/total-token columns, so those bootstrap-only
+/// fields intentionally remain empty or derived rather than fabricated.
+pub fn sql_session_to_legacy_meta(row: SqlSession) -> Meta {
+    Meta {
+        id: row.id.clone(),
+        title: row.title.clone(),
+        created_unix_ms: row.created_at * 1000,
+        updated_unix_ms: row.updated_at * 1000,
+        message_count: row.message_count.to_u64(),
+        prompt_tokens: row.prompt_tokens.to_u64(),
+        completion_tokens: row.completion_tokens.to_u64(),
+        total_tokens: (row.prompt_tokens + row.completion_tokens).to_u64(),
+        cost: row.cost,
+    }
+}
+
+/// Open a session using only the upstream SQLite rows. This is the first
+/// authoritative-read slice for non-interactive resume; compaction metadata,
+/// rich replay parts, and process-wide service pooling remain open.
+pub fn open_upstream_session_row_store(store: Store, row: SqlSession) -> Opened needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed } {
+    let messages = sql_messages_to_legacy(row.id, list_upstream_messages_store(store, row.id)?)?
+    Opened { meta: sql_session_to_legacy_meta(row), messages }
+}
+
+/// Count one session's upstream SQL messages. This count is authoritative
+/// even while the transitional JSONL journal is absent or only partially
+/// recreated after a SQL-only resume.
+pub fn count_upstream_messages_sql(session_id: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM messages WHERE session_id = $session_id".scalar<i64>()?
+}
+
+pub fn count_upstream_messages_store(store: Store, session_id: str) -> i64 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            count_upstream_messages_sql(session_id)?
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
+pub fn get_upstream_session_store(store: Store, id: str) -> Option<SqlSession> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            get_upstream_session_sql(id)?
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
 /// Fetch one session by exact UUID-shaped storage ID. Upstream resolution
 /// deliberately tries this before public hash-prefix matching, including for
 /// child sessions that are hidden from ListSessions.

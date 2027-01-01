@@ -929,27 +929,35 @@ $arg_prompt" }
     let prior: Vec<session.Message> = []
     let resumed = false
     if requested_session.len() > 0 {
-        let resolved_session_input = resolve_session_input(store, requested_session)
-        if resolved_session_input is .Some(found_session) {
-            requested_session = found_session.clone()
-        } else {
-            if emit_run_failure(bridge, "crush: could not resolve session $requested_session", started_ns) { return 1 }
-            return 1
+        let resolution = try { session.resolve_upstream_session_store(store, requested_session)? } catch {
+            std.sys.IoError { .. } => {
+                if emit_run_failure(bridge, "crush: could not resolve session $requested_session", started_ns) { return 1 }
+                print_err("crush: could not resolve session $requested_session")
+                return 1
+            },
         }
-        let opened = try { session.open(store, requested_session)? } catch {
+        let resolved_row: Option<session.SqlSession> = .None
+        match resolution {
+            .Ok(row) => {
+                resolved_row = .Some(row)
+            }
+            .Err(resolve_error) => {
+                if emit_run_failure(bridge, "crush: $resolve_error", started_ns) { return 1 }
+                print_err("crush: $resolve_error")
+                return 1
+            }
+        }
+        let row = resolved_row ?? session.SqlSession { id: "", parent_session_id: .None, title: "", message_count: 0, prompt_tokens: 0, completion_tokens: 0, cost: 0.0, updated_at: 0, created_at: 0, summary_message_id: .None, todos: .None, channel: .None, summary_cut_message_id: .None, prev_summary_message_id: .None, prev_summary_cut_message_id: .None }
+        requested_session = row.id.clone()
+        let opened = try { session.open_upstream_session_row_store(store, row)? } catch {
             std.sys.IoError { .. } => {
                 if emit_run_failure(bridge, "crush: could not read session $requested_session", started_ns) { return 1 }
                 print_err("crush: could not read session $requested_session")
                 return 1
             },
             std.Malformed { .. } => {
-                if emit_run_failure(bridge, "crush: session id is malformed", started_ns) { return 1 }
-                print_err("crush: session id is malformed")
-                return 1
-            },
-            std.json.Bad { .. } => {
-                if emit_run_failure(bridge, "crush: session $requested_session contains invalid JSON", started_ns) { return 1 }
-                print_err("crush: session $requested_session contains invalid JSON")
+                if emit_run_failure(bridge, "crush: session $requested_session contains malformed stored parts", started_ns) { return 1 }
+                print_err("crush: session $requested_session contains malformed stored parts")
                 return 1
             },
         }
@@ -958,40 +966,31 @@ $arg_prompt" }
         prior = opened.messages
         resumed = true
     } else if continue_recent {
-        let ids = try { session.list_ids(store)? } catch {
+        let last_row = try { session.last_upstream_session_store(store)? } catch {
             std.sys.IoError { .. } => {
                 if emit_run_failure(bridge, "crush: could not list sessions", started_ns) { return 1 }
                 print_err("crush: could not list sessions")
                 return 1
             },
         }
-        if ids.len() > 0 {
-            let id = try { most_recent_session_id(store)? } catch {
+        if last_row is .Some(row) {
+            requested_session = row.id.clone()
+            let opened = try { session.open_upstream_session_row_store(store, row)? } catch {
                 std.sys.IoError { .. } => {
-                    if emit_run_failure(bridge, "crush: could not inspect sessions", started_ns) { return 1 }
-                    print_err("crush: could not inspect sessions")
+                    if emit_run_failure(bridge, "crush: could not read session $requested_session", started_ns) { return 1 }
+                    print_err("crush: could not read session $requested_session")
                     return 1
                 },
                 std.Malformed { .. } => {
-                    if emit_run_failure(bridge, "crush: a session is malformed", started_ns) { return 1 }
-                    print_err("crush: a session is malformed")
-                    return 1
-                },
-                std.json.Bad { .. } => {
-                    if emit_run_failure(bridge, "crush: a session contains invalid JSON", started_ns) { return 1 }
-                    print_err("crush: a session contains invalid JSON")
+                    if emit_run_failure(bridge, "crush: session $requested_session contains malformed stored parts", started_ns) { return 1 }
+                    print_err("crush: session $requested_session contains malformed stored parts")
                     return 1
                 },
             }
-            if !id.is_empty() {
-                let maybe_opened: Option<session.Opened> = try { session.open(store, id)? }
-                if maybe_opened is .Some(opened) {
-                    session_id = id.clone()
-                    meta = opened.meta
-                    prior = opened.messages
-                    resumed = true
-                }
-            }
+            session_id = requested_session.clone()
+            meta = opened.meta
+            prior = opened.messages
+            resumed = true
         }
     }
     if options.compact_only {

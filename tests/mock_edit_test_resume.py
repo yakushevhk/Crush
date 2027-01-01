@@ -24,6 +24,7 @@ class MockProvider:
         self.errors = []
         self.ready = threading.Event()
         self.done = threading.Event()
+        self.expect_continue = os.environ.get("CRUSH_SQL_CONTINUE_RUN") == "1"
 
     def serve(self):
         outer = self
@@ -69,6 +70,9 @@ class MockProvider:
                             assert "fix the synthetic add function" in json.dumps(body)
                             assert "edit-test-complete" in json.dumps(body)
                             msg = {"role": "assistant", "content": "resume-complete"}
+                        elif count == 6 and outer.expect_continue:
+                            assert "resume-complete" in json.dumps(body)
+                            msg = {"role": "assistant", "content": "continue-complete"}
                         else:
                             raise AssertionError(f"unexpected agent request {count}")
                     if body.get("stream"):
@@ -88,7 +92,7 @@ class MockProvider:
                     self.send_header("content-length", str(len(raw)))
                     self.end_headers()
                     self.wfile.write(raw)
-                    if is_agent_turn and count == 5:
+                    if is_agent_turn and count == (6 if outer.expect_continue else 5):
                         outer.done.set()
                 except Exception as exc:
                     outer.errors.append(repr(exc))
@@ -237,8 +241,20 @@ def main():
             "models": {"large": {"provider": "local", "model": "synthetic-model"}},
         }))
         first = run(str(binary), project, data, config, ["fix the synthetic add function"])
+        if os.environ.get("CRUSH_SQL_ONLY_RESUME") == "1":
+            jsonl_sessions = data / "sessions"
+            if jsonl_sessions.exists():
+                jsonl_sessions.rename(data / "sessions-jsonl-moved-away")
         session_id, session_listing = discover_session_id(str(binary), project, data, config)
         second = run(str(binary), project, data, config, ["--session", session_id, "confirm the prior fix"]) if session_id else None
+        if os.environ.get("CRUSH_SQL_CONTINUE_RUN") == "1":
+            jsonl_sessions = data / "sessions"
+            if jsonl_sessions.exists():
+                moved = data / "sessions-jsonl-moved-before-continue"
+                if moved.exists():
+                    shutil.rmtree(moved)
+                jsonl_sessions.rename(moved)
+        third = run(str(binary), project, data, config, ["--continue", "confirm continuation"]) if os.environ.get("CRUSH_SQL_CONTINUE_RUN") == "1" else None
         thread.join(10)
         checks = {
             "first_exit_zero": first["returncode"] == 0,
@@ -247,7 +263,9 @@ def main():
             "one_session_created": bool(session_id),
             "resume_exit_zero": bool(second and second["returncode"] == 0),
             "resume_final_answer": bool(second and "resume-complete" in second["stdout"]),
-            "mock_saw_five_agent_requests": provider.agent_requests == 5,
+            "mock_saw_five_agent_requests": provider.agent_requests == (6 if provider.expect_continue else 5),
+            "continue_exit_zero": (third is None or third["returncode"] == 0),
+            "continue_final_answer": (third is None or "continue-complete" in third["stdout"]),
             "mock_errors_empty": not provider.errors,
         }
         report = {
@@ -255,9 +273,10 @@ def main():
             "binary": str(binary), "checks": checks,
             "passed": all(checks.values()),
             "raw": {
-                "first": first, "second": second,
+                "first": first, "second": second, "third": third,
                 "provider_request_count": len(provider.requests),
                 "provider_agent_request_count": provider.agent_requests,
+                "provider_requests": provider.requests,
                 "provider_message_roles": [[m.get("role") for m in q["body"].get("messages", [])] for q in provider.requests],
                 "provider_request_summaries": [{"stream": q["body"].get("stream"), "model": q["body"].get("model"), "message_count": len(q["body"].get("messages", [])), "last_messages": q["body"].get("messages", [])[-3:]} for q in provider.requests],
                 "provider_errors": provider.errors,
