@@ -4109,6 +4109,59 @@ priv fn truncate_job_list_command(text: str) -> str {
     out
 }
 
+
+/// Structured idle completion report for one finished background job. The
+/// prompt text is exactly what the model reads; label/output are kept
+/// separately so the fullscreen transcript can render the upstream report
+/// card instead of a user message.
+@derive(std.Eq, std.Show)
+pub struct JobReportData {
+    pub prompt: str = "",
+    pub label: str = "",
+    pub output: str = "",
+    pub failed: bool = false,
+}
+
+priv fn collapse_job_label(text: str) -> str {
+    let collapsed = collapse_ascii_whitespace(text)
+    if collapsed.len() <= 60u64 { return collapsed }
+    if collapsed.len() == 0u64 { return "" }
+    let out = collapsed[..59u64].clone()
+    out.push("…")
+    out
+}
+
+/// Build the upstream job-report content for a completed filesystem-backed
+/// job. Killed jobs intentionally produce no report, matching upstream's
+/// completion-callback suppression. This first filesystem implementation
+/// covers successful and ordinary nonzero exits; interrupted/detached edge
+/// classification remains part of the broader job lifecycle gap.
+pub fn finished_job_report(job_root: str, shell_id: str) -> Option<JobReportData> needs { std.sys.Fs } {
+    if shell_id.is_empty() || job_killed(job_root, shell_id) { return .None }
+    if job_marker_present(job_root, shell_id, "report_reading") || job_marker_present(job_root, shell_id, "report_claimed") { return .None }
+    let exit_code = job_exit_text(job_root, shell_id) ?? ""
+    if exit_code.is_empty() { return .None }
+    let meta = load_job_meta(job_root, shell_id) ?? BackgroundJobMeta {}
+    if meta.shell_id.is_empty() { return .None }
+    let output_text = formatted_job_result(job_root, shell_id, exit_code)
+    if output_text.is_empty() { output_text = "no output" }
+    let failed = exit_code != "0"
+    let duration = format_go_duration_ms(job_completed_unix_ms(job_root, shell_id, meta.started_unix_ms) - meta.started_unix_ms)
+    let outcome = if failed { "Failed" } else { "Completed" }
+    outcome.push(" after $duration")
+    let output = "Command: ${meta.command}
+$outcome
+
+$output_text"
+    let label = collapse_job_label(if meta.description.is_empty() { meta.command.clone() } else { meta.description.clone() })
+    let quoted_id = std.json.encode(shell_id)
+    let quoted_label = std.json.encode(label)
+    let prompt = "<job-report id=$quoted_id label=$quoted_label>
+$output
+</job-report>"
+    .Some(JobReportData { prompt, label, output, failed })
+}
+
 priv fn job_list_entry_json(meta: BackgroundJobMeta, running: bool, exit_code: i64) -> std.json.Value {
     let pairs: Vec<(str, std.json.Value)> = []
     pairs.push(("shell_id", std.json.Value.Str { value: meta.shell_id.clone() }))
@@ -4200,6 +4253,12 @@ priv fn job_output_metadata_json(meta: BackgroundJobMeta, done: bool) -> str {
     std.json.encode(permission_json_object(pairs))
 }
 
+priv fn job_marker_present(job_root: str, shell_id: str, name: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(std.path.join(job_dir(job_root, shell_id), name))? } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
 /// Read one background job's current output, optionally waiting for completion.
 /// Waiting republishes display-only live output with the same redaction,
 /// polling interval, combination, and 64KiB tail bounds as foreground bash.
@@ -4207,6 +4266,9 @@ priv fn background_job_output_with_progress(job_root: str, shell_id: str, wait_f
     defer agent_events.AgentBridge.release(move progress_bridge)
     if shell_id.is_empty() { return list_background_jobs(job_root) }
     if load_job_meta(job_root, shell_id) is .None { return err("background shell not found: $shell_id") }
+    let marker_dir = job_dir(job_root, shell_id)
+    let reading_marker = std.path.join(marker_dir, "report_reading")
+    let _ = try { std.sys.write_text(reading_marker, "1")?; true } catch { std.sys.IoError { .. } => false }
     let waited: u64 = 0
     let last_progress = ""
     while wait_for_finish && job_exit_text(job_root, shell_id).is_none() && waited < 120_000 {
@@ -4223,6 +4285,10 @@ priv fn background_job_output_with_progress(job_root: str, shell_id: str, wait_f
         waited += 100
     }
     let done_code: Option<str> = job_exit_text(job_root, shell_id)
+    if done_code.is_some() {
+        let _ = try { std.sys.write_text(std.path.join(marker_dir, "report_claimed"), "1")?; true } catch { std.sys.IoError { .. } => false }
+    }
+    let _ = try { std.sys.Fs.remove(reading_marker)?; true } catch { std.sys.IoError { .. } => false }
     if done_code.is_some() && load_job_meta(job_root, shell_id) is .Some(meta) {
         let _ = reap_detached_job_pid(meta.pid)
     }

@@ -52,6 +52,7 @@ pub enum TuiShellMsg {
     NestedToolStart { parent_id: str, id: str, name: str, arguments_json: str },
     NestedToolEnd { parent_id: str, id: str, name: str, content: str, is_error: bool, metadata_json: str },
     MCPPromptResult { text: str, error: str },
+    JobFinished { session_id: str, shell_id: str },
     Warning { text: str },
     AgentOutput { text: str, failed: bool, cancelled: bool, meta: bool = false, elapsed_seconds: u64 = 0, finished_hhmm: str = "", },
 }
@@ -184,6 +185,7 @@ priv struct TuiShellState {
     permission_arguments_json: str = "",
     inprocess: bool = false,
     agent_busy: bool = false,
+    pending_job_reports: Vec<str> = [],
     queued_prompts: Vec<str> = [],
     queue_expanded: bool = false,
     terminal_bg_enabled: bool = true,
@@ -3857,6 +3859,35 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span("  ", tui.Style {})
             v.span(line[20u64..line.len()], ansi_style(59u8))
+        }
+    } else if line.starts_with("┃JOBREPORT┃") {
+        let parts = line.split("┃")
+        let status = if parts.len() > 2u64 { parts[2].clone() } else { "done" }
+        let label = if parts.len() > 3u64 { parts[3].clone() } else { "" }
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("  ", tui.Style {})
+            if status == "error" { v.span("×", ansi_style(203u8)) } else { v.span("✓", ansi_style(49u8)) }
+            v.span(" ", tui.Style {})
+            v.span("Job Report", ansi_style(39u8))
+            v.span(" ", tui.Style {})
+            v.span("→", ansi_style(39u8))
+            v.span(" ", tui.Style {})
+            v.span(label, ansi_style(59u8))
+        }
+    } else if line.starts_with("┃JOBREPOUT┃") {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            let output = line[15u64..line.len()]
+            let wide_layout = terminal_width >= 120u16
+            let margin = if wide_layout { 42u16 } else { 10u16 }
+            let fitted_width = if terminal_width > margin { (terminal_width - margin).to_u64() } else { terminal_width.to_u64() }
+            let bg_width = if fitted_width > 116u64 { 116u64 } else { fitted_width }
+            let shown = truncate_display_cells(" $output", bg_width)
+            let output_style = tui.Style { foreground: ansi256(102u8), background: ansi256(236u8) }
+            let fill_style = tui.Style { background: ansi256(236u8) }
+            v.span("  ", tui.Style {})
+            v.span(shown, output_style)
+            let used = simple_display_width(shown)
+            if bg_width > used { v.span(repeat_piece(" ", bg_width - used), fill_style) }
         }
     } else if line.starts_with("┃TOOLINPUT┃") {
         let parts = line.split("┃")
@@ -7559,6 +7590,17 @@ priv fn tui_session_message_count(data_dir: str, session_id: str) -> u64 needs {
     }
 }
 
+
+priv fn tui_deliver_job_report(mut state: TuiShellState, shell_id: str, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> bool needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    if state.session.is_empty() || state.session == "-" { return false }
+    let job_root = std.path.join(std.path.join(state.data_dir, "jobs"), state.session)
+    if tools.finished_job_report(job_root, shell_id) is .Some(report) {
+        push_job_report_card_lines(mut state.lines, ParsedJobReport { label: report.label.clone(), output: report.output.clone(), failed: report.failed })
+        return tui_start_agent_prompt_ex(mut state, report.prompt, "", true, true, job_sink, anim_sink)
+    }
+    false
+}
+
 priv fn tui_start_agent_prompt(mut state: TuiShellState, prompt: str, instructions: str, compaction_preview: bool, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> bool needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
     tui_start_agent_prompt_ex(mut state, prompt, instructions, compaction_preview, false, job_sink, anim_sink)
 }
@@ -8404,6 +8446,14 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
             .Redraw
         },
+        .JobFinished { session_id, shell_id } => {
+            if session_id != state.session { return .None }
+            if state.agent_busy {
+                if !state.pending_job_reports.contains(shell_id) { state.pending_job_reports.push(shell_id.clone()) }
+                return .None
+            }
+            if tui_deliver_job_report(mut state, shell_id, job_sink, anim_sink) { .Redraw } else { .None }
+        },
         .Warning { text } => {
             append_output_lines(mut state, text)
             .Redraw
@@ -8536,6 +8586,10 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             if was_cancelled {
                 state.queued_prompts = []
                 state.queue_expanded = false
+                state.pending_job_reports = []
+            } else if state.pending_job_reports.len() > 0u64 {
+                let next_report = state.pending_job_reports.remove(0) ?? ""
+                let _ = tui_deliver_job_report(mut state, next_report, job_sink, anim_sink)
             } else if state.queued_prompts.len() > 0u64 {
                 let next = state.queued_prompts.remove(0) ?? ""
                 if tui_start_agent_prompt(mut state, next, "", true, job_sink, anim_sink) && state.queued_prompts.len() == 0u64 {
@@ -9741,6 +9795,51 @@ priv fn live_elapsed_since(started_ns: i64, now_ns: i64) -> str {
     format_live_duration_seconds(((now_ns / 1_000_000_000i64) - (started_ns / 1_000_000_000i64)).to_u64())
 }
 
+
+priv struct ParsedJobReport {
+    label: str = "",
+    output: str = "",
+    failed: bool = false,
+}
+
+/// Parse the simple upstream `<job-report id="..." label="...">` prompt
+/// shape back into display fields. Escaped attribute breadth is deliberately
+/// narrow here; generated reports currently use ordinary ASCII job labels.
+priv fn parse_job_report_prompt(content: str) -> Option<ParsedJobReport> {
+    if !content.starts_with("<job-report id=") { return .None }
+    if find_substr_from(content, " label=\"", 0u64) is .None { return .None }
+    let label_key = find_substr_from(content, " label=\"", 0u64) ?? 0u64
+    let label_start = label_key + " label=\"".len()
+    if find_substr_from(content, "\"", label_start) is .None { return .None }
+    let label_end = find_substr_from(content, "\"", label_start) ?? 0u64
+    if find_substr_from(content, "\n", label_end) is .None { return .None }
+    let output_start = (find_substr_from(content, "\n", label_end) ?? 0u64) + 1u64
+    let close_index: u64 = 0
+    let close_found = try {
+        close_index = content.rfind("\n</job-report>")?
+        true
+    } catch {
+        std.NotFound { .. } => false,
+    }
+    if !close_found || close_index < output_start { return .None }
+    let output = content[output_start..close_index].clone()
+    let failed = output.contains("\nFailed") || output.starts_with("Failed")
+    .Some(ParsedJobReport { label: content[label_start..label_end].clone(), output, failed })
+}
+
+priv fn push_job_report_card_lines(mut lines: Vec<str>, report: ParsedJobReport) {
+    lines.push("┃JOBREPORT┃${if report.failed { "error" } else { "done" }}┃${report.label}")
+    lines.push("")
+    for output_line in plain_tool_output_sentinel_lines(report.output, false) {
+        if output_line.starts_with("┃TOOLOUT┃") {
+            lines.push("┃JOBREPOUT┃${output_line[13u64..output_line.len()]}")
+        } else {
+            lines.push(output_line.clone())
+        }
+    }
+    lines.push("")
+}
+
 priv fn tui_transcript_lines(data_dir: str, id: str, custom_tools: Vec<config.NamedCustomTool>) -> Vec<str> needs { std.sys.Fs } {
     let lines: Vec<str> = []
     try {
@@ -9758,6 +9857,10 @@ priv fn tui_transcript_lines(data_dir: str, id: str, custom_tools: Vec<config.Na
         let message_index: u64 = 0
         for msg in messages {
             if msg.role == session.Role.User {
+                if parse_job_report_prompt(msg.content) is .Some(report) {
+                    push_job_report_card_lines(mut lines, report)
+                    continue
+                }
                 if msg.metadata_json.contains("crush_hidden_user_message") { continue }
                 let first = true
                 for line in msg.content.lines() {
@@ -10274,6 +10377,62 @@ priv fn tui_animation_control(sink: std.sync.Sink<bool>, running: bool) {
 
 priv fn tui_sync_animation_clock(state: TuiShellState, anim_sink: std.sync.Sink<bool>) {
     tui_animation_control(anim_sink, state.animation_active || state.api_key_state == 1u64 || state.notice_deadline_ns != 0u64)
+}
+
+
+priv fn completed_background_job_keys(data_dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let root = std.path.join(data_dir, "jobs")
+    if try { !std.sys.Fs.exists(root)? } catch { std.sys.IoError { .. } => true } { return [] }
+    let files: Vec<str> = []
+    let scan_failed = try {
+        tools.walk_files(root, ".", mut files, 0)?
+        false
+    } catch {
+        std.sys.IoError { .. } => true,
+        std.Malformed { .. } => true,
+    }
+    if scan_failed { return [] }
+    let keys: Vec<str> = []
+    for file in files {
+        if !file.ends_with("/exit_code") { continue }
+        keys.push(try { std.text.strip_suffix(file, "/exit_code")? } catch { std.NotFound { .. } => file.clone() })
+    }
+    keys
+}
+
+/// Poll filesystem-backed jobs for newly completed shells and wake the TUI.
+/// Upstream uses an in-process completion callback; polling is the smallest
+/// truthful bridge for the detached wrapper lifecycle. The initial snapshot
+/// prevents completed historical jobs from being reported again on startup.
+priv fn tui_job_report_watcher(data_dir: str, control: std.sync.Channel<bool>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Fs, std.sys.Clock, terminal.TermWakeSys } {
+    let out_sink = inbox.sink()
+    defer std.sync.Sink.release<TuiShellMsg>(move out_sink)
+    let known = completed_background_job_keys(data_dir)
+    let stopped = false
+    while !stopped {
+        match control.try_recv() {
+            .Ok(_) => stopped = true,
+            .Err(err) => {
+                if err == std.sync.TryRecvError.Closed { stopped = true }
+            },
+        }
+        if stopped { break }
+        std.sys.Clock.sleep(std.time.millis(100))
+        for key in completed_background_job_keys(data_dir) {
+            if known.contains(key) { continue }
+            known.push(key.clone())
+            if (try key.find("/")) is .Ok(slash) {
+                let session_id = key[..slash].clone()
+                let shell_id = key[slash + 1u64..key.len()].clone()
+                if std.sync.Sink.send<TuiShellMsg>(out_sink, .JobFinished { session_id, shell_id }) is .Err {
+                    stopped = true
+                    break
+                }
+                let _ = waker.wake()
+            }
+        }
+    }
+    0
 }
 
 priv fn tui_animation_clock(control: std.sync.Channel<bool>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Clock, terminal.TermWakeSys } {
@@ -12892,6 +13051,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         }
     }
     tui_load_prompt_history(mut state)
+    let job_report_data_dir = state.data_dir.clone()
     let jobs = std.sync.Channel.new<TuiAgentJob>(16)
     defer std.sync.Channel.release(jobs)
     let answers = std.sync.Channel.new<str>(16)
@@ -12905,6 +13065,8 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let anim_control = std.sync.Channel.new<bool>(16)
     defer std.sync.Channel.release(anim_control)
     let anim_sink = anim_control.sink()
+    let job_report_control = std.sync.Channel.new<bool>(2)
+    defer std.sync.Channel.release(job_report_control)
     let job_sink = jobs.sink()
     let answer_sink = answers.sink()
     let decision_sink = decisions.sink()
@@ -12914,6 +13076,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         let worker = fork { tui_agent_worker(jobs, answers, decisions, event_transfer, inbox, waker) }
         let forwarder = fork { agent_event_forwarder(agent_events_channel, inbox, waker) }
         let animator = fork { tui_animation_clock(anim_control, inbox, waker) }
+        let job_reports = fork { tui_job_report_watcher(job_report_data_dir, job_report_control, inbox, waker) }
         release_agent_sink_send(std.sync.Sink.send<std.sync.Sink<agent_events.AgentEvent>>(event_transfer_sink, move agent_event_sink))
         state.terminal_bg_query_sent = write_terminal_control("\u{1b}]11;?\u{1b}\\")
         let run_status = tui.run(
@@ -12932,6 +13095,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         std.sync.Channel.close(agent_events_channel)
         std.sync.Channel.close(event_transfer)
         std.sync.Channel.close(anim_control)
+        std.sync.Channel.close(job_report_control)
         std.sync.Channel.close(inbox)
         std.sync.Sink.release<TuiAgentJob>(move job_sink)
         std.sync.Sink.release<str>(move answer_sink)
@@ -12941,6 +13105,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         let _ = std.tasks.Task.join_ok<u8>(move worker)
         let _ = std.tasks.Task.join_ok<u8>(move forwarder)
         let _ = std.tasks.Task.join_ok<u8>(move animator)
+        let _ = std.tasks.Task.join_ok<u8>(move job_reports)
         run_status
     }
     event_transfer.close_drain(|move leftover: std.sync.Sink<agent_events.AgentEvent>| { std.sync.Sink.release<agent_events.AgentEvent>(move leftover) })
