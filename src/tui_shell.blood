@@ -128,6 +128,11 @@ priv struct TuiPermissionPromptData {
     arguments_json: str = "",
 }
 
+priv struct TuiHiddenStream {
+    session_id: str = "",
+    text: str = "",
+}
+
 priv struct TuiShellState {
     input: tui.TextInputState,
     lines: Vec<str> = [],
@@ -197,6 +202,7 @@ priv struct TuiShellState {
     permission_selected: u64 = 0,
     permission_worker_index: u64 = 0,
     queued_permission_prompts: Vec<TuiPermissionPromptData> = [],
+    hidden_streams: Vec<TuiHiddenStream> = [],
     permission_diff_scroll: u64 = 0,
     permission_diff_x_scroll: u64 = 0,
     permission_simple_scroll: u64 = 0,
@@ -7799,6 +7805,55 @@ priv fn tui_advance_permission_queue(mut state: TuiShellState) {
     tui_show_permission_prompt(mut state, next)
 }
 
+priv fn tui_hidden_stream_index(state: TuiShellState, session_id: str) -> u64 {
+    for index in 0u64..state.hidden_streams.len() {
+        if state.hidden_streams[index].session_id == session_id { return index }
+    }
+    state.hidden_streams.len()
+}
+
+priv fn tui_set_hidden_stream(mut state: TuiShellState, session_id: str, text: str) {
+    if session_id.is_empty() || session_id == "-" { return }
+    let index = tui_hidden_stream_index(state, session_id)
+    if index < state.hidden_streams.len() {
+        state.hidden_streams[index].text = text.clone()
+    } else {
+        state.hidden_streams.push(TuiHiddenStream { session_id: session_id.clone(), text: text.clone() })
+    }
+}
+
+priv fn tui_append_hidden_stream(mut state: TuiShellState, session_id: str, text: str) {
+    if session_id.is_empty() || session_id == "-" || text.is_empty() { return }
+    let index = tui_hidden_stream_index(state, session_id)
+    if index < state.hidden_streams.len() {
+        state.hidden_streams[index].text.push(text)
+    } else {
+        state.hidden_streams.push(TuiHiddenStream { session_id: session_id.clone(), text: text.clone() })
+    }
+}
+
+priv fn tui_clear_hidden_stream(mut state: TuiShellState, session_id: str) {
+    let index = tui_hidden_stream_index(state, session_id)
+    if index < state.hidden_streams.len() {
+        let _ = state.hidden_streams.remove(index) ?? TuiHiddenStream {}
+    }
+}
+
+priv fn tui_take_hidden_stream(mut state: TuiShellState, session_id: str) -> str {
+    let index = tui_hidden_stream_index(state, session_id)
+    if index < state.hidden_streams.len() {
+        let hidden = state.hidden_streams.remove(index) ?? TuiHiddenStream {}
+        return hidden.text.clone()
+    }
+    ""
+}
+
+priv fn tui_store_visible_stream(mut state: TuiShellState) {
+    if state.stream_open && !state.stream_raw.is_empty() {
+        tui_set_hidden_stream(mut state, state.session, state.stream_raw)
+    }
+}
+
 priv fn tui_remove_active_turn_session(mut state: TuiShellState, session_id: str) {
     for index in 0u64..state.active_turn_sessions.len() {
         if state.active_turn_sessions[index].session_id == session_id {
@@ -8627,7 +8682,10 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             if state.animation_active || state.tool_running { .Redraw } else { .None }
         },
         .AgentDelta { text } => {
-            if tui_event_is_hidden(state, event_session_id) { return .None }
+            if tui_event_is_hidden(state, event_session_id) {
+                tui_append_hidden_stream(mut state, event_session_id, strip_usage_sentinels(text))
+                return .None
+            }
             if compaction_in_progress(state) {
                 append_compaction_stream_text(mut state, strip_usage_sentinels(text))
             } else {
@@ -8636,7 +8694,10 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             .Redraw
         },
         .AgentStreamReset => {
-            if tui_event_is_hidden(state, event_session_id) { return .None }
+            if tui_event_is_hidden(state, event_session_id) {
+                tui_clear_hidden_stream(mut state, event_session_id)
+                return .None
+            }
             let was_stream_open = state.stream_open
             let had_animation = state.animation_active
             let prior_animation_label = state.animation_label.clone()
@@ -8939,6 +9000,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
         },
         .AgentOutput { text, failed, cancelled, meta, elapsed_seconds, finished_hhmm } => {
             if tui_event_is_hidden(state, event_session_id) {
+                tui_clear_hidden_stream(mut state, event_session_id)
                 tui_remove_active_turn_session(mut state, event_session_id)
                 tui_refresh_current_busy(mut state)
                 state.animation_active = state.agent_busy
@@ -9445,6 +9507,7 @@ priv fn tui_load_sessions_picker(mut state: TuiShellState) -> bool needs { std.s
 }
 
 priv fn tui_switch_to_session(mut state: TuiShellState, id: str, queued_prompts: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, anim_sink: std.sync.Sink<bool>) needs { std.sys.Fs, std.sys.Clock } {
+    tui_store_visible_stream(mut state)
     let _ = tui_abandon_pending_preview(mut state)
     state.queue_expanded = false
     state.session = id.clone()
@@ -9476,9 +9539,14 @@ priv fn tui_switch_to_session(mut state: TuiShellState, id: str, queued_prompts:
     tui_sync_animation_clock(state, anim_sink)
     tui_load_prompt_history(mut state)
     tui_refresh_visible_model(mut state)
+    let hidden_stream = tui_take_hidden_stream(mut state, id)
+    if !hidden_stream.is_empty() {
+        append_stream_text(mut state, hidden_stream)
+    }
 }
 
 priv fn tui_new_session(mut state: TuiShellState) needs { std.sys.Fs, std.sys.Clock } {
+    tui_store_visible_stream(mut state)
     let _ = tui_abandon_pending_preview(mut state)
     state.queued_prompts = []
     state.queued_prompt_ids = []

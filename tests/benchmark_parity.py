@@ -343,6 +343,20 @@ class BenchHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
                 return
+            if text.startswith("hiddenstream"):
+                self.send_headers()
+                self.write(base.sse_chunk({"role": "assistant"}))
+                self.write(base.sse_chunk({"content": "hidden-alpha-one "}))
+                time.sleep(1.5)
+                self.write(base.sse_chunk({"content": "hidden-alpha-two "}))
+                time.sleep(2.5)
+                self.write(base.sse_chunk({"content": "hidden-alpha-three "}))
+                time.sleep(1.5)
+                self.write(base.sse_chunk({"content": "hidden-alpha-final"}))
+                self.write(base.sse_chunk({}, "stop"))
+                self.write(base.sse_chunk({}, usage={"prompt_tokens": 4, "completion_tokens": 8, "total_tokens": 12}))
+                self.write("data: [DONE]\n\n")
+                return
             if text.startswith("stream"):
                 index = text.strip().replace("stream", "") or "0"
                 self.send_headers()
