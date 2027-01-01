@@ -27,6 +27,7 @@ pub struct Message {
     pub metadata_json: str = "",
     pub tool_started_unix_ms: i64 = 0,
     pub tool_finished_unix_ms: i64 = 0,
+    pub tool_is_error: bool = false,
 }
 
 /// Session metadata stored beside the message journal.

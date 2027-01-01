@@ -7,7 +7,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import benchmark_parity as bp
 import tui_runtime_block_wire as runtime
 from tui_main_editor_cursor import cursor_state, capture_sgr, compare_rows
-from cell_sgr_compare import parse_cells
+from cell_sgr_compare import parse_cells, canonical_cell
 
 UPSTREAM_SHA = runtime.UPSTREAM_SHA
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
@@ -99,13 +99,46 @@ def run_submit(binary, side, project, root, out_dir, case, pasted):
         subprocess.run(['tmux','kill-session','-t',session],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 
 
-def compare_rowsets(comparisons, reports, prefix, up_rows, blood_rows):
+def chip_order_key(cells):
+    cells=[canonical_cell(cell) for cell in cells]
+    icons=[i for i,(ch,_) in enumerate(cells) if ch in ('■','≡')]
+    if len(icons)<2:
+        return ('plain',cells)
+    blocks=[]
+    boundaries=[]
+    for icon in icons:
+        start=max(0,icon-1)
+        end=icon
+        while end+1<len(cells) and cells[end+1][1].get('bg') in (49,102):
+            end+=1
+        blocks.append((start,end,cells[start:end+1]))
+    pieces=[]
+    for start,end,block in blocks:
+        pieces.append((end+1, ''.join(ch for ch,_ in block), block))
+    ordered=sorted((text,block) for _,text,block in pieces)
+    prefix=cells[:blocks[0][0]]
+    suffix=cells[blocks[-1][1]+1:]
+    gaps=[]
+    for index in range(len(blocks)-1):
+        gaps.append(cells[blocks[index][1]+1:blocks[index+1][0]])
+    return ('chips',prefix,tuple((text,tuple(block)) for text,block in ordered),tuple(tuple(gap) for gap in gaps),suffix)
+
+
+def compare_rowsets(comparisons, reports, prefix, up_rows, blood_rows, normalize_chip_order=False):
     for i,(up,blood) in enumerate(zip(up_rows,blood_rows)):
         if any(ch=='◇' for ch,_ in up) or any(ch=='◇' for ch,_ in blood):
             up=mask_digits(up); blood=mask_digits(blood)
         cmp=compare_rows(up,blood)
+        up_key=chip_order_key(up) if normalize_chip_order else ('plain',up)
+        blood_key=chip_order_key(blood) if normalize_chip_order else ('plain',blood)
+        if normalize_chip_order and (up_key[0]=='chips' or blood_key[0]=='chips'):
+            cmp=dict(cmp)
+            cmp['chip_order_normalized']=True
+            cmp['normalized_equal']=up_key==blood_key
+            comparisons[prefix+str(i+1)+'_canonical_cell_sgr_exact']=cmp['normalized_equal']
+        else:
+            comparisons[prefix+str(i+1)+'_canonical_cell_sgr_exact']=cmp['cells']==0
         reports[prefix+str(i+1)]=cmp
-        comparisons[prefix+str(i+1)+'_canonical_cell_sgr_exact']=cmp['cells']==0
 
 
 def sha256(path): return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
@@ -148,13 +181,10 @@ def main():
     }
     reports={}
     for case in cases:
-      for row in range(4):
-        cmp=compare_rows(up_cases[case]['rows'][row],blood_cases[case]['rows'][row])
-        reports[f'{case}_editor_row{row}']=cmp
-        comparisons[f'{case}_editor_row{row}_canonical_cell_sgr_exact']=cmp['cells']==0
+      compare_rowsets(comparisons,reports,f'{case}_editor_row',up_cases[case]['rows'],blood_cases[case]['rows'],case=='multiple')
     for case in up_submit:
-      compare_rowsets(comparisons,reports,f'{case}_submit_final_row',up_submit[case]['rows'],blood_submit[case]['rows'])
-      compare_rowsets(comparisons,reports,f'{case}_restored_row',up_submit[case]['restored_rows'],blood_submit[case]['restored_rows'])
+      compare_rowsets(comparisons,reports,f'{case}_submit_final_row',up_submit[case]['rows'],blood_submit[case]['rows'],case=='multiple')
+      compare_rowsets(comparisons,reports,f'{case}_restored_row',up_submit[case]['restored_rows'],blood_submit[case]['restored_rows'],case=='multiple')
       for row in range(4):
         cmp=compare_rows(up_submit[case]['cleared_rows'][row],blood_submit[case]['cleared_rows'][row])
         reports[f'{case}_cleared_editor_row{row}']=cmp
@@ -162,8 +192,8 @@ def main():
     report={
       'date':'2026-12-31',
       'purpose':'Prove pasted image/audio file-path attachment lifecycle against exact upstream revision '+UPSTREAM_SHA+'.',
-      'method':'Paired real tmux sessions at 60x30 with deterministic local mock provider and tiny synthetic PNG/WAV files. Bracketed pasted file paths include an escaped space. Editor chip rows, cursors, final and --continue transcript rows, plus the subsequent-turn provider history, are compared as canonical terminal cells plus SGR state; complete provider request objects are compared after JSON decoding.',
-      'scope_limitations':['This proof covers valid image/audio file paths only. Directory and over-5MiB warnings, unsupported-model warnings, attachment removal/focus/mouse/preview/truncation/N-more, Windows Terminal quoting, non-OpenAI provider binary wire shapes, and pixel parity remain open.'],
+      'method':'Paired real tmux sessions at 60x30 with deterministic local mock provider and tiny synthetic PNG/WAV files. Bracketed pasted file paths include an escaped space. Editor chip rows, cursors, final and --continue transcript rows, plus the subsequent-turn provider history, are compared as canonical terminal cells plus SGR state; complete provider request objects are compared after JSON decoding. Multi-attachment chip rows are additionally canonicalized as unordered sets of whole styled chip blocks because upstream reads same-paste files through concurrent Bubble Tea commands with no ordering guarantee.',
+      'scope_limitations':['This proof covers valid image/audio file paths only. Directory and over-5MiB warnings, unsupported-model warnings, attachment removal/focus/mouse/preview/truncation/N-more, Windows Terminal quoting, non-OpenAI provider binary wire shapes, deterministic same-paste chip ordering, and pixel parity remain open; the measured multi-attachment row is order-normalized rather than byte-position exact by design.'],
       'upstream_sha256':sha256(upstream_bin),'blood_sha256':sha256(blood_bin),
       'upstream_cases':up_cases,'blood_cases':blood_cases,'upstream_submit':up_submit,'blood_submit':blood_submit,
       'row_canonical':reports,'comparisons':comparisons,'passed':all(comparisons.values())

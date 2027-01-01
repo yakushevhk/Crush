@@ -123,14 +123,14 @@ def main():
     }
     reports={}
     for case in cases:
-        compare_rowsets(comparisons,reports,f'{case}_editor_row',up[case]['pre_rows'],blood[case]['pre_rows'])
-        compare_rowsets(comparisons,reports,f'{case}_final_row',up[case]['final_rows'],blood[case]['final_rows'])
-        compare_rowsets(comparisons,reports,f'{case}_restored_row',up[case]['restored_rows'],blood[case]['restored_rows'])
+        compare_rowsets(comparisons,reports,f'{case}_editor_row',up[case]['pre_rows'],blood[case]['pre_rows'],case=='multiple')
+        compare_rowsets(comparisons,reports,f'{case}_final_row',up[case]['final_rows'],blood[case]['final_rows'],case=='multiple')
+        compare_rowsets(comparisons,reports,f'{case}_restored_row',up[case]['restored_rows'],blood[case]['restored_rows'],case=='multiple')
     report={
       'date':'2026-12-31',
       'purpose':'Prove Anthropic pasted binary attachment conversion and transcript persistence against exact upstream revision '+UPSTREAM_SHA+'.',
-      'method':'Paired real tmux sessions at 60x30 with deterministic loopback Anthropic SSE. Image and MP3 paths are pasted, submitted, followed by a second turn, and restored with --continue. Terminal rows are canonical cells plus SGR; complete decoded provider request objects are compared exactly.',
-      'scope_limitations':['Covers Anthropic image and unsupported-audio omission through the measured local messages API fixture. PDF/plain-text document blocks, cache control, provider warnings, other Anthropic-compatible clouds, pixel parity, and real authenticated service behavior remain open.'],
+      'method':'Paired real tmux sessions at 60x30 with deterministic loopback Anthropic SSE. Image and MP3 paths are pasted, submitted, followed by a second turn, and restored with --continue. Terminal rows are canonical cells plus SGR, with multi-attachment chip rows canonicalized as unordered whole styled chip blocks because upstream same-paste file reads complete concurrently; complete decoded provider request objects are compared exactly.',
+      'scope_limitations':['Covers Anthropic image and unsupported-audio omission through the measured local messages API fixture. PDF/plain-text document blocks, cache control, provider warnings, other Anthropic-compatible clouds, pixel parity, deterministic same-paste chip ordering, and real authenticated service behavior remain open.'],
       'upstream_sha256':sha256(upstream_bin),'blood_sha256':sha256(blood_bin),
       'upstream':up,'blood':blood,'row_canonical':reports,'comparisons':comparisons,'passed':all(comparisons.values())
     }

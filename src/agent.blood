@@ -25,6 +25,7 @@ pub struct TranscriptEvent {
     pub metadata_json: str = "",
     pub tool_started_unix_ms: i64 = 0,
     pub tool_finished_unix_ms: i64 = 0,
+    pub tool_is_error: bool = false,
 }
 
 /// Bounded outcome of one non-interactive coding-agent run.
@@ -163,7 +164,7 @@ pub fn transcript_history(messages: Vec<session.Message>) -> Vec<provider.ChatMe
                     out.push(provider.user_message(message.content))
                 }
             },
-            session.Role.Tool => out.push(provider.tool_message(message.tool_call_id, message.content)),
+            session.Role.Tool => out.push(provider.tool_message_with_error(message.tool_call_id, message.content, message.tool_is_error)),
             session.Role.System => out.push(provider.system_message(message.content)),
             session.Role.Assistant => {
                 let tool_calls: Vec<provider.ChatToolCall> = if message.metadata_json.is_empty() {
@@ -1937,8 +1938,9 @@ Write at most ")
     let request = provider.chat_request(selection.model, wire_messages, [])
     request.max_tokens = .Some(budget)
     let failure_detail = ""
+    let answer_state = provider.AnswerPrintState {}
     let response: Option<(provider.ChatResponse, bool)> = try {
-        .Some(provider.complete_chat_streaming_live(selection, move request, false, bridge.events, bridge.cancel_file, false)?)
+        .Some(provider.complete_chat_streaming_live(selection, move request, false, bridge.events, bridge.cancel_file, false, mut answer_state)?)
     } catch {
         provider.ProviderError { message, status } => {
             failure_detail = if status == 0u16 { message.clone() } else { provider_error_detail(status, message) }
@@ -2580,6 +2582,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
     let total_tokens: u64 = 0
     let cost: f64 = 0.0
     let streamed_output = false
+    let answer_state = provider.AnswerPrintState {}
     let turn_hook_base = PreToolHookInput { session_id: input.session_id.clone(), root: root.clone() }
     if input.depth == 0 {
         fire_turn_hooks(turn_hook_input(turn_hook_base, "TurnStart", input.turn_start_hooks, ""))
@@ -2620,7 +2623,7 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
         let response = try {
             if input.depth == 0 {
                 let stream_to_stdout = !bridge.events.is_some()
-                let (live_response, did_stream) = provider.complete_chat_streaming_live(selection, request, stream_to_stdout, bridge.events, bridge.cancel_file, true)?
+                let (live_response, did_stream) = provider.complete_chat_streaming_live(selection, request, stream_to_stdout, bridge.events, bridge.cancel_file, true, mut answer_state)?
                 if did_stream { streamed_output = true }
                 live_response
             } else {
@@ -2698,6 +2701,19 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             }),
         })
         if response.choices[0].finish_reason == "length" {
+            if input.depth == 0 {
+                if events.len() > 0u64 {
+                    let event_index = events.len() - 1u64
+                    let metadata = std.json.decode<AssistantMetadata>(events[event_index].metadata_json) ?? AssistantMetadata {}
+                    metadata.turn_end = true
+                    events[event_index].metadata_json = std.json.encode(metadata)
+                }
+                let stopped = success(assistant_text, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens, streamed_output)
+                stopped.truncated = true
+                stopped.final_messages = messages.clone()
+                stopped.last_assistant_text = assistant_text.clone()
+                return stopped
+            }
             let stopped = failure("provider response truncated", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
             stopped.truncated = true
             stopped.final_messages = messages.clone()
@@ -2912,6 +2928,7 @@ Use the $nested_readers $nested_noun to analyze this file." }
                 metadata_json: result.metadata_json.clone(),
                 tool_started_unix_ms: result.started_unix_ms,
                 tool_finished_unix_ms: result.finished_unix_ms,
+                tool_is_error: result.is_error,
             })
             step_signature_material.push(call.function.name)
             step_signature_material.push("\x00")
@@ -2919,7 +2936,7 @@ Use the $nested_readers $nested_noun to analyze this file." }
             step_signature_material.push("\x00")
             step_signature_material.push(result.content)
             step_signature_material.push("\x00")
-            messages.push(provider.tool_message(call.id, result.content))
+            messages.push(provider.tool_message_with_error(call.id, result.content, result.is_error))
             if result.stop_turn {
                 let event_index = events.len()
                 while event_index > 0u64 {

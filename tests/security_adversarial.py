@@ -49,7 +49,10 @@ class ScriptedServer:
                     outer.requests.append({"path": self.path, "headers": dict(self.headers), "body": body})
                     is_agent = bool(body.get("tools"))
                     if outer.protocol == "anthropic":
-                        is_agent = bool(body.get("tools")) or body.get("system", "").startswith("You are Crush")
+                        system = body.get("system", "")
+                        if isinstance(system, list):
+                            system = "".join(block.get("text", "") for block in system if isinstance(block, dict))
+                        is_agent = bool(body.get("tools")) or system.startswith("You are Crush")
                     if is_agent:
                         outer.agent_requests += 1
                         scripted = outer.script(outer.agent_requests, body)
@@ -159,6 +162,12 @@ def invoke(binary, project, data, provider_type, port, prompt="adversarial probe
         config["mcp"] = mcp
     (project / "crush.json").write_text(json.dumps(config))
     env = os.environ.copy()
+    home = data.parent / "home"
+    home.mkdir(exist_ok=True)
+    env["HOME"] = str(home)
+    env["XDG_DATA_HOME"] = str(home / ".local" / "share")
+    env["XDG_CONFIG_HOME"] = str(home / ".config")
+    env["XDG_CACHE_HOME"] = str(home / ".cache")
     started = time.perf_counter()
     proc = subprocess.run(
         [binary, "--cwd", str(project), "--data-dir", str(data), "run", "--yolo", prompt],

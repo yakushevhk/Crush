@@ -58,6 +58,8 @@ pub struct ChatMessage {
     pub tool_calls: Vec<ChatToolCall> = [],
     @std.Json(omit_empty: true)
     pub tool_call_id: str = "",
+    @std.Json(omit_empty: true)
+    pub is_error: Option<bool> = .None,
 }
 
 /// JSON Schema for one callable tool. `std.json.Value` is used deliberately:
@@ -243,8 +245,18 @@ pub fn system_message(content: str) -> ChatMessage {
     ChatMessage { role: "system", content: .Some(content.clone()), tool_calls: [], tool_call_id: "" }
 }
 
-pub fn tool_message(call_id: str, content: str) -> ChatMessage {
-    ChatMessage { role: "tool", content: .Some(content.clone()), tool_calls: [], tool_call_id: call_id.clone() }
+priv fn tool_message(call_id: str, content: str) -> ChatMessage {
+    tool_message_with_error(call_id, content, false)
+}
+
+pub fn tool_message_with_error(call_id: str, content: str, is_error: bool) -> ChatMessage {
+    ChatMessage {
+        role: "tool",
+        content: .Some(content.clone()),
+        tool_calls: [],
+        tool_call_id: call_id.clone(),
+        is_error: if is_error { .Some(true) } else { .None },
+    }
 }
 
 pub fn assistant_message(move message: ChatChoiceMessage) -> ChatMessage {
@@ -308,6 +320,8 @@ pub struct AnthropicBlock {
     pub input: Option<std.json.Value> = .None,
     @std.Json(omit_empty: true)
     pub tool_use_id: str = "",
+    @std.Json(omit_empty: true)
+    pub is_error: Option<bool> = .None,
     @std.Json(omit_empty: true)
     pub content: Vec<AnthropicToolResultContent> = [],
     @std.Json(omit_empty: true)
@@ -394,6 +408,7 @@ priv fn cached_block(block: AnthropicBlock, cache: bool) -> AnthropicBlock {
         name: block.name.clone(),
         input: block.input.clone(),
         tool_use_id: block.tool_use_id.clone(),
+        is_error: block.is_error,
         content: block.content.clone(),
         source: block.source.clone(),
         cache_control: if cache { .Some(AnthropicCacheControl { type: "ephemeral" }) } else { block.cache_control.clone() },
@@ -475,9 +490,11 @@ priv fn anthropic_assistant_content_blocks(message: ChatMessage, cache_last: boo
 }
 
 priv fn anthropic_tool_result_block(message: ChatMessage, cache: bool) -> AnthropicBlock {
+    let message_is_error = if message.is_error is .Some(flag) { flag } else { false }
     cached_block(AnthropicBlock {
         type: "tool_result",
         tool_use_id: message.tool_call_id.clone(),
+        is_error: if message_is_error { .Some(true) } else { .None },
         content: [AnthropicToolResultContent {
             type: "text",
             text: if message.content is .Some(content) { content.clone() } else { "" },
@@ -619,7 +636,7 @@ pub fn anthropic_chat_response(response: AnthropicResponse) -> ChatResponse {
                 content: if text.is_empty() { .None } else { .Some(text) },
                 tool_calls: calls,
             },
-            finish_reason: response.stop_reason.clone(),
+            finish_reason: anthropic_finish_reason(response.stop_reason),
         }],
         usage: .Some(ChatUsage {
             prompt_tokens: response.usage.input_tokens,
@@ -1125,21 +1142,27 @@ priv fn merge_extra_body(selection: Selection, payload: str) -> str fails { Prov
 priv fn rewrite_message_content_parts(value: std.json.Value) -> std.json.Value {
     if value is .Object { keys, values } {
         let parts_value: Option<std.json.Value> = .None
+        let has_internal_fields = false
+        let has_parts = false
         for index in 0u64..keys.len() {
+            if keys[index] == "is_error" { has_internal_fields = true }
             if keys[index] == "content_parts" && values[index] is .List { items } {
-                if items.len() > 0u64 { parts_value = .Some(values[index].clone()) }
+                if items.len() > 0u64 { parts_value = .Some(values[index].clone()); has_parts = true }
             }
         }
-        if parts_value is .Some(parts) {
+        if has_parts || has_internal_fields {
             let out_keys = std.buf.new<str>()
             let out_values = std.buf.new<std.json.Value>()
             for index in 0u64..keys.len() {
-                if keys[index] == "content" || keys[index] == "content_parts" { continue }
+                if keys[index] == "content_parts" || keys[index] == "is_error" { continue }
+                if has_parts && keys[index] == "content" { continue }
                 out_keys.push(keys[index].clone())
                 out_values.push(values[index].clone())
             }
-            out_keys.push("content")
-            out_values.push(parts.clone())
+            if parts_value is .Some(parts) {
+                out_keys.push("content")
+                out_values.push(parts.clone())
+            }
             return .Object { keys: out_keys, values: out_values }
         }
     }
@@ -1540,6 +1563,17 @@ priv fn anthropic_builder_at(mut builders: Vec<ToolBuilder>, index: u64) -> u64 
     index
 }
 
+
+/// Map Anthropic stop reasons to the provider-neutral finish reasons used by
+/// Fantasy and Crush's agent loop.
+priv fn anthropic_finish_reason(reason: str) -> str {
+    if reason == "end_turn" || reason == "pause_turn" || reason == "stop_sequence" { "stop" }
+    else if reason == "max_tokens" || reason == "model_context_window_exceeded" { "length" }
+    else if reason == "tool_use" { "tool_calls" }
+    else if reason == "refusal" || reason == "content_filtered" || reason == "guardrail_intervened" { "content_filter" }
+    else if reason.is_empty() { "" } else { "unknown" }
+}
+
 /// Parse Anthropic messages SSE into the internal chat response shape. The
 /// body is still buffered by the HTTP client, but the wire protocol is true
 /// streaming: text deltas, tool_use input-json deltas, block boundaries,
@@ -1617,7 +1651,7 @@ pub fn parse_anthropic_sse(text: str) -> ChatResponse fails { std.json.Bad } {
         } else if event_type == "message_delta" {
             if (try value.get("delta")) is .Ok(delta) {
                 let reason = json_string_field(delta, "stop_reason")
-                if !reason.is_empty() { finish = reason.clone() }
+                if !reason.is_empty() { finish = anthropic_finish_reason(reason) }
             }
             if (try value.get("usage")) is .Ok(usage) {
                 let out = json_u64_field(usage, "output_tokens")
@@ -1688,6 +1722,60 @@ pub fn complete_anthropic(selection: Selection, move request: ChatRequest, anthr
 }
 
 
+
+/// Streaming stdout state matching upstream's answerPrinter for one logical
+/// assistant reply. Retried provider attempts replace or extend the same reply;
+/// already emitted bytes must never be emitted again.
+pub struct AnswerPrintState {
+    content: str = "",
+    shown: bool = false,
+    printed: bool = false,
+}
+
+priv fn trim_answer_left(text: str, include_newlines: bool) -> str {
+    let at: u64 = 0
+    while at < text.len() {
+        let b = text.byte(at)
+        if b == ' ' || b == '\t' || (include_newlines && (b == '\r' || b == '\n')) {
+            at += 1u64
+        } else {
+            break
+        }
+    }
+    text[at..text.len()].clone()
+}
+
+priv fn write_stdout_piece(text: str) needs { std.sys.Stdio } {
+    if text.is_empty() { return }
+    let _ = try { std.sys.Stdio.write_out(text)?; true } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn emit_stdout_answer_update(mut state: AnswerPrintState, content: str) needs { std.sys.Stdio } {
+    let part = ""
+    if content.starts_with(state.content) {
+        part = content[state.content.len()..content.len()].clone()
+    } else if state.content.starts_with(content) {
+        return
+    } else {
+        if state.shown { write_stdout_piece("\n") }
+        part = content.clone()
+        state.shown = false
+    }
+    if !state.printed {
+        part = trim_answer_left(part, true)
+    } else if !state.shown {
+        part = trim_answer_left(part, false)
+    }
+    if state.printed || !part.trim().is_empty() {
+        state.printed = true
+        state.shown = state.shown || !part.is_empty()
+        write_stdout_piece(part)
+    }
+    state.content = content.clone()
+}
+
 /// Consume a Responses/Anthropic SSE body incrementally. The protocol-specific
 /// accumulators are reused on the growing event journal; that is intentionally
 /// simple and bounded for this bootstrap, while still exposing text deltas to
@@ -1702,7 +1790,7 @@ priv fn emit_stream_delta(delta: str, emit_text: bool, event_sink: Option<std.sy
     }
 }
 
-priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str) -> (ChatResponse, bool)
+priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str, mut answer_state: AnswerPrintState) -> (ChatResponse, bool, bool)
     needs { http.Client, std.sys.Stdio, std.sys.Fs }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
@@ -1712,6 +1800,8 @@ priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_
     let latest: Option<ChatResponse> = .None
     let saw_event = false
     let printed_len: u64 = 0
+    let saw_message_stop = false
+    let saw_stop_reason = false
     let eof = false
     while !eof {
         if !cancel_file.is_empty() {
@@ -1748,6 +1838,22 @@ priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_
                     saw_event = true
                     let data = event.data.trim()
                     if data.is_empty() || data == "[DONE]" { continue }
+                    if protocol == "anthropic" {
+                        let parsed_event: Result<std.json.Value, std.json.Bad> = try { std.json.Value.parse(data)? }
+                        match parsed_event {
+                            .Ok(event_value) => {
+                                let wire_type = json_string_field(event_value, "type")
+                                if wire_type == "message_stop" { saw_message_stop = true }
+                                if wire_type == "message_delta" && (try event_value.get("delta")) is .Ok(delta) {
+                                    if !json_string_field(delta, "stop_reason").is_empty() { saw_stop_reason = true }
+                                }
+                            },
+                            .Err(err) => {
+                                http.Client.close_body_quiet(move body)
+                                fail err
+                            },
+                        }
+                    }
                     for line in data.lines() {
                         event_journal.push("data: ")
                         event_journal.push(line)
@@ -1767,10 +1873,14 @@ priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_
                         },
                     }
                     if parsed.choices.len() > 0 {
-                        if parsed.choices[0].message.content is .Some(text) && text.len() > printed_len {
-                            let delta = text[printed_len..text.len()].clone()
-                            printed_len = text.len()
-                            emit_stream_delta(delta, emit_text, event_sink)
+                        if parsed.choices[0].message.content is .Some(text) {
+                            if event_sink.is_some() && text.len() > printed_len {
+                                let delta = text[printed_len..text.len()].clone()
+                                printed_len = text.len()
+                                emit_stream_delta(delta, emit_text, event_sink)
+                            } else if emit_text {
+                                emit_stdout_answer_update(mut answer_state, text)
+                            }
                         }
                     }
                     latest = .Some(parsed)
@@ -1783,15 +1893,16 @@ priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_
     }
     http.Client.close_body_quiet(move body)
     if saw_event && latest is .Some(response) {
-        return (response, true)
+        let incomplete = protocol == "anthropic" && (!saw_message_stop || !saw_stop_reason)
+        return (response, true, incomplete)
     }
     let text = try { std.bytes.to_str(raw.view_of())? } catch {
         std.Malformed { .. } => fail ProviderError { message: "provider response was not valid UTF-8", status: 0 },
     }
     if protocol == "responses" {
-        (responses_chat_response(std.json.decode<ResponsesResponse>(text)?), false)
+        (responses_chat_response(std.json.decode<ResponsesResponse>(text)?), false, false)
     } else {
-        (anthropic_chat_response(std.json.decode<AnthropicResponse>(text)?), false)
+        (anthropic_chat_response(std.json.decode<AnthropicResponse>(text)?), false, false)
     }
 }
 
@@ -1821,7 +1932,7 @@ priv fn open_protocol_stream(selection: Selection, protocol: str, payload: str, 
 }
 
 /// Execute an incremental OpenAI Responses streaming request.
-pub fn complete_responses_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str) -> (ChatResponse, bool)
+pub fn complete_responses_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str, mut answer_state: AnswerPrintState) -> (ChatResponse, bool)
     needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
@@ -1837,11 +1948,12 @@ pub fn complete_responses_live(selection: Selection, move request: ChatRequest, 
         let error_text = read_open_body_text(move body, 65_536)
         fail ProviderError { message: error_text, status }
     }
-    consume_sse_incremental(move body, "responses", emit_text, event_sink, cancel_file)?
+    let (response, did_stream, _): (ChatResponse, bool, bool) = consume_sse_incremental(move body, "responses", emit_text, event_sink, cancel_file, mut answer_state)?
+    (response, did_stream)
 }
 
 /// Execute an incremental Anthropic messages streaming request.
-pub fn complete_anthropic_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str, anthropic_cache: bool) -> (ChatResponse, bool)
+pub fn complete_anthropic_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str, anthropic_cache: bool, mut answer_state: AnswerPrintState) -> (ChatResponse, bool)
     needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
@@ -1851,27 +1963,44 @@ pub fn complete_anthropic_live(selection: Selection, move request: ChatRequest, 
     let anthropic = anthropic_request(selection, request, anthropic_cache)
     anthropic.stream = true
     let payload = merge_extra_body(selection, std.json.encode(anthropic))?
-    let opened = open_protocol_stream(selection, "anthropic", payload, cancel_file)?
-    let (status, _, body): (u16, http.ClientHeaders, http.BodyHandle) = http.OpenedResponse.into_parts(move opened)
-    if status < 200 || status >= 300 {
-        let error_text = read_open_body_text(move body, 65_536)
-        fail ProviderError { message: error_text, status }
+    for attempt in 0..4 {
+        if provider_cancel_requested(cancel_file) {
+            fail ProviderError { message: "cancelled", status: 0 }
+        }
+        let opened = open_protocol_stream(selection, "anthropic", payload, cancel_file)?
+        let (status, _, body): (u16, http.ClientHeaders, http.BodyHandle) = http.OpenedResponse.into_parts(move opened)
+        if status < 200 || status >= 300 {
+            let error_text = read_open_body_text(move body, 65_536)
+            fail ProviderError { message: error_text, status }
+        }
+        let (response, did_stream, incomplete): (ChatResponse, bool, bool) = consume_sse_incremental(move body, "anthropic", emit_text, event_sink, cancel_file, mut answer_state)?
+        if !incomplete { return (response, did_stream) }
+        if attempt == 3u64 { break }
+        if event_sink is .Some(sink) {
+            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .StreamReset)
+        }
+        let fallback = if attempt == 0u64 { 5_000_000_000u64 } else if attempt == 1u64 { 10_000_000_000u64 } else { 20_000_000_000u64 }
+        if sleep_or_provider_cancel(fallback, cancel_file) {
+            fail ProviderError { message: "cancelled", status: 0 }
+        }
     }
-    consume_sse_incremental(move body, "anthropic", emit_text, event_sink, cancel_file)?
+    fail ProviderError { message: "unexpected EOF", status: 0 }
 }
 
 /// Dispatch one incremental top-level completion through the selected provider
 /// protocol. The boolean reports whether output was emitted from SSE events.
-pub fn complete_chat_streaming_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str, anthropic_cache: bool) -> (ChatResponse, bool)
+pub fn complete_chat_streaming_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str, anthropic_cache: bool, mut answer_state: AnswerPrintState) -> (ChatResponse, bool)
     needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
+    answer_state.content = ""
+    answer_state.shown = false
     if selection.provider_type == "anthropic" {
-        complete_anthropic_live(selection, request, emit_text, event_sink, cancel_file, anthropic_cache)?
+        complete_anthropic_live(selection, request, emit_text, event_sink, cancel_file, anthropic_cache, mut answer_state)?
     } else if selection.provider_type == "responses" {
-        complete_responses_live(selection, request, emit_text, event_sink, cancel_file)?
+        complete_responses_live(selection, request, emit_text, event_sink, cancel_file, mut answer_state)?
     } else {
-        complete_openai_streaming_live(selection, move request, emit_text, event_sink, cancel_file)?
+        complete_openai_streaming_live(selection, move request, emit_text, event_sink, cancel_file, mut answer_state)?
     }
 }
 
@@ -2268,7 +2397,7 @@ priv fn json_stream_error_detail(data: str) -> str {
 /// arrive; when `emit_text` is true, content deltas are written immediately.
 /// The boolean result reports whether at least one SSE event was consumed so
 /// callers can avoid duplicating already-rendered text.
-pub fn complete_openai_streaming_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str) -> (ChatResponse, bool)
+pub fn complete_openai_streaming_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str, mut answer_state: AnswerPrintState) -> (ChatResponse, bool)
     needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
@@ -2351,8 +2480,12 @@ pub fn complete_openai_streaming_live(selection: Selection, move request: ChatRe
                         let new_usage = process_stream_chunk(stream_chunk, mut content, mut builders, mut finish)
                         if new_usage is .Some(u) { usage = .Some(u) }
                         if content.len() > before {
-                            let delta = content[before..content.len()].clone()
-                            emit_stream_delta(delta, emit_text, event_sink)
+                            if event_sink.is_some() {
+                                let delta = content[before..content.len()].clone()
+                                emit_stream_delta(delta, emit_text, event_sink)
+                            } else if emit_text {
+                                emit_stdout_answer_update(mut answer_state, content)
+                            }
                         }
                     }
                 } else {
@@ -2573,7 +2706,7 @@ data: {"type":"message_stop"}
     let response = parse_anthropic_sse(body)?
     assert response.id == "msg_1" && response.model == "claude"
     assert response.choices[0].message.content == .Some("hello")
-    assert response.choices[0].finish_reason == "tool_use"
+    assert response.choices[0].finish_reason == "tool_calls"
     assert response.choices[0].message.tool_calls.len() == 1
     assert response.choices[0].message.tool_calls[0].id == "toolu_1"
     assert response.choices[0].message.tool_calls[0].function.name == "ls"
@@ -2802,4 +2935,23 @@ test "anthropic conversion maps image data urls and skips audio parts" {
     } else { assert false }
     let encoded = std.json.encode(messages[0])
     assert encoded.contains("\"source\":{\"data\":\"AQID\",\"media_type\":\"image/png\",\"type\":\"base64\"}")
+}
+
+test "anthropic tool result carries error flag" {
+    let selection = Selection { provider: "local", provider_type: "anthropic", model: "m" }
+    let direct = std.json.encode(tool_message_with_error("call_1", "bad", true))
+    assert direct.contains("\"is_error\":true")
+    let messages: Vec<ChatMessage> = [tool_message_with_error("call_1", "bad", true)]
+    assert messages[0].is_error is .Some(true)
+    let direct_block = anthropic_tool_result_block(messages[0], false)
+    assert direct_block.is_error is .Some(true)
+    let encoded_block = std.json.encode(direct_block)
+    assert encoded_block.contains("\"is_error\":true")
+    let request = chat_request("m", move messages, [])
+    let wire = anthropic_request(selection, request, true)
+    let encoded = std.json.encode(wire)
+    assert encoded.contains("\"is_error\":true")
+    let openai_messages: Vec<ChatMessage> = [tool_message_with_error("call_1", "bad", true)]
+    let openai_payload = encode_chat_payload(Selection { provider: "local", provider_type: "openai", model: "m" }, chat_request("m", move openai_messages, []))?
+    assert !openai_payload.contains("is_error")
 }

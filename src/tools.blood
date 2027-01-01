@@ -198,6 +198,42 @@ priv fn lines_preserving_final_newline(text: str) -> Vec<str> {
     out
 }
 
+
+/// Format view's missing-file error with upstream's case-insensitive substring
+/// suggestions, capped at three entries in directory order.
+priv fn view_missing_file_error(full: str) -> str needs { std.sys.Fs } {
+    let slash: u64 = 0
+    let have_slash = false
+    if (try full.rfind("/")) is .Ok(at) {
+        slash = at
+        have_slash = true
+    }
+    let dir = if have_slash { full[..slash].clone() } else { "." }
+    let base = if have_slash { full[slash + 1u64..full.len()].clone() } else { full.clone() }
+    if slash == 0u64 && have_slash { dir = "/" }
+    let base_lower = base.lower()
+    let suggestions: Vec<str> = []
+    if (try { std.sys.Fs.exists(dir)?; true } catch { std.sys.IoError { .. } => false }) {
+        let entries_result: Result<Vec<std.sys.DirEntry>, std.sys.IoError> = try { std.sys.Fs.list(dir)? }
+        if entries_result is .Ok(entries) {
+            for entry in entries {
+                let entry_lower = entry.name.lower()
+                if entry_lower.contains(base_lower) || base_lower.contains(entry_lower) {
+                    suggestions.push(std.path.join(dir, entry.name))
+                    if suggestions.len() >= 3u64 { break }
+                }
+            }
+        }
+    }
+    if suggestions.len() == 0u64 { return "File not found: $full" }
+    let out = "File not found: $full\n\nDid you mean one of these?"
+    for suggestion in suggestions {
+        out.push("\n")
+        out.push(suggestion)
+    }
+    out
+}
+
 /// Read a UTF-8 file in upstream's `<file>` shape: six-column line numbers,
 /// a default 200-line window, 2000-byte line truncation, a 200 KiB section
 /// cap, and an explicit more-lines hint.
@@ -207,7 +243,7 @@ pub fn view_file(root: str, path: str, offset: u64, limit: u64) -> ToolResult ne
     }
     let start = if offset == 0 { 1 } else { offset }
     let effective_limit = if limit == 0 { 200 } else { limit }
-    if !(try { std.sys.Fs.exists(full)? } catch { std.sys.IoError { .. } => false }) { return err("File not found: $full") }
+    if !(try { std.sys.Fs.exists(full)? } catch { std.sys.IoError { .. } => false }) { return err(view_missing_file_error(full)) }
     try {
         let text = std.sys.Fs.read_text(full)?
         let lines = lines_preserving_final_newline(text)

@@ -42,6 +42,7 @@ pub struct TuiAgentJob {
 pub enum TuiShellMsg {
     AnimTick,
     AgentDelta { text: str },
+    AgentStreamReset,
     AgentUsage { prompt_tokens: u64, completion_tokens: u64 },
     PermissionPrompt { tool: str, detail: str, description: str, session_program: str, danger: str, arguments_json: str },
     ToolStart { id: str, name: str, arguments_json: str },
@@ -7924,6 +7925,27 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
             .Redraw
         },
+        .AgentStreamReset => {
+            let was_stream_open = state.stream_open
+            let had_animation = state.animation_active
+            let prior_animation_label = state.animation_label.clone()
+            state.stream_raw = ""
+            state.stream_open = false
+            state.stream_plan_card = false
+            state.stream_compaction_card = false
+            if was_stream_open {
+                while state.lines.len() > state.stream_start_index {
+                    let _ = state.lines.remove(state.lines.len() - 1) ?? ""
+                }
+            }
+            if had_animation {
+                state.lines.push("")
+                state.lines.push("┃ANIM┃")
+                state.animation_active = true
+                state.animation_label = prior_animation_label
+            }
+            .Redraw
+        },
         .AgentUsage { prompt_tokens, completion_tokens } => {
             state.prompt_tokens = prompt_tokens
             state.completion_tokens = completion_tokens
@@ -9783,6 +9805,7 @@ priv enum ForwardedAgentEvent {
 priv fn agent_event_to_forwarded(move ev: agent_events.AgentEvent) -> ForwardedAgentEvent {
     match move ev {
         .TextDelta { text } => ForwardedAgentEvent.Text { text: move text },
+        .StreamReset => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentStreamReset },
         .Usage { prompt_tokens, completion_tokens } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentUsage { prompt_tokens, completion_tokens } },
         .PermissionRequest { tool, detail, description, session_program, danger, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.PermissionPrompt { tool: move tool, detail: move detail, description: move description, session_program: move session_program, danger: move danger, arguments_json: move arguments_json } },
         .Done { text, failed, cancelled, elapsed_seconds, finished_hhmm } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.AgentOutput { text: move text, failed, cancelled, meta: true, elapsed_seconds, finished_hhmm: move finished_hhmm } },
