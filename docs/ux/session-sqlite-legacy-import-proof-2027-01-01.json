@@ -1,0 +1,107 @@
+{
+  "blood_binary_sha256": "32eb0eef16f1032e70cd2da8a9fc15847978d95721edd7578c4d94bcc9bc5ee7",
+  "comparison_count": 14,
+  "comparisons": {
+    "database_exists": true,
+    "legacy_created_seconds_exact": true,
+    "legacy_message_count_exact_not_trigger_doubled": true,
+    "legacy_message_parts_exact": true,
+    "legacy_model_nullability_exact": true,
+    "legacy_session_present": true,
+    "legacy_title_exact": true,
+    "legacy_todos_exact": true,
+    "legacy_two_messages": true,
+    "legacy_usage_cost_exact": true,
+    "returncode_zero": true,
+    "stderr_empty": true,
+    "stdout_done_exact": true,
+    "two_sessions_after_import_and_run": true
+  },
+  "detail": {
+    "legacy": [
+      "018f0000-0000-7000-8000-000000000001",
+      "legacy title",
+      2,
+      7,
+      8,
+      0.25,
+      1,
+      "[{\"content\":\"legacy todo\",\"status\":\"pending\",\"active_form\":\"working\"}]"
+    ],
+    "legacy_id": "018f0000-0000-7000-8000-000000000001",
+    "messages": [
+      [
+        "user",
+        [
+          {
+            "data": {
+              "text": "legacy question"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "reason": "stop",
+              "time": 0
+            },
+            "type": "finish"
+          }
+        ],
+        "",
+        null,
+        null
+      ],
+      [
+        "assistant",
+        [
+          {
+            "data": {
+              "text": "legacy answer"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "reason": "end_turn",
+              "time": 1
+            },
+            "type": "finish"
+          }
+        ],
+        "legacy-model",
+        "legacy-model",
+        "legacy-provider"
+      ]
+    ],
+    "sessions": [
+      [
+        "018f0000-0000-7000-8000-000000000001",
+        "legacy title",
+        2,
+        7,
+        8,
+        0.25,
+        1,
+        "[{\"content\":\"legacy todo\",\"status\":\"pending\",\"active_form\":\"working\"}]"
+      ],
+      [
+        "01a2d102-671b-710d-ae22-c45f2b0761bb",
+        "x",
+        4,
+        4,
+        5,
+        0.0,
+        1798802925,
+        null
+      ]
+    ]
+  },
+  "notes": [
+    "The JSONL journal is intentionally left in place; this is a compatibility mirror, not destructive migration.",
+    "updated_at is shape-checked rather than exact because upstream session triggers stamp metadata updates at migration time."
+  ],
+  "passed": true,
+  "passed_comparison_count": 14,
+  "proof": "session-sqlite-legacy-jsonl-import",
+  "scenario": "hand-written pre-SQLite JSONL session remains on disk, then a deterministic mock-provider run initializes crush.db"
+}
