@@ -1794,7 +1794,7 @@ $prompt
         provider.ChatMessage { role: "user", content: .Some(user) },
     ], [])
     request.max_tokens = .Some(40)
-    let response: Option<provider.ChatResponse> = try { provider.complete_chat_streaming(selection, move request)? }
+    let response: Option<provider.ChatResponse> = try { provider.complete_chat_streaming(selection, move request, false)? }
     if response is .Some(chat) {
         if chat.usage is .Some(usage) {
             result.prompt_tokens = usage.prompt_tokens
@@ -1938,7 +1938,7 @@ Write at most ")
     request.max_tokens = .Some(budget)
     let failure_detail = ""
     let response: Option<(provider.ChatResponse, bool)> = try {
-        .Some(provider.complete_chat_streaming_live(selection, move request, false, bridge.events, bridge.cancel_file)?)
+        .Some(provider.complete_chat_streaming_live(selection, move request, false, bridge.events, bridge.cancel_file, false)?)
     } catch {
         provider.ProviderError { message, status } => {
             failure_detail = if status == 0u16 { message.clone() } else { provider_error_detail(status, message) }
@@ -2387,7 +2387,7 @@ priv fn run_agent_tool(input: RunInput, args: std.json.Value) -> tools.ToolResul
         let wrap_messages = outcome.final_messages.clone()
         wrap_messages.push(provider.user_message("You have reached the step limit for this task. Reply now with a concise report of what you completed, what remains unfinished, and what the next step needs to know."))
         let request = provider.chat_request(child_input.selection.model, move wrap_messages, [])
-        let wrap_response: Option<provider.ChatResponse> = try { provider.complete_chat_streaming(child_input.selection, request)? }
+        let wrap_response: Option<provider.ChatResponse> = try { provider.complete_chat_streaming(child_input.selection, request, true)? }
         let report = if wrap_response is .Some(response) {
             if response.choices.len() > 0u64 && response.choices[0].message.content is .Some(content) { content.trim().clone() } else { "" }
         } else {
@@ -2620,11 +2620,11 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
         let response = try {
             if input.depth == 0 {
                 let stream_to_stdout = !bridge.events.is_some()
-                let (live_response, did_stream) = provider.complete_chat_streaming_live(selection, request, stream_to_stdout, bridge.events, bridge.cancel_file)?
+                let (live_response, did_stream) = provider.complete_chat_streaming_live(selection, request, stream_to_stdout, bridge.events, bridge.cancel_file, true)?
                 if did_stream { streamed_output = true }
                 live_response
             } else {
-                provider.complete_chat_streaming(selection, request)?
+                provider.complete_chat_streaming(selection, request, true)?
             }
         } catch {
             provider.ProviderError { message, status } => {

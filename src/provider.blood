@@ -404,6 +404,25 @@ priv fn cache_message_position(enabled: bool, index: u64, len: u64) -> bool {
     enabled && index + 2u64 >= len
 }
 
+priv fn anthropic_logical_positions(messages: Vec<ChatMessage>) -> (Vec<u64>, u64) {
+    let positions: Vec<u64> = []
+    let logical_len = 0u64
+    let i = 0u64
+    while i < messages.len() {
+        let current = logical_len
+        logical_len += 1u64
+        positions.push(current)
+        if messages[i].role == "tool" {
+            while i + 1u64 < messages.len() && messages[i + 1u64].role == "tool" {
+                i += 1u64
+                positions.push(current)
+            }
+        }
+        i += 1u64
+    }
+    (positions, logical_len)
+}
+
 priv fn anthropic_image_block(data_url: str) -> Option<AnthropicBlock> {
     if !data_url.starts_with("data:") { return .None }
     if (try data_url.find(";base64,")) is .Ok(at) {
@@ -482,6 +501,7 @@ pub fn anthropic_messages(messages: Vec<ChatMessage>, cache: bool) -> (Vec<Anthr
     }
     if first_non_system == len { cache_system_index = .None }
 
+    let (logical_positions, logical_len) = anthropic_logical_positions(messages)
     let i = 0u64
     let finished_system = false
     while i < len {
@@ -504,13 +524,14 @@ pub fn anthropic_messages(messages: Vec<ChatMessage>, cache: bool) -> (Vec<Anthr
         if role == "user" || role == "tool" {
             let content_blocks: Vec<AnthropicBlock> = []
             while i < len && (messages[i].role == "user" || messages[i].role == "tool") {
-                let cache_message = cache_message_position(cache, i, len)
+                let cache_message = cache_message_position(cache, logical_positions[i], logical_len)
                 if messages[i].role == "user" {
                     for block in anthropic_user_content_blocks(messages[i], cache_message) {
                         content_blocks.push(block.clone())
                     }
                 } else {
-                    content_blocks.push(anthropic_tool_result_block(messages[i], cache_message))
+                    let last_tool_part = i + 1u64 == len || messages[i + 1u64].role != "tool"
+                    content_blocks.push(anthropic_tool_result_block(messages[i], cache_message && last_tool_part))
                 }
                 i += 1u64
             }
@@ -520,7 +541,7 @@ pub fn anthropic_messages(messages: Vec<ChatMessage>, cache: bool) -> (Vec<Anthr
         if role == "assistant" {
             let content_blocks: Vec<AnthropicBlock> = []
             while i < len && messages[i].role == "assistant" {
-                let cache_message = cache_message_position(cache, i, len)
+                let cache_message = cache_message_position(cache, logical_positions[i], logical_len)
                 for block in anthropic_assistant_content_blocks(messages[i], cache_message) {
                     content_blocks.push(block.clone())
                 }
@@ -550,8 +571,7 @@ pub fn anthropic_tools(tools: Vec<ChatTool>, cache: bool) -> Vec<AnthropicTool> 
 }
 
 /// Build an Anthropic messages request from the internal OpenAI-shaped request.
-pub fn anthropic_request(selection: Selection, request: ChatRequest) -> AnthropicRequest {
-    let cache = request.tools.len() > 0u64
+pub fn anthropic_request(selection: Selection, request: ChatRequest, cache: bool) -> AnthropicRequest {
     let (system, messages) = anthropic_messages(request.messages, cache)
     let converted_tools = anthropic_tools(request.tools, cache)
     AnthropicRequest {
@@ -1646,7 +1666,7 @@ pub fn parse_anthropic_sse(text: str) -> ChatResponse fails { std.json.Bad } {
 /// Execute one streaming Anthropic messages request and adapt it to the internal
 /// chat response shape. Servers that ignore `stream` and return a normal JSON
 /// response remain accepted as an interoperability fallback.
-pub fn complete_anthropic(selection: Selection, move request: ChatRequest) -> ChatResponse
+pub fn complete_anthropic(selection: Selection, move request: ChatRequest, anthropic_cache: bool) -> ChatResponse
     needs { http.Client, std.sys.Clock }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
@@ -1656,7 +1676,7 @@ pub fn complete_anthropic(selection: Selection, move request: ChatRequest) -> Ch
     if request.model.is_empty() {
         fail ProviderError { message: "request model is empty" }
     }
-    let anthropic = anthropic_request(selection, request)
+    let anthropic = anthropic_request(selection, request, anthropic_cache)
     anthropic.stream = true
     let payload = merge_extra_body(selection, std.json.encode(anthropic))?
     let text = post_anthropic(selection, payload)?
@@ -1821,14 +1841,14 @@ pub fn complete_responses_live(selection: Selection, move request: ChatRequest, 
 }
 
 /// Execute an incremental Anthropic messages streaming request.
-pub fn complete_anthropic_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str) -> (ChatResponse, bool)
+pub fn complete_anthropic_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str, anthropic_cache: bool) -> (ChatResponse, bool)
     needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
     if selection.model.is_empty() || request.model.is_empty() {
         fail ProviderError { message: "model is empty" }
     }
-    let anthropic = anthropic_request(selection, request)
+    let anthropic = anthropic_request(selection, request, anthropic_cache)
     anthropic.stream = true
     let payload = merge_extra_body(selection, std.json.encode(anthropic))?
     let opened = open_protocol_stream(selection, "anthropic", payload, cancel_file)?
@@ -1842,12 +1862,12 @@ pub fn complete_anthropic_live(selection: Selection, move request: ChatRequest, 
 
 /// Dispatch one incremental top-level completion through the selected provider
 /// protocol. The boolean reports whether output was emitted from SSE events.
-pub fn complete_chat_streaming_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str) -> (ChatResponse, bool)
+pub fn complete_chat_streaming_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str, anthropic_cache: bool) -> (ChatResponse, bool)
     needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
     if selection.provider_type == "anthropic" {
-        complete_anthropic_live(selection, request, emit_text, event_sink, cancel_file)?
+        complete_anthropic_live(selection, request, emit_text, event_sink, cancel_file, anthropic_cache)?
     } else if selection.provider_type == "responses" {
         complete_responses_live(selection, request, emit_text, event_sink, cancel_file)?
     } else {
@@ -1856,12 +1876,12 @@ pub fn complete_chat_streaming_live(selection: Selection, move request: ChatRequ
 }
 
 /// Dispatch one agent completion through the selected provider protocol.
-pub fn complete_chat_streaming(selection: Selection, move request: ChatRequest) -> ChatResponse
+pub fn complete_chat_streaming(selection: Selection, move request: ChatRequest, anthropic_cache: bool) -> ChatResponse
     needs { http.Client, std.sys.Clock }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
     if selection.provider_type == "anthropic" {
-        complete_anthropic(selection, request)?
+        complete_anthropic(selection, request, anthropic_cache)?
     } else if selection.provider_type == "responses" {
         complete_responses(selection, request)?
     } else {
