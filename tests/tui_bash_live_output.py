@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Paired physical proof for auto-approved running bash live output lifecycle."""
-import hashlib, json, pathlib, shutil, subprocess, sys, tempfile, threading, time
+import hashlib, json, pathlib, re, shutil, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -145,11 +145,24 @@ def run_side(binary, side, project, root, out_dir):
         subprocess.run(['tmux','kill-session','-t',session], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def compare_exact_rows(comparisons, reports, prefix, up_rows, blood_rows, digit_rows=()):
+def blank_took_suffix(cells):
+    plain = ''.join(ch for ch, _style in cells)
+    match = re.search(r' \(took=[^)]+\)', plain)
+    out = list(cells)
+    if match:
+        for col in range(match.start(), min(len(out), match.end())):
+            out[col] = (' ', dict(out[col][1]))
+    return out
+
+
+def compare_exact_rows(comparisons, reports, prefix, up_rows, blood_rows, digit_rows=(), optional_took_rows=()):
     for index, (up, blood) in enumerate(zip(up_rows, blood_rows)):
         if index in digit_rows:
             up = normalize_digits(up)
             blood = normalize_digits(blood)
+        if index in optional_took_rows:
+            up = blank_took_suffix(up)
+            blood = blank_took_suffix(blood)
         cmp = compare_rows(up, blood)
         reports[prefix + str(index)] = cmp
         comparisons[prefix + str(index) + '_canonical_cell_sgr_exact'] = cmp['cells'] == 0
@@ -225,14 +238,14 @@ def main():
         'payloads_exact': up_payloads == blood_payloads and len(up_payloads) == 2,
     }
     reports = {}
-    compare_exact_rows(comparisons, reports, 'first_row', upstream['first_rows'], blood['first_rows'], digit_rows=(2,8))
-    compare_exact_rows(comparisons, reports, 'second_row', upstream['second_rows'], blood['second_rows'], digit_rows=(2,9))
+    compare_exact_rows(comparisons, reports, 'first_row', upstream['first_rows'], blood['first_rows'], digit_rows=(2,8), optional_took_rows=(2,))
+    compare_exact_rows(comparisons, reports, 'second_row', upstream['second_rows'], blood['second_rows'], digit_rows=(2,9), optional_took_rows=(2,))
     compare_exact_rows(comparisons, reports, 'late_row', upstream['late_rows'], blood['late_rows'], digit_rows=(2,9))
     compare_exact_rows(comparisons, reports, 'final_row', upstream['final_rows'], blood['final_rows'], digit_rows=(2,11))
     artifact = {
         'date': '2027-01-01',
         'purpose': 'Prove fullscreen running bash tool state, live timers, and live output rendering for an auto-approved foreground bash command against exact upstream revision ' + UPSTREAM_SHA + '.',
-        'method': 'Paired real tmux sessions at 80x24 with a deterministic loopback Anthropic SSE server. The model calls bash with `echo one; sleep 1; echo two; sleep 4`; built-in echo safety plus configured exact `sleep 1`/`sleep 4` entries auto-approve every simple command in the chain. Captures cover the first live output snapshot, the updated two-line snapshot, a later state after the two-second tool timer threshold, and the completed turn. Canonical terminal cells plus SGR are compared with only clock/duration digits normalized. Random editor placeholder wording and machine-specific project paths are outside the compared rows.',
+        'method': 'Paired real tmux sessions at 80x24 with a deterministic loopback Anthropic SSE server. The model calls bash with `echo one; sleep 1; echo two; sleep 4`; built-in echo safety plus configured exact `sleep 1`/`sleep 4` entries auto-approve every simple command in the chain. Captures cover the first live output snapshot, the updated two-line snapshot, a later state after the two-second tool timer threshold, and the completed turn. Canonical terminal cells plus SGR are compared with clock/duration digits normalized; the optional took= suffix is masked only on the first/second live captures because the two-second wall-clock threshold can fall either side of their output-driven capture boundary. Random editor placeholder wording and machine-specific project paths are outside the compared rows.',
         'scope_limitations': ['Covers one auto-approved foreground bash command with short ASCII stdout at 80x24. Output truncation/tailing, stderr combination, CRLF/tabs/ANSI/control normalization, binary/invalid UTF-8, live stderr-only output, permission-interacted live output, background jobs/job_output progress, multi-tool concurrent execution, resize/narrow/light themes, and pixel parity remain open.'],
         'upstream_sha256': sha256(upstream_bin),
         'blood_sha256': sha256(blood_bin),

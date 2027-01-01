@@ -392,6 +392,9 @@ class BenchHandler(BaseHTTPRequestHandler):
                 self.write("data: [DONE]\n\n")
                 return
             if text.startswith("toolhidden") and not has_tool_result:
+                delay = type(self).tool_prompt_delays.get(text.strip(), 0)
+                if delay:
+                    time.sleep(delay)
                 self.send_headers()
                 self.write(base.sse_chunk({"role": "assistant"}))
                 args = json.dumps({"description": "benchmark hidden bash", "command": "sleep 6"})
@@ -427,6 +430,9 @@ class BenchHandler(BaseHTTPRequestHandler):
                 if cancel_matches:
                     token = "cancel-final-" + cancel_matches[-1]
                 if "hiddencall_alpha" in json.dumps(payload):
+                    delay = type(self).tool_prompt_delays.get("hidden-final-alpha", 0)
+                    if delay:
+                        time.sleep(delay)
                     token = "hidden-final-alpha"
                 matches = re.findall(r"tool-complete-([A-Za-z0-9_-]+)", json.dumps(payload))
                 if matches:

@@ -95,7 +95,9 @@ def run_side(binary, side, project, root, out_dir):
         if not running_seen:
             raise RuntimeError(side + ' running timer missing')
         early_raw = capture_sgr(session, out_dir / f'{side}-running-early.sgr.txt')
-        time.sleep(1.8)
+        took_seen, took_wait, _ = bp.wait_text(session, '(took=', timeout=3)
+        if not took_seen:
+            raise RuntimeError(side + ' live took missing')
         late_raw = capture_sgr(session, out_dir / f'{side}-running-late.sgr.txt')
         final_seen, final_wait, _ = bp.wait_text(session, 'done', timeout=5)
         time.sleep(0.3)
@@ -104,6 +106,7 @@ def run_side(binary, side, project, root, out_dir):
             payloads = list(RunningHandler.payloads[start_count:])
         return {
             'running_wait_seconds': running_wait,
+            'took_wait_seconds': took_wait,
             'final_seen': final_seen,
             'final_wait_seconds': final_wait,
             'early_rows': terminal_rows(early_raw, [3,4,5,6,7,8,9]),
@@ -195,7 +198,7 @@ def main():
     artifact = {
         'date': '2027-01-01',
         'purpose': 'Prove fullscreen running bash tool state, live timers, and empty-output rendering for an auto-approved exact safe command against exact upstream revision ' + UPSTREAM_SHA + '.',
-        'method': 'Paired real tmux sessions at 80x24 with a deterministic loopback Anthropic SSE server. The model calls bash with `sleep 4`; `safe_commands` auto-approves that exact command. Captures cover the first visible Running state, a later state after the two-second tool timer threshold, and the completed turn. Canonical terminal cells plus SGR are compared with only clock/duration digits normalized. Random editor placeholder wording and machine-specific project paths are outside the compared rows.',
+        'method': 'Paired real tmux sessions at 80x24 with a deterministic loopback Anthropic SSE server. The model calls bash with `sleep 4`; `safe_commands` auto-approves that exact command. Captures cover the first visible Running state, the first state observed after the two-second tool timer threshold appears, and the completed turn. Canonical terminal cells plus SGR are compared with only clock/duration digits normalized. Random editor placeholder wording and machine-specific project paths are outside the compared rows.',
         'scope_limitations': ['Covers one auto-approved foreground bash command at 80x24. Permission-grant transition back to Running, non-bash live took headers, background jobs, live stdout streaming, cancellation, output-bearing bash bodies, multi-tool concurrent execution, resize/narrow/light themes, and pixel parity remain open.'],
         'upstream_sha256': sha256(upstream_bin),
         'blood_sha256': sha256(blood_bin),

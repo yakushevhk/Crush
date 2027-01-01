@@ -139,6 +139,11 @@ priv struct TuiHiddenTool {
     name: str = "",
     arguments_json: str = "",
     started_ns: i64 = 0,
+    finished: bool = false,
+    content: str = "",
+    metadata_json: str = "",
+    is_error: bool = false,
+    finished_ns: i64 = 0,
 }
 
 priv struct TuiShellState {
@@ -3798,7 +3803,11 @@ priv fn render_animation_line<Msg>(mut v: tui.View<Msg>, frame: u64, label: str,
 }
 
 priv fn restore_animation_after_tool(mut state: TuiShellState) {
-    if state.animation_active { return }
+    if state.animation_active {
+        for line in state.lines {
+            if line.starts_with("┃ANIM┃") { return }
+        }
+    }
     if state.lines.len() > 0u64 && !state.lines[state.lines.len() - 1u64].is_empty() {
         state.lines.push("")
     }
@@ -7872,8 +7881,24 @@ priv fn tui_set_hidden_tool(mut state: TuiShellState, session_id: str, id: str, 
         state.hidden_tools[index].name = name.clone()
         state.hidden_tools[index].arguments_json = arguments_json.clone()
         state.hidden_tools[index].started_ns = started_ns
+        state.hidden_tools[index].finished = false
+        state.hidden_tools[index].content = ""
+        state.hidden_tools[index].metadata_json = ""
+        state.hidden_tools[index].is_error = false
+        state.hidden_tools[index].finished_ns = 0
     } else {
         state.hidden_tools.push(TuiHiddenTool { session_id: session_id.clone(), id: id.clone(), name: name.clone(), arguments_json: arguments_json.clone(), started_ns })
+    }
+}
+
+priv fn tui_finish_hidden_tool(mut state: TuiShellState, session_id: str, id: str, content: str, is_error: bool, metadata_json: str, finished_ns: i64) {
+    let index = tui_hidden_tool_index(state, session_id)
+    if index < state.hidden_tools.len() && state.hidden_tools[index].id == id {
+        state.hidden_tools[index].finished = true
+        state.hidden_tools[index].content = content.clone()
+        state.hidden_tools[index].metadata_json = metadata_json.clone()
+        state.hidden_tools[index].is_error = is_error
+        state.hidden_tools[index].finished_ns = finished_ns
     }
 }
 
@@ -7884,36 +7909,71 @@ priv fn tui_clear_hidden_tool(mut state: TuiShellState, session_id: str) {
     }
 }
 
-priv fn tui_take_hidden_tool(mut state: TuiShellState, session_id: str) -> TuiHiddenTool {
-    let index = tui_hidden_tool_index(state, session_id)
-    if index < state.hidden_tools.len() {
-        return state.hidden_tools.remove(index) ?? TuiHiddenTool {}
-    }
-    TuiHiddenTool {}
-}
-
 priv fn tui_store_visible_tool(mut state: TuiShellState) {
     if !state.active_tool_call_id.is_empty() {
         tui_set_hidden_tool(mut state, state.session, state.active_tool_call_id, state.active_tool_name, state.active_tool_arguments_json, state.active_tool_started_ns)
     }
 }
 
-priv fn tui_restore_hidden_tool(mut state: TuiShellState, hidden: TuiHiddenTool) {
-    if hidden.id.is_empty() { return }
+priv fn tui_restore_hidden_tool(mut state: TuiShellState, session_id: str) {
+    let hidden_index = tui_hidden_tool_index(state, session_id)
+    if hidden_index >= state.hidden_tools.len() { return }
+    let id = state.hidden_tools[hidden_index].id.clone()
+    if id.is_empty() { return }
+    let name = state.hidden_tools[hidden_index].name.clone()
+    let arguments_json = state.hidden_tools[hidden_index].arguments_json.clone()
+    let started_ns = state.hidden_tools[hidden_index].started_ns
+    let finished = state.hidden_tools[hidden_index].finished
+    let content = state.hidden_tools[hidden_index].content.clone()
+    let metadata_json = state.hidden_tools[hidden_index].metadata_json.clone()
+    let is_error = state.hidden_tools[hidden_index].is_error
+    let finished_ns = state.hidden_tools[hidden_index].finished_ns
     if state.lines.len() > 0 && !state.lines[state.lines.len() - 1].is_empty() {
         state.lines.push("")
     }
     let marker_line = state.lines.len()
     let no_messages: Vec<session.Message> = []
-    tui_push_tool_card_lines(mut state.lines, no_messages, hidden.name, hidden.id, hidden.arguments_json, false, state.custom_tools)
-    state.active_tool_call_id = hidden.id.clone()
-    state.active_tool_name = hidden.name.clone()
-    state.active_tool_arguments_json = hidden.arguments_json.clone()
-    state.active_tool_started_ns = hidden.started_ns
+    tui_push_tool_card_lines(mut state.lines, no_messages, name, id, arguments_json, false, state.custom_tools)
+    state.active_tool_call_id = id.clone()
+    state.active_tool_name = name.clone()
+    state.active_tool_arguments_json = arguments_json.clone()
+    state.active_tool_started_ns = started_ns
     state.active_tool_marker_line = marker_line
     state.active_tool_wait_line = tool_wait_line(state.lines, marker_line)
     state.active_tool_live_lines = 0u64
-    state.tool_running = hidden.name != "agentic_fetch" && hidden.name != "agent"
+    if finished {
+        state.tool_running = false
+        if started_ns > 0 && finished_ns >= started_ns {
+            let elapsed_seconds = if metadata_elapsed_seconds(metadata_json) is .Some(metadata_elapsed) { metadata_elapsed } else {
+                let elapsed = (finished_ns / 1_000_000_000) - (started_ns / 1_000_000_000)
+                if elapsed <= 0 { 0u64 } else { elapsed.to_u64() }
+            }
+            if elapsed_seconds >= 2u64 && state.active_tool_marker_line < state.lines.len() {
+                if state.lines[state.active_tool_marker_line].starts_with("┃TOOLPEND┃") {
+                    let parts = state.lines[state.active_tool_marker_line].split("┃")
+                    if parts.len() > 3u64 {
+                        let param = if parts.len() > 3u64 { parts[3].clone() } else { "" }
+                        let duration = format_go_duration_seconds(elapsed_seconds)
+                        remember_finished_tool_duration(mut state, parts[2], param, duration)
+                        param.push(" (took=$duration)")
+                        state.lines[state.active_tool_marker_line] = "┃TOOLPEND┃${parts[2]}┃$param"
+                    }
+                } else if state.lines[state.active_tool_marker_line].starts_with("┃TOOLBASH┃") {
+                    let description = state.lines[state.active_tool_marker_line][14u64..state.lines[state.active_tool_marker_line].len()].clone()
+                    if description.ends_with(")") && (try description.rfind(" (took=")) is .Ok(took_at) {
+                        description = description[..took_at].clone()
+                    }
+                    let duration = format_go_duration_seconds(elapsed_seconds)
+                    description.push(" (took=$duration)")
+                    state.lines[state.active_tool_marker_line] = "┃TOOLBASH┃$description"
+                }
+            }
+        }
+        finish_active_tool_line(mut state, if is_error { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" }, tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: name, arguments_json, content, metadata_json, is_error }))
+        restore_animation_after_tool(mut state)
+    } else {
+        state.tool_running = name != "agentic_fetch" && name != "agent"
+    }
 }
 
 priv fn tui_store_visible_stream(mut state: TuiShellState) {
@@ -8827,6 +8887,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 tui_set_hidden_tool(mut state, event_session_id, id, name, arguments_json, std.time.wall_ns())
                 return .None
             }
+            tui_set_hidden_tool(mut state, event_session_id, id.clone(), name.clone(), arguments_json.clone(), std.time.wall_ns())
             clear_animation_line(mut state)
             let input_line: u64 = state.lines.len()
             for i in 0u64..state.lines.len() {
@@ -8878,9 +8939,10 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
         },
         .ToolEnd { id, name, content, is_error, metadata_json } => {
             if tui_event_is_hidden(state, event_session_id) {
-                tui_clear_hidden_tool(mut state, event_session_id)
+                tui_finish_hidden_tool(mut state, event_session_id, id, content, is_error, metadata_json, std.time.wall_ns())
                 return .None
             }
+            tui_finish_hidden_tool(mut state, event_session_id, id.clone(), content.clone(), is_error, metadata_json.clone(), std.time.wall_ns())
             state.tool_running = false
             clear_active_live_output_lines(mut state)
             if state.active_tool_call_id == id {
@@ -9082,6 +9144,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 tui_sync_animation_clock(state, anim_sink)
                 return .Redraw
             }
+            tui_clear_hidden_tool(mut state, event_session_id)
             tui_remove_active_turn_session(mut state, event_session_id)
             tui_refresh_current_busy(mut state)
             state.tool_running = false
@@ -9619,7 +9682,7 @@ priv fn tui_switch_to_session(mut state: TuiShellState, id: str, queued_prompts:
     if !hidden_stream.is_empty() {
         append_stream_text(mut state, hidden_stream)
     }
-    tui_restore_hidden_tool(mut state, tui_take_hidden_tool(mut state, id))
+    tui_restore_hidden_tool(mut state, id)
 }
 
 priv fn tui_new_session(mut state: TuiShellState) needs { std.sys.Fs, std.sys.Clock } {
