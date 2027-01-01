@@ -75,6 +75,7 @@ class BenchHandler(BaseHTTPRequestHandler):
     compaction_payloads = []
     chat_payloads = []
     tool_prompt_delays = {}
+    hiddenstream_release = True
 
     def log_message(self, *args):
         pass
@@ -349,7 +350,11 @@ class BenchHandler(BaseHTTPRequestHandler):
                 self.write(base.sse_chunk({"content": "hidden-alpha-one "}))
                 time.sleep(1.5)
                 self.write(base.sse_chunk({"content": "hidden-alpha-two "}))
-                time.sleep(2.5)
+                if type(self).hiddenstream_release:
+                    time.sleep(2.5)
+                else:
+                    while not type(self).hiddenstream_release:
+                        time.sleep(0.05)
                 self.write(base.sse_chunk({"content": "hidden-alpha-three "}))
                 time.sleep(1.5)
                 self.write(base.sse_chunk({"content": "hidden-alpha-final"}))

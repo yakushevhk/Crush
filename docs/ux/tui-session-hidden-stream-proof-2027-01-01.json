@@ -1,5 +1,5 @@
 {
-  "blood_sha256": "a4e63e74936fcbdacd2c26353f3b53393f2796d3f9540301e5a52724799955a3",
+  "blood_sha256": "d1fd5d07b1d5b172e2c0c5720a71524a99cebe3027e541291c62aff17d383409",
   "comparisons": {
     "alpha_final_row0_canonical_cell_sgr_exact": true,
     "alpha_final_row10_canonical_cell_sgr_exact": true,
@@ -94,7 +94,7 @@
     "restored_hidden_chunk_upstream": true
   },
   "date": "2027-01-01",
-  "method": "Paired real tmux sessions at 100x30 with the deterministic local mock provider. Alpha starts a timed four-chunk text stream, the fixture switches to beta before the second chunk, switches back after the second chunk but before the third, and compares beta-hidden, alpha-midstream, and alpha-final terminal captures. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized.",
+  "method": "Paired real tmux sessions at 100x30 with the deterministic local mock provider. Alpha starts a timed four-chunk text stream, the fixture switches to beta before the second chunk, switches back after the second chunk, and uses a mock-provider release gate so the third chunk cannot race the alpha-midstream capture. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized.",
   "passed": true,
   "purpose": "Prove a text stream that advances while its session is hidden is restored when switching back before completion, against exact upstream revision b97e2cce1646ced0bcce9429ddc1ac8035cd56e9.",
   "row_reports": {

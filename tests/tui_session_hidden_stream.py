@@ -44,6 +44,7 @@ def run_side(binary, side, project, root, out_dir):
         picker_select(session, 'alpha session')
         time.sleep(0.2)
         alpha_mid_raw = capture_sgr(session, out_dir / f'{side}-alpha-mid.sgr.txt')
+        bp.BenchHandler.hiddenstream_release = True
         if not bp.wait_text(session, 'hidden-alpha-final', timeout=8)[0]:
             raise RuntimeError(side + ' hidden stream did not finish')
         time.sleep(0.45)
@@ -82,7 +83,9 @@ def main():
     thread.start()
     try:
         project = bp.make_project(root, server.server_port)
+        bp.BenchHandler.hiddenstream_release = False
         upstream = run_side(upstream_bin, 'upstream', project, root, out_dir)
+        bp.BenchHandler.hiddenstream_release = False
         blood = run_side(blood_bin, 'blood', project, root, out_dir)
     finally:
         server.shutdown(); server.server_close(); thread.join(3); shutil.rmtree(root, ignore_errors=True)
@@ -105,7 +108,7 @@ def main():
     artifact = {
         'date': '2027-01-01',
         'purpose': 'Prove a text stream that advances while its session is hidden is restored when switching back before completion, against exact upstream revision ' + UPSTREAM_SHA + '.',
-        'method': 'Paired real tmux sessions at 100x30 with the deterministic local mock provider. Alpha starts a timed four-chunk text stream, the fixture switches to beta before the second chunk, switches back after the second chunk but before the third, and compares beta-hidden, alpha-midstream, and alpha-final terminal captures. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized.',
+        'method': 'Paired real tmux sessions at 100x30 with the deterministic local mock provider. Alpha starts a timed four-chunk text stream, the fixture switches to beta before the second chunk, switches back after the second chunk, and uses a mock-provider release gate so the third chunk cannot race the alpha-midstream capture. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized.',
         'scope_limitations': ['Covers one ordinary text stream in one hidden session at 100x30. It does not cover hidden tool progress/results, streaming markdown constructs, plan or compaction streams, cancellation, switching away a second time, process restart recovery, multiple hidden sessions, narrow widths/themes, or pixel parity.'],
         'upstream_sha256': sha256(upstream_bin),
         'blood_sha256': sha256(blood_bin),
