@@ -184,6 +184,7 @@ priv struct TuiShellState {
     queue_expanded: bool = false,
     terminal_bg_enabled: bool = true,
     terminal_bg_owned: bool = false,
+    terminal_bg_query_sent: bool = false,
     original_bg_rgb: Option<u32> = .None,
     active_tool_call_id: str = "",
     active_tool_marker_line: u64 = 0,
@@ -10489,6 +10490,10 @@ priv fn tui_apply_paste_text(mut state: TuiShellState, raw: str) -> tui.Action n
 }
 
 priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<agent_events.PermissionDecision>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc } {
+    if !state.terminal_bg_query_sent {
+        state.terminal_bg_query_sent = true
+        let _ = write_terminal_control("\u{1b}]11;?\u{1b}\\")
+    }
     if ev is .Paste { span } {
         let off = span.off.to_u64()
         let len = span.len.to_u64()
@@ -12490,6 +12495,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         let forwarder = fork { agent_event_forwarder(agent_events_channel, inbox, waker) }
         let animator = fork { tui_animation_clock(anim_control, inbox, waker) }
         release_agent_sink_send(std.sync.Sink.send<std.sync.Sink<agent_events.AgentEvent>>(event_transfer_sink, move agent_event_sink))
+        state.terminal_bg_query_sent = write_terminal_control("\u{1b}]11;?\u{1b}\\")
         let run_status = tui.run(
             mut rt,
             mut state,

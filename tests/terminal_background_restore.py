@@ -15,6 +15,7 @@ import tui_agent_subprocess as base
 from PIL import Image
 
 ORIGINAL = (255, 255, 170)
+CHANGED = (170, 255, 255)
 CRUSH_DARK = (32, 31, 38)
 
 
@@ -38,13 +39,13 @@ def crush_pids(binary, marker):
     return out
 
 
-def run_case(binary, out_dir, kind):
+def run_case(binary, out_dir, kind, expected_after=ORIGINAL, prefix=""):
     root = pathlib.Path(f"/tmp/crush-terminal-bg-{kind}-{os.getpid()}")
     shutil.rmtree(root, ignore_errors=True)
     (root / "data").mkdir(parents=True)
     (root / "project").mkdir()
     before = base.xterm_ids()
-    command = (
+    command = prefix + (
         f"cd '{root}/project' && env TERM=xterm-256color CRUSH_TUI=1 '{binary}' "
         f"--cwd '{root}/project' --data-dir '{root}/data' --normal interactive; echo RESTORED; sleep 20"
     )
@@ -94,7 +95,7 @@ def run_case(binary, out_dir, kind):
             "during_fraction": during_fraction,
             "after_fraction": after_fraction,
             "dark_during": during_color == CRUSH_DARK and during_fraction > 0.9,
-            "original_after": after_color == ORIGINAL and after_fraction > 0.9,
+            "original_after": after_color == expected_after and after_fraction > 0.9,
         }
     finally:
         try:
@@ -108,12 +109,16 @@ def main():
     binary = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/crush-blood-dev").resolve()
     out_dir = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else "docs/ux").resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    cases = [run_case(binary, out_dir, "ctrlc"), run_case(binary, out_dir, "sigint")]
+    cases = [
+        run_case(binary, out_dir, "ctrlc"),
+        run_case(binary, out_dir, "sigint"),
+        run_case(binary, out_dir, "changedctrlc", CHANGED, "printf '\\033]11;#aaffff\\007'; "),
+    ]
     report = {
         "suite": "terminal_background_restore_real_xterm",
         "binary": str(binary),
         "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
-        "fixture": "real xterm 80x24, font 6x13, original background #ffffaa; dominant full-window pixel color sampled before/after ctrl-c key quit and external SIGINT",
+        "fixture": "real xterm 80x24, font 6x13; default background #ffffaa plus one runtime-changed #aaffff case; dominant full-window pixel color sampled before/after ctrl-c key quit and external SIGINT",
         "cases": cases,
         "passed": all(case["dark_during"] and case["original_after"] for case in cases),
     }
