@@ -222,6 +222,7 @@ priv fn live_make_tool_message(input: view RunInput, call: view provider.ChatToo
         message.tool_started_unix_ms = result.started_unix_ms
         message.tool_finished_unix_ms = result.finished_unix_ms
         message.tool_is_error = result.is_error
+        message.tool_outcome = result.outcome.clone()
         return message
     }
     session.Message {}
@@ -265,11 +266,49 @@ priv struct LiveSettlementUsage {
     cost: f64 = 0.0,
 }
 
+priv fn live_answered_tool_call_ids(input: view RunInput) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let ids: Vec<str> = []
+    if !live_sql_enabled(input) { return ids }
+    let rows = try {
+        session.list_upstream_messages_store(live_session_store(input), input.session_id)?
+    } catch {
+        std.sys.IoError { .. } => return ids,
+    }
+    for row in rows {
+        if row.role != "tool" { continue }
+        let message = try {
+            session.sql_message_to_legacy(input.session_id, row)?
+        } catch {
+            std.Malformed { .. } => continue,
+        }
+        if !message.tool_call_id.is_empty() && !ids.contains(message.tool_call_id) {
+            ids.push(message.tool_call_id)
+        }
+    }
+    ids
+}
+
+/// Remove locally staged in-flight step usage from earlier transcript events
+/// for one assistant row when that step is canceled before OnStepFinish.
+priv fn zero_assistant_event_usage(mut events: Vec<TranscriptEvent>, message_id: str) {
+    if message_id.is_empty() { return }
+    for event in mut events {
+        if event.role != session.Role.Assistant || event.message_id != message_id { continue }
+        let metadata = std.json.decode<AssistantMetadata>(event.metadata_json) ?? AssistantMetadata {}
+        metadata.prompt_tokens = 0u64
+        metadata.completion_tokens = 0u64
+        metadata.total_tokens = 0u64
+        metadata.cost = 0.0
+        event.metadata_json = std.json.encode(metadata)
+    }
+}
+
 priv fn settle_cancelled_live_turn(input: view RunInput, fallback: session.Message, partial_content: str) -> Vec<TranscriptEvent> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let events: Vec<TranscriptEvent> = []
     if !live_sql_enabled(input) || fallback.id.is_empty() { return events }
     let current = live_current_assistant(input, fallback)
     if current.id.is_empty() { return events }
+    let answered_tool_call_ids = live_answered_tool_call_ids(input)
     let metadata = std.json.decode<AssistantMetadata>(current.metadata_json) ?? AssistantMetadata {}
     while metadata.tool_call_finished.len() < metadata.tool_calls.len() {
         metadata.tool_call_finished.push(true)
@@ -278,6 +317,14 @@ priv fn settle_cancelled_live_turn(input: view RunInput, fallback: session.Messa
         metadata.tool_call_finished[index] = true
     }
     metadata.cancelled = true
+    // A canceled step never reaches fantasy's OnStepFinish callback, so
+    // response usage accumulated locally for the in-flight step is not
+    // durable upstream usage even if the provider's terminal SSE frame
+    // carried a usage object.
+    metadata.prompt_tokens = 0u64
+    metadata.completion_tokens = 0u64
+    metadata.total_tokens = 0u64
+    metadata.cost = 0.0
     if current.content.is_empty() && !partial_content.is_empty() {
         current.content = partial_content.clone()
     }
@@ -294,6 +341,7 @@ priv fn settle_cancelled_live_turn(input: view RunInput, fallback: session.Messa
         metadata_json: current.metadata_json.clone(),
     })
     for call in metadata.tool_calls {
+        if answered_tool_call_ids.contains(call.id) { continue }
         if (try session.make_message(input.session_id, session.Role.Tool, "Error: user cancelled assistant tool calling")) is .Ok(tool_message) {
             tool_message.tool_call_id = call.id.clone()
             tool_message.tool_name = call.function.name.clone()
@@ -4015,9 +4063,16 @@ Use the $nested_readers $nested_noun to analyze this file." }
     result.metadata_json = merge_hook_metadata(result.metadata_json, hook_outcome, post_hook_outcome)
     if result.is_error && bridge_cancel_requested(bridge) {
         result.content = interrupted_tool_result_content()
+        result.outcome = "interrupted"
     }
     result.finished_unix_ms = std.time.wall_ns() / 1_000_000
-    let persisted_tool_message = live_make_tool_message(input, call, result)
+    // Non-interactive signal cancellation cancels upstream's root context.
+    // A result whose SQL insert is reached only after that point is not
+    // durable there; final detached-context settlement owns the synthetic
+    // cancelled reply instead. Interactive turn cancellation uses a narrower
+    // lease context, so its already-produced interrupted result can persist.
+    let noninteractive_signal_cancel = bridge.cancel_file.contains("run-signal-cancel-") && bridge_cancel_requested(bridge)
+    let persisted_tool_message = if noninteractive_signal_cancel { session.Message {} } else { live_make_tool_message(input, call, result) }
     if !persisted_tool_message.id.is_empty() {
         let _mirrored_tool_result = live_mirror_message(input, persisted_tool_message)
     }
@@ -4526,6 +4581,49 @@ pub fn run_coder(mut input: RunInput, move history: Vec<provider.ChatMessage>, m
                 executions.push(execute_single_tool_call(input, call, request_specs, root, mode, allowed_commands, blocked_commands, safe_commands, allowed_write_paths, allowed_tools, verbose, bridge))
             }
         }
+        if bridge.cancel_file.contains("run-signal-cancel-") && bridge_cancel_requested(bridge) {
+            // Fantasy checks the turn context immediately after tool
+            // dispatch and before OnStepFinish. Results already inserted
+            // before cancellation stay answered; missing inserts are settled
+            // as upstream's synthetic cancelled replies. The assistant row is
+            // finished as canceled rather than tool_use, and the in-flight
+            // step's usage is rolled back because OnStepFinish never ran.
+            let cancelled_result_index = 0u64
+            for call in message.tool_calls {
+                if cancelled_result_index < executions.len() {
+                    let execution = executions[cancelled_result_index].clone()
+                    if !execution.message_id.is_empty() {
+                        events.push(TranscriptEvent {
+                            role: session.Role.Tool,
+                            message_id: execution.message_id.clone(),
+                            created_unix_ms: execution.created_unix_ms,
+                            content: execution.result.content.clone(),
+                            tool_call_id: call.id.clone(),
+                            tool_name: call.function.name.clone(),
+                            metadata_json: execution.result.metadata_json.clone(),
+                            tool_started_unix_ms: execution.result.started_unix_ms,
+                            tool_finished_unix_ms: execution.result.finished_unix_ms,
+                            tool_is_error: execution.result.is_error,
+                            tool_outcome: execution.result.outcome.clone(),
+                        })
+                    }
+                }
+                cancelled_result_index += 1u64
+            }
+            zero_assistant_event_usage(mut events, live_assistant.id)
+            let settlement_events = settle_cancelled_live_turn(input, live_assistant, "")
+            for settlement_event in settlement_events {
+                events.push(settlement_event.clone())
+            }
+            prompt_tokens -= response_prompt_tokens
+            completion_tokens -= response_completion_tokens
+            total_tokens -= response_total_tokens
+            cost -= response_cost
+            if input.depth == 0 { fire_turn_hooks(turn_hook_input(turn_hook_base, "StopFailure", input.stop_failure_hooks, "cancelled")) }
+            let cancelled = failure("cancelled", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
+            cancelled.streamed_output = streamed_output
+            return cancelled
+        }
         let result_index = 0u64
         let stop_turn_seen = false
         for call in message.tool_calls {
@@ -4545,6 +4643,7 @@ pub fn run_coder(mut input: RunInput, move history: Vec<provider.ChatMessage>, m
                 tool_started_unix_ms: result.started_unix_ms,
                 tool_finished_unix_ms: result.finished_unix_ms,
                 tool_is_error: result.is_error,
+                tool_outcome: result.outcome.clone(),
             })
             step_signature_material.push(call.function.name)
             step_signature_material.push("\x00")

@@ -161,7 +161,7 @@ def main():
         },
         "scope": "Paired non-interactive loopback proof. The first response streams partial text and an unfinished tool input, finishes content_filter, both implementations reset the same assistant row to empty parts before upstream's one retry, and the harness sends SIGINT/SIGTERM/SIGHUP during the five-second backoff. It verifies durable cancellation settlement, 128+signal process statuses, exact stdout/stderr, zero usage, no retry request, prompt cancellation, and final normalized SQL rows.",
         "known_gaps": [
-            "cancellation after completed input but before execution, cancellation while response headers or connection establishment are still blocked, signal delivery races in the first asynchronous output milliseconds, second-signal/forced-quit behavior, interactive Escape during refusal backoff, crash/power-loss repair, and pixel parity remain open",
+            "cancellation while response headers or connection establishment are still blocked, signal delivery races in the first asynchronous output milliseconds, second-signal/forced-quit behavior, interactive Escape during refusal backoff, crash/power-loss repair, and pixel parity remain open",
         ],
     }
     out = pathlib.Path("docs/ux/session-sqlite-refusal-backoff-cancel-proof-2027-01-01.json")

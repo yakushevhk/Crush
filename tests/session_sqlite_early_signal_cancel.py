@@ -204,7 +204,7 @@ def main():
         },
         "scope": "Paired non-interactive loopback proof. The mock provider returns response headers immediately but withholds the first SSE body byte for three seconds. The harness waits for upstream's PrepareStep empty assistant row and the provider request, sends SIGINT/SIGTERM/SIGHUP, and verifies prompt cancellation of the blocked body read, durable canceled settlement without streamed content, exact stdout/stderr, zero usage, 128+signal statuses, and exact final normalized SQL rows.",
         "known_gaps": [
-            "cancellation while response headers or connection establishment are still blocked, cancellation after completed input but before execution, signal delivery races in the first asynchronous output milliseconds, second-signal/forced-quit behavior, interactive Escape before the first chunk, crash/power-loss repair, and pixel parity remain open",
+            "cancellation while response headers or connection establishment are still blocked, signal delivery races in the first asynchronous output milliseconds, second-signal/forced-quit behavior, interactive Escape before the first chunk, crash/power-loss repair, and pixel parity remain open",
         ],
     }
     out = pathlib.Path("docs/ux/session-sqlite-early-signal-cancel-proof-2027-01-01.json")

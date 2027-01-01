@@ -1,11 +1,11 @@
 {
-  "blood_binary_sha256": "7e207a65806b951643ffd709846fe2e2451d91886a2ec563d67cf1d8277e7f61",
+  "blood_binary_sha256": "336372db80df7f12a00a4368c889a226b78bc0b1a5b6848bc5bccb7e3a012830",
   "cases": {
     "sighup": {
       "blood": {
         "cancel_file_leftovers": 0,
-        "cancel_latency": 0.22802406499977224,
-        "elapsed": 0.4482899010181427,
+        "cancel_latency": 0.07049787300638855,
+        "elapsed": 0.3927755899785552,
         "final_normalized": [
           {
             "finished_at": null,
@@ -60,8 +60,8 @@
       },
       "upstream": {
         "cancel_file_leftovers": 0,
-        "cancel_latency": 0.018247825995786116,
-        "elapsed": 0.29675359500106424,
+        "cancel_latency": 0.018858541996451095,
+        "elapsed": 0.29721346698352136,
         "final_normalized": [
           {
             "finished_at": null,
@@ -118,8 +118,8 @@
     "sigint": {
       "blood": {
         "cancel_file_leftovers": 0,
-        "cancel_latency": 0.037845899001695216,
-        "elapsed": 0.28210699500050396,
+        "cancel_latency": 0.08319790798122995,
+        "elapsed": 0.38733371198759414,
         "final_normalized": [
           {
             "finished_at": null,
@@ -174,8 +174,8 @@
       },
       "upstream": {
         "cancel_file_leftovers": 0,
-        "cancel_latency": 0.019064149004407227,
-        "elapsed": 0.3570899609767366,
+        "cancel_latency": 0.019084576022578403,
+        "elapsed": 0.320759647001978,
         "final_normalized": [
           {
             "finished_at": null,
@@ -232,8 +232,8 @@
     "sigterm": {
       "blood": {
         "cancel_file_leftovers": 0,
-        "cancel_latency": 0.16007265500957146,
-        "elapsed": 0.38868598800036125,
+        "cancel_latency": 0.06805570999858901,
+        "elapsed": 0.3678154580120463,
         "final_normalized": [
           {
             "finished_at": null,
@@ -288,8 +288,8 @@
       },
       "upstream": {
         "cancel_file_leftovers": 0,
-        "cancel_latency": 0.0186906140006613,
-        "elapsed": 0.32779556899913587,
+        "cancel_latency": 0.017414867994375527,
+        "elapsed": 0.2720089979993645,
         "final_normalized": [
           {
             "finished_at": null,
@@ -387,12 +387,12 @@
       "pass": true
     },
     {
-      "detail": 0.019064149004407227,
+      "detail": 0.019084576022578403,
       "name": "sigint upstream blocked body read cancels promptly",
       "pass": true
     },
     {
-      "detail": 0.3570899609767366,
+      "detail": 0.320759647001978,
       "name": "sigint upstream process exits before delayed first chunk",
       "pass": true
     },
@@ -443,12 +443,12 @@
       "pass": true
     },
     {
-      "detail": 0.037845899001695216,
+      "detail": 0.08319790798122995,
       "name": "sigint blood blocked body read cancels promptly",
       "pass": true
     },
     {
-      "detail": 0.28210699500050396,
+      "detail": 0.38733371198759414,
       "name": "sigint blood process exits before delayed first chunk",
       "pass": true
     },
@@ -591,12 +591,12 @@
       "pass": true
     },
     {
-      "detail": 0.0186906140006613,
+      "detail": 0.017414867994375527,
       "name": "sigterm upstream blocked body read cancels promptly",
       "pass": true
     },
     {
-      "detail": 0.32779556899913587,
+      "detail": 0.2720089979993645,
       "name": "sigterm upstream process exits before delayed first chunk",
       "pass": true
     },
@@ -647,12 +647,12 @@
       "pass": true
     },
     {
-      "detail": 0.16007265500957146,
+      "detail": 0.06805570999858901,
       "name": "sigterm blood blocked body read cancels promptly",
       "pass": true
     },
     {
-      "detail": 0.38868598800036125,
+      "detail": 0.3678154580120463,
       "name": "sigterm blood process exits before delayed first chunk",
       "pass": true
     },
@@ -795,12 +795,12 @@
       "pass": true
     },
     {
-      "detail": 0.018247825995786116,
+      "detail": 0.018858541996451095,
       "name": "sighup upstream blocked body read cancels promptly",
       "pass": true
     },
     {
-      "detail": 0.29675359500106424,
+      "detail": 0.29721346698352136,
       "name": "sighup upstream process exits before delayed first chunk",
       "pass": true
     },
@@ -851,12 +851,12 @@
       "pass": true
     },
     {
-      "detail": 0.22802406499977224,
+      "detail": 0.07049787300638855,
       "name": "sighup blood blocked body read cancels promptly",
       "pass": true
     },
     {
-      "detail": 0.4482899010181427,
+      "detail": 0.3927755899785552,
       "name": "sighup blood process exits before delayed first chunk",
       "pass": true
     },
@@ -964,7 +964,7 @@
     }
   ],
   "known_gaps": [
-    "cancellation while response headers or connection establishment are still blocked, cancellation after completed input but before execution, signal delivery races in the first asynchronous output milliseconds, second-signal/forced-quit behavior, interactive Escape before the first chunk, crash/power-loss repair, and pixel parity remain open"
+    "cancellation while response headers or connection establishment are still blocked, signal delivery races in the first asynchronous output milliseconds, second-signal/forced-quit behavior, interactive Escape before the first chunk, crash/power-loss repair, and pixel parity remain open"
   ],
   "passed": 64,
   "scope": "Paired non-interactive loopback proof. The mock provider returns response headers immediately but withholds the first SSE body byte for three seconds. The harness waits for upstream's PrepareStep empty assistant row and the provider request, sends SIGINT/SIGTERM/SIGHUP, and verifies prompt cancellation of the blocked body read, durable canceled settlement without streamed content, exact stdout/stderr, zero usage, 128+signal statuses, and exact final normalized SQL rows.",

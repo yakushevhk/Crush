@@ -1,0 +1,3365 @@
+{
+  "blood_binary_sha256": "336372db80df7f12a00a4368c889a226b78bc0b1a5b6848bc5bccb7e3a012830",
+  "cases": {
+    "bash": {
+      "sighup": {
+        "blood": {
+          "cancel_file_leftovers": 0,
+          "cancel_latency": 0.15803499400499277,
+          "elapsed": 0.4421335789957084,
+          "final_normalized": [
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "text": "bashsig"
+                  },
+                  "type": "text"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "user"
+            },
+            {
+              "finished_at": "<TIME>",
+              "is_summary_message": 0,
+              "model": "synthetic-model",
+              "model_name": "synthetic-model",
+              "parts": [
+                {
+                  "data": {
+                    "finished": true,
+                    "id": "tool-signal-cancel",
+                    "input": "{\"command\":\"python3 tool_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                    "name": "bash",
+                    "provider_executed": false,
+                    "started_at_ms": "<TIME_MS>"
+                  },
+                  "type": "tool_call"
+                },
+                {
+                  "data": {
+                    "message": "User canceled request",
+                    "reason": "canceled",
+                    "time": "<TIME>"
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": "local",
+              "role": "assistant"
+            },
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "content": "Error: user cancelled assistant tool calling",
+                    "data": "",
+                    "finished_at_ms": "<TIME_MS>",
+                    "is_error": true,
+                    "metadata": "",
+                    "mime_type": "",
+                    "name": "bash",
+                    "outcome": "cancelled",
+                    "tool_call_id": "tool-signal-cancel"
+                  },
+                  "type": "tool_result"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "tool"
+            }
+          ],
+          "hook_payloads": [],
+          "session_usage": [
+            [
+              0,
+              0,
+              0.0
+            ]
+          ],
+          "stdout": "\n"
+        },
+        "upstream": {
+          "cancel_file_leftovers": 0,
+          "cancel_latency": 0.01814685098361224,
+          "elapsed": 0.24223121401155367,
+          "final_normalized": [
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "text": "bashsig"
+                  },
+                  "type": "text"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "user"
+            },
+            {
+              "finished_at": "<TIME>",
+              "is_summary_message": 0,
+              "model": "synthetic-model",
+              "model_name": "synthetic-model",
+              "parts": [
+                {
+                  "data": {
+                    "finished": true,
+                    "id": "tool-signal-cancel",
+                    "input": "{\"command\":\"python3 tool_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                    "name": "bash",
+                    "provider_executed": false,
+                    "started_at_ms": "<TIME_MS>"
+                  },
+                  "type": "tool_call"
+                },
+                {
+                  "data": {
+                    "message": "User canceled request",
+                    "reason": "canceled",
+                    "time": "<TIME>"
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": "local",
+              "role": "assistant"
+            },
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "content": "Error: user cancelled assistant tool calling",
+                    "data": "",
+                    "finished_at_ms": "<TIME_MS>",
+                    "is_error": true,
+                    "metadata": "",
+                    "mime_type": "",
+                    "name": "bash",
+                    "outcome": "cancelled",
+                    "tool_call_id": "tool-signal-cancel"
+                  },
+                  "type": "tool_result"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "tool"
+            }
+          ],
+          "hook_payloads": [],
+          "session_usage": [
+            [
+              0,
+              0,
+              0.0
+            ]
+          ],
+          "stdout": "\n"
+        }
+      },
+      "sigint": {
+        "blood": {
+          "cancel_file_leftovers": 0,
+          "cancel_latency": 0.2506013919773977,
+          "elapsed": 0.5961121639993507,
+          "final_normalized": [
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "text": "bashsig"
+                  },
+                  "type": "text"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "user"
+            },
+            {
+              "finished_at": "<TIME>",
+              "is_summary_message": 0,
+              "model": "synthetic-model",
+              "model_name": "synthetic-model",
+              "parts": [
+                {
+                  "data": {
+                    "finished": true,
+                    "id": "tool-signal-cancel",
+                    "input": "{\"command\":\"python3 tool_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                    "name": "bash",
+                    "provider_executed": false,
+                    "started_at_ms": "<TIME_MS>"
+                  },
+                  "type": "tool_call"
+                },
+                {
+                  "data": {
+                    "message": "User canceled request",
+                    "reason": "canceled",
+                    "time": "<TIME>"
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": "local",
+              "role": "assistant"
+            },
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "content": "Error: user cancelled assistant tool calling",
+                    "data": "",
+                    "finished_at_ms": "<TIME_MS>",
+                    "is_error": true,
+                    "metadata": "",
+                    "mime_type": "",
+                    "name": "bash",
+                    "outcome": "cancelled",
+                    "tool_call_id": "tool-signal-cancel"
+                  },
+                  "type": "tool_result"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "tool"
+            }
+          ],
+          "hook_payloads": [],
+          "session_usage": [
+            [
+              0,
+              0,
+              0.0
+            ]
+          ],
+          "stdout": "\n"
+        },
+        "upstream": {
+          "cancel_file_leftovers": 0,
+          "cancel_latency": 0.017784838972147554,
+          "elapsed": 0.28183761300169863,
+          "final_normalized": [
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "text": "bashsig"
+                  },
+                  "type": "text"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "user"
+            },
+            {
+              "finished_at": "<TIME>",
+              "is_summary_message": 0,
+              "model": "synthetic-model",
+              "model_name": "synthetic-model",
+              "parts": [
+                {
+                  "data": {
+                    "finished": true,
+                    "id": "tool-signal-cancel",
+                    "input": "{\"command\":\"python3 tool_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                    "name": "bash",
+                    "provider_executed": false,
+                    "started_at_ms": "<TIME_MS>"
+                  },
+                  "type": "tool_call"
+                },
+                {
+                  "data": {
+                    "message": "User canceled request",
+                    "reason": "canceled",
+                    "time": "<TIME>"
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": "local",
+              "role": "assistant"
+            },
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "content": "Error: user cancelled assistant tool calling",
+                    "data": "",
+                    "finished_at_ms": "<TIME_MS>",
+                    "is_error": true,
+                    "metadata": "",
+                    "mime_type": "",
+                    "name": "bash",
+                    "outcome": "cancelled",
+                    "tool_call_id": "tool-signal-cancel"
+                  },
+                  "type": "tool_result"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "tool"
+            }
+          ],
+          "hook_payloads": [],
+          "session_usage": [
+            [
+              0,
+              0,
+              0.0
+            ]
+          ],
+          "stdout": "\n"
+        }
+      },
+      "sigterm": {
+        "blood": {
+          "cancel_file_leftovers": 0,
+          "cancel_latency": 0.14894497700151987,
+          "elapsed": 0.49418380501447245,
+          "final_normalized": [
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "text": "bashsig"
+                  },
+                  "type": "text"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "user"
+            },
+            {
+              "finished_at": "<TIME>",
+              "is_summary_message": 0,
+              "model": "synthetic-model",
+              "model_name": "synthetic-model",
+              "parts": [
+                {
+                  "data": {
+                    "finished": true,
+                    "id": "tool-signal-cancel",
+                    "input": "{\"command\":\"python3 tool_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                    "name": "bash",
+                    "provider_executed": false,
+                    "started_at_ms": "<TIME_MS>"
+                  },
+                  "type": "tool_call"
+                },
+                {
+                  "data": {
+                    "message": "User canceled request",
+                    "reason": "canceled",
+                    "time": "<TIME>"
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": "local",
+              "role": "assistant"
+            },
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "content": "Error: user cancelled assistant tool calling",
+                    "data": "",
+                    "finished_at_ms": "<TIME_MS>",
+                    "is_error": true,
+                    "metadata": "",
+                    "mime_type": "",
+                    "name": "bash",
+                    "outcome": "cancelled",
+                    "tool_call_id": "tool-signal-cancel"
+                  },
+                  "type": "tool_result"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "tool"
+            }
+          ],
+          "hook_payloads": [],
+          "session_usage": [
+            [
+              0,
+              0,
+              0.0
+            ]
+          ],
+          "stdout": "\n"
+        },
+        "upstream": {
+          "cancel_file_leftovers": 0,
+          "cancel_latency": 0.02228475600713864,
+          "elapsed": 0.24547260199324228,
+          "final_normalized": [
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "text": "bashsig"
+                  },
+                  "type": "text"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "user"
+            },
+            {
+              "finished_at": "<TIME>",
+              "is_summary_message": 0,
+              "model": "synthetic-model",
+              "model_name": "synthetic-model",
+              "parts": [
+                {
+                  "data": {
+                    "finished": true,
+                    "id": "tool-signal-cancel",
+                    "input": "{\"command\":\"python3 tool_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                    "name": "bash",
+                    "provider_executed": false,
+                    "started_at_ms": "<TIME_MS>"
+                  },
+                  "type": "tool_call"
+                },
+                {
+                  "data": {
+                    "message": "User canceled request",
+                    "reason": "canceled",
+                    "time": "<TIME>"
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": "local",
+              "role": "assistant"
+            },
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "content": "Error: user cancelled assistant tool calling",
+                    "data": "",
+                    "finished_at_ms": "<TIME_MS>",
+                    "is_error": true,
+                    "metadata": "",
+                    "mime_type": "",
+                    "name": "bash",
+                    "outcome": "cancelled",
+                    "tool_call_id": "tool-signal-cancel"
+                  },
+                  "type": "tool_result"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "tool"
+            }
+          ],
+          "hook_payloads": [],
+          "session_usage": [
+            [
+              0,
+              0,
+              0.0
+            ]
+          ],
+          "stdout": "\n"
+        }
+      }
+    },
+    "prehook": {
+      "sighup": {
+        "blood": {
+          "cancel_file_leftovers": 0,
+          "cancel_latency": 0.1296867810015101,
+          "elapsed": 0.3934659200021997,
+          "final_normalized": [
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "text": "prehooksig"
+                  },
+                  "type": "text"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "user"
+            },
+            {
+              "finished_at": "<TIME>",
+              "is_summary_message": 0,
+              "model": "synthetic-model",
+              "model_name": "synthetic-model",
+              "parts": [
+                {
+                  "data": {
+                    "finished": true,
+                    "id": "tool-signal-cancel",
+                    "input": "{\"command\":\"python3 hook_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                    "name": "bash",
+                    "provider_executed": false,
+                    "started_at_ms": "<TIME_MS>"
+                  },
+                  "type": "tool_call"
+                },
+                {
+                  "data": {
+                    "message": "User canceled request",
+                    "reason": "canceled",
+                    "time": "<TIME>"
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": "local",
+              "role": "assistant"
+            },
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "content": "Error: user cancelled assistant tool calling",
+                    "data": "",
+                    "finished_at_ms": "<TIME_MS>",
+                    "is_error": true,
+                    "metadata": "",
+                    "mime_type": "",
+                    "name": "bash",
+                    "outcome": "cancelled",
+                    "tool_call_id": "tool-signal-cancel"
+                  },
+                  "type": "tool_result"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "tool"
+            }
+          ],
+          "hook_payloads": [
+            {
+              "cwd": "<project>",
+              "event": "PreToolUse",
+              "hook_event_name": "PreToolUse",
+              "session_id": "<session>",
+              "tool_input": {
+                "command": "python3 hook_probe.py bash",
+                "description": "Signal cancellation tool"
+              },
+              "tool_name": "bash",
+              "tool_use_id": "tool-signal-cancel"
+            }
+          ],
+          "session_usage": [
+            [
+              0,
+              0,
+              0.0
+            ]
+          ],
+          "stdout": "\n"
+        },
+        "upstream": {
+          "cancel_file_leftovers": 0,
+          "cancel_latency": 0.01942375098587945,
+          "elapsed": 0.2426068120112177,
+          "final_normalized": [
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "text": "prehooksig"
+                  },
+                  "type": "text"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "user"
+            },
+            {
+              "finished_at": "<TIME>",
+              "is_summary_message": 0,
+              "model": "synthetic-model",
+              "model_name": "synthetic-model",
+              "parts": [
+                {
+                  "data": {
+                    "finished": true,
+                    "id": "tool-signal-cancel",
+                    "input": "{\"command\":\"python3 hook_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                    "name": "bash",
+                    "provider_executed": false,
+                    "started_at_ms": "<TIME_MS>"
+                  },
+                  "type": "tool_call"
+                },
+                {
+                  "data": {
+                    "message": "User canceled request",
+                    "reason": "canceled",
+                    "time": "<TIME>"
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": "local",
+              "role": "assistant"
+            },
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "content": "Error: user cancelled assistant tool calling",
+                    "data": "",
+                    "finished_at_ms": "<TIME_MS>",
+                    "is_error": true,
+                    "metadata": "",
+                    "mime_type": "",
+                    "name": "bash",
+                    "outcome": "cancelled",
+                    "tool_call_id": "tool-signal-cancel"
+                  },
+                  "type": "tool_result"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "tool"
+            }
+          ],
+          "hook_payloads": [
+            {
+              "cwd": "<project>",
+              "event": "PreToolUse",
+              "hook_event_name": "PreToolUse",
+              "session_id": "<session>",
+              "tool_input": {
+                "command": "python3 hook_probe.py bash",
+                "description": "Signal cancellation tool"
+              },
+              "tool_name": "bash",
+              "tool_use_id": "tool-signal-cancel"
+            }
+          ],
+          "session_usage": [
+            [
+              0,
+              0,
+              0.0
+            ]
+          ],
+          "stdout": "\n"
+        }
+      },
+      "sigint": {
+        "blood": {
+          "cancel_file_leftovers": 0,
+          "cancel_latency": 0.0756821190007031,
+          "elapsed": 0.3395598689967301,
+          "final_normalized": [
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "text": "prehooksig"
+                  },
+                  "type": "text"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "user"
+            },
+            {
+              "finished_at": "<TIME>",
+              "is_summary_message": 0,
+              "model": "synthetic-model",
+              "model_name": "synthetic-model",
+              "parts": [
+                {
+                  "data": {
+                    "finished": true,
+                    "id": "tool-signal-cancel",
+                    "input": "{\"command\":\"python3 hook_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                    "name": "bash",
+                    "provider_executed": false,
+                    "started_at_ms": "<TIME_MS>"
+                  },
+                  "type": "tool_call"
+                },
+                {
+                  "data": {
+                    "message": "User canceled request",
+                    "reason": "canceled",
+                    "time": "<TIME>"
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": "local",
+              "role": "assistant"
+            },
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "content": "Error: user cancelled assistant tool calling",
+                    "data": "",
+                    "finished_at_ms": "<TIME_MS>",
+                    "is_error": true,
+                    "metadata": "",
+                    "mime_type": "",
+                    "name": "bash",
+                    "outcome": "cancelled",
+                    "tool_call_id": "tool-signal-cancel"
+                  },
+                  "type": "tool_result"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "tool"
+            }
+          ],
+          "hook_payloads": [
+            {
+              "cwd": "<project>",
+              "event": "PreToolUse",
+              "hook_event_name": "PreToolUse",
+              "session_id": "<session>",
+              "tool_input": {
+                "command": "python3 hook_probe.py bash",
+                "description": "Signal cancellation tool"
+              },
+              "tool_name": "bash",
+              "tool_use_id": "tool-signal-cancel"
+            }
+          ],
+          "session_usage": [
+            [
+              0,
+              0,
+              0.0
+            ]
+          ],
+          "stdout": "\n"
+        },
+        "upstream": {
+          "cancel_file_leftovers": 0,
+          "cancel_latency": 0.020334903005277738,
+          "elapsed": 0.2640539329731837,
+          "final_normalized": [
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "text": "prehooksig"
+                  },
+                  "type": "text"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "user"
+            },
+            {
+              "finished_at": "<TIME>",
+              "is_summary_message": 0,
+              "model": "synthetic-model",
+              "model_name": "synthetic-model",
+              "parts": [
+                {
+                  "data": {
+                    "finished": true,
+                    "id": "tool-signal-cancel",
+                    "input": "{\"command\":\"python3 hook_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                    "name": "bash",
+                    "provider_executed": false,
+                    "started_at_ms": "<TIME_MS>"
+                  },
+                  "type": "tool_call"
+                },
+                {
+                  "data": {
+                    "message": "User canceled request",
+                    "reason": "canceled",
+                    "time": "<TIME>"
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": "local",
+              "role": "assistant"
+            },
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "content": "Error: user cancelled assistant tool calling",
+                    "data": "",
+                    "finished_at_ms": "<TIME_MS>",
+                    "is_error": true,
+                    "metadata": "",
+                    "mime_type": "",
+                    "name": "bash",
+                    "outcome": "cancelled",
+                    "tool_call_id": "tool-signal-cancel"
+                  },
+                  "type": "tool_result"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "tool"
+            }
+          ],
+          "hook_payloads": [
+            {
+              "cwd": "<project>",
+              "event": "PreToolUse",
+              "hook_event_name": "PreToolUse",
+              "session_id": "<session>",
+              "tool_input": {
+                "command": "python3 hook_probe.py bash",
+                "description": "Signal cancellation tool"
+              },
+              "tool_name": "bash",
+              "tool_use_id": "tool-signal-cancel"
+            }
+          ],
+          "session_usage": [
+            [
+              0,
+              0,
+              0.0
+            ]
+          ],
+          "stdout": "\n"
+        }
+      },
+      "sigterm": {
+        "blood": {
+          "cancel_file_leftovers": 0,
+          "cancel_latency": 0.09380921800038777,
+          "elapsed": 0.35751319301198237,
+          "final_normalized": [
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "text": "prehooksig"
+                  },
+                  "type": "text"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "user"
+            },
+            {
+              "finished_at": "<TIME>",
+              "is_summary_message": 0,
+              "model": "synthetic-model",
+              "model_name": "synthetic-model",
+              "parts": [
+                {
+                  "data": {
+                    "finished": true,
+                    "id": "tool-signal-cancel",
+                    "input": "{\"command\":\"python3 hook_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                    "name": "bash",
+                    "provider_executed": false,
+                    "started_at_ms": "<TIME_MS>"
+                  },
+                  "type": "tool_call"
+                },
+                {
+                  "data": {
+                    "message": "User canceled request",
+                    "reason": "canceled",
+                    "time": "<TIME>"
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": "local",
+              "role": "assistant"
+            },
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "content": "Error: user cancelled assistant tool calling",
+                    "data": "",
+                    "finished_at_ms": "<TIME_MS>",
+                    "is_error": true,
+                    "metadata": "",
+                    "mime_type": "",
+                    "name": "bash",
+                    "outcome": "cancelled",
+                    "tool_call_id": "tool-signal-cancel"
+                  },
+                  "type": "tool_result"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "tool"
+            }
+          ],
+          "hook_payloads": [
+            {
+              "cwd": "<project>",
+              "event": "PreToolUse",
+              "hook_event_name": "PreToolUse",
+              "session_id": "<session>",
+              "tool_input": {
+                "command": "python3 hook_probe.py bash",
+                "description": "Signal cancellation tool"
+              },
+              "tool_name": "bash",
+              "tool_use_id": "tool-signal-cancel"
+            }
+          ],
+          "session_usage": [
+            [
+              0,
+              0,
+              0.0
+            ]
+          ],
+          "stdout": "\n"
+        },
+        "upstream": {
+          "cancel_file_leftovers": 0,
+          "cancel_latency": 0.01916560999234207,
+          "elapsed": 0.2425097709929105,
+          "final_normalized": [
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "text": "prehooksig"
+                  },
+                  "type": "text"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "user"
+            },
+            {
+              "finished_at": "<TIME>",
+              "is_summary_message": 0,
+              "model": "synthetic-model",
+              "model_name": "synthetic-model",
+              "parts": [
+                {
+                  "data": {
+                    "finished": true,
+                    "id": "tool-signal-cancel",
+                    "input": "{\"command\":\"python3 hook_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                    "name": "bash",
+                    "provider_executed": false,
+                    "started_at_ms": "<TIME_MS>"
+                  },
+                  "type": "tool_call"
+                },
+                {
+                  "data": {
+                    "message": "User canceled request",
+                    "reason": "canceled",
+                    "time": "<TIME>"
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": "local",
+              "role": "assistant"
+            },
+            {
+              "finished_at": null,
+              "is_summary_message": 0,
+              "model": "",
+              "model_name": null,
+              "parts": [
+                {
+                  "data": {
+                    "content": "Error: user cancelled assistant tool calling",
+                    "data": "",
+                    "finished_at_ms": "<TIME_MS>",
+                    "is_error": true,
+                    "metadata": "",
+                    "mime_type": "",
+                    "name": "bash",
+                    "outcome": "cancelled",
+                    "tool_call_id": "tool-signal-cancel"
+                  },
+                  "type": "tool_result"
+                },
+                {
+                  "data": {
+                    "reason": "stop",
+                    "time": 0
+                  },
+                  "type": "finish"
+                }
+              ],
+              "provider": null,
+              "role": "tool"
+            }
+          ],
+          "hook_payloads": [
+            {
+              "cwd": "<project>",
+              "event": "PreToolUse",
+              "hook_event_name": "PreToolUse",
+              "session_id": "<session>",
+              "tool_input": {
+                "command": "python3 hook_probe.py bash",
+                "description": "Signal cancellation tool"
+              },
+              "tool_name": "bash",
+              "tool_use_id": "tool-signal-cancel"
+            }
+          ],
+          "session_usage": [
+            [
+              0,
+              0,
+              0.0
+            ]
+          ],
+          "stdout": "\n"
+        }
+      }
+    }
+  },
+  "comparisons": [
+    {
+      "detail": null,
+      "name": "prehook sigint upstream execution boundary reached before signal",
+      "pass": true
+    },
+    {
+      "detail": 1,
+      "name": "prehook sigint upstream exactly one provider tool request",
+      "pass": true
+    },
+    {
+      "detail": 130,
+      "name": "prehook sigint upstream exits with 128 plus signal",
+      "pass": true
+    },
+    {
+      "detail": "'\\n'",
+      "name": "prehook sigint upstream stdout is final newline",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "prehook sigint upstream stderr empty",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          0,
+          0,
+          0.0
+        ]
+      ],
+      "name": "prehook sigint upstream canceled in-flight step contributes zero usage",
+      "pass": true
+    },
+    {
+      "detail": 0.020334903005277738,
+      "name": "prehook sigint upstream cancellation is prompt",
+      "pass": true
+    },
+    {
+      "detail": 0.2640539329731837,
+      "name": "prehook sigint upstream process does not wait for ten-second child",
+      "pass": true
+    },
+    {
+      "detail": {
+        "alive": false,
+        "pid": 2747104
+      },
+      "name": "prehook sigint upstream child process is gone",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "prehook sigint upstream internal cancel file is cleaned up",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "prehook sigint upstream blocked prehook does not finish",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "prehook sigint upstream bash behind prehook never starts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "env_command": "python3 hook_probe.py bash",
+        "env_event": "PreToolUse",
+        "env_tool": "bash",
+        "event": "pre-started",
+        "payload": {
+          "cwd": "/tmp/crush-tool-signal-cancel-proof-60xszt9c/prehook/sigint/upstream/project",
+          "event": "PreToolUse",
+          "hook_event_name": "PreToolUse",
+          "session_id": "630a05ba-cc11-4311-99b2-425a7e764a0a",
+          "tool_input": {
+            "command": "python3 hook_probe.py bash",
+            "description": "Signal cancellation tool"
+          },
+          "tool_name": "bash",
+          "tool_use_id": "tool-signal-cancel"
+        },
+        "pid": 2747104
+      },
+      "name": "prehook sigint upstream prehook environment exact",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "prehook sigint blood execution boundary reached before signal",
+      "pass": true
+    },
+    {
+      "detail": 1,
+      "name": "prehook sigint blood exactly one provider tool request",
+      "pass": true
+    },
+    {
+      "detail": 130,
+      "name": "prehook sigint blood exits with 128 plus signal",
+      "pass": true
+    },
+    {
+      "detail": "'\\n'",
+      "name": "prehook sigint blood stdout is final newline",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "prehook sigint blood stderr empty",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          0,
+          0,
+          0.0
+        ]
+      ],
+      "name": "prehook sigint blood canceled in-flight step contributes zero usage",
+      "pass": true
+    },
+    {
+      "detail": 0.0756821190007031,
+      "name": "prehook sigint blood cancellation is prompt",
+      "pass": true
+    },
+    {
+      "detail": 0.3395598689967301,
+      "name": "prehook sigint blood process does not wait for ten-second child",
+      "pass": true
+    },
+    {
+      "detail": {
+        "alive": false,
+        "pid": 2747113
+      },
+      "name": "prehook sigint blood child process is gone",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "prehook sigint blood internal cancel file is cleaned up",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "prehook sigint blood blocked prehook does not finish",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "prehook sigint blood bash behind prehook never starts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "env_command": "python3 hook_probe.py bash",
+        "env_event": "PreToolUse",
+        "env_tool": "bash",
+        "event": "pre-started",
+        "payload": {
+          "cwd": "/tmp/crush-tool-signal-cancel-proof-60xszt9c/prehook/sigint/blood/project",
+          "event": "PreToolUse",
+          "hook_event_name": "PreToolUse",
+          "session_id": "01a2d2db-e5dd-7c45-bb6b-8d346848813d",
+          "tool_input": {
+            "command": "python3 hook_probe.py bash",
+            "description": "Signal cancellation tool"
+          },
+          "tool_name": "bash",
+          "tool_use_id": "tool-signal-cancel"
+        },
+        "pid": 2747113
+      },
+      "name": "prehook sigint blood prehook environment exact",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "prehooksig"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "finished": true,
+                  "id": "tool-signal-cancel",
+                  "input": "{\"command\":\"python3 hook_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                  "name": "bash",
+                  "provider_executed": false,
+                  "started_at_ms": "<TIME_MS>"
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "message": "User canceled request",
+                  "reason": "canceled",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "Error: user cancelled assistant tool calling",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "bash",
+                  "outcome": "cancelled",
+                  "tool_call_id": "tool-signal-cancel"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ],
+        "upstream": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "prehooksig"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "finished": true,
+                  "id": "tool-signal-cancel",
+                  "input": "{\"command\":\"python3 hook_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                  "name": "bash",
+                  "provider_executed": false,
+                  "started_at_ms": "<TIME_MS>"
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "message": "User canceled request",
+                  "reason": "canceled",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "Error: user cancelled assistant tool calling",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "bash",
+                  "outcome": "cancelled",
+                  "tool_call_id": "tool-signal-cancel"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ]
+      },
+      "name": "prehook sigint upstream and blood final normalized SQL rows exactly match",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          {
+            "cwd": "<project>",
+            "event": "PreToolUse",
+            "hook_event_name": "PreToolUse",
+            "session_id": "<session>",
+            "tool_input": {
+              "command": "python3 hook_probe.py bash",
+              "description": "Signal cancellation tool"
+            },
+            "tool_name": "bash",
+            "tool_use_id": "tool-signal-cancel"
+          }
+        ],
+        "upstream": [
+          {
+            "cwd": "<project>",
+            "event": "PreToolUse",
+            "hook_event_name": "PreToolUse",
+            "session_id": "<session>",
+            "tool_input": {
+              "command": "python3 hook_probe.py bash",
+              "description": "Signal cancellation tool"
+            },
+            "tool_name": "bash",
+            "tool_use_id": "tool-signal-cancel"
+          }
+        ]
+      },
+      "name": "prehook sigint prehook payload exact",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "prehook sigterm upstream execution boundary reached before signal",
+      "pass": true
+    },
+    {
+      "detail": 1,
+      "name": "prehook sigterm upstream exactly one provider tool request",
+      "pass": true
+    },
+    {
+      "detail": 143,
+      "name": "prehook sigterm upstream exits with 128 plus signal",
+      "pass": true
+    },
+    {
+      "detail": "'\\n'",
+      "name": "prehook sigterm upstream stdout is final newline",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "prehook sigterm upstream stderr empty",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          0,
+          0,
+          0.0
+        ]
+      ],
+      "name": "prehook sigterm upstream canceled in-flight step contributes zero usage",
+      "pass": true
+    },
+    {
+      "detail": 0.01916560999234207,
+      "name": "prehook sigterm upstream cancellation is prompt",
+      "pass": true
+    },
+    {
+      "detail": 0.2425097709929105,
+      "name": "prehook sigterm upstream process does not wait for ten-second child",
+      "pass": true
+    },
+    {
+      "detail": {
+        "alive": false,
+        "pid": 2747134
+      },
+      "name": "prehook sigterm upstream child process is gone",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "prehook sigterm upstream internal cancel file is cleaned up",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "prehook sigterm upstream blocked prehook does not finish",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "prehook sigterm upstream bash behind prehook never starts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "env_command": "python3 hook_probe.py bash",
+        "env_event": "PreToolUse",
+        "env_tool": "bash",
+        "event": "pre-started",
+        "payload": {
+          "cwd": "/tmp/crush-tool-signal-cancel-proof-60xszt9c/prehook/sigterm/upstream/project",
+          "event": "PreToolUse",
+          "hook_event_name": "PreToolUse",
+          "session_id": "261732fd-e30d-4451-85f1-0402308f7d89",
+          "tool_input": {
+            "command": "python3 hook_probe.py bash",
+            "description": "Signal cancellation tool"
+          },
+          "tool_name": "bash",
+          "tool_use_id": "tool-signal-cancel"
+        },
+        "pid": 2747134
+      },
+      "name": "prehook sigterm upstream prehook environment exact",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "prehook sigterm blood execution boundary reached before signal",
+      "pass": true
+    },
+    {
+      "detail": 1,
+      "name": "prehook sigterm blood exactly one provider tool request",
+      "pass": true
+    },
+    {
+      "detail": 143,
+      "name": "prehook sigterm blood exits with 128 plus signal",
+      "pass": true
+    },
+    {
+      "detail": "'\\n'",
+      "name": "prehook sigterm blood stdout is final newline",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "prehook sigterm blood stderr empty",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          0,
+          0,
+          0.0
+        ]
+      ],
+      "name": "prehook sigterm blood canceled in-flight step contributes zero usage",
+      "pass": true
+    },
+    {
+      "detail": 0.09380921800038777,
+      "name": "prehook sigterm blood cancellation is prompt",
+      "pass": true
+    },
+    {
+      "detail": 0.35751319301198237,
+      "name": "prehook sigterm blood process does not wait for ten-second child",
+      "pass": true
+    },
+    {
+      "detail": {
+        "alive": false,
+        "pid": 2747143
+      },
+      "name": "prehook sigterm blood child process is gone",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "prehook sigterm blood internal cancel file is cleaned up",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "prehook sigterm blood blocked prehook does not finish",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "prehook sigterm blood bash behind prehook never starts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "env_command": "python3 hook_probe.py bash",
+        "env_event": "PreToolUse",
+        "env_tool": "bash",
+        "event": "pre-started",
+        "payload": {
+          "cwd": "/tmp/crush-tool-signal-cancel-proof-60xszt9c/prehook/sigterm/blood/project",
+          "event": "PreToolUse",
+          "hook_event_name": "PreToolUse",
+          "session_id": "01a2d2db-e829-7d5a-bce0-086267b07fdf",
+          "tool_input": {
+            "command": "python3 hook_probe.py bash",
+            "description": "Signal cancellation tool"
+          },
+          "tool_name": "bash",
+          "tool_use_id": "tool-signal-cancel"
+        },
+        "pid": 2747143
+      },
+      "name": "prehook sigterm blood prehook environment exact",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "prehooksig"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "finished": true,
+                  "id": "tool-signal-cancel",
+                  "input": "{\"command\":\"python3 hook_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                  "name": "bash",
+                  "provider_executed": false,
+                  "started_at_ms": "<TIME_MS>"
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "message": "User canceled request",
+                  "reason": "canceled",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "Error: user cancelled assistant tool calling",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "bash",
+                  "outcome": "cancelled",
+                  "tool_call_id": "tool-signal-cancel"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ],
+        "upstream": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "prehooksig"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "finished": true,
+                  "id": "tool-signal-cancel",
+                  "input": "{\"command\":\"python3 hook_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                  "name": "bash",
+                  "provider_executed": false,
+                  "started_at_ms": "<TIME_MS>"
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "message": "User canceled request",
+                  "reason": "canceled",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "Error: user cancelled assistant tool calling",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "bash",
+                  "outcome": "cancelled",
+                  "tool_call_id": "tool-signal-cancel"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ]
+      },
+      "name": "prehook sigterm upstream and blood final normalized SQL rows exactly match",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          {
+            "cwd": "<project>",
+            "event": "PreToolUse",
+            "hook_event_name": "PreToolUse",
+            "session_id": "<session>",
+            "tool_input": {
+              "command": "python3 hook_probe.py bash",
+              "description": "Signal cancellation tool"
+            },
+            "tool_name": "bash",
+            "tool_use_id": "tool-signal-cancel"
+          }
+        ],
+        "upstream": [
+          {
+            "cwd": "<project>",
+            "event": "PreToolUse",
+            "hook_event_name": "PreToolUse",
+            "session_id": "<session>",
+            "tool_input": {
+              "command": "python3 hook_probe.py bash",
+              "description": "Signal cancellation tool"
+            },
+            "tool_name": "bash",
+            "tool_use_id": "tool-signal-cancel"
+          }
+        ]
+      },
+      "name": "prehook sigterm prehook payload exact",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "prehook sighup upstream execution boundary reached before signal",
+      "pass": true
+    },
+    {
+      "detail": 1,
+      "name": "prehook sighup upstream exactly one provider tool request",
+      "pass": true
+    },
+    {
+      "detail": 129,
+      "name": "prehook sighup upstream exits with 128 plus signal",
+      "pass": true
+    },
+    {
+      "detail": "'\\n'",
+      "name": "prehook sighup upstream stdout is final newline",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "prehook sighup upstream stderr empty",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          0,
+          0,
+          0.0
+        ]
+      ],
+      "name": "prehook sighup upstream canceled in-flight step contributes zero usage",
+      "pass": true
+    },
+    {
+      "detail": 0.01942375098587945,
+      "name": "prehook sighup upstream cancellation is prompt",
+      "pass": true
+    },
+    {
+      "detail": 0.2426068120112177,
+      "name": "prehook sighup upstream process does not wait for ten-second child",
+      "pass": true
+    },
+    {
+      "detail": {
+        "alive": false,
+        "pid": 2747163
+      },
+      "name": "prehook sighup upstream child process is gone",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "prehook sighup upstream internal cancel file is cleaned up",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "prehook sighup upstream blocked prehook does not finish",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "prehook sighup upstream bash behind prehook never starts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "env_command": "python3 hook_probe.py bash",
+        "env_event": "PreToolUse",
+        "env_tool": "bash",
+        "event": "pre-started",
+        "payload": {
+          "cwd": "/tmp/crush-tool-signal-cancel-proof-60xszt9c/prehook/sighup/upstream/project",
+          "event": "PreToolUse",
+          "hook_event_name": "PreToolUse",
+          "session_id": "a0c07cf9-197f-49d9-a57e-5df86e7857f2",
+          "tool_input": {
+            "command": "python3 hook_probe.py bash",
+            "description": "Signal cancellation tool"
+          },
+          "tool_name": "bash",
+          "tool_use_id": "tool-signal-cancel"
+        },
+        "pid": 2747163
+      },
+      "name": "prehook sighup upstream prehook environment exact",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "prehook sighup blood execution boundary reached before signal",
+      "pass": true
+    },
+    {
+      "detail": 1,
+      "name": "prehook sighup blood exactly one provider tool request",
+      "pass": true
+    },
+    {
+      "detail": 129,
+      "name": "prehook sighup blood exits with 128 plus signal",
+      "pass": true
+    },
+    {
+      "detail": "'\\n'",
+      "name": "prehook sighup blood stdout is final newline",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "prehook sighup blood stderr empty",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          0,
+          0,
+          0.0
+        ]
+      ],
+      "name": "prehook sighup blood canceled in-flight step contributes zero usage",
+      "pass": true
+    },
+    {
+      "detail": 0.1296867810015101,
+      "name": "prehook sighup blood cancellation is prompt",
+      "pass": true
+    },
+    {
+      "detail": 0.3934659200021997,
+      "name": "prehook sighup blood process does not wait for ten-second child",
+      "pass": true
+    },
+    {
+      "detail": {
+        "alive": false,
+        "pid": 2747172
+      },
+      "name": "prehook sighup blood child process is gone",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "prehook sighup blood internal cancel file is cleaned up",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "prehook sighup blood blocked prehook does not finish",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "prehook sighup blood bash behind prehook never starts",
+      "pass": true
+    },
+    {
+      "detail": {
+        "env_command": "python3 hook_probe.py bash",
+        "env_event": "PreToolUse",
+        "env_tool": "bash",
+        "event": "pre-started",
+        "payload": {
+          "cwd": "/tmp/crush-tool-signal-cancel-proof-60xszt9c/prehook/sighup/blood/project",
+          "event": "PreToolUse",
+          "hook_event_name": "PreToolUse",
+          "session_id": "01a2d2db-ea82-7365-b3a7-3c444fc1445e",
+          "tool_input": {
+            "command": "python3 hook_probe.py bash",
+            "description": "Signal cancellation tool"
+          },
+          "tool_name": "bash",
+          "tool_use_id": "tool-signal-cancel"
+        },
+        "pid": 2747172
+      },
+      "name": "prehook sighup blood prehook environment exact",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "prehooksig"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "finished": true,
+                  "id": "tool-signal-cancel",
+                  "input": "{\"command\":\"python3 hook_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                  "name": "bash",
+                  "provider_executed": false,
+                  "started_at_ms": "<TIME_MS>"
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "message": "User canceled request",
+                  "reason": "canceled",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "Error: user cancelled assistant tool calling",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "bash",
+                  "outcome": "cancelled",
+                  "tool_call_id": "tool-signal-cancel"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ],
+        "upstream": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "prehooksig"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "finished": true,
+                  "id": "tool-signal-cancel",
+                  "input": "{\"command\":\"python3 hook_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                  "name": "bash",
+                  "provider_executed": false,
+                  "started_at_ms": "<TIME_MS>"
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "message": "User canceled request",
+                  "reason": "canceled",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "Error: user cancelled assistant tool calling",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "bash",
+                  "outcome": "cancelled",
+                  "tool_call_id": "tool-signal-cancel"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ]
+      },
+      "name": "prehook sighup upstream and blood final normalized SQL rows exactly match",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          {
+            "cwd": "<project>",
+            "event": "PreToolUse",
+            "hook_event_name": "PreToolUse",
+            "session_id": "<session>",
+            "tool_input": {
+              "command": "python3 hook_probe.py bash",
+              "description": "Signal cancellation tool"
+            },
+            "tool_name": "bash",
+            "tool_use_id": "tool-signal-cancel"
+          }
+        ],
+        "upstream": [
+          {
+            "cwd": "<project>",
+            "event": "PreToolUse",
+            "hook_event_name": "PreToolUse",
+            "session_id": "<session>",
+            "tool_input": {
+              "command": "python3 hook_probe.py bash",
+              "description": "Signal cancellation tool"
+            },
+            "tool_name": "bash",
+            "tool_use_id": "tool-signal-cancel"
+          }
+        ]
+      },
+      "name": "prehook sighup prehook payload exact",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "bash sigint upstream execution boundary reached before signal",
+      "pass": true
+    },
+    {
+      "detail": 1,
+      "name": "bash sigint upstream exactly one provider tool request",
+      "pass": true
+    },
+    {
+      "detail": 130,
+      "name": "bash sigint upstream exits with 128 plus signal",
+      "pass": true
+    },
+    {
+      "detail": "'\\n'",
+      "name": "bash sigint upstream stdout is final newline",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "bash sigint upstream stderr empty",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          0,
+          0,
+          0.0
+        ]
+      ],
+      "name": "bash sigint upstream canceled in-flight step contributes zero usage",
+      "pass": true
+    },
+    {
+      "detail": 0.017784838972147554,
+      "name": "bash sigint upstream cancellation is prompt",
+      "pass": true
+    },
+    {
+      "detail": 0.28183761300169863,
+      "name": "bash sigint upstream process does not wait for ten-second child",
+      "pass": true
+    },
+    {
+      "detail": {
+        "alive": false,
+        "pid": 2747192
+      },
+      "name": "bash sigint upstream child process is gone",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "bash sigint upstream internal cancel file is cleaned up",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "bash sigint blood execution boundary reached before signal",
+      "pass": true
+    },
+    {
+      "detail": 1,
+      "name": "bash sigint blood exactly one provider tool request",
+      "pass": true
+    },
+    {
+      "detail": 130,
+      "name": "bash sigint blood exits with 128 plus signal",
+      "pass": true
+    },
+    {
+      "detail": "'\\n'",
+      "name": "bash sigint blood stdout is final newline",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "bash sigint blood stderr empty",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          0,
+          0,
+          0.0
+        ]
+      ],
+      "name": "bash sigint blood canceled in-flight step contributes zero usage",
+      "pass": true
+    },
+    {
+      "detail": 0.2506013919773977,
+      "name": "bash sigint blood cancellation is prompt",
+      "pass": true
+    },
+    {
+      "detail": 0.5961121639993507,
+      "name": "bash sigint blood process does not wait for ten-second child",
+      "pass": true
+    },
+    {
+      "detail": {
+        "alive": false,
+        "pid": 2747201
+      },
+      "name": "bash sigint blood child process is gone",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "bash sigint blood internal cancel file is cleaned up",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "bashsig"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "finished": true,
+                  "id": "tool-signal-cancel",
+                  "input": "{\"command\":\"python3 tool_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                  "name": "bash",
+                  "provider_executed": false,
+                  "started_at_ms": "<TIME_MS>"
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "message": "User canceled request",
+                  "reason": "canceled",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "Error: user cancelled assistant tool calling",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "bash",
+                  "outcome": "cancelled",
+                  "tool_call_id": "tool-signal-cancel"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ],
+        "upstream": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "bashsig"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "finished": true,
+                  "id": "tool-signal-cancel",
+                  "input": "{\"command\":\"python3 tool_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                  "name": "bash",
+                  "provider_executed": false,
+                  "started_at_ms": "<TIME_MS>"
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "message": "User canceled request",
+                  "reason": "canceled",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "Error: user cancelled assistant tool calling",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "bash",
+                  "outcome": "cancelled",
+                  "tool_call_id": "tool-signal-cancel"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ]
+      },
+      "name": "bash sigint upstream and blood final normalized SQL rows exactly match",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "bash sigterm upstream execution boundary reached before signal",
+      "pass": true
+    },
+    {
+      "detail": 1,
+      "name": "bash sigterm upstream exactly one provider tool request",
+      "pass": true
+    },
+    {
+      "detail": 143,
+      "name": "bash sigterm upstream exits with 128 plus signal",
+      "pass": true
+    },
+    {
+      "detail": "'\\n'",
+      "name": "bash sigterm upstream stdout is final newline",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "bash sigterm upstream stderr empty",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          0,
+          0,
+          0.0
+        ]
+      ],
+      "name": "bash sigterm upstream canceled in-flight step contributes zero usage",
+      "pass": true
+    },
+    {
+      "detail": 0.02228475600713864,
+      "name": "bash sigterm upstream cancellation is prompt",
+      "pass": true
+    },
+    {
+      "detail": 0.24547260199324228,
+      "name": "bash sigterm upstream process does not wait for ten-second child",
+      "pass": true
+    },
+    {
+      "detail": {
+        "alive": false,
+        "pid": 2747221
+      },
+      "name": "bash sigterm upstream child process is gone",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "bash sigterm upstream internal cancel file is cleaned up",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "bash sigterm blood execution boundary reached before signal",
+      "pass": true
+    },
+    {
+      "detail": 1,
+      "name": "bash sigterm blood exactly one provider tool request",
+      "pass": true
+    },
+    {
+      "detail": 143,
+      "name": "bash sigterm blood exits with 128 plus signal",
+      "pass": true
+    },
+    {
+      "detail": "'\\n'",
+      "name": "bash sigterm blood stdout is final newline",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "bash sigterm blood stderr empty",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          0,
+          0,
+          0.0
+        ]
+      ],
+      "name": "bash sigterm blood canceled in-flight step contributes zero usage",
+      "pass": true
+    },
+    {
+      "detail": 0.14894497700151987,
+      "name": "bash sigterm blood cancellation is prompt",
+      "pass": true
+    },
+    {
+      "detail": 0.49418380501447245,
+      "name": "bash sigterm blood process does not wait for ten-second child",
+      "pass": true
+    },
+    {
+      "detail": {
+        "alive": false,
+        "pid": 2747230
+      },
+      "name": "bash sigterm blood child process is gone",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "bash sigterm blood internal cancel file is cleaned up",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "bashsig"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "finished": true,
+                  "id": "tool-signal-cancel",
+                  "input": "{\"command\":\"python3 tool_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                  "name": "bash",
+                  "provider_executed": false,
+                  "started_at_ms": "<TIME_MS>"
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "message": "User canceled request",
+                  "reason": "canceled",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "Error: user cancelled assistant tool calling",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "bash",
+                  "outcome": "cancelled",
+                  "tool_call_id": "tool-signal-cancel"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ],
+        "upstream": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "bashsig"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "finished": true,
+                  "id": "tool-signal-cancel",
+                  "input": "{\"command\":\"python3 tool_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                  "name": "bash",
+                  "provider_executed": false,
+                  "started_at_ms": "<TIME_MS>"
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "message": "User canceled request",
+                  "reason": "canceled",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "Error: user cancelled assistant tool calling",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "bash",
+                  "outcome": "cancelled",
+                  "tool_call_id": "tool-signal-cancel"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ]
+      },
+      "name": "bash sigterm upstream and blood final normalized SQL rows exactly match",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "bash sighup upstream execution boundary reached before signal",
+      "pass": true
+    },
+    {
+      "detail": 1,
+      "name": "bash sighup upstream exactly one provider tool request",
+      "pass": true
+    },
+    {
+      "detail": 129,
+      "name": "bash sighup upstream exits with 128 plus signal",
+      "pass": true
+    },
+    {
+      "detail": "'\\n'",
+      "name": "bash sighup upstream stdout is final newline",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "bash sighup upstream stderr empty",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          0,
+          0,
+          0.0
+        ]
+      ],
+      "name": "bash sighup upstream canceled in-flight step contributes zero usage",
+      "pass": true
+    },
+    {
+      "detail": 0.01814685098361224,
+      "name": "bash sighup upstream cancellation is prompt",
+      "pass": true
+    },
+    {
+      "detail": 0.24223121401155367,
+      "name": "bash sighup upstream process does not wait for ten-second child",
+      "pass": true
+    },
+    {
+      "detail": {
+        "alive": false,
+        "pid": 2747250
+      },
+      "name": "bash sighup upstream child process is gone",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "bash sighup upstream internal cancel file is cleaned up",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "bash sighup blood execution boundary reached before signal",
+      "pass": true
+    },
+    {
+      "detail": 1,
+      "name": "bash sighup blood exactly one provider tool request",
+      "pass": true
+    },
+    {
+      "detail": 129,
+      "name": "bash sighup blood exits with 128 plus signal",
+      "pass": true
+    },
+    {
+      "detail": "'\\n'",
+      "name": "bash sighup blood stdout is final newline",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "bash sighup blood stderr empty",
+      "pass": true
+    },
+    {
+      "detail": [
+        [
+          0,
+          0,
+          0.0
+        ]
+      ],
+      "name": "bash sighup blood canceled in-flight step contributes zero usage",
+      "pass": true
+    },
+    {
+      "detail": 0.15803499400499277,
+      "name": "bash sighup blood cancellation is prompt",
+      "pass": true
+    },
+    {
+      "detail": 0.4421335789957084,
+      "name": "bash sighup blood process does not wait for ten-second child",
+      "pass": true
+    },
+    {
+      "detail": {
+        "alive": false,
+        "pid": 2747259
+      },
+      "name": "bash sighup blood child process is gone",
+      "pass": true
+    },
+    {
+      "detail": 0,
+      "name": "bash sighup blood internal cancel file is cleaned up",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "bashsig"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "finished": true,
+                  "id": "tool-signal-cancel",
+                  "input": "{\"command\":\"python3 tool_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                  "name": "bash",
+                  "provider_executed": false,
+                  "started_at_ms": "<TIME_MS>"
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "message": "User canceled request",
+                  "reason": "canceled",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "Error: user cancelled assistant tool calling",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "bash",
+                  "outcome": "cancelled",
+                  "tool_call_id": "tool-signal-cancel"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ],
+        "upstream": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "bashsig"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "finished": true,
+                  "id": "tool-signal-cancel",
+                  "input": "{\"command\":\"python3 tool_probe.py bash\",\"description\":\"Signal cancellation tool\"}",
+                  "name": "bash",
+                  "provider_executed": false,
+                  "started_at_ms": "<TIME_MS>"
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "message": "User canceled request",
+                  "reason": "canceled",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "Error: user cancelled assistant tool calling",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "bash",
+                  "outcome": "cancelled",
+                  "tool_call_id": "tool-signal-cancel"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ]
+      },
+      "name": "bash sighup upstream and blood final normalized SQL rows exactly match",
+      "pass": true
+    },
+    {
+      "detail": [],
+      "name": "mock server errors empty",
+      "pass": true
+    }
+  ],
+  "known_gaps": [
+    "cancellation while response headers or connection establishment are still blocked, signal delivery races in the first asynchronous output milliseconds, second-signal/forced-quit behavior, interactive Escape timing breadth, cancellation after some parallel tool results but before others, crash/power-loss repair, and pixel parity remain open"
+  ],
+  "passed": 148,
+  "scope": "Paired non-interactive loopback proof. The mock provider completes one bash tool input in a single stream. In the prehook variant a fail-closed PreToolUse hook starts and sleeps before the bash command can execute; in the bash variant the bash child itself starts and sleeps. The harness then sends SIGINT/SIGTERM/SIGHUP and verifies durable canceled settlement, no hook metadata leakage, zero in-flight usage, process cleanup, exact stdout/stderr, 128+signal statuses, and exact final normalized SQL rows.",
+  "total": 148,
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+}
