@@ -1,11 +1,11 @@
 {
-  "blood_binary_sha256": "336372db80df7f12a00a4368c889a226b78bc0b1a5b6848bc5bccb7e3a012830",
+  "blood_binary_sha256": "79671ffc44ff74f1ad2a947c405f8b77c276e0be4b820a1500d96756ac14554f",
   "cases": {
     "sighup": {
       "blood": {
         "cancel_file_leftovers": 0,
-        "cancel_latency": 0.07689460599794984,
-        "elapsed": 1.0887659470026847,
+        "cancel_latency": 0.12174871901515871,
+        "elapsed": 1.0486428840085864,
         "final_normalized": [
           {
             "finished_at": null,
@@ -61,8 +61,8 @@
       },
       "upstream": {
         "cancel_file_leftovers": 0,
-        "cancel_latency": 0.03211729900795035,
-        "elapsed": 0.9854286329937167,
+        "cancel_latency": 0.02503800397971645,
+        "elapsed": 0.964236854983028,
         "final_normalized": [
           {
             "finished_at": null,
@@ -120,8 +120,8 @@
     "sigint": {
       "blood": {
         "cancel_file_leftovers": 0,
-        "cancel_latency": 0.15255315299145877,
-        "elapsed": 1.1017022699816152,
+        "cancel_latency": 0.07716676499694586,
+        "elapsed": 1.0018211630231235,
         "final_normalized": [
           {
             "finished_at": null,
@@ -177,8 +177,8 @@
       },
       "upstream": {
         "cancel_file_leftovers": 0,
-        "cancel_latency": 0.029669528012163937,
-        "elapsed": 0.9532952159934212,
+        "cancel_latency": 0.018976107996422797,
+        "elapsed": 0.9583468779746909,
         "final_normalized": [
           {
             "finished_at": null,
@@ -236,8 +236,8 @@
     "sigterm": {
       "blood": {
         "cancel_file_leftovers": 0,
-        "cancel_latency": 0.09487812902079895,
-        "elapsed": 1.0495180470170453,
+        "cancel_latency": 0.07076223799958825,
+        "elapsed": 1.0366550000035204,
         "final_normalized": [
           {
             "finished_at": null,
@@ -293,8 +293,8 @@
       },
       "upstream": {
         "cancel_file_leftovers": 0,
-        "cancel_latency": 0.020920344977639616,
-        "elapsed": 0.9631175069953315,
+        "cancel_latency": 0.018438279977999628,
+        "elapsed": 0.9364587999880314,
         "final_normalized": [
           {
             "finished_at": null,
@@ -398,7 +398,7 @@
       "pass": true
     },
     {
-      "detail": 0.029669528012163937,
+      "detail": 0.018976107996422797,
       "name": "sigint upstream cancellation is prompt",
       "pass": true
     },
@@ -454,7 +454,7 @@
       "pass": true
     },
     {
-      "detail": 0.15255315299145877,
+      "detail": 0.07716676499694586,
       "name": "sigint blood cancellation is prompt",
       "pass": true
     },
@@ -602,7 +602,7 @@
       "pass": true
     },
     {
-      "detail": 0.020920344977639616,
+      "detail": 0.018438279977999628,
       "name": "sigterm upstream cancellation is prompt",
       "pass": true
     },
@@ -658,7 +658,7 @@
       "pass": true
     },
     {
-      "detail": 0.09487812902079895,
+      "detail": 0.07076223799958825,
       "name": "sigterm blood cancellation is prompt",
       "pass": true
     },
@@ -806,7 +806,7 @@
       "pass": true
     },
     {
-      "detail": 0.03211729900795035,
+      "detail": 0.02503800397971645,
       "name": "sighup upstream cancellation is prompt",
       "pass": true
     },
@@ -862,7 +862,7 @@
       "pass": true
     },
     {
-      "detail": 0.07689460599794984,
+      "detail": 0.12174871901515871,
       "name": "sighup blood cancellation is prompt",
       "pass": true
     },
@@ -970,7 +970,7 @@
     }
   ],
   "known_gaps": [
-    "cancellation while response headers or connection establishment are still blocked, signal delivery races in the first asynchronous output milliseconds, second-signal/forced-quit behavior, interactive Escape during refusal backoff, crash/power-loss repair, and pixel parity remain open"
+    "cancellation while connection establishment is still blocked, signal delivery races in the first asynchronous output milliseconds, second-signal/forced-quit behavior, interactive Escape during refusal backoff, crash/power-loss repair, and pixel parity remain open"
   ],
   "passed": 64,
   "scope": "Paired non-interactive loopback proof. The first response streams partial text and an unfinished tool input, finishes content_filter, both implementations reset the same assistant row to empty parts before upstream's one retry, and the harness sends SIGINT/SIGTERM/SIGHUP during the five-second backoff. It verifies durable cancellation settlement, 128+signal process statuses, exact stdout/stderr, zero usage, no retry request, prompt cancellation, and final normalized SQL rows.",

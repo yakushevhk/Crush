@@ -292,7 +292,7 @@ def main():
         },
         "scope": "Paired non-interactive loopback proof. The mock provider completes one bash tool input in a single stream. In the prehook variant a fail-closed PreToolUse hook starts and sleeps before the bash command can execute; in the bash variant the bash child itself starts and sleeps. The harness then sends SIGINT/SIGTERM/SIGHUP and verifies durable canceled settlement, no hook metadata leakage, zero in-flight usage, process cleanup, exact stdout/stderr, 128+signal statuses, and exact final normalized SQL rows.",
         "known_gaps": [
-            "cancellation while response headers or connection establishment are still blocked, signal delivery races in the first asynchronous output milliseconds, second-signal/forced-quit behavior, interactive Escape timing breadth, cancellation after some parallel tool results but before others, crash/power-loss repair, and pixel parity remain open",
+            "cancellation while connection establishment is still blocked, signal delivery races in the first asynchronous output milliseconds, second-signal/forced-quit behavior, interactive Escape timing breadth, cancellation after some parallel tool results but before others, crash/power-loss repair, and pixel parity remain open",
         ],
     }
     out = pathlib.Path("docs/ux/session-sqlite-tool-signal-cancel-proof-2027-01-01.json")

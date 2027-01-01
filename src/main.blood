@@ -983,9 +983,11 @@ priv fn sticky_reply_model_override(cfg: config.CrushConfig, messages: Vec<sessi
 
 /// Wait for upstream's termination signals in a scoped non-interactive run
 /// and turn the first one into the same filesystem cancellation signal used
-/// by interactive turns. The process still lets the agent settle durable SQL
-/// state before exiting; the file payload records the signal number.
-priv fn run_signal_cancel_watcher(control: std.sync.Channel<bool>, cancel_file: str) -> u8 needs { std.sys.Signals, std.sys.Fs } {
+/// by interactive turns. Cancelling the enclosing scope mirrors upstream's
+/// root context cancellation: provider HTTP waits wake promptly, while the
+/// agent still runs its explicit detached SQL settlement before exiting. The
+/// file payload records the signal number.
+priv fn run_signal_cancel_watcher(control: std.sync.Channel<bool>, cancel_file: str, root_token: std.tasks.CancelToken) -> u8 needs { std.sys.Signals, std.sys.Fs, std.tasks.Tasks } {
     let watcher = try {
         std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup])?
     } catch {
@@ -1013,6 +1015,7 @@ priv fn run_signal_cancel_watcher(control: std.sync.Channel<bool>, cancel_file: 
             }
             let _written = try { std.sys.write_text(cancel_file, "$signal_number
 ")?; true } catch { std.sys.IoError { .. } => false }
+            root_token.cancel()
             return signal_number
         }
         match control.try_recv() {
@@ -1042,7 +1045,8 @@ priv fn run_cmd_with_empty_bridge(options: RunOptions) -> u8 needs { std.sys.Env
     let signal_cancel_file = bridge.cancel_file.clone()
     let signal_cleanup_file = bridge.cancel_file.clone()
     let result = scope {
-        let signal_shutdown = fork { run_signal_cancel_watcher(signal_control, signal_cancel_file) }
+        let root_token = std.tasks.scope_token()
+        let signal_shutdown = fork { run_signal_cancel_watcher(signal_control, signal_cancel_file, root_token) }
         let run_result = run_cmd(options, move bridge)
         std.sync.Channel.close(signal_control)
         let _joined_signal_shutdown = std.tasks.Task.join_ok<u8>(move signal_shutdown)

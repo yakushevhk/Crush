@@ -1463,8 +1463,16 @@ priv fn interrupt_hook_process_group(pid: u32) needs { std.sys.ProcSys } {
 /// independent watchdog performs the remaining upstream SIGINT-to-SIGKILL
 /// escalation, and the TUI reaps the direct leader asynchronously.
 priv fn close_hook_process(move child_process: std.sys.IoChild, exec: view HookExecution, cancel_file: view str, all_pids: view Vec<u32>, mut cancel_started_ns: u64, capture_dir: view str, stdout_path: view str, stderr_path: view str) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock } {
+    // Non-interactive root-scope cancellation makes the process library's
+    // cancellation-aware wait return immediately. Keep this explicit
+    // cancel-file lifecycle at its upstream 10 ms polling cadence rather than
+    // turning cleanup into a busy spin; the process runner is the independent
+    // cleanup path after root cancellation.
+    let wait_slice = std.sync.WaitFlag.new()
+    defer wait_slice.close()
     if !cancel_file.is_empty() {
         loop {
+            let wait_started_ns = std.sys.Clock.now()
             let wait_result = try {
                 child_process.wait_within(10_000_000)?
             } catch {
@@ -1472,6 +1480,10 @@ priv fn close_hook_process(move child_process: std.sys.IoChild, exec: view HookE
                     child_process.abort()
                     return hook_close_failure(exec, kind)
                 },
+            }
+            if wait_result.is_none() {
+                let wait_elapsed_ns = std.sys.Clock.now() - wait_started_ns
+                if wait_elapsed_ns < 1_000_000u64 { let _ = wait_slice.wait_timeout(10_000_000u64) }
             }
             if wait_result.is_some() {
                 if cancel_started_ns == 0u64 { break }
