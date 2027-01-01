@@ -90,6 +90,16 @@ priv struct AttachmentChipBound {
     end_x: u64 = 0,
 }
 
+priv struct AttachmentPreviewGeometry {
+    lines: Vec<str> = [],
+    text_width: u64 = 0,
+    total_lines: u64 = 0,
+    visible_lines: u64 = 0,
+    max_scroll: u64 = 0,
+    inner_width: u64 = 0,
+    outer_height: u64 = 0,
+}
+
 priv struct TuiShellState {
     input: tui.TextInputState,
     lines: Vec<str> = [],
@@ -279,6 +289,10 @@ priv struct TuiShellState {
     attachment_preview_attachment: TuiAttachment = TuiAttachment {},
     attachment_preview_scroll: u64 = 0,
     attachment_preview_wheel_ns: u64 = 0,
+    attachment_preview_cache_valid: bool = false,
+    attachment_preview_cache_width: u16 = 0,
+    attachment_preview_cache_height: u16 = 0,
+    attachment_preview_cache: AttachmentPreviewGeometry = AttachmentPreviewGeometry {},
     mode_menu_mouse_pressed: bool = false,
     project_default_mode: str = "",
     plan_handoff_open: bool = false,
@@ -2017,23 +2031,43 @@ priv fn attachment_preview_content_width(att: TuiAttachment, terminal_width: u16
     std.num.min(max_width, std.num.max(min_width, std.num.min(attachment_preview_text_width(att), wrap_at) + 2u64 + scrollbar))
 }
 
-
-priv fn attachment_preview_dialog_height(state: TuiShellState, terminal_width: u16, terminal_height: u16) -> u32 {
-    let att = state.attachment_preview_attachment
-    if att.mime_type.starts_with("image/") { return 6u32 }
-    if !att.text_content.is_empty() {
-        let metrics = attachment_preview_text_metrics(att, terminal_width, terminal_height)
-        return (metrics.1 + 5u64).to_u32()
+priv fn attachment_preview_geometry(att: TuiAttachment, terminal_width: u16, terminal_height: u16) -> AttachmentPreviewGeometry {
+    let normalized = normalize_attachment_preview_text(att.text_content)
+    let widest = 0u64
+    if !normalized.is_empty() {
+        for line in normalized.split("\n") {
+            widest = std.num.max(widest, ui.tokens.str_width_with(line, .Wcwidth))
+        }
     }
-    6u32
+    let nine_width = terminal_width.to_u64() * 9u64 / 10u64
+    let max_width = if nine_width > 2u64 { nine_width - 2u64 } else { 1u64 }
+    let min_width = std.num.min(max_width, 40u64)
+    let wrap_at = std.num.min(120u64, if max_width > 3u64 { max_width - 3u64 } else { 1u64 })
+    let lines: Vec<str> = if normalized.is_empty() { [] } else { wrap_attachment_preview_text(normalized, wrap_at) }
+    let total = lines.len()
+    let max_height = terminal_height.to_u64() * 9u64 / 10u64
+    let max_visible = if max_height > 4u64 { max_height - 4u64 } else { 1u64 }
+    let visible = std.num.min(total, max_visible)
+    let max_scroll = if total > visible { total - visible } else { 0u64 }
+    let scrollbar = if total > visible { 1u64 } else { 0u64 }
+    let geometry = AttachmentPreviewGeometry {}
+    geometry.lines = lines
+    geometry.text_width = widest
+    geometry.total_lines = total
+    geometry.visible_lines = visible
+    geometry.max_scroll = max_scroll
+    geometry.inner_width = std.num.min(max_width, std.num.max(min_width, std.num.min(widest, wrap_at) + 2u64 + scrollbar))
+    geometry.outer_height = visible + 5u64
+    geometry
 }
 
 priv fn render_attachment_preview_dialog<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
     if height < 6u16 { return }
     let att = state.attachment_preview_attachment
-    let inner_width = if !att.text_content.is_empty() { attachment_preview_content_width(att, width, height) } else { 40u64 }
+    let geometry = state.attachment_preview_cache
+    let inner_width = if !att.text_content.is_empty() { geometry.inner_width } else { 40u64 }
     let outer_width = (inner_width + 2u64).to_u16()
-    let outer_height = attachment_preview_dialog_height(state, width, height).to_u16()
+    let outer_height = geometry.outer_height.to_u16()
     v.overlay("attachment-preview-dialog",
         width: .fixed(outer_width),
         height: .Hug,
@@ -2068,15 +2102,13 @@ priv fn render_attachment_preview_dialog<Msg>(mut v: tui.View<Msg>, state: TuiSh
             v.text("")
         } else if !att.text_content.is_empty() {
             v.text("")
-            let preview_lines = attachment_preview_lines(att, width)
-            let metrics = attachment_preview_text_metrics(att, width, height)
-            let total_lines = metrics.0
-            let visible_count = metrics.1
-            let max_scroll = metrics.2
+            let total_lines = geometry.total_lines
+            let visible_count = geometry.visible_lines
+            let max_scroll = geometry.max_scroll
             let scroll = std.num.min(state.attachment_preview_scroll, max_scroll)
             let has_scrollbar = total_lines > visible_count
             for visible_index in 0u64..visible_count {
-                let line = preview_lines[scroll + visible_index]
+                let line = geometry.lines[scroll + visible_index]
                 v.rich(tui.TextOptions { width: .Fill }) { mut v =>
                     v.span(" ", ansi_style(255u8))
                     v.span(line, ansi_style(251u8))
@@ -2104,7 +2136,7 @@ priv fn render_attachment_preview_dialog<Msg>(mut v: tui.View<Msg>, state: TuiSh
         }
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span(" ", ansi_style(255u8))
-            let preview_can_scroll = !att.text_content.is_empty() && attachment_preview_text_metrics(att, width, height).2 > 0u64
+            let preview_can_scroll = !att.text_content.is_empty() && geometry.max_scroll > 0u64
             if preview_can_scroll {
                 v.span("↑/↓", ansi_style(102u8))
                 v.span(" scroll ", ansi_style(59u8))
@@ -3144,26 +3176,71 @@ priv fn open_attachment_preview(mut state: TuiShellState, index: u64) {
     state.attachment_preview_open = true
     state.attachment_preview_scroll = 0u64
     state.attachment_preview_wheel_ns = 0u64
+    state.attachment_preview_cache_valid = false
     state.paste_attachment_hover = -1
     state.paste_attachment_hover_remove = false
 }
 
+priv fn decimal_digit_count(value: u64) -> u64 {
+    let count = 0u64
+    let remaining = value
+    while remaining > 0u64 {
+        count += 1u64
+        remaining /= 10u64
+    }
+    count
+}
+
 priv fn humanize_attachment_size(size: u64) -> str {
-    if size < 1024u64 {
+    if size < 10u64 {
         let out = ""
         out.push_u64(size)
         out.push(" B")
         return out
     }
-    if size < 1024u64 * 1024u64 {
-        let out = ""
-        out.push_u64(size / 1024u64)
-        out.push(" KiB")
-        return out
+    let scale = 1u64
+    let suffix = "B"
+    if size >= 1_000_000_000_000_000_000u64 {
+        scale = 1_000_000_000_000_000_000u64
+        suffix = "EB"
+    } else if size >= 1_000_000_000_000_000u64 {
+        scale = 1_000_000_000_000_000u64
+        suffix = "PB"
+    } else if size >= 1_000_000_000_000u64 {
+        scale = 1_000_000_000_000u64
+        suffix = "TB"
+    } else if size >= 1_000_000_000u64 {
+        scale = 1_000_000_000u64
+        suffix = "GB"
+    } else if size >= 1_000_000u64 {
+        scale = 1_000_000u64
+        suffix = "MB"
+    } else if size >= 1_000u64 {
+        scale = 1_000u64
+        suffix = "kB"
+    }
+    let integer_digits = decimal_digit_count(size / scale)
+    let digits = if integer_digits >= 2u64 { 0u64 } else { 2u64 - integer_digits }
+    let multiplier = if digits == 2u64 { 100u64 } else if digits == 1u64 { 10u64 } else { 1u64 }
+    let units = (size * multiplier + scale / 2u64) / scale
+    let rounded_integer_digits = decimal_digit_count(units / multiplier)
+    if rounded_integer_digits > integer_digits && digits > 0u64 {
+        let drop = std.num.min(digits, rounded_integer_digits - integer_digits)
+        for _ in 0u64..drop {
+            units = (units + 5u64) / 10u64
+            multiplier /= 10u64
+            digits -= 1u64
+        }
     }
     let out = ""
-    out.push_u64(size / (1024u64 * 1024u64))
-    out.push(" MiB")
+    out.push_u64(units / multiplier)
+    if digits > 0u64 {
+        out.push(".")
+        if digits == 2u64 && units % multiplier < 10u64 { out.push("0") }
+        out.push_u64(units % multiplier)
+    }
+    out.push(" ")
+    out.push(suffix)
     out
 }
 
@@ -5621,7 +5698,7 @@ priv fn mcp_argument_label(title: str) -> str {
     for index in 0u64..title.len() {
         let byte = title.byte(index)
         if byte == '_' || byte == '-' || byte == ' ' {
-            out.push_char(' ')
+            out.push(" ")
             word_start = true
         } else if word_start && byte >= 'a' && byte <= 'z' {
             out.push_char(std.text.Char(byte.to_u32() - 32u32))
@@ -7109,6 +7186,14 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
     let height = v.height()
     state.window_width = width
     state.window_height = height
+    if state.attachment_preview_open && !state.attachment_preview_attachment.text_content.is_empty() {
+        if !state.attachment_preview_cache_valid || state.attachment_preview_cache_width != width || state.attachment_preview_cache_height != height {
+            state.attachment_preview_cache = attachment_preview_geometry(state.attachment_preview_attachment, width, height)
+            state.attachment_preview_cache_width = width
+            state.attachment_preview_cache_height = height
+            state.attachment_preview_cache_valid = true
+        }
+    }
     let wide_chat = state.lines.len() > 0 && width >= 120u16 && height >= 30u16 && !state.force_compact_mode
     let landing_shape = landing_layout_shape(state, width, height)
     let root_top_padding = if state.lines.len() == 0 && landing_shape.0 { 0u8 } else { 1u8 }
@@ -10396,8 +10481,8 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                     return .Redraw
                 }
                 state.attachment_preview_wheel_ns = now_ns
-                let metrics = attachment_preview_text_metrics(state.attachment_preview_attachment, state.window_width, state.window_height)
-                let max_scroll = metrics.2
+                let geometry = state.attachment_preview_cache
+                let max_scroll = geometry.max_scroll
                 if kind == terminal.MOUSE_SCROLL_DOWN {
                     state.attachment_preview_scroll = std.num.min(max_scroll, state.attachment_preview_scroll + 3u64)
                 } else if state.attachment_preview_scroll > 3u64 {
@@ -10408,8 +10493,9 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 return .Redraw
             }
             if kind == terminal.MOUSE_RELEASE && button == 0u8 && state.window_height >= 6u16 {
-                let dialog_width = if !state.attachment_preview_attachment.text_content.is_empty() { attachment_preview_content_width(state.attachment_preview_attachment, state.window_width, state.window_height) + 2u64 } else { 42u64 }.to_u32()
-                let dialog_height = attachment_preview_dialog_height(state, state.window_width, state.window_height)
+                let geometry = state.attachment_preview_cache
+                let dialog_width = (if !state.attachment_preview_attachment.text_content.is_empty() { geometry.inner_width + 2u64 } else { 42u64 }).to_u32()
+                let dialog_height = geometry.outer_height.to_u32()
                 let left = state.window_width.to_u32() / 2u32 - dialog_width / 2u32
                 let top = state.window_height.to_u32() / 2u32 - dialog_height / 2u32
                 let inside = col >= left && col < left + dialog_width && row >= top && row < top + dialog_height
@@ -10615,17 +10701,17 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
             if code == terminal.KEY_ESCAPE {
                 state.attachment_preview_open = false
             } else if !state.attachment_preview_attachment.text_content.is_empty() {
-                let metrics = attachment_preview_text_metrics(state.attachment_preview_attachment, state.window_width, state.window_height)
-                let max_scroll = metrics.2
+                let geometry = state.attachment_preview_cache
+                let max_scroll = geometry.max_scroll
                 if state.attachment_preview_scroll > max_scroll { state.attachment_preview_scroll = max_scroll }
                 if code == terminal.KEY_DOWN {
                     if state.attachment_preview_scroll < max_scroll { state.attachment_preview_scroll += 1u64 }
                 } else if code == terminal.KEY_UP {
                     if state.attachment_preview_scroll > 0u64 { state.attachment_preview_scroll -= 1u64 }
                 } else if code == terminal.KEY_PAGE_DOWN {
-                    state.attachment_preview_scroll = std.num.min(max_scroll, state.attachment_preview_scroll + metrics.1)
+                    state.attachment_preview_scroll = std.num.min(max_scroll, state.attachment_preview_scroll + geometry.visible_lines)
                 } else if code == terminal.KEY_PAGE_UP {
-                    if state.attachment_preview_scroll > metrics.1 { state.attachment_preview_scroll -= metrics.1 } else { state.attachment_preview_scroll = 0u64 }
+                    if state.attachment_preview_scroll > geometry.visible_lines { state.attachment_preview_scroll -= geometry.visible_lines } else { state.attachment_preview_scroll = 0u64 }
                 }
             }
             return .Redraw
