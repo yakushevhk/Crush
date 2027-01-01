@@ -1265,6 +1265,14 @@ priv fn jr_is_delimiter(ch: std.text.Char) -> bool {
     jr_is_ws(ch) || ch == ',' || ch == '}' || ch == ']'
 }
 
+priv fn jr_is_quote(ch: std.text.Char) -> bool {
+    ch == '"' || ch == '\'' || ch == '“' || ch == '”'
+}
+
+priv fn jr_is_alnum(ch: std.text.Char) -> bool {
+    (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+}
+
 priv fn jr_skip_space_comments(chars: Vec<std.text.Char>, pos: u64) -> u64 {
     let at = pos
     while at < chars.len() {
@@ -1327,11 +1335,18 @@ priv fn jr_unicode_escape(chars: Vec<std.text.Char>, pos: u64) -> (std.text.Char
 /// The closing delimiter may be missing in streamed/truncated model output.
 priv fn jr_parse_quoted(chars: Vec<std.text.Char>, pos: u64) -> (str, u64) {
     let delimiter = chars[pos]
+    let closing: u32 = if delimiter == '“' { '”' } else { delimiter }
     let at = pos + 1u64
     let value = ""
     while at < chars.len() {
         let ch = chars[at]
-        if ch == delimiter {
+        if ch == closing {
+            let lookahead = jr_skip_space_comments(chars, at + 1u64)
+            if lookahead < chars.len() && jr_is_alnum(chars[lookahead]) {
+                value.push_char(std.text.Char(closing))
+                at += 1u64
+                continue
+            }
             at += 1u64
             break
         }
@@ -1376,7 +1391,7 @@ priv fn jr_parse_value(chars: Vec<std.text.Char>, pos: u64) -> (str, u64) {
     let ch = chars[at]
     if ch == '{' { return jr_parse_object(chars, at) }
     if ch == '[' { return jr_parse_array(chars, at) }
-    if ch == '"' || ch == '\'' {
+    if jr_is_quote(ch) {
         let parsed = jr_parse_quoted(chars, at)
         return (jr_encode_string(parsed.0), parsed.1)
     }
@@ -1394,7 +1409,7 @@ priv fn jr_parse_value(chars: Vec<std.text.Char>, pos: u64) -> (str, u64) {
 priv fn jr_parse_key(chars: Vec<std.text.Char>, pos: u64) -> (str, u64) {
     let at = jr_skip_space_comments(chars, pos)
     if at >= chars.len() { return ("", at) }
-    if chars[at] == '"' || chars[at] == '\'' { return jr_parse_quoted(chars, at) }
+    if jr_is_quote(chars[at]) { return jr_parse_quoted(chars, at) }
     let end = at
     while end < chars.len() && chars[end] != ':' && chars[end] != ',' && chars[end] != '}' && !jr_is_ws(chars[end]) { end += 1u64 }
     let key = ""
@@ -1451,6 +1466,12 @@ priv fn jr_parse_array(chars: Vec<std.text.Char>, pos: u64) -> (str, u64) {
             at += 1u64
             continue
         }
+        if chars[at] == '.' && at + 2u64 < chars.len() && chars[at + 1u64] == '.' && chars[at + 2u64] == '.' {
+            at += 3u64
+            at = jr_skip_space_comments(chars, at)
+            if at < chars.len() && chars[at] == ',' { at += 1u64 }
+            continue
+        }
         let value = jr_parse_value(chars, at)
         if !first { out.push(", ") }
         out.push(value.0)
@@ -1465,9 +1486,12 @@ priv fn loose_repair_object_json(input: str) -> str {
     let chars = Vec.with_capacity<std.text.Char>(input.len())
     for (_, ch) in input.char_indices() { chars.push(ch) }
     let start = jr_skip_space_comments(chars, 0u64)
-    if start < chars.len() && chars[start] == '{' {
-        let parsed = jr_parse_object(chars, start)
-        if (try std.json.Value.parse(parsed.0)) is .Ok(_) { return parsed.0 }
+    while start < chars.len() {
+        if chars[start] == '{' {
+            let parsed = jr_parse_object(chars, start)
+            if (try std.json.Value.parse(parsed.0)) is .Ok(_) { return parsed.0 }
+        }
+        start += 1u64
     }
     ""
 }
@@ -1479,7 +1503,6 @@ priv fn repair_tool_arguments_json(input: str) -> str {
     if (try std.json.Value.parse(input)) is .Ok(_) { return input.clone() }
     let trimmed = input.trim().clone()
     if trimmed.is_empty() { return "{}" }
-    if !trimmed.starts_with("{") { return input.clone() }
     let loose = loose_repair_object_json(trimmed)
     if !loose.is_empty() { return loose }
     let chars = Vec.with_capacity<std.text.Char>(trimmed.len())
@@ -4039,6 +4062,11 @@ test "loose jsonrepair handles common malformed object syntax" {
         ("{\"file_path\" \"AGENTS.md\"}", "{\"file_path\": \"AGENTS.md\"}"),
         ("{\"file_path\":\"AGENTS.md\",\"flag\":True,\"none\":None}", "{\"file_path\": \"AGENTS.md\", \"flag\": true, \"none\": \"None\"}"),
         ("{\"file_path\":\"AGENTS.md\",// comment\n\"limit\":1}", "{\"file_path\": \"AGENTS.md\", \"limit\": 1}"),
+        ("{“file_path”:“AGENTS.md”}", "{\"file_path\": \"AGENTS.md\"}"),
+        ("```json\n{\"file_path\":\"AGENTS.md\"}\n```", "{\"file_path\": \"AGENTS.md\"}"),
+        ("prefix {\"file_path\":\"AGENTS.md\"} suffix", "{\"file_path\": \"AGENTS.md\"}"),
+        ("{\"file_path\":\"AGENTS.md\",\"items\":[\"a\",... ,\"b\"]}", "{\"file_path\": \"AGENTS.md\", \"items\": [\"a\", \"b\"]}"),
+        ("{\"file_path\":\"AGENTS.md\",\"note\":\"lorem \"ipsum\" sic\"}", "{\"file_path\": \"AGENTS.md\", \"note\": \"lorem \\\"ipsum\\\" sic\"}"),
     ]
     for pair in cases {
         let repaired = repair_tool_arguments_json(pair.0)

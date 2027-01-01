@@ -95,6 +95,17 @@ def main():
         ("missing_colon", "view", "{\"file_path\" \"AGENTS.md\"}"),
         ("python_literals", "view", "{\"file_path\":\"AGENTS.md\",\"flag\":True,\"none\":None}"),
         ("line_comment", "view", "{\"file_path\":\"AGENTS.md\",// comment\n\"limit\":1}"),
+        ("block_comment", "view", "{\"file_path\":\"AGENTS.md\",/* comment */\"limit\":1}"),
+        ("uppercase_false_null", "view", "{\"file_path\":\"AGENTS.md\",\"flag\":FALSE,\"nothing\":NULL}"),
+        ("smart_quotes", "view", "{“file_path”:“AGENTS.md”}"),
+        ("array_missing_commas", "view", "{\"file_path\":\"AGENTS.md\",\"items\":[\"a\" \"b\"]}"),
+        ("array_trailing_comma", "view", "{\"file_path\":\"AGENTS.md\",\"items\":[\"a\",\"b\",]}"),
+        ("array_missing_end", "view", "{\"file_path\":\"AGENTS.md\",\"items\":[\"a\",\"b\""),
+        ("nested_array_object", "view", "{\"file_path\":\"AGENTS.md\",\"items\":[{\"x\":1,}]}"),
+        ("fenced_json", "view", "```json\n{\"file_path\":\"AGENTS.md\"}\n```"),
+        ("embedded_prose", "view", "prefix {\"file_path\":\"AGENTS.md\"} suffix"),
+        ("array_ellipsis", "view", "{\"file_path\":\"AGENTS.md\",\"items\":[\"a\",... ,\"b\"]}"),
+        ("embedded_quotes", "view", "{\"file_path\":\"AGENTS.md\",\"note\":\"lorem \"ipsum\" sic\"}"),
     ]
     cases = {}
     try:
