@@ -707,8 +707,19 @@ priv fn push_show_u64_field(mut pairs: Vec<(str, std.json.Value)>, key: str, num
     if number > 0u64 { pairs.push((key.clone(), show_json_i64(number.to_i64()))) }
 }
 
-priv fn convert_show_part(part: std.json.Value) -> std.json.Value {
+priv fn base64_decoded_len(text: str) -> u64 {
+    if text.len() == 0 || text.len() % 4u64 != 0u64 { return 0u64 }
+    let padding: u64 = 0
+    if text.len() > 0 && text.byte(text.len() - 1u64) == '=' { padding += 1 }
+    if text.len() > 1 && text.byte(text.len() - 2u64) == '=' { padding += 1 }
+    (text.len() / 4u64) * 3u64 - padding
+}
+
+priv fn convert_show_part(part: std.json.Value) -> std.json.Value fails { std.Malformed } {
     let stored_type = show_json_text(part, "type")
+    if !(stored_type == "text" || stored_type == "reasoning" || stored_type == "tool_call" || stored_type == "tool_result" || stored_type == "binary" || stored_type == "image_url" || stored_type == "finish" || stored_type == "shell_command" || stored_type == "sub_agent_report") {
+        fail std.Malformed { at: 0 }
+    }
     let data = show_json_child(part, "data") ?? std.json.Value.Null
     let type_name = if stored_type == "text" || stored_type == "reasoning" || stored_type == "tool_call" || stored_type == "tool_result" || stored_type == "binary" || stored_type == "image_url" || stored_type == "finish" { stored_type.clone() } else { "unknown" }
     let pairs: Vec<(str, std.json.Value)> = []
@@ -732,9 +743,12 @@ priv fn convert_show_part(part: std.json.Value) -> std.json.Value {
         if show_json_bool_field(data, "is_error") { pairs.push(("is_error", show_json_bool(true))) }
         push_show_text_field(mut pairs, "mime_type", show_json_text(data, "mime_type"))
     } else if type_name == "binary" {
-        push_show_text_field(mut pairs, "mime_type", show_json_text(data, "mime_type"))
-        let binary_data = show_json_text(data, "data")
-        push_show_u64_field(mut pairs, "size", binary_data.len())
+        let mime_type = show_json_text(data, "MIMEType")
+        if mime_type.is_empty() { mime_type = show_json_text(data, "mime_type") }
+        push_show_text_field(mut pairs, "mime_type", mime_type)
+        let binary_data = show_json_text(data, "Data")
+        if binary_data.is_empty() { binary_data = show_json_text(data, "data") }
+        push_show_u64_field(mut pairs, "size", base64_decoded_len(binary_data))
     } else if type_name == "image_url" {
         push_show_text_field(mut pairs, "url", show_json_text(data, "url"))
         push_show_text_field(mut pairs, "detail", show_json_text(data, "detail"))
@@ -745,32 +759,33 @@ priv fn convert_show_part(part: std.json.Value) -> std.json.Value {
     show_json_object(pairs)
 }
 
-priv fn convert_show_parts(parts_json: str) -> Vec<std.json.Value> {
+priv fn convert_show_parts(parts_json: str) -> Vec<std.json.Value> fails { std.Malformed } {
     let out: Vec<std.json.Value> = []
     let parsed: Option<std.json.Value> = try { std.json.Value.parse(parts_json)? }
     if parsed is .Some(root) && root.is_array() {
         for index in 0..root.len() {
-            out.push(convert_show_part(root.at(index) ?? std.json.Value.Null))
+            out.push(convert_show_part(root.at(index) ?? std.json.Value.Null)?)
         }
+        return out
     }
-    out
+    fail std.Malformed { at: 0 }
 }
 
-priv fn convert_show_message(message: SqlMessageRead) -> std.json.Value {
+priv fn convert_show_message(message: SqlMessageRead) -> std.json.Value fails { std.Malformed } {
     let pairs: Vec<(str, std.json.Value)> = []
     pairs.push(("id", show_json_str(message.id)))
     pairs.push(("role", show_json_str(message.role)))
     pairs.push(("created", show_json_str(rfc3339_unix_ms(message.created_at * 1000))))
     if message.model is .Some(model) && !model.is_empty() { pairs.push(("model", show_json_str(model))) }
     if message.provider is .Some(provider) && !provider.is_empty() { pairs.push(("provider", show_json_str(provider))) }
-    pairs.push(("parts", show_json_list(convert_show_parts(message.parts))))
+    pairs.push(("parts", show_json_list(convert_show_parts(message.parts)?)))
     show_json_object(pairs)
 }
 
 /// Encode the exact upstream `session show --json`/`session last --json`
 /// object shape for typed SQL rows. Skills are omitted when no skill-loading
 /// view result exists, matching upstream's omitempty field.
-pub fn upstream_session_show_json(session: SqlSession, messages: Vec<SqlMessageRead>) -> str {
+pub fn upstream_session_show_json(session: SqlSession, messages: Vec<SqlMessageRead>) -> str fails { std.Malformed } {
     let meta_pairs: Vec<(str, std.json.Value)> = []
     meta_pairs.push(("id", show_json_str(hash_id(session.id))))
     meta_pairs.push(("uuid", show_json_str(session.id)))
@@ -782,7 +797,7 @@ pub fn upstream_session_show_json(session: SqlSession, messages: Vec<SqlMessageR
     meta_pairs.push(("completion_tokens", show_json_i64(session.completion_tokens)))
     meta_pairs.push(("total_tokens", show_json_i64(session.prompt_tokens + session.completion_tokens)))
     let message_values: Vec<std.json.Value> = []
-    for message in messages { message_values.push(convert_show_message(message)) }
+    for message in messages { message_values.push(convert_show_message(message)?) }
     let root_pairs: Vec<(str, std.json.Value)> = []
     root_pairs.push(("meta", show_json_object(meta_pairs)))
     root_pairs.push(("messages", show_json_list(message_values)))

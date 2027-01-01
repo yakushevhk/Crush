@@ -1365,6 +1365,10 @@ priv fn session_show_cmd(custom_data_dir: str, id: str, json_output: bool) -> u8
                 print_err("crush: could not read session $id")
                 return 1
             },
+            std.Malformed { .. } => {
+                print_err("crush: failed to list messages: malformed stored parts")
+                return 1
+            },
         }
     }
     try {
@@ -1785,6 +1789,10 @@ priv fn session_last_cmd(custom_data_dir: str, json_output: bool) -> u8 needs { 
         } catch {
             std.sys.IoError { .. } => {
                 print_err("crush: could not read sessions")
+                return 1
+            },
+            std.Malformed { .. } => {
+                print_err("crush: failed to list messages: malformed stored parts")
                 return 1
             },
         }

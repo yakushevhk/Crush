@@ -56,6 +56,11 @@ def seed(data):
                 "INSERT INTO messages (id,session_id,role,parts,model,provider,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
                 (f"message-{index}", ROOT_MAIN, role, part, model, provider, 2000, 2000),
             )
+        rich_parts = r'[{"type":"reasoning","data":{"thinking":"think","started_at":1999,"finished_at":2000}},{"type":"binary","data":{"Path":"x.bin","MIMEType":"application/octet-stream","Data":"aGVsbG8="}},{"type":"image_url","data":{"url":"https://example.invalid/image","detail":"high"}},{"type":"shell_command","data":{"command":"echo x","output":"x\n","exit_code":0}},{"type":"finish","data":{"reason":"stop","time":2001}}]'
+        db.execute(
+            "INSERT INTO messages (id,session_id,role,parts,model,provider,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            ("message-4", ROOT_MAIN, "assistant", rich_parts, "synthetic-model", "local", 2001, 2001),
+        )
         db.execute(
             "INSERT INTO messages (id,session_id,role,parts,created_at,updated_at) VALUES (?,?,?,?,?,?)",
             ("child-message", CHILD, "user", '[{"type":"text","data":{"text":"child"}}]', 2100, 2100),
@@ -121,9 +126,28 @@ def main():
         comparisons[f"{name}_stdout_stderr_exact"] = up.stdout == blood.stdout and up.stderr == blood.stderr
     last_payload = json.loads(results["last"][0].stdout)
     comparisons["last_selects_newest_root_not_later_child"] = last_payload["meta"]["uuid"] == ROOT_MAIN
-    comparisons["last_preserves_same_second_message_order"] = [row["id"] for row in last_payload["messages"]] == ["message-0", "message-1", "message-2", "message-3"]
+    comparisons["last_preserves_same_second_message_order"] = [row["id"] for row in last_payload["messages"]] == ["message-0", "message-1", "message-2", "message-3", "message-4"]
     comparisons["html_characters_not_escaped"] = "x <&>" in results["show_uuid"][0].stdout and "\\u003c" not in results["show_uuid"][0].stdout and "\\u0026" not in results["show_uuid"][0].stdout
     comparisons["omit_empty_and_internal_fields"] = '"provider_executed"' not in results["show_uuid"][0].stdout and '"finished":true' not in results["show_uuid"][0].stdout and '"metadata"' not in results["show_uuid"][0].stdout and '"time":0' not in results["show_uuid"][0].stdout and '"is_error":false' not in results["show_uuid"][0].stdout
+    comparisons["binary_size_is_decoded_bytes"] = '"type":"binary","mime_type":"application/octet-stream","size":5' in results["show_uuid"][0].stdout
+    comparisons["reasoning_and_image_fields_exact"] = '"type":"reasoning","thinking":"think","started_at":1999,"finished_at":2000' in results["show_uuid"][0].stdout and '"type":"image_url","url":"https://example.invalid/image","detail":"high"' in results["show_uuid"][0].stdout
+    comparisons["shell_command_maps_to_unknown_part"] = '"type":"unknown"' in results["show_uuid"][0].stdout
+
+    for data in (up_data, blood_data):
+        db = sqlite3.connect(data / "crush.db")
+        try:
+            db.execute(
+                "INSERT INTO messages (id,session_id,role,parts,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                ("malformed-message", ROOT_MAIN, "user", "not-json", 2002, 2002),
+            )
+            db.commit()
+        finally:
+            db.close()
+    malformed_results = (
+        invoke(upstream_bin, up_cwd, up_data, ["session", "last", "--json"]),
+        invoke(blood_bin, blood_cwd, blood_data, ["session", "last", "--json"]),
+    )
+    comparisons["malformed_parts_fail_nonzero_both"] = malformed_results[0].returncode != 0 and malformed_results[1].returncode != 0
 
     artifact = {
         "proof": "session-sqlite-show-json",
@@ -142,6 +166,7 @@ def main():
             }
             for name, (up, blood) in results.items()
         },
+        "malformed_detail": {"upstream_returncode": malformed_results[0].returncode, "blood_returncode": malformed_results[1].returncode, "upstream_stderr": malformed_results[0].stderr, "blood_stderr": malformed_results[1].stderr},
         "notes": [
             "This proof covers the JSON output path only. Human session show/last rendering, pager behavior, skills extraction, and rich unknown/part-type breadth remain separate parity gaps.",
             "Messages deliberately share created_at to exercise the upstream ORDER BY created_at behavior in ties.",
