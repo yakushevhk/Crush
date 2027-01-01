@@ -1,0 +1,230 @@
+{
+  "beta_public_hash": "60c81ab4f9129dc9",
+  "blood_binary_sha256": "60e6e5ee0ff238dffd85256a11b071a7db6f0b3ad9ad88b29ac47e3abc84f6ca",
+  "comparison_count": 14,
+  "comparisons": {
+    "child_rename_preserves_updated_at_exact": true,
+    "delete_json_returncodes_zero": true,
+    "delete_json_stdout_stderr_exact": true,
+    "delete_returncodes_zero": true,
+    "delete_stdout_stderr_exact": true,
+    "direct_child_uuid_rename_exact": true,
+    "final_rows_empty_exact": true,
+    "recursive_delete_removes_only_alpha_tree": true,
+    "recursive_delete_rows_exact": true,
+    "rename_json_returncodes_zero": true,
+    "rename_json_stdout_stderr_exact": true,
+    "rename_preserves_updated_at_exact": true,
+    "rename_returncodes_zero": true,
+    "rename_stdout_stderr_exact": true
+  },
+  "detail": {
+    "after_alpha": {
+      "blood": {
+        "files": [
+          [
+            "file-1",
+            "018f2000-0000-7000-8000-000000000002",
+            "/seed/1",
+            "content",
+            1,
+            1100,
+            1100
+          ],
+          [
+            "file-4",
+            "018f2000-0000-7000-8000-000000000005",
+            "/seed/4",
+            "content",
+            1,
+            1400,
+            1400
+          ]
+        ],
+        "messages": [
+          [
+            "message-1",
+            "018f2000-0000-7000-8000-000000000002",
+            "user",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"seed\"}}]",
+            1100,
+            1100
+          ],
+          [
+            "message-4",
+            "018f2000-0000-7000-8000-000000000005",
+            "user",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"seed\"}}]",
+            1400,
+            1400
+          ]
+        ],
+        "sessions": [
+          [
+            "018f2000-0000-7000-8000-000000000002",
+            null,
+            "second title",
+            1,
+            0,
+            0,
+            0.0,
+            "<trigger-updated-at>",
+            1100,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          [
+            "018f2000-0000-7000-8000-000000000005",
+            "018f2000-0000-7000-8000-000000000002",
+            "child renamed",
+            1,
+            0,
+            0,
+            0.0,
+            "<trigger-updated-at>",
+            1400,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ]
+        ]
+      },
+      "upstream": {
+        "files": [
+          [
+            "file-1",
+            "018f2000-0000-7000-8000-000000000002",
+            "/seed/1",
+            "content",
+            1,
+            1100,
+            1100
+          ],
+          [
+            "file-4",
+            "018f2000-0000-7000-8000-000000000005",
+            "/seed/4",
+            "content",
+            1,
+            1400,
+            1400
+          ]
+        ],
+        "messages": [
+          [
+            "message-1",
+            "018f2000-0000-7000-8000-000000000002",
+            "user",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"seed\"}}]",
+            1100,
+            1100
+          ],
+          [
+            "message-4",
+            "018f2000-0000-7000-8000-000000000005",
+            "user",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"seed\"}}]",
+            1400,
+            1400
+          ]
+        ],
+        "sessions": [
+          [
+            "018f2000-0000-7000-8000-000000000002",
+            null,
+            "second title",
+            1,
+            0,
+            0,
+            0.0,
+            "<trigger-updated-at>",
+            1100,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          [
+            "018f2000-0000-7000-8000-000000000005",
+            "018f2000-0000-7000-8000-000000000002",
+            "child renamed",
+            1,
+            0,
+            0,
+            0.0,
+            "<trigger-updated-at>",
+            1400,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ]
+        ]
+      }
+    },
+    "child_rename": {
+      "blood_stderr": "",
+      "blood_stdout": "Renamed session 853193db7ba9 to \"child renamed\"\n",
+      "upstream_stderr": "",
+      "upstream_stdout": "Renamed session 853193db7ba9 to \"child renamed\"\n"
+    },
+    "delete": {
+      "blood_stderr": "",
+      "blood_stdout": "Deleted session a3ed3f2247f1\n",
+      "upstream_stderr": "",
+      "upstream_stdout": "Deleted session a3ed3f2247f1\n"
+    },
+    "delete_json": {
+      "blood_stderr": "",
+      "blood_stdout": "{\"id\":\"60c81ab4f9129dc9\",\"uuid\":\"018f2000-0000-7000-8000-000000000002\",\"title\":\"second title\",\"deleted\":true}\n",
+      "upstream_stderr": "",
+      "upstream_stdout": "{\"id\":\"60c81ab4f9129dc9\",\"uuid\":\"018f2000-0000-7000-8000-000000000002\",\"title\":\"second title\",\"deleted\":true}\n"
+    },
+    "final": {
+      "blood": {
+        "files": [],
+        "messages": [],
+        "sessions": []
+      },
+      "upstream": {
+        "files": [],
+        "messages": [],
+        "sessions": []
+      }
+    },
+    "rename": {
+      "blood_stderr": "",
+      "blood_stdout": "Renamed session 60c81ab4f912 to \"hello world\"\n",
+      "upstream_stderr": "",
+      "upstream_stdout": "Renamed session 60c81ab4f912 to \"hello world\"\n"
+    },
+    "rename_json": {
+      "blood_stderr": "",
+      "blood_stdout": "{\"id\":\"60c81ab4f9129dc9\",\"uuid\":\"018f2000-0000-7000-8000-000000000002\",\"title\":\"second title\",\"renamed\":true}\n",
+      "upstream_stderr": "",
+      "upstream_stdout": "{\"id\":\"60c81ab4f9129dc9\",\"uuid\":\"018f2000-0000-7000-8000-000000000002\",\"title\":\"second title\",\"renamed\":true}\n"
+    }
+  },
+  "notes": [
+    "Session updated_at values are normalized in row dumps because insertion triggers stamp them with wall-clock time; preservation across rename is checked against each side's own pre-rename value. Success output and final row lifecycle are byte/row exact; rich upstream error rendering, ambiguous-prefix diagnostics, deletion reclaim timing, and server-client event publication remain separate parity gaps.",
+    "Rename intentionally preserves updated_at because upstream RenameSession writes only title.",
+    "The recursive proof includes message and file rows for the requested root plus descendants, matching upstream's one-transaction cleanup order semantically."
+  ],
+  "passed": true,
+  "passed_comparison_count": 14,
+  "proof": "session-sqlite-mutation",
+  "scenario": "identical fixed SQL rows covering two roots, one beta child, and an alpha child+grandchild; Blood's JSONL directory is moved away before public-hash rename, UUID child rename, recursive delete, and JSON delete",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

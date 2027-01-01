@@ -118,11 +118,19 @@ pub fn make_message(session_id: str, role: Role, content: str) -> Message needs 
 }
 
 pub fn save_meta(store: Store, meta: Meta) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed } {
+    let path = save_meta_jsonl(store, meta)?
+    mirror_meta_store(store, meta)?
+    path
+}
+
+/// Write only the transitional JSONL metadata file. SQL-owned mutations use
+/// this to keep legacy resume/picker consumers in sync without making the
+/// JSONL row overwrite newer SQL-owned fields.
+pub fn save_meta_jsonl(store: Store, meta: Meta) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let dir = session_dir(store, meta.id)?
     std.sys.Fs.make_dir_all(dir)?
     let path = meta_path(store, meta.id)?
     std.sys.write_text(path, std.json.encode(meta))?
-    mirror_meta_store(store, meta)?
     path
 }
 
@@ -267,21 +275,28 @@ pub fn sync_meta(store: Store, id: str) needs { std.sys.Fs, std.sys.Clock, std.s
 /// so custom data roots cannot inject shell syntax; id itself is restricted to
 /// UUID-safe characters.
 pub fn delete(store: Store, id: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed } {
+    let removed = delete_jsonl(store, id)?
+    if removed { delete_session_store(store, id)? }
+    removed
+}
+
+/// Remove only the transitional JSONL session directory. SQL-owned deletion
+/// calls this after its recursive SQL transaction so legacy resume data does
+/// not resurrect deleted sessions during the migration.
+pub fn delete_jsonl(store: Store, id: str) -> bool needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     let dir = session_dir(store, id)?
     if !(std.sys.Fs.exists(dir)?) { return false }
     let cmd = std.sys.command("rm")
     cmd.args.push("-rf")
     cmd.args.push("--")
     cmd.args.push(dir)
-    let removed = try {
+    try {
         let _ = std.sys.Process.run(cmd)?
         true
     } catch {
         std.sys.Nonzero { .. } => false,
         _ => ?,
     }
-    if removed { delete_session_store(store, id)? }
-    removed
 }
 
 /// Apply the estimated counters implied by an adopted compaction checkpoint.

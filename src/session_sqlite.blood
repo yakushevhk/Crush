@@ -165,6 +165,84 @@ pub struct SqlSession {
 }
 
 
+@derive(sql.Row)
+pub struct SqlSessionId {
+    pub id: str,
+}
+
+/// Fetch one session by exact UUID-shaped storage ID. Upstream resolution
+/// deliberately tries this before public hash-prefix matching, including for
+/// child sessions that are hidden from ListSessions.
+pub fn get_upstream_session_sql(id: str) -> Option<SqlSession> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at, summary_message_id, todos, channel, summary_cut_message_id, prev_summary_message_id, prev_summary_cut_message_id FROM sessions WHERE id = $id LIMIT 1".query_opt<SqlSession>()?
+}
+
+/// Resolve the exact public ID forms accepted by upstream session commands:
+/// first an exact UUID/database ID, then a full or prefix match of the public
+/// XXH3 hash over root sessions. UUID prefixes are not accepted unless they
+/// happen to match the hash too.
+pub fn resolve_upstream_session_sql(input: str) -> Result<SqlSession, str> needs { sql.Db } fails { sql.Error } {
+    if input.is_empty() { return Result<SqlSession, str>.Err("session id must not be empty") }
+    if get_upstream_session_sql(input)? is .Some(row) {
+        return Result<SqlSession, str>.Ok(row)
+    }
+    let matches: Vec<SqlSession> = []
+    for row in list_upstream_sessions_sql()? {
+        let hashed = hash_id(row.id)
+        if hashed == input || hashed.starts_with(input) {
+            matches.push(row.clone())
+        }
+    }
+    if matches.len() == 1 { return Result<SqlSession, str>.Ok(matches[0].clone()) }
+    if matches.len() == 0 { return Result<SqlSession, str>.Err("session not found: $input") }
+    Result<SqlSession, str>.Err("session id prefix is ambiguous: $input")
+}
+
+/// Rename only the title. Upstream intentionally does not touch updated_at,
+/// counters, channel, or checkpoint fields for this mutation.
+pub fn rename_upstream_session_sql(id: str, title: str) -> Option<SqlSession> needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE sessions SET title = $title WHERE id = $id".exec()?
+    get_upstream_session_sql(id)?
+}
+
+priv fn id_list_contains(ids: Vec<str>, id: str) -> bool {
+    for existing in ids {
+        if existing == id { return true }
+    }
+    false
+}
+
+/// Recursively delete the requested session, all descendant sessions, and
+/// their message/file rows in one immediate write transaction. This mirrors
+/// upstream's explicit recursive cleanup because parent_session_id has no
+/// foreign-key cascade.
+pub fn delete_upstream_session_tree_sql(id: str) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        provide { sql.InTx(tx.id()) } {
+            // bsqlite does not yet implement SQLite's WITH RECURSIVE form.
+            // Traverse parent links breadth-first inside the same immediate
+            // transaction; because writers are serialized this preserves the
+            // user-visible recursive cleanup semantics without a fake CTE.
+            let ids: Vec<str> = []
+            ids.push(id.clone())
+            let scan: u64 = 0
+            while scan < ids.len() {
+                let parent = ids[scan].clone()
+                let children = sql"SELECT id FROM sessions WHERE parent_session_id = $parent".query_as<SqlSessionId>()?
+                for child in children {
+                    if !id_list_contains(ids, child.id) { ids.push(child.id.clone()) }
+                }
+                scan += 1
+            }
+            for session_id in ids {
+                let _ = sql"DELETE FROM messages WHERE session_id = $session_id".exec()?
+                let _ = sql"DELETE FROM files WHERE session_id = $session_id".exec()?
+                let _ = sql"DELETE FROM sessions WHERE id = $session_id".exec()?
+            }
+        }
+    })?
+}
+
 priv fn upstream_data_dir(db_path: str) -> str {
     std.path.parent_in(std.path.host_flavor(), db_path) ?? db_path.clone()
 }
@@ -531,6 +609,42 @@ pub fn last_upstream_session_store(store: Store) -> Option<SqlSession> needs { s
     }
 }
 
+pub fn resolve_upstream_session_store(store: Store, input: str) -> Result<SqlSession, str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            resolve_upstream_session_sql(input)?
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
+pub fn rename_upstream_session_store(store: Store, id: str, title: str) -> Option<SqlSession> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            rename_upstream_session_sql(id, title)?
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
+pub fn delete_upstream_session_tree_store(store: Store, id: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            delete_upstream_session_tree_sql(id)?
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
 /// Mirror one metadata row after ensuring the upstream schema.
 pub fn mirror_meta_store(store: Store, meta: Meta) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
     with_upstream_schema(store)?
@@ -618,6 +732,59 @@ test "upstream sqlite schema applies all goose migrations" {
             assert sql"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'sessions'".scalar<i64>()? == 1
             assert sql"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'messages'".scalar<i64>()? == 1
             assert sql"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'compaction_ledger'".scalar<i64>()? == 1
+        }
+    }
+}
+
+
+test "upstream sql session lookup resolution mutation lifecycle" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root = "/tmp/crush-session-sql-mutation-test"
+        defer { let _ = (try std.os.remove_all(root)).ok() }
+        let _ = (try std.os.remove_all(root)).ok()
+        std.sys.Fs.make_dir_all(root)?
+        let store = Store.at(root)
+        with_upstream_schema(store)?
+        let path = upstream_db_path(store)
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            let id = "018f2000-0000-7000-8000-000000000002"
+            let updated_at: i64 = 3000
+            let created_at: i64 = 1100
+            let title = "root beta"
+            let _ = sql"INSERT INTO sessions (id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at) VALUES ($id, $title, 0, 0, 0, 0.0, $updated_at, $created_at)".exec()?
+            let child = "018f2000-0000-7000-8000-000000000003"
+            let child_title = "child"
+            let _ = sql"INSERT INTO sessions (id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at) VALUES ($child, $id, $child_title, 0, 0, 0, 0.0, $updated_at, $created_at)".exec()?
+            let message_id = "m1"
+            let role = "user"
+            let parts = "[]"
+            let _ = sql"INSERT INTO messages (id, session_id, role, parts, created_at, updated_at) VALUES ($message_id, $child, $role, $parts, $created_at, $created_at)".exec()?
+            let file_id = "f1"
+            let file_path = "/x"
+            let content = "x"
+            let version: i64 = 1
+            let _ = sql"INSERT INTO files (id, session_id, path, content, version, created_at, updated_at) VALUES ($file_id, $child, $file_path, $content, $version, $created_at, $created_at)".exec()?
+        }
+        // Reopen through a fresh service layer so this covers the CLI path,
+        // not only rows still visible in the writer connection.
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            let id = "018f2000-0000-7000-8000-000000000002"
+            assert get_upstream_session_sql(id)? is .Some(_)
+            let resolved = resolve_upstream_session_sql(id)?
+            assert resolved is .Ok(_)
+            let renamed = rename_upstream_session_sql(id, "new title")?
+            assert renamed is .Some(_)
+            let row = get_upstream_session_sql(id)?
+            if row is .Some(found) {
+                assert found.title == "new title"
+                assert found.updated_at == 3000
+            } else {
+                assert false
+            }
+            delete_upstream_session_tree_sql(id)?
+            assert sql"SELECT count(*) FROM sessions".scalar<i64>()? == 0
+            assert sql"SELECT count(*) FROM messages".scalar<i64>()? == 0
+            assert sql"SELECT count(*) FROM files".scalar<i64>()? == 0
         }
     }
 }

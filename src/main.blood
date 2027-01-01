@@ -1782,42 +1782,101 @@ priv fn session_last_cmd(custom_data_dir: str) -> u8 needs { std.sys.Env, std.sy
     }
 }
 
-priv fn session_rename_cmd(custom_data_dir: str, id: str, words: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+@derive(std.Json)
+priv struct SessionRenameOutput {
+    pub id: str = "",
+    pub uuid: str = "",
+    pub title: str = "",
+    pub renamed: bool = false,
+}
+
+@derive(std.Json)
+priv struct SessionDeleteOutput {
+    pub id: str = "",
+    pub uuid: str = "",
+    pub title: str = "",
+    pub deleted: bool = false,
+}
+
+priv fn resolved_sql_session(resolution: Result<session.SqlSession, str>) -> Option<session.SqlSession> {
+    match resolution {
+        .Ok(row) => .Some(row.clone()),
+        .Err(_) => .None,
+    }
+}
+
+priv fn sync_renamed_jsonl(store: session.Store, id: str, title: str) needs { std.sys.Fs } {
+    let _ = try {
+        let meta = session.load_meta(store, id)?
+        meta.title = title.clone()
+        let _ = session.save_meta_jsonl(store, meta)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+        std.Malformed { .. } => false,
+        std.json.Bad { .. } => false,
+    }
+}
+
+priv fn session_rename_cmd(custom_data_dir: str, id: str, words: Vec<str>, json_output: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     if words.len() == 0 { return usage_error("session rename requires a title") }
+    let title = std.text.join(words, " ")
+    if title.trim().is_empty() {
+        print_err("crush: failed to rename session: title is required")
+        return 1
+    }
     let store = session.Store.at(sessions_root(custom_data_dir))
     try {
-        let meta = session.load_meta(store, id)?
-        meta.title = std.text.join(words, " ")
-        let _ = session.save_meta(store, meta)?
-        print_out("renamed $id\n")?
+        let resolution = session.resolve_upstream_session_store(store, id)?
+        if resolution is .Err(message) {
+            print_err("crush: $message")
+            return 1
+        }
+        let row = resolved_sql_session(resolution) ?? return 1
+        if !(session.rename_upstream_session_store(store, row.id, title)? is .Some(_)) {
+            print_err("crush: failed to rename session: session not found")
+            return 1
+        }
+        sync_renamed_jsonl(store, row.id, title)
+        if json_output {
+            print_out(std.json.encode(SessionRenameOutput { id: session.hash_id(row.id), uuid: row.id.clone(), title: title.clone(), renamed: true }))?
+            print_out("
+")?
+        } else {
+            let public = session.hash_id(row.id)
+            print_out("Renamed session ${public[..12]} to ${goquote.quote(title)}
+")?
+        }
         0
     } catch {
         std.sys.IoError { .. } => {
             print_err("crush: could not rename session $id")
             1
         },
-        std.Malformed { .. } => {
-            print_err("crush: session $id is malformed")
-            1
-        },
-        std.json.Bad { .. } => {
-            print_err("crush: session $id contains invalid JSON")
-            1
-        },
     }
 }
 
-
-priv fn session_delete_cmd(custom_data_dir: str, id: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+priv fn session_delete_cmd(custom_data_dir: str, id: str, json_output: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     let store = session.Store.at(sessions_root(custom_data_dir))
     try {
-        if session.delete(store, id)? {
-            print_out("deleted $id\n")?
-            0
-        } else {
-            print_err("crush: session $id not found or could not be deleted")
-            1
+        let resolution = session.resolve_upstream_session_store(store, id)?
+        if resolution is .Err(message) {
+            print_err("crush: $message")
+            return 1
         }
+        let row = resolved_sql_session(resolution) ?? return 1
+        session.delete_upstream_session_tree_store(store, row.id)?
+        let _ = session.delete_jsonl(store, row.id)?
+        if json_output {
+            print_out(std.json.encode(SessionDeleteOutput { id: session.hash_id(row.id), uuid: row.id.clone(), title: row.title.clone(), deleted: true }))?
+            print_out("
+")?
+        } else {
+            let public = session.hash_id(row.id)
+            print_out("Deleted session ${public[..12]}
+")?
+        }
+        0
     } catch {
         std.sys.IoError { .. } => {
             print_err("crush: could not delete session $id")
@@ -1847,19 +1906,11 @@ priv fn session_cmd(args: Vec<str>, custom_data_dir: str, json_output: bool) -> 
     }
     if args[0] == "rename" {
         if args.len() < 3 { return usage_error("session rename requires a session id and title") }
-        let store = session.Store.at(sessions_root(custom_data_dir))
-        if resolve_session_input(store, args[1]) is .Some(id) {
-            return session_rename_cmd(custom_data_dir, id, args[2..args.len()].to_vec())
-        }
-        return 1
+        return session_rename_cmd(custom_data_dir, args[1], args[2..args.len()].to_vec(), json_output)
     }
     if args[0] == "delete" || args[0] == "rm" {
         if args.len() < 2 { return usage_error("session delete requires a session id") }
-        let store = session.Store.at(sessions_root(custom_data_dir))
-        if resolve_session_input(store, args[1]) is .Some(id) {
-            return session_delete_cmd(custom_data_dir, id)
-        }
-        return 1
+        return session_delete_cmd(custom_data_dir, args[1], json_output)
     }
     usage_error("unknown session command: ${args[0]}")
 }
