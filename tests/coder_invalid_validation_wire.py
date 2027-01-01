@@ -89,6 +89,12 @@ def main():
         ("markup_name", "view<|channel|>commentary", "{\"file_path\":\"AGENTS.md\"}"),
         ("spaced_uppercase_name", " VIEW ", "{\"file_path\":\"AGENTS.md\"}"),
         ("alias_multivalue_format", "read", "{\"file_path\":\"AGENTS.md\",\"limit\":1,\"offset\":0}"),
+        ("single_quotes", "view", "{'file_path':'AGENTS.md'}"),
+        ("unquoted_key", "view", "{file_path:\"AGENTS.md\"}"),
+        ("missing_comma", "view", "{\"file_path\":\"AGENTS.md\" \"limit\":1}"),
+        ("missing_colon", "view", "{\"file_path\" \"AGENTS.md\"}"),
+        ("python_literals", "view", "{\"file_path\":\"AGENTS.md\",\"flag\":True,\"none\":None}"),
+        ("line_comment", "view", "{\"file_path\":\"AGENTS.md\",// comment\n\"limit\":1}"),
     ]
     cases = {}
     try:

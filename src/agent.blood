@@ -1257,6 +1257,221 @@ priv fn resolve_repaired_tool_name(name: str, specs: Vec<provider.ChatTool>) -> 
     name.clone()
 }
 
+priv fn jr_is_ws(ch: std.text.Char) -> bool {
+    ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n'
+}
+
+priv fn jr_is_delimiter(ch: std.text.Char) -> bool {
+    jr_is_ws(ch) || ch == ',' || ch == '}' || ch == ']'
+}
+
+priv fn jr_skip_space_comments(chars: Vec<std.text.Char>, pos: u64) -> u64 {
+    let at = pos
+    while at < chars.len() {
+        if jr_is_ws(chars[at]) { at += 1u64; continue }
+        if chars[at] == '/' && at + 1u64 < chars.len() && chars[at + 1u64] == '/' {
+            at += 2u64
+            while at < chars.len() && chars[at] != '\n' { at += 1u64 }
+            continue
+        }
+        if chars[at] == '/' && at + 1u64 < chars.len() && chars[at + 1u64] == '*' {
+            at += 2u64
+            while at + 1u64 < chars.len() && !(chars[at] == '*' && chars[at + 1u64] == '/') { at += 1u64 }
+            if at + 1u64 < chars.len() { at += 2u64 } else { at = chars.len() }
+            continue
+        }
+        break
+    }
+    at
+}
+
+priv fn jr_hex_value(ch: std.text.Char) -> u32 {
+    if ch >= '0' && ch <= '9' { return (ch - '0') }
+    if ch >= 'a' && ch <= 'f' { return (ch - 'a') + 10u32 }
+    if ch >= 'A' && ch <= 'F' { return (ch - 'A') + 10u32 }
+    0xffff_ffff
+}
+
+priv fn jr_unicode_escape(chars: Vec<std.text.Char>, pos: u64) -> (std.text.Char, u64) {
+    let value: u32 = 0
+    let at = pos
+    let digits = 0u64
+    while at < chars.len() && digits < 4u64 {
+        let digit = jr_hex_value(chars[at])
+        if digit == 0xffff_ffff { break }
+        value = value * 16u32 + digit
+        at += 1u64
+        digits += 1u64
+    }
+    if digits == 0u64 { return (std.text.Char('u'), pos) }
+    if value >= 0xd800 && value <= 0xdbff && at + 5u64 < chars.len() && chars[at] == '\\' && chars[at + 1u64] == 'u' {
+        let low: u32 = 0
+        let low_at = at + 2u64
+        let low_digits = 0u64
+        while low_at < chars.len() && low_digits < 4u64 {
+            let digit = jr_hex_value(chars[low_at])
+            if digit == 0xffff_ffff { break }
+            low = low * 16u32 + digit
+            low_at += 1u64
+            low_digits += 1u64
+        }
+        if low_digits == 4u64 && low >= 0xdc00 && low <= 0xdfff {
+            let scalar = 0x10000 + ((value - 0xd800) << 10) + (low - 0xdc00)
+            return (std.text.Char(scalar), low_at)
+        }
+    }
+    (std.text.Char(value), at)
+}
+
+/// Parse a single- or double-quoted loose JSON string into its scalar value.
+/// The closing delimiter may be missing in streamed/truncated model output.
+priv fn jr_parse_quoted(chars: Vec<std.text.Char>, pos: u64) -> (str, u64) {
+    let delimiter = chars[pos]
+    let at = pos + 1u64
+    let value = ""
+    while at < chars.len() {
+        let ch = chars[at]
+        if ch == delimiter {
+            at += 1u64
+            break
+        }
+        if ch == '\\' && at + 1u64 < chars.len() {
+            let escaped = chars[at + 1u64]
+            at += 2u64
+            if escaped == 'n' { value.push_char('\n')
+            } else if escaped == 'r' { value.push_char('\r')
+            } else if escaped == 't' { value.push_char('\t')
+            } else if escaped == 'b' { value.push_char(std.text.Char(0x08))
+            } else if escaped == 'f' { value.push_char(std.text.Char(0x0c))
+            } else if escaped == 'u' {
+                let decoded = jr_unicode_escape(chars, at)
+                value.push_char(decoded.0)
+                at = decoded.1
+            } else {
+                value.push_char(escaped)
+            }
+            continue
+        }
+        value.push_char(ch)
+        at += 1u64
+    }
+    (value, at)
+}
+
+priv fn jr_encode_string(value: str) -> str {
+    std.json.encode(std.json.Value.Str { value: value.clone() })
+}
+
+priv fn jr_parse_bare(chars: Vec<std.text.Char>, pos: u64) -> (str, u64) {
+    let at = pos
+    while at < chars.len() && chars[at] != ',' && chars[at] != '}' && chars[at] != ']' { at += 1u64 }
+    let value = ""
+    for index in pos..at { value.push_char(chars[index]) }
+    (value.trim().clone(), at)
+}
+
+priv fn jr_parse_value(chars: Vec<std.text.Char>, pos: u64) -> (str, u64) {
+    let at = jr_skip_space_comments(chars, pos)
+    if at >= chars.len() { return ("\"\"", at) }
+    let ch = chars[at]
+    if ch == '{' { return jr_parse_object(chars, at) }
+    if ch == '[' { return jr_parse_array(chars, at) }
+    if ch == '"' || ch == '\'' {
+        let parsed = jr_parse_quoted(chars, at)
+        return (jr_encode_string(parsed.0), parsed.1)
+    }
+    let bare = jr_parse_bare(chars, at)
+    let lower = std.text.ascii_lower_str(bare.0.clone())
+    if lower == "true" { return ("true", bare.1) }
+    if lower == "false" { return ("false", bare.1) }
+    if lower == "null" { return ("null", bare.1) }
+    if (try std.json.Value.parse(bare.0.clone())) is .Ok(parsed) {
+        if parsed is .Number { .. } { return (bare.0.clone(), bare.1) }
+    }
+    (jr_encode_string(bare.0), bare.1)
+}
+
+priv fn jr_parse_key(chars: Vec<std.text.Char>, pos: u64) -> (str, u64) {
+    let at = jr_skip_space_comments(chars, pos)
+    if at >= chars.len() { return ("", at) }
+    if chars[at] == '"' || chars[at] == '\'' { return jr_parse_quoted(chars, at) }
+    let end = at
+    while end < chars.len() && chars[end] != ':' && chars[end] != ',' && chars[end] != '}' && !jr_is_ws(chars[end]) { end += 1u64 }
+    let key = ""
+    for index in at..end { key.push_char(chars[index]) }
+    (key, end)
+}
+
+priv fn jr_parse_object(chars: Vec<std.text.Char>, pos: u64) -> (str, u64) {
+    let at = pos + 1u64
+    let out = "{"
+    let first = true
+    while true {
+        at = jr_skip_space_comments(chars, at)
+        if at >= chars.len() { break }
+        if chars[at] == '}' {
+            at += 1u64
+            break
+        }
+        if chars[at] == ',' {
+            at += 1u64
+            continue
+        }
+        let key = jr_parse_key(chars, at)
+        at = jr_skip_space_comments(chars, key.1)
+        if at < chars.len() && chars[at] == ':' { at += 1u64 }
+        at = jr_skip_space_comments(chars, at)
+        let value = ("\"\"", at)
+        if at < chars.len() && chars[at] != ',' && chars[at] != '}' {
+            value = jr_parse_value(chars, at)
+        }
+        if !first { out.push(", ") }
+        out.push(jr_encode_string(key.0))
+        out.push(": ")
+        out.push(value.0)
+        at = value.1
+        first = false
+    }
+    out.push("}")
+    (out, at)
+}
+
+priv fn jr_parse_array(chars: Vec<std.text.Char>, pos: u64) -> (str, u64) {
+    let at = pos + 1u64
+    let out = "["
+    let first = true
+    while true {
+        at = jr_skip_space_comments(chars, at)
+        if at >= chars.len() { break }
+        if chars[at] == ']' {
+            at += 1u64
+            break
+        }
+        if chars[at] == ',' {
+            at += 1u64
+            continue
+        }
+        let value = jr_parse_value(chars, at)
+        if !first { out.push(", ") }
+        out.push(value.0)
+        at = value.1
+        first = false
+    }
+    out.push("]")
+    (out, at)
+}
+
+priv fn loose_repair_object_json(input: str) -> str {
+    let chars = Vec.with_capacity<std.text.Char>(input.len())
+    for (_, ch) in input.char_indices() { chars.push(ch) }
+    let start = jr_skip_space_comments(chars, 0u64)
+    if start < chars.len() && chars[start] == '{' {
+        let parsed = jr_parse_object(chars, start)
+        if (try std.json.Value.parse(parsed.0)) is .Ok(_) { return parsed.0 }
+    }
+    ""
+}
+
 /// Small measured subset of jsonrepair for truncated streamed object input.
 /// Valid input is deliberately returned byte-for-byte unchanged because repair
 /// is skipped when validation already succeeds.
@@ -1265,6 +1480,8 @@ priv fn repair_tool_arguments_json(input: str) -> str {
     let trimmed = input.trim().clone()
     if trimmed.is_empty() { return "{}" }
     if !trimmed.starts_with("{") { return input.clone() }
+    let loose = loose_repair_object_json(trimmed)
+    if !loose.is_empty() { return loose }
     let chars = Vec.with_capacity<std.text.Char>(trimmed.len())
     for (_, ch) in trimmed.char_indices() { chars.push(ch) }
     let out = ""
@@ -3812,4 +4029,20 @@ test "invalid truncated tool JSON uses upstream parse validation error" {
 test "jsonrepair duplicate keys are last-value-wins at first key position" {
     let parsed = std.json.Value.parse("{\"url\":\"u\",\"note\":\"first\",\"format\":\"text\",\"note\":\"last\"}")?
     assert jsonrepair_format_value(parsed) == "{\"url\": \"u\", \"note\": \"last\", \"format\": \"text\"}"
+}
+
+test "loose jsonrepair handles common malformed object syntax" {
+    let cases = [
+        ("{'file_path':'AGENTS.md'}", "{\"file_path\": \"AGENTS.md\"}"),
+        ("{file_path:\"AGENTS.md\"}", "{\"file_path\": \"AGENTS.md\"}"),
+        ("{\"file_path\":\"AGENTS.md\" \"limit\":1}", "{\"file_path\": \"AGENTS.md\", \"limit\": 1}"),
+        ("{\"file_path\" \"AGENTS.md\"}", "{\"file_path\": \"AGENTS.md\"}"),
+        ("{\"file_path\":\"AGENTS.md\",\"flag\":True,\"none\":None}", "{\"file_path\": \"AGENTS.md\", \"flag\": true, \"none\": \"None\"}"),
+        ("{\"file_path\":\"AGENTS.md\",// comment\n\"limit\":1}", "{\"file_path\": \"AGENTS.md\", \"limit\": 1}"),
+    ]
+    for pair in cases {
+        let repaired = repair_tool_arguments_json(pair.0)
+        let parsed = std.json.Value.parse(repaired)?
+        assert jsonrepair_format_value(parsed) == pair.1
+    }
 }
