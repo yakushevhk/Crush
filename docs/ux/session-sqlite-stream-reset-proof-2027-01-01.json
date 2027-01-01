@@ -1,0 +1,341 @@
+{
+  "blood": {
+    "final_normalized": [
+      {
+        "finished_at": null,
+        "is_summary_message": 0,
+        "model": "",
+        "model_name": null,
+        "parts": [
+          {
+            "data": {
+              "text": "x"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "reason": "stop",
+              "time": 0
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": null,
+        "role": "user"
+      },
+      {
+        "finished_at": "<TIME>",
+        "is_summary_message": 0,
+        "model": "synthetic-model",
+        "model_name": "synthetic-model",
+        "parts": [
+          {
+            "data": {
+              "text": "hello"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "reason": "end_turn",
+              "time": "<TIME>"
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": "local",
+        "role": "assistant"
+      }
+    ],
+    "partial_rows": [
+      [
+        "user",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"x\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+        "",
+        null,
+        null,
+        0,
+        null
+      ],
+      [
+        "assistant",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"he\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"resetcall_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
+        "synthetic-model",
+        "synthetic-model",
+        "local",
+        0,
+        null
+      ]
+    ],
+    "reset_rows": [
+      [
+        "user",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"x\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+        "",
+        null,
+        null,
+        0,
+        null
+      ],
+      [
+        "assistant",
+        "[]",
+        "synthetic-model",
+        "synthetic-model",
+        "local",
+        0,
+        null
+      ]
+    ]
+  },
+  "blood_binary_sha256": "086e32b1521899b1bc1373a612fdb023c70100a88c5ce6910a960e0d697d556c",
+  "comparisons": [
+    {
+      "detail": {
+        "code": 0,
+        "stderr": ""
+      },
+      "name": "upstream exits successfully",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "upstream partial streamed text/input state persisted before reset",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "upstream retry reset restores empty live assistant parts",
+      "pass": true
+    },
+    {
+      "detail": 1,
+      "name": "upstream reset observed before retry request",
+      "pass": true
+    },
+    {
+      "detail": {
+        "code": 0,
+        "stderr": ""
+      },
+      "name": "blood exits successfully",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "blood partial streamed text/input state persisted before reset",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "blood retry reset restores empty live assistant parts",
+      "pass": true
+    },
+    {
+      "detail": 1,
+      "name": "blood reset observed before retry request",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "x"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "hello"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ],
+        "upstream": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "x"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "hello"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ]
+      },
+      "name": "upstream and blood final SQL rows exactly match",
+      "pass": true
+    },
+    {
+      "detail": [],
+      "name": "mock server errors empty",
+      "pass": true
+    }
+  ],
+  "passed": 10,
+  "total": 10,
+  "upstream": {
+    "final_normalized": [
+      {
+        "finished_at": null,
+        "is_summary_message": 0,
+        "model": "",
+        "model_name": null,
+        "parts": [
+          {
+            "data": {
+              "text": "x"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "reason": "stop",
+              "time": 0
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": null,
+        "role": "user"
+      },
+      {
+        "finished_at": "<TIME>",
+        "is_summary_message": 0,
+        "model": "synthetic-model",
+        "model_name": "synthetic-model",
+        "parts": [
+          {
+            "data": {
+              "text": "hello"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "reason": "end_turn",
+              "time": "<TIME>"
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": "local",
+        "role": "assistant"
+      }
+    ],
+    "partial_rows": [
+      [
+        "user",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"x\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+        "",
+        null,
+        null,
+        0,
+        null
+      ],
+      [
+        "assistant",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"he\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"resetcall_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
+        "synthetic-model",
+        "synthetic-model",
+        "local",
+        0,
+        null
+      ]
+    ],
+    "reset_rows": [
+      [
+        "user",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"x\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+        "",
+        null,
+        null,
+        0,
+        null
+      ],
+      [
+        "assistant",
+        "[]",
+        "synthetic-model",
+        "synthetic-model",
+        "local",
+        0,
+        null
+      ]
+    ]
+  },
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+}
