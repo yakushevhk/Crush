@@ -8905,8 +8905,9 @@ priv fn replace_tool_wait_lines(lines: Vec<str>, wait_line: u64, replacement: Ve
 }
 
 priv fn wall_truncated_elapsed_seconds(started_ns: i64) -> u64 needs { std.sys.Clock } {
-    let elapsed_ns = std.time.wall_ns() - started_ns
-    if elapsed_ns <= 0 { 0u64 } else { (elapsed_ns / 1_000_000_000).to_u64() }
+    let now_seconds = std.time.wall_ns() / 1_000_000_000
+    let started_seconds = started_ns / 1_000_000_000
+    if now_seconds <= started_seconds { 0u64 } else { (now_seconds - started_seconds).to_u64() }
 }
 
 priv fn remember_finished_tool_duration(mut state: TuiShellState, name: str, param: str, label: str) {

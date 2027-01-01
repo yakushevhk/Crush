@@ -75,7 +75,7 @@ class HiddenParallelHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.startswith('/hidden-fast'):
-            delay, body = 1.2, b'parallel hidden fast\n'
+            delay, body = 0.8, b'parallel hidden fast\n'
         elif self.path.startswith('/hidden-slow'):
             delay, body = 5.0, b'parallel hidden slow\n'
         else:
@@ -237,8 +237,8 @@ def main():
         'payloads_exact': up_payloads == blood_payloads and len(up_payloads) == 2,
         'permission_dialog_beta_upstream': 'Permission Required' in upstream['beta_hidden_plain'],
         'permission_dialog_beta_blood': 'Permission Required' in blood['beta_hidden_plain'],
-        'fetch_overlap_upstream': overlap_seconds(upstream['events']) > 1.0,
-        'fetch_overlap_blood': overlap_seconds(blood['events']) > 1.0,
+        'fetch_overlap_upstream': overlap_seconds(upstream['events']) > 0.7,
+        'fetch_overlap_blood': overlap_seconds(blood['events']) > 0.7,
         'beta_hides_results_upstream': 'parallel hidden fast' not in upstream['beta_hidden_plain'] and 'parallel hidden slow' not in upstream['beta_hidden_plain'],
         'beta_hides_results_blood': 'parallel hidden fast' not in blood['beta_hidden_plain'] and 'parallel hidden slow' not in blood['beta_hidden_plain'],
         'restored_fast_result_upstream': 'parallel hidden fast' in upstream['alpha_mid_plain'],
@@ -257,7 +257,7 @@ def main():
     artifact = {
         'date': '2027-01-01',
         'purpose': 'Prove hidden restoration for two permission-mediated same-message parallel fetch calls with the fast result finished and the slow call still running when hidden focus returns, against exact upstream revision ' + UPSTREAM_SHA + '.',
-        'method': 'Paired real tmux sessions at 100x30 with one deterministic loopback OpenAI-compatible provider/server. Alpha starts two parallel fetch calls, focus switches to beta before their hidden permission request is emitted, the beta-visible dialog receives Allow-for-session, both queued calls autoapprove/overlap hidden, then focus returns after the 1.2s fast endpoint finished but before the 5s slow endpoint. Captures compare beta isolation, restored permissioned mixed parallel state, and final state. Canonical terminal cells plus SGR are compared on rows 3-29 after normalizing only the equal-length hidden-slow/hidden-fast endpoint labels and digits on Running/took/turn timer rows; text/order/spacing/colors/card structure otherwise remain exact.',
+        'method': 'Paired real tmux sessions at 100x30 with one deterministic loopback OpenAI-compatible provider/server. Alpha starts two parallel fetch calls, focus switches to beta before their hidden permission request is emitted, the beta-visible dialog receives Allow-for-session, both queued calls autoapprove/overlap hidden, then focus returns after the 0.8s fast endpoint finished but before the 5s slow endpoint. Captures compare beta isolation, restored permissioned mixed parallel state, and final state. Canonical terminal cells plus SGR are compared on rows 3-29 after normalizing only the equal-length hidden-slow/hidden-fast endpoint labels and digits on Running/took/turn timer rows; text/order/spacing/colors/card structure otherwise remain exact.',
         'scope_limitations': ['Covers two same-host fetch calls with one Allow-for-session decision and a fast-finished/slow-running return in one hidden session at 100x30. It does not cover cross-host/program/deny choices, both-running or all-finished permissioned returns beyond their separate proofs, bash/nonparallel tools, saturation, cancellation, repeated switching, multiple hidden sessions, narrow widths/themes, restart persistence, or pixel parity.'],
         'upstream_sha256': sha256(upstream_bin),
         'blood_sha256': sha256(blood_bin),

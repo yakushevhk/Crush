@@ -1,14 +1,14 @@
 {
   "blood_events": [
     {
-      "ended": 170623.185758781,
+      "ended": 171286.14441763,
       "path": "/hidden-fast",
-      "started": 170621.979445143
+      "started": 171285.340104776
     },
     {
-      "ended": 170627.000775311,
+      "ended": 171290.364196292,
       "path": "/hidden-slow",
-      "started": 170621.977925889
+      "started": 171285.339338659
     }
   ],
   "blood_payloads": [
@@ -798,7 +798,7 @@
           "tool_calls": [
             {
               "function": {
-                "arguments": "{\"url\":\"http://127.0.0.1:40583/hidden-slow\",\"format\":\"text\"}",
+                "arguments": "{\"url\":\"http://127.0.0.1:43659/hidden-slow\",\"format\":\"text\"}",
                 "name": "fetch"
               },
               "id": "parallel_hidden_slow",
@@ -806,7 +806,7 @@
             },
             {
               "function": {
-                "arguments": "{\"url\":\"http://127.0.0.1:40583/hidden-fast\",\"format\":\"text\"}",
+                "arguments": "{\"url\":\"http://127.0.0.1:43659/hidden-fast\",\"format\":\"text\"}",
                 "name": "fetch"
               },
               "id": "parallel_hidden_fast",
@@ -1562,7 +1562,7 @@
       ]
     }
   ],
-  "blood_sha256": "027b43df07cd5c7bb38bcd966420b448abc6ff287948e68c24aecf21c7811646",
+  "blood_sha256": "40221d6ae8dfae9ea14c93a91b2ec77a24dad8a3a647ff098d9f2b1b3f040658",
   "comparisons": {
     "alpha_final_row0_canonical_cell_sgr_exact": true,
     "alpha_final_row10_canonical_cell_sgr_exact": true,
@@ -1664,7 +1664,7 @@
     "two_tool_payloads_each": true
   },
   "date": "2027-01-01",
-  "method": "Paired real tmux sessions at 100x30 with one deterministic loopback OpenAI-compatible provider/server. Alpha starts two parallel fetch calls, focus switches to beta before their hidden permission request is emitted, the beta-visible dialog receives Allow-for-session, both queued calls autoapprove/overlap hidden, then focus returns after the 1.2s fast endpoint finished but before the 5s slow endpoint. Captures compare beta isolation, restored permissioned mixed parallel state, and final state. Canonical terminal cells plus SGR are compared on rows 3-29 after normalizing only the equal-length hidden-slow/hidden-fast endpoint labels and digits on Running/took/turn timer rows; text/order/spacing/colors/card structure otherwise remain exact.",
+  "method": "Paired real tmux sessions at 100x30 with one deterministic loopback OpenAI-compatible provider/server. Alpha starts two parallel fetch calls, focus switches to beta before their hidden permission request is emitted, the beta-visible dialog receives Allow-for-session, both queued calls autoapprove/overlap hidden, then focus returns after the 0.8s fast endpoint finished but before the 5s slow endpoint. Captures compare beta isolation, restored permissioned mixed parallel state, and final state. Canonical terminal cells plus SGR are compared on rows 3-29 after normalizing only the equal-length hidden-slow/hidden-fast endpoint labels and digits on Running/took/turn timer rows; text/order/spacing/colors/card structure otherwise remain exact.",
   "passed": true,
   "purpose": "Prove hidden restoration for two permission-mediated same-message parallel fetch calls with the fast result finished and the slow call still running when hidden focus returns, against exact upstream revision b97e2cce1646ced0bcce9429ddc1ac8035cd56e9.",
   "row_canonical": {
@@ -1998,14 +1998,14 @@
   ],
   "upstream_events": [
     {
-      "ended": 170611.100921581,
+      "ended": 171274.037409003,
       "path": "/hidden-fast",
-      "started": 170609.894607106
+      "started": 171273.233075867
     },
     {
-      "ended": 170614.920206726,
+      "ended": 171278.25822129,
       "path": "/hidden-slow",
-      "started": 170609.895085953
+      "started": 171273.233368157
     }
   ],
   "upstream_payloads": [
@@ -2795,7 +2795,7 @@
           "tool_calls": [
             {
               "function": {
-                "arguments": "{\"url\":\"http://127.0.0.1:40583/hidden-slow\",\"format\":\"text\"}",
+                "arguments": "{\"url\":\"http://127.0.0.1:43659/hidden-slow\",\"format\":\"text\"}",
                 "name": "fetch"
               },
               "id": "parallel_hidden_slow",
@@ -2803,7 +2803,7 @@
             },
             {
               "function": {
-                "arguments": "{\"url\":\"http://127.0.0.1:40583/hidden-fast\",\"format\":\"text\"}",
+                "arguments": "{\"url\":\"http://127.0.0.1:43659/hidden-fast\",\"format\":\"text\"}",
                 "name": "fetch"
               },
               "id": "parallel_hidden_fast",

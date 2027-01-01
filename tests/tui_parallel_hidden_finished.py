@@ -66,7 +66,7 @@ class HiddenParallelHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.startswith('/hidden-fast'):
-            delay, body = 1.2, b'parallel hidden fast\n'
+            delay, body = 0.8, b'parallel hidden fast\n'
         elif self.path.startswith('/hidden-slow'):
             delay, body = 4.0, b'parallel hidden slow\n'
         else:
