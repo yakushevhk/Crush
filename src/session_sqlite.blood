@@ -1149,6 +1149,13 @@ priv fn human_wrap_plain_line(line: str, width: u64) -> Vec<str> {
             if cluster == " " { last_space = end }
         }
         if cut_bytes == 0u64 { break }
+        // A word ending exactly at the width is a valid break when the next
+        // cluster is the separating space. Do not backtrack to the previous
+        // word merely because that separator itself no longer fits.
+        if used == width && pos < remaining.len() && remaining.byte(pos) == ' ' {
+            last_space = 0u64
+            cut_bytes = pos
+        }
         let split = if last_space > 1u64 { last_space - 1u64 } else { cut_bytes }
         rows.push(human_pad_to_width(remaining[..split].trim_end(), width))
         remaining = remaining[split..remaining.len()].trim_start()
@@ -1394,19 +1401,47 @@ priv fn human_text_content(message: SqlMessageRead) -> (str, bool) fails { std.M
     ("", false)
 }
 
-priv fn human_reasoning_content(message: SqlMessageRead) -> str fails { std.Malformed } {
+priv struct HumanReasoning {
+    thinking: str = "",
+    started_at: u64 = 0,
+    finished_at: u64 = 0,
+}
+
+priv fn human_reasoning(message: SqlMessageRead) -> HumanReasoning fails { std.Malformed } {
     let root = human_message_root(message)?
-    let first = ""
+    let first = HumanReasoning {}
     for index in 0..root.len() {
         let part = root.at(index) ?? std.json.Value.Null
         if show_json_text(part, "type") == "reasoning" {
             let data = show_json_child(part, "data") ?? std.json.Value.Null
-            let thinking = show_json_text(data, "thinking")
-            if !thinking.is_empty() { return thinking.clone() }
-            if first.is_empty() { first = thinking.clone() }
+            let current = HumanReasoning {
+                thinking: show_json_text(data, "thinking"),
+                started_at: show_json_u64(data, "started_at"),
+                finished_at: show_json_u64(data, "finished_at"),
+            }
+            if !current.thinking.is_empty() { return current }
+            if first.thinking.is_empty() && first.started_at == 0u64 { first = current }
         }
     }
     first
+}
+
+priv fn human_reasoning_content(message: SqlMessageRead) -> str fails { std.Malformed } {
+    human_reasoning(message)?.thinking
+}
+
+/// Format a positive whole-second duration in Go `time.Duration.String()`
+/// shape for persisted reasoning timestamps.
+priv fn human_go_duration_seconds(seconds: u64) -> str {
+    if seconds == 0u64 { return "0s" }
+    let hours = seconds / 3600u64
+    let minutes = (seconds % 3600u64) / 60u64
+    let secs = seconds % 60u64
+    let out = ""
+    if hours > 0u64 { out.push("${hours}h") }
+    if minutes > 0u64 { out.push("${minutes}m") }
+    if secs > 0u64 || out.is_empty() { out.push("${secs}s") }
+    out
 }
 
 priv struct HumanToolCall {
@@ -1436,17 +1471,29 @@ priv fn human_tool_calls(message: SqlMessageRead) -> Vec<HumanToolCall> fails { 
     out
 }
 
-priv fn human_finish_reason(message: SqlMessageRead) -> str fails { std.Malformed } {
+priv struct HumanFinish {
+    reason: str = "",
+    message: str = "",
+    details: str = "",
+}
+
+priv fn human_finish(message: SqlMessageRead) -> HumanFinish fails { std.Malformed } {
     let root = human_message_root(message)?
-    let reason = ""
+    let finish = HumanFinish {}
     for index in 0..root.len() {
         let part = root.at(index) ?? std.json.Value.Null
         if show_json_text(part, "type") == "finish" {
             let data = show_json_child(part, "data") ?? std.json.Value.Null
-            reason = show_json_text(data, "reason")
+            finish.reason = show_json_text(data, "reason")
+            finish.message = show_json_text(data, "message")
+            finish.details = show_json_text(data, "details")
         }
     }
-    reason
+    finish
+}
+
+priv fn human_finish_reason(message: SqlMessageRead) -> str fails { std.Malformed } {
+    human_finish(message)?.reason
 }
 
 priv fn human_tool_results(messages: Vec<SqlMessageRead>) -> Map<str, HumanToolResult> fails { std.Malformed } {
@@ -1661,6 +1708,47 @@ priv fn human_clock_time(seconds: i64) -> str {
     "${human_pad2(hour)}:${human_pad2(minute)}:${human_pad2(second)} +0000"
 }
 
+priv fn human_error_detail_lines(details: str, width: u64) -> Vec<str> {
+    let rows: Vec<str> = []
+    for line in details.lines() {
+        let wrapped = human_wrap_plain_line(line, width)
+        for row in wrapped { rows.push(row.clone()) }
+    }
+    rows
+}
+
+/// Render upstream's non-ANSI assistant finish banner. Normal assistant
+/// markdown is padded to the full item width by Glamour, while error details
+/// use width-2 inside the item; keep that asymmetric width exactly.
+priv fn human_render_finish_banner(finish: HumanFinish, width: u64, tool_count: u64) -> str {
+    if finish.reason == "canceled" {
+        if tool_count > 0u64 { return "" }
+        return "Canceled"
+    }
+    let tag = ""
+    let title = finish.message.clone()
+    let details = finish.details.clone()
+    if finish.reason == "content_filter" {
+        tag = "REFUSED"
+        if title.is_empty() { title = "Model refused to continue" }
+        if details.is_empty() { details = "The provider's safety classifier stopped this response before any usable content was produced. Rephrase the request, start a fresh session, or try a different model." }
+    } else if finish.reason == "max_tokens" {
+        tag = "TRUNCATED"
+        if title.is_empty() { title = "Response cut off at the token limit" }
+        if details.is_empty() { details = "The model reached its output token limit and stopped mid-response. Raise the model's max tokens to get the full answer, or retry with a narrower request." }
+    } else if finish.reason == "error" {
+        tag = "ERROR"
+    } else {
+        return ""
+    }
+    let rendered = " $tag  $title"
+    if details.is_empty() { return rendered }
+    let detail_width = if width > 2u64 { width - 2u64 } else { 1u64 }
+    rendered.push("\n\n")
+    rendered.push(human_join_lines(human_error_detail_lines(details, detail_width)))
+    rendered
+}
+
 priv fn human_assistant_should_render(text: str, thinking: str, finish_reason: str, tool_count: u64) -> bool {
     if tool_count == 0 { return true }
     if !text.trim().is_empty() || !thinking.trim().is_empty() { return true }
@@ -1706,10 +1794,27 @@ pub fn upstream_session_show_human(session: SqlSession, messages: Vec<SqlMessage
         } else if message.role == "assistant" {
             let (text, _) = human_text_content(message)?
             let thinking = human_reasoning_content(message)?
-            let finish_reason = human_finish_reason(message)?
+            let finish = human_finish(message)?
             let calls = human_tool_calls(message)?
-            if human_assistant_should_render(text, thinking, finish_reason, calls.len()) {
-                let rendered = human_render_plain_markdown(text, content_width, false)
+            if human_assistant_should_render(text, thinking, finish.reason, calls.len()) {
+                let rendered = ""
+                let reasoning = human_reasoning(message)?
+                if !thinking.trim().is_empty() {
+                    rendered = human_render_plain_markdown(thinking, content_width, false)
+                    if reasoning.started_at > 0u64 && reasoning.finished_at > reasoning.started_at {
+                        rendered.push("\n\nThought for ${human_go_duration_seconds(reasoning.finished_at - reasoning.started_at)}")
+                    }
+                }
+                let content_rendered = human_render_plain_markdown(text, content_width, false)
+                if !content_rendered.is_empty() {
+                    if !rendered.is_empty() { rendered.push("\n\n") }
+                    rendered.push(content_rendered)
+                }
+                let banner = human_render_finish_banner(finish, content_width, calls.len())
+                if !banner.is_empty() {
+                    if !rendered.is_empty() { rendered.push("\n\n") }
+                    rendered.push(banner)
+                }
                 if !rendered.is_empty() { items.push(human_prefix_lines(rendered, "  ")) }
             }
             for call in calls {

@@ -1,0 +1,44 @@
+{
+  "artifact": "docs/ux/session-sqlite-show-human-finish-proof-2027-01-01.json",
+  "blood_binary": {
+    "path": "/tmp/crush-blood-reason1",
+    "sha256": "8554ff4a5a1ec451f39c1e39c72fc2e078d6375f3ae1c1e83118d86813f620ea"
+  },
+  "comparison_count": 9,
+  "comparisons": {
+    "canceled_without_tools_exact": true,
+    "error_custom_title_details_exact": true,
+    "error_empty_finish_renders_tag": true,
+    "last_returncode_zero": true,
+    "last_stdout_stderr_exact": true,
+    "refusal_default_copy_exact": true,
+    "show_returncode_zero": true,
+    "show_stdout_stderr_exact": true,
+    "truncation_default_copy_exact": true
+  },
+  "detail": {
+    "last": {
+      "blood_stderr": "",
+      "blood_stdout": "ID:    6cc959059cf4\nUUID:  018f3600-0000-7000-8000-000000000002\nTitle: finish\nDate:  Fri Jan 1 12:26:15 2027 +0000\n\n  partial answer                                                                \n  \n   ERROR  Provider exploded\n  \n  line one                                                                    \n  line two                                                                    \n\n   ERROR  \n\n   REFUSED  Model refused to continue\n  \n  The provider's safety classifier stopped this response before any usable    \n  content was produced. Rephrase the request, start a fresh session, or try a \n  different model.                                                            \n\n  cut off mid                                                                   \n  \n   TRUNCATED  Response cut off at the token limit\n  \n  The model reached its output token limit and stopped mid-response. Raise the\n  model's max tokens to get the full answer, or retry with a narrower request.\n\n  Canceled\n\n",
+      "upstream_stderr": "",
+      "upstream_stdout": "ID:    6cc959059cf4\nUUID:  018f3600-0000-7000-8000-000000000002\nTitle: finish\nDate:  Fri Jan 1 12:26:15 2027 +0000\n\n  partial answer                                                                \n  \n   ERROR  Provider exploded\n  \n  line one                                                                    \n  line two                                                                    \n\n   ERROR  \n\n   REFUSED  Model refused to continue\n  \n  The provider's safety classifier stopped this response before any usable    \n  content was produced. Rephrase the request, start a fresh session, or try a \n  different model.                                                            \n\n  cut off mid                                                                   \n  \n   TRUNCATED  Response cut off at the token limit\n  \n  The model reached its output token limit and stopped mid-response. Raise the\n  model's max tokens to get the full answer, or retry with a narrower request.\n\n  Canceled\n\n"
+    },
+    "show": {
+      "blood_stderr": "",
+      "blood_stdout": "ID:    6cc959059cf4\nUUID:  018f3600-0000-7000-8000-000000000002\nTitle: finish\nDate:  Fri Jan 1 12:26:15 2027 +0000\n\n  partial answer                                                                \n  \n   ERROR  Provider exploded\n  \n  line one                                                                    \n  line two                                                                    \n\n   ERROR  \n\n   REFUSED  Model refused to continue\n  \n  The provider's safety classifier stopped this response before any usable    \n  content was produced. Rephrase the request, start a fresh session, or try a \n  different model.                                                            \n\n  cut off mid                                                                   \n  \n   TRUNCATED  Response cut off at the token limit\n  \n  The model reached its output token limit and stopped mid-response. Raise the\n  model's max tokens to get the full answer, or retry with a narrower request.\n\n  Canceled\n\n",
+      "upstream_stderr": "",
+      "upstream_stdout": "ID:    6cc959059cf4\nUUID:  018f3600-0000-7000-8000-000000000002\nTitle: finish\nDate:  Fri Jan 1 12:26:15 2027 +0000\n\n  partial answer                                                                \n  \n   ERROR  Provider exploded\n  \n  line one                                                                    \n  line two                                                                    \n\n   ERROR  \n\n   REFUSED  Model refused to continue\n  \n  The provider's safety classifier stopped this response before any usable    \n  content was produced. Rephrase the request, start a fresh session, or try a \n  different model.                                                            \n\n  cut off mid                                                                   \n  \n   TRUNCATED  Response cut off at the token limit\n  \n  The model reached its output token limit and stopped mid-response. Raise the\n  model's max tokens to get the full answer, or retry with a narrower request.\n\n  Canceled\n\n"
+    }
+  },
+  "fixture": "typed SQL assistant finish parts only; transitional JSONL moved away before commands; non-TTY fixed 80-column output",
+  "notes": [
+    "Scoped physical proof for custom/default ERROR, REFUSED, TRUNCATED, and no-tool canceled banners.",
+    "Canceled turns with tool calls, summary-message exceptions, long-title truncation, ANSI/TTY rendering, and error recovery semantics remain separate gaps."
+  ],
+  "passed": true,
+  "passed_comparison_count": 9,
+  "upstream_binary": {
+    "path": "/tmp/crush-upstream-bin",
+    "sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+  }
+}
