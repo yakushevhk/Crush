@@ -107,6 +107,11 @@ priv struct AttachmentPreviewGeometry {
     outer_height: u64 = 0,
 }
 
+priv struct TuiActiveTurn {
+    session_id: str = "",
+    cancel_file: str = "",
+}
+
 priv struct TuiShellState {
     input: tui.TextInputState,
     lines: Vec<str> = [],
@@ -192,7 +197,8 @@ priv struct TuiShellState {
     inprocess: bool = false,
     agent_busy: bool = false,
     session_turn_busy: bool = false,
-    active_turn_sessions: Vec<str> = [],
+    active_turn_sessions: Vec<TuiActiveTurn> = [],
+    next_turn_id: u64 = 0,
     pending_job_reports: Vec<str> = [],
     pending_job_report_labels: Vec<str> = [],
     dropped_job_reports: Vec<tools.JobReportData> = [],
@@ -7721,8 +7727,8 @@ priv fn tui_remove_queued_user_prompt_channel(queued_prompts: view std.sync.Shar
 /// starts a turn or joins that session's queue.
 priv fn tui_refresh_current_busy(mut state: TuiShellState) {
     let session_busy = false
-    for turn_session in state.active_turn_sessions {
-        if turn_session == state.session { session_busy = true }
+    for turn in state.active_turn_sessions {
+        if turn.session_id == state.session { session_busy = true }
     }
     state.session_turn_busy = session_busy
     state.agent_busy = state.active_turn_sessions.len() > 0u64
@@ -7734,14 +7740,21 @@ priv fn tui_event_is_hidden(state: TuiShellState, event_session: str) -> bool {
 
 priv fn tui_remove_active_turn_session(mut state: TuiShellState, session_id: str) {
     for index in 0u64..state.active_turn_sessions.len() {
-        if state.active_turn_sessions[index] == session_id {
-            let _ = state.active_turn_sessions.remove(index) ?? ""
+        if state.active_turn_sessions[index].session_id == session_id {
+            let _ = state.active_turn_sessions.remove(index) ?? TuiActiveTurn {}
             return
         }
     }
     if session_id.is_empty() && state.active_turn_sessions.len() > 0u64 {
-        let _ = state.active_turn_sessions.remove(0u64) ?? ""
+        let _ = state.active_turn_sessions.remove(0u64) ?? TuiActiveTurn {}
     }
+}
+
+priv fn tui_current_turn_cancel_file(state: view TuiShellState) -> str {
+    for turn in state.active_turn_sessions {
+        if turn.session_id == state.session { return turn.cancel_file.clone() }
+    }
+    ""
 }
 
 priv fn tui_reload_visible_queue(mut state: TuiShellState, queued_prompts: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>) {
@@ -7941,8 +7954,10 @@ priv fn tui_start_agent_prompt_ex(mut state: TuiShellState, prompt: str, instruc
     if !turn_model.model.is_empty() {
         tui_set_session_pin(mut state, state.session, turn_model.provider, turn_model.model)
     }
-    if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: state.cancel_file.clone(), meta: prompt != "/compact", inprocess, prompt: prompt.clone(), data_dir: state.data_dir.clone(), requested_session, continue_recent, model: tui_large_model_override(state), small_model: tui_small_model_override(state), mode: state.mode.clone(), instructions: instructions.clone(), compaction_preview, hidden_user: hide_user, attachment_wire_suffix, attachment_names, prompt_attachments: paste_prompt_attachments(state.paste_attachments) }) is .Ok {
-        state.active_turn_sessions.push(state.session.clone())
+    state.next_turn_id += 1u64
+    let turn_cancel_file = "${state.cancel_file}-turn-${state.next_turn_id}"
+    if std.sync.Sink.send<TuiAgentJob>(job_sink, TuiAgentJob { command, root: state.root.clone(), cancel_file: turn_cancel_file.clone(), meta: prompt != "/compact", inprocess, prompt: prompt.clone(), data_dir: state.data_dir.clone(), requested_session, continue_recent, model: tui_large_model_override(state), small_model: tui_small_model_override(state), mode: state.mode.clone(), instructions: instructions.clone(), compaction_preview, hidden_user: hide_user, attachment_wire_suffix, attachment_names, prompt_attachments: paste_prompt_attachments(state.paste_attachments) }) is .Ok {
+        state.active_turn_sessions.push(TuiActiveTurn { session_id: state.session.clone(), cancel_file: turn_cancel_file.clone() })
         randomize_tui_placeholders(mut state)
         tui_sync_animation_clock(state, anim_sink)
         tui_refresh_current_busy(mut state)
@@ -8821,8 +8836,8 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
         .SessionStarted { session_id } => {
             let assigned_active = false
             for index in 0u64..state.active_turn_sessions.len() {
-                if !assigned_active && state.active_turn_sessions[index].is_empty() {
-                    state.active_turn_sessions[index] = session_id.clone()
+                if !assigned_active && state.active_turn_sessions[index].session_id.is_empty() {
+                    state.active_turn_sessions[index].session_id = session_id.clone()
                     assigned_active = true
                 }
             }
@@ -13072,7 +13087,8 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 state.cancel_armed = false
                 state.cancel_armed_deadline_ns = 0u64
                 state.cancel_requested = true
-                if (try std.sys.write_text(state.cancel_file, "cancel\n")).is_err() {
+                let turn_cancel_file = tui_current_turn_cancel_file(state)
+                if !turn_cancel_file.is_empty() && (try std.sys.write_text(turn_cancel_file, "cancel\n")).is_err() {
                     state.status = "cancel request failed"
                 } else {
                     state.cancel_queue_mark_active = true
@@ -13997,7 +14013,8 @@ test "double escape arms then requests child cancellation" {
         let anim_sink = anim_control.sink()
         defer std.sync.Sink.release<bool>(move anim_sink)
         let path = "/tmp/crush-tui-cancel-unit-${std.os.current_pid()}"
-        let state = TuiShellState { input: tui.TextInputState.single_line(), agent_enabled: true, agent_busy: true, session_turn_busy: true, status: "running child agent", cancel_file: path.clone() }
+        let turn_path = "${path}-active-turn"
+        let state = TuiShellState { input: tui.TextInputState.single_line(), agent_enabled: true, agent_busy: true, session_turn_busy: true, status: "running child agent", cancel_file: path.clone(), active_turn_sessions: [TuiActiveTurn { cancel_file: turn_path.clone() }] }
         let queued_prompts = std.sync.Shared.new_mutex<Vec<agent_events.QueuedUserPrompt>>([])
         defer std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queued_prompts)
         let first = tui_shell_event(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink, anim_sink, queued_prompts)
@@ -14020,7 +14037,8 @@ test "double escape arms then requests child cancellation" {
         assert state.queued_prompts.len() == 0u64
         assert state.queued_prompt_ids.len() == 0u64
         assert state.status == "cancelling child agent"
-        assert std.sys.Fs.read_text_os(std.path.OsPath.from_str(path))? == "cancel\n"
+        assert std.sys.Fs.read_text_os(std.path.OsPath.from_str(turn_path))? == "cancel\n"
+        assert !(try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false })
     }
 }
 
