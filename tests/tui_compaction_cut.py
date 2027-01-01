@@ -16,6 +16,9 @@ from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import benchmark_parity as bp
+from tui_main_editor_cursor import capture_sgr
+from cell_sgr_compare import compare_sgr_lines
+from tui_sql_compact_reopen import normalize_capture_timing_and_paths
 
 TURNS = 4
 FILL_CHARS = 22_000
@@ -125,6 +128,31 @@ def usage_snapshot(side, data):
     }
 
 
+def sql_checkpoint_shape(data):
+    db = data / "crush.db"
+    if not db.exists():
+        return {}
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        row = con.execute("select prompt_tokens, completion_tokens, summary_message_id, summary_cut_message_id, prev_summary_message_id, prev_summary_cut_message_id, message_count from sessions where parent_session_id is null order by updated_at desc limit 1").fetchone()
+        counts = con.execute("select count(*), sum(case when is_summary_message != 0 then 1 else 0 end) from messages").fetchone()
+    finally:
+        con.close()
+    if not row:
+        return {}
+    return {
+        "prompt_tokens": row[0],
+        "completion_tokens": row[1],
+        "has_active": bool(row[2]),
+        "has_cut": bool(row[3]),
+        "has_previous": bool(row[4]),
+        "has_previous_cut": bool(row[5]),
+        "session_message_count": row[6],
+        "actual_message_count": counts[0],
+        "summary_count": counts[1] or 0,
+    }
+
+
 def blood_checkpoint_metadata(data):
     for journal in sorted((data / "sessions").glob("*/messages.jsonl")):
         for line in journal.read_text().splitlines():
@@ -201,15 +229,52 @@ def run_one(binary, side, project, root):
         if not wait_agent_count(agents, timeout=10):
             raise RuntimeError(f"{side}: post-compaction turn did not finish")
         bp.wait_text(session, "cutfill-response", timeout=4)
-        time.sleep(0.2)
+        # The mock provider's terminal event is observed before both
+        # implementations necessarily commit asynchronous usage accounting.
+        # Completion rows are part of the finished-turn state, so wait for the
+        # SQL write rather than racing a fixed sleep.
+        deadline = time.time() + 2.0
+        while time.time() < deadline:
+            if (sql_checkpoint_shape(data).get("completion_tokens") or 0) > 0:
+                break
+            time.sleep(0.02)
+        if (sql_checkpoint_shape(data).get("completion_tokens") or 0) == 0:
+            raise RuntimeError(f"{side}: post-compaction usage was not committed")
+        time.sleep(0.05)
         chats = bp.BenchHandler.chat_payloads[before_chats:]
         normal_after = chats[-1] if chats else {}
+
+        before_restore_sql = sql_checkpoint_shape(data)
+        capture_dir = pathlib.Path("docs/ux/tui-compaction-cut")
+        capture_dir.mkdir(parents=True, exist_ok=True)
+        bp.send(session, "/")
+        time.sleep(0.15)
+        bp.send(session, "restore")
+        time.sleep(0.15)
+        bp.send(session, "Enter")
+        time.sleep(0.8)
+        after_restore_sql = sql_checkpoint_shape(data)
+        restore_raw = capture_sgr(session, capture_dir / f"{side}-restore.sgr.txt")
+
+        final_agents = bp.BenchHandler.agent_count + 1
+        bp.type_prompt(session, "cutfinal")
+        if not wait_agent_count(final_agents, timeout=10):
+            raise RuntimeError(f"{side}: post-restore turn did not finish")
+        bp.wait_text(session, "cutfill-response", timeout=4)
+        time.sleep(0.25)
+        final_raw = capture_sgr(session, capture_dir / f"{side}-final.sgr.txt")
+        final_payload = bp.BenchHandler.chat_payloads[-1] if bp.BenchHandler.chat_payloads else {}
         transcript_root = data / "compaction"
         transcript_files = sorted(transcript_root.glob("*/*.txt")) if transcript_root.exists() else []
         return {
             "compaction_payload": compactions[-1] if compactions else {},
             "compaction_count": len(compactions),
             "after_payload": normal_after,
+            "final_payload": final_payload,
+            "before_restore_sql": before_restore_sql,
+            "after_restore_sql": after_restore_sql,
+            "restore_raw": restore_raw,
+            "final_raw": final_raw,
             "compact_capture": compact_capture,
             "transcript_file_sizes": sorted(path.stat().st_size for path in transcript_files),
             "usage_after_compact": usage_after_compact,
@@ -239,6 +304,10 @@ def main():
     blood_compact = normalize_value(blood["compaction_payload"])
     up_after = normalize_value(upstream["after_payload"])
     blood_after = normalize_value(blood["after_payload"])
+    up_final = normalize_value(upstream["final_payload"])
+    blood_final = normalize_value(blood["final_payload"])
+    restore_detail = compare_sgr_lines(normalize_capture_timing_and_paths(upstream["restore_raw"]).splitlines(), normalize_capture_timing_and_paths(blood["restore_raw"]).splitlines(), canonical=True, normalize_placeholders=True)
+    final_detail = compare_sgr_lines(normalize_capture_timing_and_paths(upstream["final_raw"]).splitlines(), normalize_capture_timing_and_paths(blood["final_raw"]).splitlines(), canonical=True, normalize_placeholders=True)
     up_after_conversation = normalize_value(conversation_wire_view(upstream["after_payload"]))
     blood_after_conversation = normalize_value(conversation_wire_view(blood["after_payload"]))
     compact_roles = [message.get("role") for message in blood_compact.get("messages", [])]
@@ -253,6 +322,11 @@ def main():
         "compaction_payloads_equal_after_path_normalization": up_compact == blood_compact,
         "post_compaction_payloads_equal_after_path_normalization": up_after == blood_after,
         "post_compaction_conversation_wire_equal": up_after_conversation == blood_after_conversation,
+        "before_restore_sql_shape_exact": upstream["before_restore_sql"] == blood["before_restore_sql"] and upstream["before_restore_sql"].get("has_active") and upstream["before_restore_sql"].get("has_cut"),
+        "after_restore_sql_shape_exact": upstream["after_restore_sql"] == blood["after_restore_sql"] and not upstream["after_restore_sql"].get("has_active") and upstream["after_restore_sql"].get("summary_count") == 0,
+        "restore_terminal_cells_exact": restore_detail["rows"] == 0 and restore_detail["cells"] == 0,
+        "post_restore_payloads_equal_after_path_normalization": up_final == blood_final,
+        "post_restore_terminal_cells_exact": final_detail["rows"] == 0 and final_detail["cells"] == 0,
         "cut_reduced_region": 0 < len(blood_compact.get("messages", [])) < full_uncut_count,
         "compaction_wire_shape": compact_roles[0] == "system" and compact_roles[-1] == "user" and "system" not in compact_roles[1:-1],
         "footer_replaced_count_matches_region": replaced_match and upstream_replaced_match and int(replaced_match.group(1)) == region_count and upstream_replaced_match.group(1) == replaced_match.group(1),
@@ -262,6 +336,7 @@ def main():
         "post_checkpoint_is_user_wire_message": any(message.get("role") == "user" and "<compaction_info" in str(message.get("content", "")) for message in blood_after.get("messages", [])),
         "post_checkpoint_does_not_send_whole_transcript": len(blood_after.get("messages", [])) < TURNS * 2 + 2 and ("a" * 200) not in after_json,
         "post_checkpoint_retains_verbatim_tail": len(blood_after.get("messages", [])) > 2,
+        "post_restore_recovers_oldest_region": ("a" * 200) in json.dumps(blood_final) and "compaction_info" not in json.dumps(blood_final),
         "transcript_sidecars_written": bool(upstream["transcript_file_sizes"]) and bool(blood["transcript_file_sizes"]),
         "no_child_processes": upstream["stats"] is not None and upstream["stats"].get("children") == 0 and blood["stats"] is not None and blood["stats"].get("children") == 0,
     }
@@ -283,18 +358,23 @@ def main():
         "blood_compaction_payload": blood_compact,
         "upstream_post_compaction_payload": up_after,
         "blood_post_compaction_payload": blood_after,
+        "upstream_post_restore_payload": up_final,
+        "blood_post_restore_payload": blood_final,
+        "restore_cell_detail": restore_detail,
+        "post_restore_cell_detail": final_detail,
+        "restore_sql": {"upstream": {"before": upstream["before_restore_sql"], "after": upstream["after_restore_sql"]}, "blood": {"before": blood["before_restore_sql"], "after": blood["after_restore_sql"]}},
         "transcript_file_sizes": {"upstream": upstream["transcript_file_sizes"], "blood": blood["transcript_file_sizes"]},
         "usage_after_compact": {"upstream": upstream["usage_after_compact"], "blood": blood["usage_after_compact"]},
         "blood_checkpoint_metadata": blood["checkpoint_metadata"],
         "process_stats": {"upstream": upstream["stats"], "blood": blood["stats"]},
-        "scope": "physical paired loopback proof at exact upstream SHA, scoped to compaction cut/checkpoint/tail wire behavior: four large deterministic plain-text turns trigger the default 20k tail policy, direct Compact Session runs with slowcompact instructions, then one post-compaction turn is sent. Compares complete normalized compaction and post-compaction chat JSON upstream vs Blood. The only normalization is the machine/session-specific transcript sidecar path. Validates cut reduction, footer replaced count, checkpoint-as-user post-compaction ordering, absence of the oldest region from later context, verbatim tail retention, post-adoption usage-counter equality, preview-commit prompt-token bookkeeping, sidecar presence, and child-process audit.",
+        "scope": "physical paired loopback proof at exact upstream SHA, scoped to compaction cut/checkpoint/tail wire behavior: four large deterministic plain-text turns trigger the default 20k tail policy, direct Compact Session runs with slowcompact instructions, then one post-compaction turn is sent, the checkpoint is restored through the command palette, and one post-restore turn is sent. Compares complete normalized compaction, post-compaction, and post-restore chat JSON plus SQL checkpoint shape and canonical terminal cells upstream vs Blood. Normalization is limited to nondeterministic temp paths, compaction timestamps/UUIDs, and wall-clock/timing text; transcript content, checkpoint rows, token counters, and terminal cell/SGR state are compared directly. Validates cut reduction, footer replaced count, checkpoint-as-user post-compaction ordering, absence of the oldest region from later context, verbatim tail retention, post-adoption usage-counter equality, preview-commit prompt-token bookkeeping, sidecar presence, and child-process audit.",
         "known_gaps": [
-            "tool-call interior split-turn physical proof, pruning binary/error dimensions, memory/todo/system-prefix cases, exact token overhead accounting with nonzero windows, sidecar permissions/pruning/format, region limits, auto-compaction lifecycle, and cost accounting remain open",
+            "tool-call interior split-turn physical proof, pruning binary/error dimensions, memory/todo/system-prefix cases, exact token overhead accounting with nonzero windows, sidecar permissions/pruning/format, region limits, auto-compaction lifecycle, memory-ledger undo decay, and cost accounting remain open",
         ],
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "tui-compaction-cut-proof-2026-12-30.json"
     out.write_text(json.dumps(artifact, indent=2) + "\n")
-    print(json.dumps({"passed": passed, "structural_failed": sorted(k for k, v in structural.items() if not v), "compaction_equal": up_compact == blood_compact, "after_equal": up_after == blood_after, "compaction_messages": len(blood_compact.get("messages", [])), "after_messages": len(blood_after.get("messages", [])), "region_count": region_count}))
+    print(json.dumps({"passed": passed, "structural_failed": sorted(k for k, v in structural.items() if not v), "compaction_equal": up_compact == blood_compact, "after_equal": up_after == blood_after, "final_equal": up_final == blood_final, "restore_cells_zero": restore_detail["rows"] == 0 and restore_detail["cells"] == 0, "final_cells_zero": final_detail["rows"] == 0 and final_detail["cells"] == 0, "compaction_messages": len(blood_compact.get("messages", [])), "after_messages": len(blood_after.get("messages", [])), "region_count": region_count}))
     if not passed:
         raise SystemExit(1)
 
