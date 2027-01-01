@@ -414,7 +414,7 @@ class BenchHandler(BaseHTTPRequestHandler):
                     time.sleep(delay)
                 self.send_headers()
                 self.write(base.sse_chunk({"role": "assistant"}))
-                command = "sleep 12" if suffix == "alpha" else "sleep 6"
+                command = "sleep 14" if suffix == "alpha" else "sleep 6"
                 args = json.dumps({"description": f"benchmark hidden session {suffix}", "command": command})
                 first = {"id": f"hiddencall_sess{suffix}", "type": "function", "index": 0, "function": {"name": "bash", "arguments": ""}}
                 self.write(base.sse_chunk({"tool_calls": [first]}))
@@ -1346,7 +1346,7 @@ def make_project(root, port):
     (project / "crush.json").write_text(json.dumps({
         "providers": {"local": {"type": "openai-compat", "base_url": f"http://127.0.0.1:{port}/v1", "api_key": "synthetic", "models": [{"id": "synthetic-model"}]}},
         "models": {"large": {"provider": "local", "model": "synthetic-model"}},
-        "permissions": {"safe_commands": ["sleep 2", "sleep 3", "sleep 5", "sleep 6", "sleep 10", "sleep 12"]},
+        "permissions": {"safe_commands": ["sleep 2", "sleep 3", "sleep 5", "sleep 6", "sleep 10", "sleep 12", "sleep 14"]},
     }))
     return project
 

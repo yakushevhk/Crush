@@ -80,6 +80,14 @@ def run_side(binary, side, project, root, out_dir):
         picker_select(session, 'alpha session')
         time.sleep(0.2)
         alpha_mid_raw = capture_sgr(session, out_dir / f'{side}-alpha-mid.sgr.txt')
+        bp.type_prompt(session, 'streamfour')
+        if not bp.wait_text(session, 'clear queue', timeout=4)[0]:
+            raise RuntimeError(side + ' alpha queued prompt did not settle in server queue')
+        time.sleep(0.15)
+        alpha_queued_raw = capture_sgr(session, out_dir / f'{side}-alpha-queued.sgr.txt')
+        bp.send(session, 'Escape')
+        time.sleep(0.4)
+        alpha_queue_cleared_raw = capture_sgr(session, out_dir / f'{side}-alpha-queue-cleared.sgr.txt')
         picker_select(session, 'gamma session')
         if not bp.wait_text(session, 'Running ', timeout=3)[0]:
             raise RuntimeError(side + ' gamma running restoration missing')
@@ -99,7 +107,7 @@ def run_side(binary, side, project, root, out_dir):
         rows = list(range(3, 30))
         result = {}
         for name, raw in (
-            ('beta_hidden', beta_hidden_raw), ('alpha_mid', alpha_mid_raw), ('gamma_mid', gamma_mid_raw),
+            ('beta_hidden', beta_hidden_raw), ('alpha_mid', alpha_mid_raw), ('alpha_queued', alpha_queued_raw), ('alpha_queue_cleared', alpha_queue_cleared_raw), ('gamma_mid', gamma_mid_raw),
             ('gamma_final', gamma_final_raw), ('alpha_adopted', alpha_adopted_raw), ('alpha_final', alpha_final_raw),
         ):
             result[name + '_rows'] = normalized_terminal_rows(raw, rows)
@@ -147,6 +155,14 @@ def main():
         'alpha_excludes_gamma_blood': 'benchmark hidden session gamma' not in blood['alpha_mid_plain'],
         'alpha_non_owner_hides_running_upstream': 'Running ' not in upstream['alpha_mid_plain'],
         'alpha_non_owner_hides_running_blood': 'Running ' not in blood['alpha_mid_plain'],
+        'alpha_queue_pill_upstream': '1 Queued' in upstream['alpha_queued_plain'],
+        'alpha_queue_pill_blood': '1 Queued' in blood['alpha_queued_plain'],
+        'alpha_queued_non_owner_hides_running_upstream': 'Running ' not in upstream['alpha_queued_plain'],
+        'alpha_queued_non_owner_hides_running_blood': 'Running ' not in blood['alpha_queued_plain'],
+        'alpha_queue_cleared_upstream': '1 Queued' not in upstream['alpha_queue_cleared_plain'],
+        'alpha_queue_cleared_blood': '1 Queued' not in blood['alpha_queue_cleared_plain'],
+        'alpha_queue_cleared_still_hides_running_upstream': 'Running ' not in upstream['alpha_queue_cleared_plain'],
+        'alpha_queue_cleared_still_hides_running_blood': 'Running ' not in blood['alpha_queue_cleared_plain'],
         'gamma_restored_upstream': 'benchmark hidden session gamma' in upstream['gamma_mid_plain'],
         'gamma_restored_blood': 'benchmark hidden session gamma' in blood['gamma_mid_plain'],
         'gamma_excludes_alpha_upstream': 'benchmark hidden session alpha' not in upstream['gamma_mid_plain'],
@@ -159,12 +175,12 @@ def main():
         'alpha_final_completed_blood': 'hidden-final-alpha' in blood['alpha_final_plain'],
     }
     reports = {}
-    for name in ('beta_hidden', 'alpha_mid', 'gamma_mid', 'gamma_final', 'alpha_adopted', 'alpha_final'):
+    for name in ('beta_hidden', 'alpha_mid', 'alpha_queued', 'alpha_queue_cleared', 'gamma_mid', 'gamma_final', 'alpha_adopted', 'alpha_final'):
         compare_exact_rows(comparisons, reports, name + '_row', upstream[name + '_rows'], blood[name + '_rows'])
     artifact = {
         'date': '2027-01-01',
         'purpose': 'Prove concurrent hidden tool lifecycle state for two non-visible sessions against exact upstream revision ' + UPSTREAM_SHA + '.',
-        'method': 'Paired real tmux sessions at 100x30 with the deterministic local mock provider. Alpha starts a delayed twelve-second foreground bash call and gamma then starts a delayed six-second foreground bash call; both are hidden behind beta, focus returns to alpha and gamma while both are running (waiting only for gamma, the latest client-owned turn; alpha is the non-owning hidden turn and therefore must not show the Running timer), gamma completes visibly while alpha remains active, alpha is reopened and must adopt the running timer after gamma completion, and alpha reaches its final transcript. Captures compare canonical terminal cells plus SGR state with dynamic placeholders normalized and fixed-width wall-clock duration fields masked.',
+        'method': 'Paired real tmux sessions at 100x30 with the deterministic local mock provider. Alpha starts a delayed fourteen-second foreground bash call and gamma then starts a delayed six-second foreground bash call; both are hidden behind beta, focus returns to alpha and gamma while both are running (waiting only for gamma, the latest client-owned turn; alpha is the non-owning hidden turn and therefore must not show the Running timer). A streamfour prompt is then queued behind alpha and must not take ownership; after it is cleared with Escape, gamma completes visibly while alpha remains active, alpha is reopened and must adopt the running timer after gamma completion, and alpha reaches its final transcript. Captures compare canonical terminal cells plus SGR state with dynamic placeholders normalized and fixed-width wall-clock duration fields masked.',
         'scope_limitations': ['Covers two hidden sessions plus one idle visible session at 100x30, one no-output foreground bash call per hidden session, with unequal durations so ownership returns to alpha. It does not cover streamed input, stdout/stderr progress, permissions, nested/multiple/parallel tools within one session, cancellation, process restart recovery, more than two hidden sessions, narrow widths/themes, or pixel parity.'],
         'upstream_sha256': sha256(upstream_bin),
         'blood_sha256': sha256(blood_bin),

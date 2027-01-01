@@ -90,6 +90,68 @@
     "alpha_mid_row9_canonical_cell_sgr_exact": true,
     "alpha_non_owner_hides_running_blood": true,
     "alpha_non_owner_hides_running_upstream": true,
+    "alpha_queue_cleared_blood": true,
+    "alpha_queue_cleared_row0_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row10_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row11_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row12_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row13_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row14_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row15_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row16_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row17_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row18_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row19_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row1_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row20_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row21_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row22_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row23_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row24_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row25_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row26_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row2_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row3_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row4_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row5_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row6_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row7_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row8_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_row9_canonical_cell_sgr_exact": true,
+    "alpha_queue_cleared_still_hides_running_blood": true,
+    "alpha_queue_cleared_still_hides_running_upstream": true,
+    "alpha_queue_cleared_upstream": true,
+    "alpha_queue_pill_blood": true,
+    "alpha_queue_pill_upstream": true,
+    "alpha_queued_non_owner_hides_running_blood": true,
+    "alpha_queued_non_owner_hides_running_upstream": true,
+    "alpha_queued_row0_canonical_cell_sgr_exact": true,
+    "alpha_queued_row10_canonical_cell_sgr_exact": true,
+    "alpha_queued_row11_canonical_cell_sgr_exact": true,
+    "alpha_queued_row12_canonical_cell_sgr_exact": true,
+    "alpha_queued_row13_canonical_cell_sgr_exact": true,
+    "alpha_queued_row14_canonical_cell_sgr_exact": true,
+    "alpha_queued_row15_canonical_cell_sgr_exact": true,
+    "alpha_queued_row16_canonical_cell_sgr_exact": true,
+    "alpha_queued_row17_canonical_cell_sgr_exact": true,
+    "alpha_queued_row18_canonical_cell_sgr_exact": true,
+    "alpha_queued_row19_canonical_cell_sgr_exact": true,
+    "alpha_queued_row1_canonical_cell_sgr_exact": true,
+    "alpha_queued_row20_canonical_cell_sgr_exact": true,
+    "alpha_queued_row21_canonical_cell_sgr_exact": true,
+    "alpha_queued_row22_canonical_cell_sgr_exact": true,
+    "alpha_queued_row23_canonical_cell_sgr_exact": true,
+    "alpha_queued_row24_canonical_cell_sgr_exact": true,
+    "alpha_queued_row25_canonical_cell_sgr_exact": true,
+    "alpha_queued_row26_canonical_cell_sgr_exact": true,
+    "alpha_queued_row2_canonical_cell_sgr_exact": true,
+    "alpha_queued_row3_canonical_cell_sgr_exact": true,
+    "alpha_queued_row4_canonical_cell_sgr_exact": true,
+    "alpha_queued_row5_canonical_cell_sgr_exact": true,
+    "alpha_queued_row6_canonical_cell_sgr_exact": true,
+    "alpha_queued_row7_canonical_cell_sgr_exact": true,
+    "alpha_queued_row8_canonical_cell_sgr_exact": true,
+    "alpha_queued_row9_canonical_cell_sgr_exact": true,
     "alpha_restored_blood": true,
     "alpha_restored_upstream": true,
     "beta_hidden_row0_canonical_cell_sgr_exact": true,
@@ -185,7 +247,7 @@
     "gamma_restored_upstream": true
   },
   "date": "2027-01-01",
-  "method": "Paired real tmux sessions at 100x30 with the deterministic local mock provider. Alpha starts a delayed twelve-second foreground bash call and gamma then starts a delayed six-second foreground bash call; both are hidden behind beta, focus returns to alpha and gamma while both are running (waiting only for gamma, the latest client-owned turn; alpha is the non-owning hidden turn and therefore must not show the Running timer), gamma completes visibly while alpha remains active, alpha is reopened and must adopt the running timer after gamma completion, and alpha reaches its final transcript. Captures compare canonical terminal cells plus SGR state with dynamic placeholders normalized and fixed-width wall-clock duration fields masked.",
+  "method": "Paired real tmux sessions at 100x30 with the deterministic local mock provider. Alpha starts a delayed fourteen-second foreground bash call and gamma then starts a delayed six-second foreground bash call; both are hidden behind beta, focus returns to alpha and gamma while both are running (waiting only for gamma, the latest client-owned turn; alpha is the non-owning hidden turn and therefore must not show the Running timer). A streamfour prompt is then queued behind alpha and must not take ownership; after it is cleared with Escape, gamma completes visibly while alpha remains active, alpha is reopened and must adopt the running timer after gamma completion, and alpha reaches its final transcript. Captures compare canonical terminal cells plus SGR state with dynamic placeholders normalized and fixed-width wall-clock duration fields masked.",
   "passed": true,
   "purpose": "Prove concurrent hidden tool lifecycle state for two non-visible sessions against exact upstream revision b97e2cce1646ced0bcce9429ddc1ac8035cd56e9.",
   "row_reports": {
@@ -510,6 +572,222 @@
       "details": []
     },
     "alpha_mid_row9": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row0": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row1": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row10": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row11": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row12": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row13": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row14": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row15": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row16": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row17": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row18": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row19": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row2": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row20": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row21": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row22": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row23": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row24": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row25": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row26": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row3": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row4": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row5": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row6": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row7": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row8": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queue_cleared_row9": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row0": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row1": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row10": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row11": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row12": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row13": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row14": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row15": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row16": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row17": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row18": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row19": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row2": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row20": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row21": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row22": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row23": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row24": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row25": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row26": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row3": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row4": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row5": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row6": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row7": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row8": {
+      "cells": 0,
+      "details": []
+    },
+    "alpha_queued_row9": {
       "cells": 0,
       "details": []
     },
