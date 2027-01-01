@@ -912,6 +912,608 @@ pub fn delete_session_store(store: Store, id: str) needs { std.sys.Fs, std.sys.C
     }
 }
 
+
+priv struct HumanToolResult {
+    content: str = "",
+    metadata: str = "",
+    mime_type: str = "",
+    is_error: bool = false,
+    finished_at_ms: u64 = 0,
+}
+
+priv fn human_pad_to_width(text: str, width: u64) -> str {
+    let out = text.clone()
+    let used = textwidth.width(out)
+    if used < width {
+        for _ in 0..(width - used) { out.push(" ") }
+    }
+    out
+}
+
+priv fn human_join_lines(lines: Vec<str>) -> str {
+    let out = ""
+    for i in 0..lines.len() {
+        if i > 0 { out.push("\n") }
+        out.push(lines[i])
+    }
+    out
+}
+
+priv fn human_wrap_plain_line(line: str, width: u64) -> Vec<str> {
+    if width == 0u64 { return [""] }
+    if textwidth.width(line) <= width { return [human_pad_to_width(line, width)] }
+    let rows: Vec<str> = []
+    let remaining = line.clone()
+    while textwidth.width(remaining) > width {
+        let cut_bytes: u64 = 0
+        let used: u64 = 0
+        let last_space: u64 = 0
+        let pos: u64 = 0
+        while pos < remaining.len() {
+            let end = std.text.next_grapheme(remaining, pos)
+            let cluster = remaining[pos..end].clone()
+            let cluster_width = std.text.grapheme_width(cluster)
+            if used + cluster_width > width { break }
+            used += cluster_width
+            pos = end
+            cut_bytes = end
+            if cluster == " " { last_space = end }
+        }
+        if cut_bytes == 0u64 { break }
+        let split = if last_space > 1u64 { last_space - 1u64 } else { cut_bytes }
+        rows.push(human_pad_to_width(remaining[..split].trim_end(), width))
+        remaining = remaining[split..remaining.len()].trim_start()
+        if remaining.is_empty() { break }
+    }
+    if !remaining.is_empty() { rows.push(human_pad_to_width(remaining, width)) }
+    if rows.len() == 0 { rows.push(human_pad_to_width("", width)) }
+    rows
+}
+
+priv fn human_find_from(text: str, needle: str, start: u64) -> u64 {
+    if needle.len() == 0u64 || start >= text.len() || needle.len() > text.len() { return text.len() }
+    let i = start
+    while i + needle.len() <= text.len() {
+        if text[i..i + needle.len()] == needle { return i }
+        i += 1
+    }
+    text.len()
+}
+
+priv fn human_replace_paired(text: str, marker: str, replacement_prefix: str, replacement_suffix: str) -> str {
+    let out = ""
+    let rest = text.clone()
+    loop {
+        let open = human_find_from(rest, marker, 0u64)
+        if open >= rest.len() { break }
+        let close = human_find_from(rest, marker, open + marker.len())
+        if close >= rest.len() { break }
+        out.push(rest[..open])
+        out.push(replacement_prefix)
+        out.push(rest[open + marker.len()..close])
+        out.push(replacement_suffix)
+        rest = rest[close + marker.len()..rest.len()].clone()
+    }
+    out.push(rest)
+    out
+}
+
+priv fn human_markdown_links(text: str) -> str {
+    let out = ""
+    let rest = text.clone()
+    loop {
+        let open = human_find_from(rest, "[", 0u64)
+        if open >= rest.len() { break }
+        let middle = human_find_from(rest, "](", open + 1u64)
+        if middle >= rest.len() { break }
+        let close = human_find_from(rest, ")", middle + 2u64)
+        if close >= rest.len() { break }
+        out.push(rest[..open])
+        out.push(rest[open + 1u64..middle])
+        out.push(" ")
+        out.push(rest[middle + 2u64..close])
+        rest = rest[close + 1u64..rest.len()].clone()
+    }
+    out.push(rest)
+    out
+}
+
+priv fn human_ordered_list_line(line: str) -> bool {
+    let trimmed = line.trim()
+    let pos: u64 = 0
+    while pos < trimmed.len() && trimmed.byte(pos) >= '0' && trimmed.byte(pos) <= '9' { pos += 1 }
+    pos > 0u64 && pos + 1u64 < trimmed.len() && trimmed.byte(pos) == '.' && trimmed.byte(pos + 1u64) == ' '
+}
+
+priv fn human_horizontal_rule(line: str) -> bool {
+    let trimmed = line.trim()
+    if trimmed.len() < 3u64 { return false }
+    let marker = trimmed.byte(0)
+    if !(marker == '-' || marker == '*' || marker == '_') { return false }
+    for i in 0..trimmed.len() {
+        let b = trimmed.byte(i)
+        if !(b == marker || b == ' ') { return false }
+    }
+    true
+}
+
+/// Strip the inline markdown markers whose ANSI styling disappears in the
+/// non-TTY session output. Inline code keeps glamour's visible one-cell
+/// padding on both sides after BlankCodespanPadding replaces the sentinel.
+priv fn human_inline_markdown(text: str) -> str {
+    let coded = human_replace_paired(text, "`", " ", " ")
+    let linked = human_markdown_links(coded)
+    let strong = human_replace_paired(linked, "**", "", "")
+    let struck = human_replace_paired(strong, "~~", "", "")
+    let underscored = human_replace_paired(struck, "__", "", "")
+    let emphasized = human_replace_paired(underscored, "*", "", "")
+    human_replace_paired(emphasized, "_", "", "")
+}
+
+priv fn human_markdown_list_line(line: str) -> str {
+    let trimmed = line.trim()
+    if trimmed.starts_with("- [ ]") || trimmed.starts_with("* [ ]") || trimmed.starts_with("+ [ ]") {
+        return "[ ] ${human_inline_markdown(trimmed[5u64..trimmed.len()].trim())}"
+    }
+    if trimmed.starts_with("- [x]") || trimmed.starts_with("- [X]") || trimmed.starts_with("* [x]") || trimmed.starts_with("* [X]") || trimmed.starts_with("+ [x]") || trimmed.starts_with("+ [X]") {
+        return "[✓] ${human_inline_markdown(trimmed[5u64..trimmed.len()].trim())}"
+    }
+    if trimmed.starts_with("- ") || trimmed.starts_with("* ") || trimmed.starts_with("+ ") {
+        return "• ${human_inline_markdown(trimmed[2u64..trimmed.len()].trim())}"
+    }
+    human_inline_markdown(trimmed)
+}
+
+/// Small non-ANSI markdown subset used by session inspection. It is the
+/// measured glamour behavior for plain paragraphs, hard line breaks, inline
+/// emphasis/code markers, and simple unordered list items; richer markdown
+/// constructs still have their own upstream rendering semantics.
+priv fn human_render_plain_markdown(text: str, width: u64, preserve_newlines: bool) -> str {
+    let content = text.trim()
+    if content.is_empty() { return "" }
+    let logical: Vec<str> = []
+    let paragraph = ""
+    let quote = ""
+    let in_code = false
+    for raw_line in content.lines() {
+        if in_code {
+            if raw_line.trim().starts_with("```") {
+                in_code = false
+            } else {
+                logical.push("  $raw_line")
+            }
+            continue
+        }
+        let clean = raw_line.trim()
+        if clean.starts_with("```") {
+            if !paragraph.is_empty() {
+                logical.push(human_inline_markdown(paragraph))
+                paragraph = ""
+            }
+            if !quote.is_empty() {
+                logical.push("│ ${human_inline_markdown(quote)}")
+                quote = ""
+            }
+            in_code = true
+            continue
+        }
+        if clean.is_empty() {
+            if !paragraph.is_empty() {
+                logical.push(human_inline_markdown(paragraph))
+                paragraph = ""
+            }
+            if !quote.is_empty() {
+                logical.push("│ ${human_inline_markdown(quote)}")
+                quote = ""
+            }
+            logical.push("")
+            continue
+        }
+        if clean.starts_with(">") {
+            if !paragraph.is_empty() {
+                logical.push(human_inline_markdown(paragraph))
+                paragraph = ""
+            }
+            let quoted = clean[1u64..clean.len()].trim()
+            if !quote.is_empty() { quote.push(" ") }
+            quote.push(quoted)
+            continue
+        }
+        if !quote.is_empty() {
+            logical.push("│ ${human_inline_markdown(quote)}")
+            quote = ""
+        }
+        let is_list = clean.starts_with("- ") || clean.starts_with("* ") || clean.starts_with("+ ") || human_ordered_list_line(clean)
+        if is_list {
+            if !paragraph.is_empty() {
+                logical.push(human_inline_markdown(paragraph))
+                paragraph = ""
+            }
+            if human_ordered_list_line(clean) {
+                logical.push(human_inline_markdown(clean))
+            } else {
+                logical.push(human_markdown_list_line(clean))
+            }
+        } else if human_horizontal_rule(clean) {
+            if !paragraph.is_empty() {
+                logical.push(human_inline_markdown(paragraph))
+                paragraph = ""
+            }
+            logical.push("--------")
+        } else if clean.starts_with("# ") {
+            if !paragraph.is_empty() {
+                logical.push(human_inline_markdown(paragraph))
+                paragraph = ""
+            }
+            logical.push(" ${human_inline_markdown(clean[2u64..clean.len()].trim())}")
+        } else if clean.starts_with("## ") || clean.starts_with("### ") || clean.starts_with("#### ") || clean.starts_with("##### ") || clean.starts_with("###### ") {
+            if !paragraph.is_empty() {
+                logical.push(human_inline_markdown(paragraph))
+                paragraph = ""
+            }
+            logical.push(human_inline_markdown(clean))
+        } else if preserve_newlines {
+            if !paragraph.is_empty() {
+                logical.push(human_inline_markdown(paragraph))
+                paragraph = ""
+            }
+            logical.push(human_inline_markdown(clean))
+        } else {
+            if !paragraph.is_empty() { paragraph.push(" ") }
+            paragraph.push(clean)
+        }
+    }
+    if !paragraph.is_empty() { logical.push(human_inline_markdown(paragraph)) }
+    if !quote.is_empty() { logical.push("│ ${human_inline_markdown(quote)}") }
+    let rows: Vec<str> = []
+    for line in logical {
+        if line.is_empty() {
+            rows.push(human_pad_to_width("", width))
+        } else {
+            for row in human_wrap_plain_line(line, width) { rows.push(row.clone()) }
+        }
+    }
+    human_join_lines(rows)
+}
+priv fn human_prefix_lines(rendered: str, prefix: str) -> str {
+    let out = ""
+    let first = true
+    for line in rendered.lines() {
+        if !first { out.push("\n") }
+        first = false
+        out.push(prefix)
+        out.push(line)
+    }
+    out
+}
+
+priv fn human_message_root(message: SqlMessageRead) -> std.json.Value fails { std.Malformed } {
+    let parsed: Option<std.json.Value> = try { std.json.Value.parse(message.parts)? }
+    if parsed is .Some(root) && root.is_array() { return root.clone() }
+    fail std.Malformed { at: 0 }
+}
+
+priv fn human_text_content(message: SqlMessageRead) -> (str, bool) fails { std.Malformed } {
+    let root = human_message_root(message)?
+    for index in 0..root.len() {
+        let part = root.at(index) ?? std.json.Value.Null
+        if show_json_text(part, "type") == "text" {
+            let data = show_json_child(part, "data") ?? std.json.Value.Null
+            return (show_json_text(data, "text"), show_json_bool_field(data, "hidden"))
+        }
+    }
+    ("", false)
+}
+
+priv fn human_reasoning_content(message: SqlMessageRead) -> str fails { std.Malformed } {
+    let root = human_message_root(message)?
+    let first = ""
+    for index in 0..root.len() {
+        let part = root.at(index) ?? std.json.Value.Null
+        if show_json_text(part, "type") == "reasoning" {
+            let data = show_json_child(part, "data") ?? std.json.Value.Null
+            let thinking = show_json_text(data, "thinking")
+            if !thinking.is_empty() { return thinking.clone() }
+            if first.is_empty() { first = thinking.clone() }
+        }
+    }
+    first
+}
+
+priv struct HumanToolCall {
+    id: str = "",
+    name: str = "",
+    input: str = "",
+    finished: bool = false,
+    started_at_ms: u64 = 0,
+}
+
+priv fn human_tool_calls(message: SqlMessageRead) -> Vec<HumanToolCall> fails { std.Malformed } {
+    let out: Vec<HumanToolCall> = []
+    let root = human_message_root(message)?
+    for index in 0..root.len() {
+        let part = root.at(index) ?? std.json.Value.Null
+        if show_json_text(part, "type") == "tool_call" {
+            let data = show_json_child(part, "data") ?? std.json.Value.Null
+            out.push(HumanToolCall {
+                id: show_json_text(data, "id"),
+                name: show_json_text(data, "name"),
+                input: show_json_text(data, "input"),
+                finished: show_json_bool_field(data, "finished"),
+                started_at_ms: show_json_u64(data, "started_at_ms"),
+            })
+        }
+    }
+    out
+}
+
+priv fn human_finish_reason(message: SqlMessageRead) -> str fails { std.Malformed } {
+    let root = human_message_root(message)?
+    let reason = ""
+    for index in 0..root.len() {
+        let part = root.at(index) ?? std.json.Value.Null
+        if show_json_text(part, "type") == "finish" {
+            let data = show_json_child(part, "data") ?? std.json.Value.Null
+            reason = show_json_text(data, "reason")
+        }
+    }
+    reason
+}
+
+priv fn human_tool_results(messages: Vec<SqlMessageRead>) -> Map<str, HumanToolResult> fails { std.Malformed } {
+    let results: Map<str, HumanToolResult> = Map.new()
+    for message in messages {
+        if message.role != "tool" { continue }
+        let root = human_message_root(message)?
+        for index in 0..root.len() {
+            let part = root.at(index) ?? std.json.Value.Null
+            if show_json_text(part, "type") == "tool_result" {
+                let data = show_json_child(part, "data") ?? std.json.Value.Null
+                let id = show_json_text(data, "tool_call_id")
+                if !id.is_empty() {
+                    results.insert(id, HumanToolResult {
+                        content: show_json_text(data, "content"),
+                        metadata: show_json_text(data, "metadata"),
+                        mime_type: show_json_text(data, "mime_type"),
+                        is_error: show_json_bool_field(data, "is_error"),
+                        finished_at_ms: show_json_u64(data, "finished_at_ms"),
+                    })
+                }
+            }
+        }
+    }
+    results
+}
+
+priv fn human_normalize_content(content: str) -> str {
+    let replaced = content.replace("\r\n", "\n").replace("\t", "    ")
+    let start: u64 = 0
+    while start < replaced.len() && replaced.byte(start) == '\n' { start += 1 }
+    let end = replaced.len()
+    while end > start && replaced.byte(end - 1u64) == '\n' { end -= 1 }
+    replaced[start..end].clone()
+}
+
+priv fn human_view_file_content(content: str, metadata: str) -> str {
+    let parsed_meta: Option<std.json.Value> = try { std.json.Value.parse(metadata)? }
+    if parsed_meta is .Some(meta) {
+        let copied = show_json_text(meta, "content")
+        if !copied.is_empty() { return copied.clone() }
+    }
+    let body = if content.starts_with("<file>\n") { content[7u64..content.len()].clone() } else { return content.clone() }
+    let lines: Vec<str> = []
+    for line in body.lines() {
+        let pipe_pos: u64 = 0
+        let found = false
+        for i in 0..line.len() {
+            if line.byte(i) == '|' {
+                pipe_pos = i
+                found = true
+                break
+            }
+        }
+        if !found { break }
+        let prefix = line[..pipe_pos].trim()
+        if prefix.is_empty() { break }
+        let numeric = true
+        for i in 0..prefix.len() {
+            let b = prefix.byte(i)
+            if b < '0' || b > '9' { numeric = false; break }
+        }
+        if !numeric { break }
+        lines.push(line[pipe_pos + 1u64..line.len()].clone())
+    }
+    if lines.len() == 0 { return content.clone() }
+    human_join_lines(lines)
+}
+
+priv fn human_digits(value: u64) -> u64 {
+    let digits: u64 = 1
+    let scale: u64 = 10
+    while value >= scale {
+        digits += 1
+        scale *= 10
+    }
+    digits
+}
+
+priv fn human_right_align_number(value: u64, width: u64) -> str {
+    let text = "$value"
+    let out = ""
+    if text.len() < width {
+        for _ in 0..(width - text.len()) { out.push(" ") }
+    }
+    out.push(text)
+    out
+}
+
+priv fn human_duration_ms(ms: u64) -> str {
+    let total_seconds = ms / 1000u64
+    let minutes = total_seconds / 60u64
+    let hours = total_seconds / 3600u64
+    if hours >= 1u64 { return "${hours}h ${minutes % 60u64}m" }
+    if minutes >= 1u64 { return "${minutes}m ${total_seconds % 60u64}s" }
+    "${total_seconds}s"
+}
+
+priv fn human_json_string_field(json_text: str, key: str) -> str {
+    let parsed: Option<std.json.Value> = try { std.json.Value.parse(json_text)? }
+    if parsed is .Some(root) { return show_json_text(root, key) }
+    ""
+}
+
+priv fn human_json_u64_field(json_text: str, key: str) -> u64 {
+    let parsed: Option<std.json.Value> = try { std.json.Value.parse(json_text)? }
+    if parsed is .Some(root) { return show_json_u64(root, key) }
+    0u64
+}
+
+/// Render the measured completed view-tool card. This intentionally mirrors
+/// upstream's style widths, including the line-number gutter and the inner
+/// padding, because session output must match bytes after ANSI stripping.
+priv fn human_render_view_tool(call: HumanToolCall, result: HumanToolResult, width: u64) -> str {
+    let capped_width = if width > 2u64 { width - 2u64 } else { 1u64 }
+    let file_path = human_json_string_field(call.input, "file_path")
+    let header = if result.is_error { "× View $file_path" } else { "✓ View $file_path" }
+    let elapsed_ms = if result.finished_at_ms >= call.started_at_ms { result.finished_at_ms - call.started_at_ms } else { 0u64 }
+    let header_line = if elapsed_ms >= 2000u64 { "$header took=${human_duration_ms(elapsed_ms)}" } else { header.clone() }
+    if result.content.is_empty() { return header_line.clone() }
+    let extracted = human_view_file_content(result.content, result.metadata)
+    let normalized = human_normalize_content(extracted)
+    if normalized.is_empty() { return header_line.clone() }
+    let lines = normalized.lines()
+    let max_lines = if lines.len() > 11u64 { 10u64 } else { lines.len() }
+    let max_digits = human_digits(max_lines)
+    let body_width = if capped_width > 2u64 { capped_width - 2u64 } else { 1u64 }
+    let code_width = if body_width > max_digits { body_width - max_digits } else { 1u64 }
+    let body_rows: Vec<str> = []
+    for i in 0..max_lines {
+        let number = human_right_align_number(i + 1u64, max_digits)
+        let content_width = if code_width > 2u64 { code_width - 2u64 } else { 1u64 }
+        let clipped = textwidth.truncate_cells(lines[i], content_width)
+        let code_text = human_pad_to_width("  $clipped", code_width)
+        body_rows.push("   $number $code_text")
+    }
+    if lines.len() > max_lines {
+        body_rows.push(human_pad_to_width("    … (${lines.len() - max_lines} lines hidden) [click or space to expand]", capped_width))
+    }
+    let body = human_join_lines(body_rows)
+    "$header_line\n\n$body"
+}
+
+priv fn human_render_tool(call: HumanToolCall, result: HumanToolResult, width: u64) -> str {
+    if call.name == "view" { return human_render_view_tool(call, result, width) }
+    let display = call.name.replace("_", " ")
+    let title = if display.is_empty() { "Tool" } else { display.clone() }
+    let icon = if result.is_error { "×" } else if result.content.is_empty() && !call.finished { "●" } else { "✓" }
+    "$icon $title"
+}
+
+priv fn human_render_tool_item(call: HumanToolCall, result: HumanToolResult, width: u64) -> str {
+    let item_width = if width > 2u64 { width - 2u64 } else { 1u64 }
+    let raw = human_render_tool(call, result, item_width)
+    human_prefix_lines(raw, "  ")
+}
+
+priv fn human_floor_divmod_days(seconds: i64) -> (i64, i64) {
+    let days = seconds / 86400
+    let rem = seconds % 86400
+    if rem < 0 { return (days - 1, rem + 86400) }
+    (days, rem)
+}
+
+priv fn human_civil_from_days(days_since_epoch: i64) -> (i64, i64, i64) {
+    let z = days_since_epoch + 719468
+    let era = z / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let year0 = yoe + era * 400
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let day = doy - (153 * mp + 2) / 5 + 1
+    let month = mp + if mp < 10 { 3 } else { -9 }
+    let year = year0 + if month <= 2 { 1 } else { 0 }
+    (year, month, day)
+}
+
+priv fn human_pad2(value: i64) -> str {
+    if value < 10 { return "0$value" }
+    "$value"
+}
+
+/// Format the upstream human session date. This is currently the UTC layout
+/// used by the test host; local timezone database conversion is still a
+/// disclosed parity gap.
+priv fn human_go_date(seconds: i64) -> str {
+    let (days, rem) = human_floor_divmod_days(seconds)
+    let (year, month, day) = human_civil_from_days(days)
+    let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    let months = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let weekday_index = ((days + 4) % 7).to_u64()
+    let hour = rem / 3600
+    let minute = (rem % 3600) / 60
+    let second = rem % 60
+    "${weekdays[weekday_index]} ${months[month.to_u64()]} $day ${human_pad2(hour)}:${human_pad2(minute)}:${human_pad2(second)} $year +0000"
+}
+
+priv fn human_assistant_should_render(text: str, thinking: str, finish_reason: str, tool_count: u64) -> bool {
+    if tool_count == 0 { return true }
+    if !text.trim().is_empty() || !thinking.trim().is_empty() { return true }
+    finish_reason == "error" || finish_reason == "content_filter" || finish_reason == "max_tokens" || finish_reason == "canceled"
+}
+
+/// Render the measured non-TTY human session transcript from typed SQL rows.
+/// The CLI currently uses upstream's fixed fallback width (80). TTY width,
+/// pager integration, local timezone conversion, rich markdown/Glamour and
+/// specialized tool breadth are still separate parity gaps.
+pub fn upstream_session_show_human(session: SqlSession, messages: Vec<SqlMessageRead>) -> str fails { std.Malformed } {
+    let width: u64 = 80
+    let content_width = width - 2u64
+    let hash = hash_id(session.id)
+    let out = ""
+    out.push("ID:    ${hash[..12]}\n")
+    out.push("UUID:  ${session.id}\n")
+    out.push("Title: ${session.title}\n")
+    out.push("Date:  ${human_go_date(session.created_at)}\n")
+    out.push("\n")
+    let results = human_tool_results(messages)?
+    let first_item = true
+    for message in messages {
+        let items: Vec<str> = []
+        if message.role == "user" {
+            let (text, hidden) = human_text_content(message)?
+            if !hidden {
+                let rendered = human_render_plain_markdown(text, content_width, true)
+                items.push(human_prefix_lines(rendered, "│ "))
+            }
+        } else if message.role == "assistant" {
+            let (text, _) = human_text_content(message)?
+            let thinking = human_reasoning_content(message)?
+            let finish_reason = human_finish_reason(message)?
+            let calls = human_tool_calls(message)?
+            if human_assistant_should_render(text, thinking, finish_reason, calls.len()) {
+                let rendered = human_render_plain_markdown(text, content_width, false)
+                if !rendered.is_empty() { items.push(human_prefix_lines(rendered, "  ")) }
+            }
+            for call in calls {
+                let result = HumanToolResult {}
+                let found_result: Option<HumanToolResult> = try { results.get(call.id)? }
+                if found_result is .Some(found) { result = found.clone() }
+                items.push(human_render_tool_item(call, result, width))
+            }
+        }
+        for item in items {
+            if !first_item { out.push("\n") }
+            first_item = false
+            out.push(item)
+            out.push("\n")
+        }
+    }
+    out.push("\n")
+    out
+}
+
+
 test "upstream sqlite schema applies all goose migrations" {
     provide { std.sys.Host, std.os.Libc } {
         let root = "/tmp/crush-session-sql-schema-test"

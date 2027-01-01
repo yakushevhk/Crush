@@ -1372,12 +1372,14 @@ priv fn session_show_cmd(custom_data_dir: str, id: str, json_output: bool) -> u8
         }
     }
     try {
-        let meta = session.load_meta(store, id)?
-        let messages = session.load_messages(store, id)?
-        let out = std.json.encode(meta)
-        out.push("\n")
-        out.push(session.encode_messages_jsonl(messages))
-        print_out(out)?
+        let resolution = session.resolve_upstream_session_store(store, id)?
+        if resolution is .Err(message) {
+            print_err("crush: $message")
+            return 1
+        }
+        let row = resolved_sql_session(resolution) ?? return 1
+        let messages = session.list_upstream_messages_store(store, row.id)?
+        print_out(session.upstream_session_show_human(row, messages))?
         0
     } catch {
         std.sys.IoError { .. } => {
@@ -1385,16 +1387,11 @@ priv fn session_show_cmd(custom_data_dir: str, id: str, json_output: bool) -> u8
             1
         },
         std.Malformed { .. } => {
-            print_err("crush: session $id is malformed")
-            1
-        },
-        std.json.Bad { .. } => {
-            print_err("crush: session $id contains invalid JSON")
+            print_err("crush: failed to list messages: malformed stored parts")
             1
         },
     }
 }
-
 
 
 
@@ -1798,22 +1795,14 @@ priv fn session_last_cmd(custom_data_dir: str, json_output: bool) -> u8 needs { 
         }
     }
     try {
-        let ids = session.list_ids(store)?
-        let best_id = ""
-        let best_time: i64 = -1
-        for id in ids {
-            let meta = session.load_meta(store, id)?
-            if meta.updated_unix_ms > best_time {
-                best_time = meta.updated_unix_ms
-                best_id = id.clone()
-            }
-        }
-        if best_id.is_empty() {
-            print_err("crush: no sessions")
+        let maybe_row = session.last_upstream_session_store(store)?
+        if maybe_row is .None {
+            print_err("crush: no sessions found")
             return 1
         }
-        print_out("$best_id
-")?
+        let row = maybe_row ?? return 1
+        let messages = session.list_upstream_messages_store(store, row.id)?
+        print_out(session.upstream_session_show_human(row, messages))?
         0
     } catch {
         std.sys.IoError { .. } => {
@@ -1821,16 +1810,11 @@ priv fn session_last_cmd(custom_data_dir: str, json_output: bool) -> u8 needs { 
             1
         },
         std.Malformed { .. } => {
-            print_err("crush: a session is malformed")
-            1
-        },
-        std.json.Bad { .. } => {
-            print_err("crush: a session contains invalid JSON")
+            print_err("crush: failed to list messages: malformed stored parts")
             1
         },
     }
 }
-
 @derive(std.Json)
 priv struct SessionRenameOutput {
     pub id: str = "",
@@ -1944,14 +1928,7 @@ priv fn session_cmd(args: Vec<str>, custom_data_dir: str, json_output: bool) -> 
     }
     if args[0] == "show" {
         if args.len() < 2 { return usage_error("session show requires a session id") }
-        if json_output {
-            return session_show_cmd(custom_data_dir, args[1], true)
-        }
-        let store = session.Store.at(sessions_root(custom_data_dir))
-        if resolve_session_input(store, args[1]) is .Some(id) {
-            return session_show_cmd(custom_data_dir, id, false)
-        }
-        return 1
+        return session_show_cmd(custom_data_dir, args[1], json_output)
     }
     if args[0] == "last" {
         return session_last_cmd(custom_data_dir, json_output)
