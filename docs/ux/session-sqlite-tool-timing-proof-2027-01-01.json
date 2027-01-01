@@ -1,0 +1,232 @@
+{
+  "blood_binary_sha256": "af92d3127b9262810913376f3682ed0aa4d5449e22c547d03a390b76a7948417",
+  "comparisons": {
+    "bash_metadata_start_end_present_each": true,
+    "bash_tool_call_present_each": true,
+    "bash_tool_result_present_each": true,
+    "blood_execution_delta_matches_sleep": true,
+    "execution_delta_ordering_exact": true,
+    "finished_at_ms_present_each": true,
+    "provider_payloads_exact_after_path_normalization": true,
+    "returncodes_zero": true,
+    "started_at_ms_present_each": true,
+    "stderr_empty_exact": true,
+    "stdout_exact": true,
+    "structured_parts_exact_after_documented_time_path_normalization": true,
+    "two_provider_payloads_each": true,
+    "upstream_execution_delta_matches_sleep": true
+  },
+  "known_gaps": [
+    "this proves final persisted rows after process completion; mid-run concurrent SQL mutation timing, crash repair, parallel-call start ordering, and non-bash tool renderer breadth remain open"
+  ],
+  "passed": true,
+  "scope": "physical paired loopback proof that one synchronous bash sleep tool stores precise execution-start and finish milliseconds in upstream SQL structured parts. Exact wall-clock values are normalized because the two processes run independently; ordering, presence, sleep-duration class, provider payloads, metadata shape, and normalized structured parts are strict.",
+  "structured_parts": {
+    "blood": [
+      [
+        {
+          "data": {
+            "text": "x"
+          },
+          "type": "text"
+        },
+        {
+          "data": {
+            "reason": "stop",
+            "time": 0
+          },
+          "type": "finish"
+        }
+      ],
+      [
+        {
+          "data": {
+            "finished": true,
+            "id": "filecall_0",
+            "input": "{\"command\":\"sleep 3\",\"description\":\"Sleep for timing\"}",
+            "name": "bash",
+            "provider_executed": false,
+            "started_at_ms": "<TIME_MS>"
+          },
+          "type": "tool_call"
+        },
+        {
+          "data": {
+            "reason": "tool_use",
+            "time": "<TIME>"
+          },
+          "type": "finish"
+        }
+      ],
+      [
+        {
+          "data": {
+            "content": "no output",
+            "data": "",
+            "finished_at_ms": "<TIME_MS>",
+            "is_error": false,
+            "metadata": {
+              "description": "Sleep for timing",
+              "end_time": "<TIME_MS>",
+              "start_time": "<TIME_MS>",
+              "working_directory": "<PROJECT>"
+            },
+            "mime_type": "",
+            "name": "bash",
+            "tool_call_id": "filecall_0"
+          },
+          "type": "tool_result"
+        },
+        {
+          "data": {
+            "reason": "stop",
+            "time": 0
+          },
+          "type": "finish"
+        }
+      ],
+      [
+        {
+          "data": {
+            "text": "done"
+          },
+          "type": "text"
+        },
+        {
+          "data": {
+            "reason": "end_turn",
+            "time": "<TIME>"
+          },
+          "type": "finish"
+        }
+      ]
+    ],
+    "upstream": [
+      [
+        {
+          "data": {
+            "text": "x"
+          },
+          "type": "text"
+        },
+        {
+          "data": {
+            "reason": "stop",
+            "time": 0
+          },
+          "type": "finish"
+        }
+      ],
+      [
+        {
+          "data": {
+            "finished": true,
+            "id": "filecall_0",
+            "input": "{\"command\":\"sleep 3\",\"description\":\"Sleep for timing\"}",
+            "name": "bash",
+            "provider_executed": false,
+            "started_at_ms": "<TIME_MS>"
+          },
+          "type": "tool_call"
+        },
+        {
+          "data": {
+            "reason": "tool_use",
+            "time": "<TIME>"
+          },
+          "type": "finish"
+        }
+      ],
+      [
+        {
+          "data": {
+            "content": "no output",
+            "data": "",
+            "finished_at_ms": "<TIME_MS>",
+            "is_error": false,
+            "metadata": {
+              "description": "Sleep for timing",
+              "end_time": "<TIME_MS>",
+              "start_time": "<TIME_MS>",
+              "working_directory": "<PROJECT>"
+            },
+            "mime_type": "",
+            "name": "bash",
+            "tool_call_id": "filecall_0"
+          },
+          "type": "tool_result"
+        },
+        {
+          "data": {
+            "reason": "stop",
+            "time": 0
+          },
+          "type": "finish"
+        }
+      ],
+      [
+        {
+          "data": {
+            "text": "done"
+          },
+          "type": "text"
+        },
+        {
+          "data": {
+            "reason": "end_turn",
+            "time": "<TIME>"
+          },
+          "type": "finish"
+        }
+      ]
+    ]
+  },
+  "timing": {
+    "blood_delta_ms": 3109,
+    "blood_tool_call": {
+      "finished": true,
+      "id": "filecall_0",
+      "input": "{\"command\":\"sleep 3\",\"description\":\"Sleep for timing\"}",
+      "message_created_at": 1798825729,
+      "message_finished_at": 1798825729,
+      "name": "bash",
+      "provider_executed": false,
+      "started_at_ms": 1798825726440
+    },
+    "blood_tool_result": {
+      "content": "no output",
+      "data": "",
+      "finished_at_ms": 1798825729549,
+      "is_error": false,
+      "message_created_at": 1798825729,
+      "metadata": "{\"start_time\":1798825726440,\"end_time\":1798825729549,\"description\":\"Sleep for timing\",\"working_directory\":\"/tmp/crush-session-tool-timing-0toqjd1i/bl/project\"}",
+      "mime_type": "",
+      "name": "bash",
+      "tool_call_id": "filecall_0"
+    },
+    "upstream_delta_ms": 3001,
+    "upstream_tool_call": {
+      "finished": true,
+      "id": "filecall_0",
+      "input": "{\"command\":\"sleep 3\",\"description\":\"Sleep for timing\"}",
+      "message_created_at": 1798825723,
+      "message_finished_at": 1798825726,
+      "name": "bash",
+      "provider_executed": false,
+      "started_at_ms": 1798825723364
+    },
+    "upstream_tool_result": {
+      "content": "no output",
+      "data": "",
+      "finished_at_ms": 1798825726365,
+      "is_error": false,
+      "message_created_at": 1798825726,
+      "metadata": "{\"start_time\":1798825723364,\"end_time\":1798825726365,\"description\":\"Sleep for timing\",\"working_directory\":\"/tmp/crush-session-tool-timing-0toqjd1i/up/project\"}",
+      "mime_type": "",
+      "name": "bash",
+      "tool_call_id": "filecall_0"
+    }
+  },
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

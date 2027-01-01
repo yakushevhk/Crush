@@ -197,12 +197,12 @@ def main():
             "UUIDs and wall-clock timestamps are not compared because the two processes generate them independently.",
             "The nonempty session title is normalized because upstream asynchronous title generation is a separate agent parity gap; token/cost/message-count and nullable checkpoint/channel fields are compared exactly.",
             "Temporary project paths inside tool metadata are normalized to <PROJECT>.",
-            "Tool start/finish milliseconds and finish times are shape-normalized because Blood does not yet transport original event timestamps through TranscriptEvent.",
+            "Tool start/finish milliseconds and finish times are value-normalized because the paired processes execute at independent wall-clock times; their presence, ordering, and structured-part shape are strict.",
         ],
         "blocked_or_failed_gaps": [
             "auto_vacuum=INCREMENTAL is unsupported by Blood's bsqlite engine and remains a measured file-format mismatch.",
             "temp_store=MEMORY and secure_delete=ON runtime pragmas are unsupported by bsqlite; they are not claimed as parity.",
-            "Blood still reads JSONL as authoritative and dual-writes SQLite; upstream service reads, transactions, prompt history, files/read_files, compaction ledger, and exact event-time parts remain open.",
+            "Blood still dual-writes SQLite through transitional journal ownership; upstream service transactions, prompt history, files/read_files, compaction ledger, live mid-run streaming/mutation lifecycle, and rich typed parts remain open.",
         ],
     }
     scoped_keys = [key for key in comparisons if key != "auto_vacuum_exact"]

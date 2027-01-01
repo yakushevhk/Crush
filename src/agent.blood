@@ -9,6 +9,11 @@ pub const MIDTURN_USER_NOTE: str = "<system_reminder>The user sent the following
 @derive(std.Eq, std.Show, std.Json)
 pub struct AssistantMetadata {
     pub tool_calls: Vec<provider.ChatToolCall> = [],
+    /// Execution-start milliseconds parallel to `tool_calls`. This is not
+    /// provider wire data; it is the transient journal transport used to
+    /// write upstream's `started_at_ms` SQL tool-call field after each tool
+    /// actually begins (including permission-reset execution starts).
+    pub tool_call_started_unix_ms: Vec<i64> = [],
     pub prompt_tokens: u64 = 0,
     pub completion_tokens: u64 = 0,
     pub total_tokens: u64 = 0,
@@ -3461,6 +3466,10 @@ priv fn execute_single_tool_call(input: RunInput, call: provider.ChatToolCall, r
     }
     let result = if (try std.json.Value.parse(call.function.arguments)) is .Ok(arguments) {
         let validation_error = validate_tool_arguments(request_specs, call.function.name.clone(), arguments.clone())
+        // Fantasy validates/repairs the provider arguments before dispatch;
+        // only an invocation accepted for execution enters upstream's
+        // start-reporting wrapper. Permission grants emit a second reset
+        // timestamp later.
         if validation_error.is_empty() { dispatch_started_unix_ms = std.time.wall_ns() / 1_000_000 }
         if validation_error.is_empty() && bridge.events is .Some(start_sink) {
             if input.parent_tool_call_id.is_empty() {
@@ -4058,6 +4067,29 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             messages.push(provider.tool_message_with_error(call.id, result.content, result.is_error))
             if result.stop_turn { stop_turn_seen = true }
             result_index += 1u64
+        }
+        if events.len() > 0u64 {
+            let event_index = events.len()
+            while event_index > 0u64 {
+                event_index -= 1u64
+                if events[event_index].role == session.Role.Assistant {
+                    let metadata = std.json.decode<AssistantMetadata>(events[event_index].metadata_json) ?? AssistantMetadata {}
+                    metadata.tool_call_started_unix_ms = []
+                    for meta_call in metadata.tool_calls {
+                        let started_unix_ms = 0i64
+                        let execution_lookup = 0u64
+                        for execution_call in message.tool_calls {
+                            if execution_call.id == meta_call.id && execution_lookup < executions.len() {
+                                started_unix_ms = executions[execution_lookup].result.started_unix_ms
+                            }
+                            execution_lookup += 1u64
+                        }
+                        metadata.tool_call_started_unix_ms.push(started_unix_ms)
+                    }
+                    events[event_index].metadata_json = std.json.encode(metadata)
+                    event_index = 0u64
+                }
+            }
         }
         if bridge_cancel_requested(bridge) {
             return failure("cancelled", steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)

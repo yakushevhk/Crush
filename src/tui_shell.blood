@@ -10838,20 +10838,34 @@ priv fn tui_tool_output_for(messages: Vec<session.Message>, tool_call_id: str) -
 
 
 
+priv fn tui_sql_tool_started_unix_ms(messages: Vec<session.Message>, tool_call_id: str) -> i64 {
+    for msg in messages {
+        if msg.role != session.Role.Assistant || msg.metadata_json.is_empty() { continue }
+        let metadata = std.json.decode<agent.AssistantMetadata>(msg.metadata_json) ?? agent.AssistantMetadata {}
+        let index = 0u64
+        for call in metadata.tool_calls {
+            if call.id == tool_call_id && index < metadata.tool_call_started_unix_ms.len() {
+                return metadata.tool_call_started_unix_ms[index]
+            }
+            index += 1u64
+        }
+    }
+    0
+}
+
 priv fn tui_tool_duration_label(messages: Vec<session.Message>, tool_call_id: str) -> str {
     for msg in messages {
         if msg.role == session.Role.Tool && msg.tool_call_id == tool_call_id {
-            if msg.tool_started_unix_ms > 0 && msg.tool_finished_unix_ms >= msg.tool_started_unix_ms {
-                let elapsed = (msg.tool_finished_unix_ms / 1000i64) - (msg.tool_started_unix_ms / 1000i64)
+            let typed_started_unix_ms = if msg.tool_started_unix_ms > 0 { msg.tool_started_unix_ms } else { tui_sql_tool_started_unix_ms(messages, tool_call_id) }
+            if typed_started_unix_ms > 0 && msg.tool_finished_unix_ms >= typed_started_unix_ms {
+                let elapsed = (msg.tool_finished_unix_ms / 1000i64) - (typed_started_unix_ms / 1000i64)
                 if elapsed >= 2i64 { return format_go_duration_seconds(elapsed.to_u64()) }
             }
             // SQL structured parts intentionally follow upstream's split
             // representation (started_at_ms on the assistant tool call,
-            // finished_at_ms on the tool result), so the transitional Tool
-            // row may not carry both typed endpoints after reopening. Bash
-            // already persists upstream's exact start_time/end_time metadata;
-            // use those endpoints rather than dropping the restored took=
-            // label while precise per-call SQL mutation remains open.
+            // finished_at_ms on the tool result). The lookup above restores
+            // those typed endpoints; bash metadata remains a compatibility
+            // fallback for journals written before typed starts existed.
             if metadata_u64(msg.metadata_json, "start_time") is .Some(started) {
                 if metadata_u64(msg.metadata_json, "end_time") is .Some(finished) {
                     if unix_ms_snapped_elapsed_seconds(started.to_i64(), finished.to_i64()) is .Some(elapsed) {

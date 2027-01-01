@@ -227,6 +227,7 @@ pub fn sql_message_to_legacy(session_id: str, row: SqlMessageRead) -> Message fa
     }
     let root = human_message_root(row)?
     let tool_calls: Vec<provider.ChatToolCall> = []
+    let tool_call_started_unix_ms: Vec<i64> = []
     let cancelled = false
     let turn_end = false
     let hidden = false
@@ -245,6 +246,7 @@ pub fn sql_message_to_legacy(session_id: str, row: SqlMessageRead) -> Message fa
                     arguments: show_json_text(data, "input"),
                 },
             })
+            tool_call_started_unix_ms.push(show_json_u64(data, "started_at_ms").to_i64())
         } else if part_type == "tool_result" {
             message.tool_call_id = show_json_text(data, "tool_call_id")
             message.tool_name = show_json_text(data, "name")
@@ -273,7 +275,7 @@ pub fn sql_message_to_legacy(session_id: str, row: SqlMessageRead) -> Message fa
         }
         message.metadata_json.push("}")
     } else if message.role == Role.Assistant && (tool_calls.len() > 0u64 || cancelled || turn_end) {
-        message.metadata_json = std.json.encode(AssistantPartsMetadata { tool_calls, cancelled, turn_end })
+        message.metadata_json = std.json.encode(AssistantPartsMetadata { tool_calls, tool_call_started_unix_ms, cancelled, turn_end })
     } else if hidden {
         message.metadata_json = r#"{"crush_hidden_user_message":true}"#
     }
@@ -819,6 +821,7 @@ pub fn delete_session_sql(id: str) needs { sql.Db } fails { sql.Error } {
 @derive(std.Json)
 pub struct AssistantPartsMetadata {
     pub tool_calls: Vec<provider.ChatToolCall> = [],
+    pub tool_call_started_unix_ms: Vec<i64> = [],
     pub cancelled: bool = false,
     pub turn_end: bool = false,
 }
@@ -899,8 +902,11 @@ priv fn upstream_parts_with_finish(message: Message, finish_unix: i64) -> str {
     } else if message.role == Role.Assistant {
         if !message.content.is_empty() { push_part(mut out, text_part(message.content), mut first) }
         let metadata = std.json.decode<AssistantPartsMetadata>(message.metadata_json) ?? AssistantPartsMetadata {}
+        let call_index = 0u64
         for call in metadata.tool_calls {
-            push_part(mut out, tool_call_part(call, message.created_unix_ms), mut first)
+            let started_unix_ms = if call_index < metadata.tool_call_started_unix_ms.len() { metadata.tool_call_started_unix_ms[call_index] } else { 0i64 }
+            push_part(mut out, tool_call_part(call, started_unix_ms), mut first)
+            call_index += 1u64
         }
         let reason = if metadata.cancelled { "canceled" } else if metadata.tool_calls.len() > 0u64 { "tool_use" } else { "end_turn" }
         push_part(mut out, finish_part(reason, if finish_unix > 0 { finish_unix } else { unix_seconds(message.created_unix_ms) }), mut first)
