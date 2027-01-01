@@ -4477,6 +4477,97 @@ priv fn wait_job_group_after_interrupt(pid: i64) -> bool needs { std.sys.ProcSys
     wait_detached_job_pid(pid, 3_000u64)
 }
 
+/// Start a detached escalation watchdog for a cancellation. The tool result
+/// must not wait for a stubborn process group: upstream returns on the
+/// already-canceled context while its process runner continues SIGINT/SIGKILL
+/// cleanup independently. A tiny detached helper reproduces that independent
+/// escalation without blocking the agent turn. The numeric pid is generated
+/// internally, never interpolated from user input.
+priv fn spawn_cancel_escalation_watchdog(pid: i64) -> bool needs { std.sys.Fs, std.sys.Process } {
+    if pid <= 0i64 { return false }
+    if std.os.target() is .Windows || std.os.target() is .Wasm { return true }
+    let bash_present = try {
+        std.sys.Fs.exists("/bin/bash")?
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !bash_present { return false }
+    let script = "sleep 2\nkill -KILL -$pid 2>/dev/null || true\n"
+    let cmd: std.sys.Command = std.sys.command("/bin/bash")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, script)
+    std.sys.arg(mut cmd, "crush-cancel-watchdog")
+    let options = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null,
+        stdout: std.sys.Stream.Null,
+        stderr: std.sys.Stream.Null,
+        own_group: true,
+        reset_sigpipe: true,
+        detached: true,
+    }
+    try {
+        let child = std.sys.spawn_io(cmd, options)?
+        let _ = detach_io_child(move child)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+/// Reap detached job leaders whose wrapper state is already terminal or
+/// killed. Detaching intentionally disowns the child handle, but the TUI's
+/// long-lived parent still owns zombie reaping; upstream reaps through its
+/// background command waiter even when the user-visible cancellation returns
+/// immediately. A zero-timeout wait is nonblocking and harmless when another
+/// waiter already reaped the pid.
+pub fn reap_terminal_detached_job_leaders(data_dir: str) -> u64 needs { std.sys.Fs, std.sys.ProcSys, std.sys.Clock } {
+    let root = std.path.join(data_dir, "jobs")
+    if try { !std.sys.Fs.exists(root)? } catch { std.sys.IoError { .. } => true } { return 0u64 }
+    let files: Vec<str> = []
+    let scan_failed = try {
+        walk_files(root, ".", mut files, 0)?
+        false
+    } catch {
+        std.sys.IoError { .. } => true,
+        std.Malformed { .. } => true,
+    }
+    if scan_failed { return 0u64 }
+    let reaped = 0u64
+    for file in files {
+        if !file.ends_with("/meta.json") { continue }
+        let key = try { std.text.strip_suffix(file, "/meta.json")? } catch { std.NotFound { .. } => file.clone() }
+        let dir = std.path.join(root, key)
+        let terminal = (try { std.sys.Fs.exists(std.path.join(dir, "exit_code"))? } catch { std.sys.IoError { .. } => false }) || (try { std.sys.Fs.exists(std.path.join(dir, "killed"))? } catch { std.sys.IoError { .. } => false })
+        if !terminal { continue }
+        let session_root = std.path.parent(dir) ?? ""
+        if session_root.is_empty() { continue }
+        if load_job_meta(session_root, try { std.path.file_name(dir)? } catch { std.NotFound { .. } => dir.clone() }) is .Some(meta) {
+            if wait_detached_job_pid(meta.pid, 0u64) { reaped += 1u64 }
+        }
+    }
+    reaped
+}
+
+/// Signal a canceled job like upstream's cancellation path: interrupt the
+/// process group, arrange independent escalation, and return immediately.
+/// Explicit `job_kill` and timeouts still use the blocking `kill_background_job`
+/// lifecycle because their user-visible result reports termination completion.
+priv fn cancel_background_job_immediate(job_root: str, shell_id: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock } {
+    if shell_id.is_empty() { return false }
+    if load_job_meta(job_root, shell_id) is .Some(meta) {
+        if job_exit_text(job_root, shell_id).is_none() {
+            let _ = mark_job_killed(job_root, shell_id)
+            let signaled = signal_job_group(meta.pid, std.os.SIGINT)
+            let _ = spawn_cancel_escalation_watchdog(meta.pid)
+            return signaled
+        }
+        let _ = reap_detached_job_pid(meta.pid)
+        true
+    } else {
+        false
+    }
+}
+
 /// Terminate the process group of one session-owned background job.
 priv fn job_kill_metadata_json(meta: BackgroundJobMeta) -> str {
     let pairs: Vec<(str, std.json.Value)> = []
@@ -4803,7 +4894,7 @@ priv fn run_shell_managed(input: BackgroundJobStart, run_in_background: bool, au
     while waited < wait_limit_ms {
         if job_exit_text(input.job_root, id).is_some() { break }
         if cancel_file_requested(input.cancel_file) {
-            let _ = kill_background_job(input.job_root, id)
+            let _ = cancel_background_job_immediate(input.job_root, id)
             return err("command cancelled")
         }
         std.sys.Clock.sleep(std.time.millis(100))

@@ -170,6 +170,8 @@ priv struct TuiShellState {
     cancel_armed: bool = false,
     cancel_armed_deadline_ns: u64 = 0,
     cancel_requested: bool = false,
+    cancel_queue_mark_active: bool = false,
+    cancel_queue_mark_ids: Vec<str> = [],
     permission_pending: bool = false,
     permission_selected: u64 = 0,
     permission_diff_scroll: u64 = 0,
@@ -7654,6 +7656,27 @@ priv fn tui_clear_queued_user_prompt_channel(queued_prompts: view std.sync.Share
     })
 }
 
+
+/// Remove only queued prompts accepted at or before a cancellation mark.
+/// Prompts accepted after that mark belong to the next generation and must
+/// survive the canceled turn, matching upstream acceptSeq ordering.
+priv fn tui_remove_marked_queued_user_prompts_channel(queued_prompts: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, drop_ids: Vec<str>) {
+    std.sync.Shared.with_mutex<Vec<agent_events.QueuedUserPrompt>, ()>(queued_prompts, |mut entries: Vec<agent_events.QueuedUserPrompt>| -> () {
+        for drop_id in drop_ids {
+            let remove_index = entries.len()
+            for i in 0u64..entries.len() {
+                if entries[i].queue_id == drop_id {
+                    remove_index = i
+                    break
+                }
+            }
+            if remove_index < entries.len() {
+                let _ = entries.remove(remove_index) ?? agent_events.QueuedUserPrompt {}
+            }
+        }
+    })
+}
+
 /// Atomically remove one not-yet-consumed prompt while preserving the order
 /// of the rest. The boolean tells the end-of-turn fallback whether the agent
 /// had already consumed this entry; starting it again after a false result
@@ -8859,12 +8882,30 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 for report in persisted_dropped_reports {
                     push_job_report_card_lines(mut state.lines, ParsedJobReport { label: report.label.clone(), output: report.output.clone(), failed: report.failed })
                 }
-                tui_clear_queued_user_prompt_channel(queued_prompts)
-                state.queued_prompts = []
-                state.queued_prompt_ids = []
+                if state.cancel_queue_mark_active {
+                    tui_remove_marked_queued_user_prompts_channel(queued_prompts, state.cancel_queue_mark_ids.clone())
+                    let surviving_prompts: Vec<str> = []
+                    let surviving_ids: Vec<str> = []
+                    for i in 0u64..state.queued_prompts.len() {
+                        let queue_id = if i < state.queued_prompt_ids.len() { state.queued_prompt_ids[i].clone() } else { "" }
+                        if !state.cancel_queue_mark_ids.contains(queue_id) {
+                            surviving_prompts.push(state.queued_prompts[i].clone())
+                            surviving_ids.push(queue_id)
+                        }
+                    }
+                    state.queued_prompts = surviving_prompts
+                    state.queued_prompt_ids = surviving_ids
+                } else {
+                    tui_clear_queued_user_prompt_channel(queued_prompts)
+                    state.queued_prompts = []
+                    state.queued_prompt_ids = []
+                }
+                state.cancel_queue_mark_active = false
+                state.cancel_queue_mark_ids = []
                 state.queue_expanded = false
                 state.pending_job_reports = []
-            } else if state.queued_prompts.len() > 0u64 {
+            }
+            if state.queued_prompts.len() > 0u64 {
                 let next = state.queued_prompts.remove(0) ?? ""
                 let next_queue_id = if state.queued_prompt_ids.len() > 0u64 { state.queued_prompt_ids.remove(0) ?? "" } else { "" }
                 let (still_pending, queued_entry) = tui_remove_queued_user_prompt_channel(queued_prompts, next_queue_id)
@@ -10732,7 +10773,7 @@ priv fn completed_background_job_keys(data_dir: str) -> Vec<str> needs { std.sys
 /// Upstream uses an in-process completion callback; polling is the smallest
 /// truthful bridge for the detached wrapper lifecycle. The initial snapshot
 /// prevents completed historical jobs from being reported again on startup.
-priv fn tui_job_report_watcher(data_dir: str, control: std.sync.Channel<bool>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Fs, std.sys.Clock, terminal.TermWakeSys } {
+priv fn tui_job_report_watcher(data_dir: str, control: std.sync.Channel<bool>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Fs, std.sys.ProcSys, std.sys.Clock, terminal.TermWakeSys } {
     let out_sink = inbox.sink()
     defer std.sync.Sink.release<TuiShellMsg>(move out_sink)
     let known = completed_background_job_keys(data_dir)
@@ -10746,6 +10787,7 @@ priv fn tui_job_report_watcher(data_dir: str, control: std.sync.Channel<bool>, i
         }
         if stopped { break }
         std.sys.Clock.sleep(std.time.millis(100))
+        let _ = tools.reap_terminal_detached_job_leaders(data_dir)
         for key in completed_background_job_keys(data_dir) {
             if known.contains(key) { continue }
             known.push(key.clone())
@@ -12829,6 +12871,45 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
             if !state.chat_focused && tui_history_escape(mut state) {
                 return .Redraw
             }
+            // A second Escape while cancellation is armed is the cancel
+            // itself. It takes precedence over clearing entries that were
+            // queued after the first press, exactly as upstream's isCanceling
+            // branch does before its ServerQueued branch.
+            if state.agent_enabled && state.cancel_armed && (state.agent_busy || state.cancel_armed) {
+                state.cancel_armed = false
+                state.cancel_armed_deadline_ns = 0u64
+                state.cancel_requested = true
+                if (try std.sys.write_text(state.cancel_file, "cancel\n")).is_err() {
+                    state.status = "cancel request failed"
+                } else {
+                    state.cancel_queue_mark_active = true
+                    state.cancel_queue_mark_ids = state.queued_prompt_ids.clone()
+                    // Upstream Cancel clears entries that were already queued
+                    // when the request arrives. Later generations survive via
+                    // the high-water snapshot; removing the covered rows here
+                    // also makes the queue pill disappear immediately rather
+                    // than waiting for tool-cancellation completion.
+                    tui_remove_marked_queued_user_prompts_channel(queued_prompts, state.cancel_queue_mark_ids.clone())
+                    let surviving_prompts: Vec<str> = []
+                    let surviving_ids: Vec<str> = []
+                    for i in 0u64..state.queued_prompts.len() {
+                        let queue_id = if i < state.queued_prompt_ids.len() { state.queued_prompt_ids[i].clone() } else { "" }
+                        if !state.cancel_queue_mark_ids.contains(queue_id) {
+                            surviving_prompts.push(state.queued_prompts[i].clone())
+                            surviving_ids.push(queue_id)
+                        }
+                    }
+                    state.queued_prompts = surviving_prompts
+                    state.queued_prompt_ids = surviving_ids
+                    state.queue_expanded = false
+                    if state.permission_pending {
+                        let _ = tui_send_permission_answer(mut state, "n", answer_sink, decision_sink)
+                        state.permission_pending = false
+                    }
+                    state.status = "cancelling child agent"
+                }
+                return .Redraw
+            }
             if state.agent_enabled && (state.queued_prompts.len() > 0u64 || state.pending_job_reports.len() > 0u64) {
                 tui_clear_queued_user_prompt_channel(queued_prompts)
                 state.queued_prompts = []
@@ -12840,25 +12921,10 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 tui_render_dropped_job_reports(mut state, dropped_reports)
                 return .Redraw
             }
-            if state.agent_enabled && (state.agent_busy || state.cancel_armed) {
-                if state.cancel_armed {
-                    state.cancel_armed = false
-                    state.cancel_armed_deadline_ns = 0u64
-                    state.cancel_requested = true
-                    if (try std.sys.write_text(state.cancel_file, "cancel\n")).is_err() {
-                        state.status = "cancel request failed"
-                    } else {
-                        if state.permission_pending {
-                            let _ = tui_send_permission_answer(mut state, "n", answer_sink, decision_sink)
-                            state.permission_pending = false
-                        }
-                        state.status = "cancelling child agent"
-                    }
-                } else {
-                    state.cancel_armed = true
-                    state.cancel_armed_deadline_ns = std.time.wall_ns().to_u64() + 2_000_000_000u64
-                    state.status = "press esc again to cancel"
-                }
+            if state.agent_enabled && state.agent_busy {
+                state.cancel_armed = true
+                state.cancel_armed_deadline_ns = std.time.wall_ns().to_u64() + 2_000_000_000u64
+                state.status = "press esc again to cancel"
                 return .Redraw
             }
         }
@@ -13108,7 +13174,6 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
             state.transcript_scrollbar_seen = false
             state.chat_focused = false
             state.stream_open = false
-            state.cancel_armed = false
             if prompt == "/compact" && state.agent_enabled && !state.agent_busy {
                 state.compact_dialog_open = true
                 state.compact_instructions = ""
@@ -13712,12 +13777,21 @@ test "double escape arms then requests child cancellation" {
         assert first is .Redraw
         assert state.cancel_armed
         assert state.status == "press esc again to cancel"
-        let queued_prompts = std.sync.Shared.new_mutex<Vec<agent_events.QueuedUserPrompt>>([])
-        defer std.sync.Shared.release_mutex<Vec<agent_events.QueuedUserPrompt>>(move queued_prompts)
+        let _ = state.input.insert("before cancel")
+        let enter = tui_shell_event(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink, anim_sink, queued_prompts)
+        assert enter is .Redraw
+        assert state.cancel_armed
+        assert state.queued_prompts.len() == 1u64
+        assert state.queued_prompt_ids.len() == 1u64
         let second = tui_shell_event(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, "", job_sink, answer_sink, decision_sink, anim_sink, queued_prompts)
         assert second is .Redraw
         assert !state.cancel_armed
         assert state.cancel_requested
+        assert state.cancel_queue_mark_active
+        assert state.cancel_queue_mark_ids.len() == 1u64
+        assert state.cancel_queue_mark_ids[0] == "q1"
+        assert state.queued_prompts.len() == 0u64
+        assert state.queued_prompt_ids.len() == 0u64
         assert state.status == "cancelling child agent"
         assert std.sys.Fs.read_text_os(std.path.OsPath.from_str(path))? == "cancel\n"
     }
@@ -14494,6 +14568,16 @@ test "queued prompt mutex queue preserves order and removes fallback selection" 
     assert drained[0].prompt == "first"
     assert drained[1].queue_id == "q3"
     assert drained[1].prompt == "third"
+    assert tui_send_queued_user_prompt(queued_prompts, "q5", "before cancel")
+    assert tui_send_queued_user_prompt(queued_prompts, "q6", "at cancel mark")
+    assert tui_send_queued_user_prompt(queued_prompts, "q7", "after cancel")
+    tui_remove_marked_queued_user_prompts_channel(queued_prompts, ["q5", "q6"])
+    let surviving = std.sync.Shared.with_mutex<Vec<agent_events.QueuedUserPrompt>, Vec<agent_events.QueuedUserPrompt>>(queued_prompts, |mut entries: Vec<agent_events.QueuedUserPrompt>| -> Vec<agent_events.QueuedUserPrompt> {
+        std.mem.take(mut entries)
+    })
+    assert surviving.len() == 1u64
+    assert surviving[0].queue_id == "q7"
+    assert surviving[0].prompt == "after cancel"
 }
 
 test "editor ctrl h and ctrl d edit ranges" {
