@@ -324,7 +324,7 @@ priv fn settle_cancelled_live_turn(input: view RunInput, fallback: session.Messa
 /// upstream never fires OnToolCall for that abnormal finish; durable state
 /// keeps only the input-start shape, marks it finished during settlement, and
 /// adds the synthetic abandoned-call reply instead of executing the tool.
-priv fn settle_abnormal_finish_live_turn(input: view RunInput, fallback: session.Message, finish_reason: str, usage: LiveSettlementUsage) -> Vec<TranscriptEvent> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+priv fn settle_abnormal_finish_live_turn(input: view RunInput, fallback: session.Message, finish_reason: str, tool_result_content: str, usage: LiveSettlementUsage) -> Vec<TranscriptEvent> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let events: Vec<TranscriptEvent> = []
     if !live_sql_enabled(input) || fallback.id.is_empty() { return events }
     let current = live_current_assistant(input, fallback)
@@ -354,7 +354,7 @@ priv fn settle_abnormal_finish_live_turn(input: view RunInput, fallback: session
         metadata_json: current.metadata_json.clone(),
     })
     for call in metadata.tool_calls {
-        if (try session.make_message(input.session_id, session.Role.Tool, "the turn ended before the model finished writing this tool call, so the call was never run; retry the call if the result is still needed")) is .Ok(tool_message) {
+        if (try session.make_message(input.session_id, session.Role.Tool, tool_result_content)) is .Ok(tool_message) {
             tool_message.tool_call_id = call.id.clone()
             tool_message.tool_name = call.function.name.clone()
             tool_message.tool_is_error = true
@@ -4253,13 +4253,20 @@ pub fn run_coder(mut input: RunInput, move history: Vec<provider.ChatMessage>, m
         }
         let message = response.choices[0].message.clone()
         let finish_reason = upstream_finish_reason(selection, response.choices[0].finish_reason)
-        if finish_reason == "error" || finish_reason == "unknown" {
-            let settlement_events = settle_abnormal_finish_live_turn(input, live_assistant, finish_reason, LiveSettlementUsage { prompt_tokens: response_prompt_tokens, completion_tokens: response_completion_tokens, total_tokens: response_total_tokens, cost: response_cost })
+        if finish_reason == "error" || finish_reason == "unknown" || finish_reason == "length" {
+            let sql_finish_reason = if finish_reason == "length" { "max_tokens" } else { finish_reason.clone() }
+            let settlement_content = if finish_reason == "length" {
+                "the model ran out of output tokens before it finished writing this tool call, so the call was never run; retry with smaller arguments, splitting the work across several calls if that helps"
+            } else {
+                "the turn ended before the model finished writing this tool call, so the call was never run; retry the call if the result is still needed"
+            }
+            let settlement_events = settle_abnormal_finish_live_turn(input, live_assistant, sql_finish_reason, settlement_content, LiveSettlementUsage { prompt_tokens: response_prompt_tokens, completion_tokens: response_completion_tokens, total_tokens: response_total_tokens, cost: response_cost })
             for settlement_event in settlement_events {
                 events.push(settlement_event.clone())
             }
             let abnormal_text = if message.content is .Some(content) { content.clone() } else { "" }
             let stopped = success(abnormal_text, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens, streamed_output)
+            stopped.truncated = finish_reason == "length"
             stopped.final_messages = messages.clone()
             stopped.last_assistant_text = abnormal_text.clone()
             return stopped

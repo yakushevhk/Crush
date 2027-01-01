@@ -24,6 +24,7 @@ def sha256(path):
 class ErrorFinishHandler(BaseHTTPRequestHandler):
     errors = []
     chat_payloads = []
+    finish_name = "insufficient_system_resource"
 
     def log_message(self, *args):
         pass
@@ -60,7 +61,7 @@ class ErrorFinishHandler(BaseHTTPRequestHandler):
             self.wfile.write(base.sse_chunk({"tool_calls": [piece]}).encode())
             self.wfile.flush()
             time.sleep(0.65)
-            self.wfile.write(base.sse_chunk({}, "insufficient_system_resource", usage={"prompt_tokens": 4, "completion_tokens": 5, "total_tokens": 9}).encode())
+            self.wfile.write(base.sse_chunk({}, type(self).finish_name, usage={"prompt_tokens": 4, "completion_tokens": 5, "total_tokens": 9}).encode())
             self.wfile.flush()
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()
@@ -100,7 +101,7 @@ def unfinished_input_state(rows):
     return False
 
 
-def error_settled_state(rows):
+def abnormal_settled_state(rows, finish_reason, result_text):
     saw_error_finish = False
     saw_finished_call = False
     saw_abandoned_result = False
@@ -109,14 +110,14 @@ def error_settled_state(rows):
         if role == "assistant":
             for part in parsed:
                 data = part.get("data", {})
-                if part.get("type") == "finish" and data.get("reason") == "error":
+                if part.get("type") == "finish" and data.get("reason") == finish_reason:
                     saw_error_finish = True
                 if part.get("type") == "tool_call" and data.get("id") == "errorfinish_0" and data.get("finished") is True:
                     saw_finished_call = True
         elif role == "tool":
             for part in parsed:
                 data = part.get("data", {})
-                if part.get("type") == "tool_result" and data.get("tool_call_id") == "errorfinish_0" and data.get("is_error") is True and "never run" in data.get("content", ""):
+                if part.get("type") == "tool_result" and data.get("tool_call_id") == "errorfinish_0" and data.get("is_error") is True and data.get("content", "") == result_text:
                     saw_abandoned_result = True
     return saw_error_finish and saw_finished_call and saw_abandoned_result
 
@@ -162,8 +163,18 @@ def main():
     server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    upstream = observe(upstream_bin, root / "upstream", server.server_port)
-    blood = observe(blood_bin, root / "blood", server.server_port)
+    cases = [
+        ("provider-error", "insufficient_system_resource", "error", "the turn ended before the model finished writing this tool call, so the call was never run; retry the call if the result is still needed"),
+        ("unknown-finish", "error", "unknown", "the turn ended before the model finished writing this tool call, so the call was never run; retry the call if the result is still needed"),
+        ("length-finish", "length", "max_tokens", "the model ran out of output tokens before it finished writing this tool call, so the call was never run; retry with smaller arguments, splitting the work across several calls if that helps"),
+    ]
+    results = {}
+    for key, raw_finish, _sql_finish, _result_text in cases:
+        ErrorFinishHandler.finish_name = raw_finish
+        results[key] = {
+            "upstream": observe(upstream_bin, root / key / "upstream", server.server_port),
+            "blood": observe(blood_bin, root / key / "blood", server.server_port),
+        }
     server.shutdown()
     server.server_close()
     thread.join(3)
@@ -172,13 +183,16 @@ def main():
     def check(name, ok, detail=None):
         comparisons.append({"name": name, "pass": bool(ok), "detail": detail})
 
-    for side, item in (("upstream", upstream), ("blood", blood)):
-        check(f"{side} unfinished streamed input state persisted before error finish", item["unfinished_ok"])
-        check(f"{side} final SQL has provider-error settlement", error_settled_state(item["final_rows"]))
-        check(f"{side} stderr empty", not item["stderr"], item["stderr"][-500:])
-    check("upstream and blood exit statuses match", upstream["proc"].returncode == blood["proc"].returncode, {"upstream": upstream["proc"].returncode, "blood": blood["proc"].returncode})
-    check("upstream and blood stdout match", upstream["stdout"] == blood["stdout"], {"upstream": upstream["stdout"], "blood": blood["stdout"]})
-    check("upstream and blood final normalized SQL rows exactly match", upstream["final_normalized"] == blood["final_normalized"], {"upstream": upstream["final_normalized"], "blood": blood["final_normalized"]})
+    for key, _raw_finish, sql_finish, result_text in cases:
+        upstream = results[key]["upstream"]
+        blood = results[key]["blood"]
+        for side, item in (("upstream", upstream), ("blood", blood)):
+            check(f"{key} {side} unfinished streamed input state persisted before abnormal finish", item["unfinished_ok"])
+            check(f"{key} {side} final SQL has abnormal-finish settlement", abnormal_settled_state(item["final_rows"], sql_finish, result_text))
+            check(f"{key} {side} stderr empty", not item["stderr"], item["stderr"][-500:])
+        check(f"{key} upstream and blood exit statuses match", upstream["proc"].returncode == blood["proc"].returncode, {"upstream": upstream["proc"].returncode, "blood": blood["proc"].returncode})
+        check(f"{key} upstream and blood stdout match", upstream["stdout"] == blood["stdout"], {"upstream": upstream["stdout"], "blood": blood["stdout"]})
+        check(f"{key} upstream and blood final normalized SQL rows exactly match", upstream["final_normalized"] == blood["final_normalized"], {"upstream": upstream["final_normalized"], "blood": blood["final_normalized"]})
     check("mock server errors empty", not ErrorFinishHandler.errors, ErrorFinishHandler.errors)
 
     artifact = {
@@ -187,8 +201,13 @@ def main():
         "comparisons": comparisons,
         "passed": sum(1 for item in comparisons if item["pass"]),
         "total": len(comparisons),
-        "upstream": {key: upstream[key] for key in ("unfinished_rows", "final_normalized", "stdout")},
-        "blood": {key: blood[key] for key in ("unfinished_rows", "final_normalized", "stdout")},
+        "cases": {
+            key: {
+                side: {field: results[key][side][field] for field in ("unfinished_rows", "final_normalized", "stdout")}
+                for side in ("upstream", "blood")
+            }
+            for key, _raw, _finish, _text in cases
+        },
     }
     out = pathlib.Path("docs/ux/session-sqlite-error-finish-settlement-proof-2027-01-01.json")
     out.write_text(json.dumps(artifact, indent=2, sort_keys=True) + "\n")

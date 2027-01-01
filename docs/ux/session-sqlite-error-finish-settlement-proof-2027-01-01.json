@@ -1,147 +1,712 @@
 {
-  "blood": {
-    "final_normalized": [
-      {
-        "finished_at": null,
-        "is_summary_message": 0,
-        "model": "",
-        "model_name": null,
-        "parts": [
+  "blood_binary_sha256": "5b80807bd3c749e2cddf81c0409f480da4615ebc843b62381874736ff83e59d8",
+  "cases": {
+    "length-finish": {
+      "blood": {
+        "final_normalized": [
           {
-            "data": {
-              "text": "errorsql"
-            },
-            "type": "text"
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
           },
           {
-            "data": {
-              "reason": "stop",
-              "time": 0
-            },
-            "type": "finish"
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "he"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "finished": true,
+                  "id": "errorfinish_0",
+                  "input": "",
+                  "name": "view",
+                  "provider_executed": false
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "reason": "max_tokens",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "the model ran out of output tokens before it finished writing this tool call, so the call was never run; retry with smaller arguments, splitting the work across several calls if that helps",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "view",
+                  "tool_call_id": "errorfinish_0"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
           }
         ],
-        "provider": null,
-        "role": "user"
+        "stdout": "he\n",
+        "unfinished_rows": [
+          [
+            "user",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"errorsql\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+            "",
+            null,
+            null,
+            0,
+            null
+          ],
+          [
+            "assistant",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"he\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"errorfinish_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
+            "synthetic-model",
+            "synthetic-model",
+            "local",
+            0,
+            null
+          ]
+        ]
       },
-      {
-        "finished_at": "<TIME>",
-        "is_summary_message": 0,
-        "model": "synthetic-model",
-        "model_name": "synthetic-model",
-        "parts": [
+      "upstream": {
+        "final_normalized": [
           {
-            "data": {
-              "text": "he"
-            },
-            "type": "text"
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
           },
           {
-            "data": {
-              "finished": true,
-              "id": "errorfinish_0",
-              "input": "",
-              "name": "view",
-              "provider_executed": false
-            },
-            "type": "tool_call"
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "he"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "finished": true,
+                  "id": "errorfinish_0",
+                  "input": "",
+                  "name": "view",
+                  "provider_executed": false
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "reason": "max_tokens",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
           },
           {
-            "data": {
-              "details": "The provider ended this response before it was complete (finish_reason=error). Try again, or use a different model.",
-              "message": "Provider stopped the response",
-              "reason": "error",
-              "time": "<TIME>"
-            },
-            "type": "finish"
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "the model ran out of output tokens before it finished writing this tool call, so the call was never run; retry with smaller arguments, splitting the work across several calls if that helps",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "view",
+                  "tool_call_id": "errorfinish_0"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
           }
         ],
-        "provider": "local",
-        "role": "assistant"
-      },
-      {
-        "finished_at": null,
-        "is_summary_message": 0,
-        "model": "",
-        "model_name": null,
-        "parts": [
-          {
-            "data": {
-              "content": "the turn ended before the model finished writing this tool call, so the call was never run; retry the call if the result is still needed",
-              "data": "",
-              "finished_at_ms": "<TIME_MS>",
-              "is_error": true,
-              "metadata": "",
-              "mime_type": "",
-              "name": "view",
-              "tool_call_id": "errorfinish_0"
-            },
-            "type": "tool_result"
-          },
-          {
-            "data": {
-              "reason": "stop",
-              "time": 0
-            },
-            "type": "finish"
-          }
-        ],
-        "provider": null,
-        "role": "tool"
+        "stdout": "he\n",
+        "unfinished_rows": [
+          [
+            "user",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"errorsql\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+            "",
+            null,
+            null,
+            0,
+            null
+          ],
+          [
+            "assistant",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"he\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"errorfinish_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
+            "synthetic-model",
+            "synthetic-model",
+            "local",
+            0,
+            null
+          ]
+        ]
       }
-    ],
-    "stdout": "he\n",
-    "unfinished_rows": [
-      [
-        "user",
-        "[{\"type\":\"text\",\"data\":{\"text\":\"errorsql\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
-        "",
-        null,
-        null,
-        0,
-        null
-      ],
-      [
-        "assistant",
-        "[{\"type\":\"text\",\"data\":{\"text\":\"he\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"errorfinish_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
-        "synthetic-model",
-        "synthetic-model",
-        "local",
-        0,
-        null
-      ]
-    ]
+    },
+    "provider-error": {
+      "blood": {
+        "final_normalized": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "he"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "finished": true,
+                  "id": "errorfinish_0",
+                  "input": "",
+                  "name": "view",
+                  "provider_executed": false
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "details": "The provider ended this response before it was complete (finish_reason=error). Try again, or use a different model.",
+                  "message": "Provider stopped the response",
+                  "reason": "error",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "the turn ended before the model finished writing this tool call, so the call was never run; retry the call if the result is still needed",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "view",
+                  "tool_call_id": "errorfinish_0"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ],
+        "stdout": "he\n",
+        "unfinished_rows": [
+          [
+            "user",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"errorsql\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+            "",
+            null,
+            null,
+            0,
+            null
+          ],
+          [
+            "assistant",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"he\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"errorfinish_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
+            "synthetic-model",
+            "synthetic-model",
+            "local",
+            0,
+            null
+          ]
+        ]
+      },
+      "upstream": {
+        "final_normalized": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "he"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "finished": true,
+                  "id": "errorfinish_0",
+                  "input": "",
+                  "name": "view",
+                  "provider_executed": false
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "details": "The provider ended this response before it was complete (finish_reason=error). Try again, or use a different model.",
+                  "message": "Provider stopped the response",
+                  "reason": "error",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "the turn ended before the model finished writing this tool call, so the call was never run; retry the call if the result is still needed",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "view",
+                  "tool_call_id": "errorfinish_0"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ],
+        "stdout": "he\n",
+        "unfinished_rows": [
+          [
+            "user",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"errorsql\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+            "",
+            null,
+            null,
+            0,
+            null
+          ],
+          [
+            "assistant",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"he\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"errorfinish_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
+            "synthetic-model",
+            "synthetic-model",
+            "local",
+            0,
+            null
+          ]
+        ]
+      }
+    },
+    "unknown-finish": {
+      "blood": {
+        "final_normalized": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "he"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "finished": true,
+                  "id": "errorfinish_0",
+                  "input": "",
+                  "name": "view",
+                  "provider_executed": false
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "reason": "unknown",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "the turn ended before the model finished writing this tool call, so the call was never run; retry the call if the result is still needed",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "view",
+                  "tool_call_id": "errorfinish_0"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ],
+        "stdout": "he\n",
+        "unfinished_rows": [
+          [
+            "user",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"errorsql\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+            "",
+            null,
+            null,
+            0,
+            null
+          ],
+          [
+            "assistant",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"he\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"errorfinish_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
+            "synthetic-model",
+            "synthetic-model",
+            "local",
+            0,
+            null
+          ]
+        ]
+      },
+      "upstream": {
+        "final_normalized": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "he"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "finished": true,
+                  "id": "errorfinish_0",
+                  "input": "",
+                  "name": "view",
+                  "provider_executed": false
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "reason": "unknown",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "the turn ended before the model finished writing this tool call, so the call was never run; retry the call if the result is still needed",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "view",
+                  "tool_call_id": "errorfinish_0"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ],
+        "stdout": "he\n",
+        "unfinished_rows": [
+          [
+            "user",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"errorsql\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+            "",
+            null,
+            null,
+            0,
+            null
+          ],
+          [
+            "assistant",
+            "[{\"type\":\"text\",\"data\":{\"text\":\"he\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"errorfinish_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
+            "synthetic-model",
+            "synthetic-model",
+            "local",
+            0,
+            null
+          ]
+        ]
+      }
+    }
   },
-  "blood_binary_sha256": "66eb078f73fdd3fd5a99f4cc544bc64024974bec10a40ad95d2e592f0ff33947",
   "comparisons": [
     {
       "detail": null,
-      "name": "upstream unfinished streamed input state persisted before error finish",
+      "name": "provider-error upstream unfinished streamed input state persisted before abnormal finish",
       "pass": true
     },
     {
       "detail": null,
-      "name": "upstream final SQL has provider-error settlement",
+      "name": "provider-error upstream final SQL has abnormal-finish settlement",
       "pass": true
     },
     {
       "detail": "",
-      "name": "upstream stderr empty",
+      "name": "provider-error upstream stderr empty",
       "pass": true
     },
     {
       "detail": null,
-      "name": "blood unfinished streamed input state persisted before error finish",
+      "name": "provider-error blood unfinished streamed input state persisted before abnormal finish",
       "pass": true
     },
     {
       "detail": null,
-      "name": "blood final SQL has provider-error settlement",
+      "name": "provider-error blood final SQL has abnormal-finish settlement",
       "pass": true
     },
     {
       "detail": "",
-      "name": "blood stderr empty",
+      "name": "provider-error blood stderr empty",
       "pass": true
     },
     {
@@ -149,7 +714,7 @@
         "blood": 0,
         "upstream": 0
       },
-      "name": "upstream and blood exit statuses match",
+      "name": "provider-error upstream and blood exit statuses match",
       "pass": true
     },
     {
@@ -157,7 +722,7 @@
         "blood": "he\n",
         "upstream": "he\n"
       },
-      "name": "upstream and blood stdout match",
+      "name": "provider-error upstream and blood stdout match",
       "pass": true
     },
     {
@@ -343,7 +908,463 @@
           }
         ]
       },
-      "name": "upstream and blood final normalized SQL rows exactly match",
+      "name": "provider-error upstream and blood final normalized SQL rows exactly match",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "unknown-finish upstream unfinished streamed input state persisted before abnormal finish",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "unknown-finish upstream final SQL has abnormal-finish settlement",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "unknown-finish upstream stderr empty",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "unknown-finish blood unfinished streamed input state persisted before abnormal finish",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "unknown-finish blood final SQL has abnormal-finish settlement",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "unknown-finish blood stderr empty",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": 0,
+        "upstream": 0
+      },
+      "name": "unknown-finish upstream and blood exit statuses match",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": "he\n",
+        "upstream": "he\n"
+      },
+      "name": "unknown-finish upstream and blood stdout match",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "he"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "finished": true,
+                  "id": "errorfinish_0",
+                  "input": "",
+                  "name": "view",
+                  "provider_executed": false
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "reason": "unknown",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "the turn ended before the model finished writing this tool call, so the call was never run; retry the call if the result is still needed",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "view",
+                  "tool_call_id": "errorfinish_0"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ],
+        "upstream": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "he"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "finished": true,
+                  "id": "errorfinish_0",
+                  "input": "",
+                  "name": "view",
+                  "provider_executed": false
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "reason": "unknown",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "the turn ended before the model finished writing this tool call, so the call was never run; retry the call if the result is still needed",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "view",
+                  "tool_call_id": "errorfinish_0"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ]
+      },
+      "name": "unknown-finish upstream and blood final normalized SQL rows exactly match",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "length-finish upstream unfinished streamed input state persisted before abnormal finish",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "length-finish upstream final SQL has abnormal-finish settlement",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "length-finish upstream stderr empty",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "length-finish blood unfinished streamed input state persisted before abnormal finish",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "length-finish blood final SQL has abnormal-finish settlement",
+      "pass": true
+    },
+    {
+      "detail": "",
+      "name": "length-finish blood stderr empty",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": 0,
+        "upstream": 0
+      },
+      "name": "length-finish upstream and blood exit statuses match",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": "he\n",
+        "upstream": "he\n"
+      },
+      "name": "length-finish upstream and blood stdout match",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "he"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "finished": true,
+                  "id": "errorfinish_0",
+                  "input": "",
+                  "name": "view",
+                  "provider_executed": false
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "reason": "max_tokens",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "the model ran out of output tokens before it finished writing this tool call, so the call was never run; retry with smaller arguments, splitting the work across several calls if that helps",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "view",
+                  "tool_call_id": "errorfinish_0"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ],
+        "upstream": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "errorsql"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "he"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "finished": true,
+                  "id": "errorfinish_0",
+                  "input": "",
+                  "name": "view",
+                  "provider_executed": false
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "reason": "max_tokens",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "the model ran out of output tokens before it finished writing this tool call, so the call was never run; retry with smaller arguments, splitting the work across several calls if that helps",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": true,
+                  "metadata": "",
+                  "mime_type": "",
+                  "name": "view",
+                  "tool_call_id": "errorfinish_0"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          }
+        ]
+      },
+      "name": "length-finish upstream and blood final normalized SQL rows exactly match",
       "pass": true
     },
     {
@@ -352,120 +1373,7 @@
       "pass": true
     }
   ],
-  "passed": 10,
-  "total": 10,
-  "upstream": {
-    "final_normalized": [
-      {
-        "finished_at": null,
-        "is_summary_message": 0,
-        "model": "",
-        "model_name": null,
-        "parts": [
-          {
-            "data": {
-              "text": "errorsql"
-            },
-            "type": "text"
-          },
-          {
-            "data": {
-              "reason": "stop",
-              "time": 0
-            },
-            "type": "finish"
-          }
-        ],
-        "provider": null,
-        "role": "user"
-      },
-      {
-        "finished_at": "<TIME>",
-        "is_summary_message": 0,
-        "model": "synthetic-model",
-        "model_name": "synthetic-model",
-        "parts": [
-          {
-            "data": {
-              "text": "he"
-            },
-            "type": "text"
-          },
-          {
-            "data": {
-              "finished": true,
-              "id": "errorfinish_0",
-              "input": "",
-              "name": "view",
-              "provider_executed": false
-            },
-            "type": "tool_call"
-          },
-          {
-            "data": {
-              "details": "The provider ended this response before it was complete (finish_reason=error). Try again, or use a different model.",
-              "message": "Provider stopped the response",
-              "reason": "error",
-              "time": "<TIME>"
-            },
-            "type": "finish"
-          }
-        ],
-        "provider": "local",
-        "role": "assistant"
-      },
-      {
-        "finished_at": null,
-        "is_summary_message": 0,
-        "model": "",
-        "model_name": null,
-        "parts": [
-          {
-            "data": {
-              "content": "the turn ended before the model finished writing this tool call, so the call was never run; retry the call if the result is still needed",
-              "data": "",
-              "finished_at_ms": "<TIME_MS>",
-              "is_error": true,
-              "metadata": "",
-              "mime_type": "",
-              "name": "view",
-              "tool_call_id": "errorfinish_0"
-            },
-            "type": "tool_result"
-          },
-          {
-            "data": {
-              "reason": "stop",
-              "time": 0
-            },
-            "type": "finish"
-          }
-        ],
-        "provider": null,
-        "role": "tool"
-      }
-    ],
-    "stdout": "he\n",
-    "unfinished_rows": [
-      [
-        "user",
-        "[{\"type\":\"text\",\"data\":{\"text\":\"errorsql\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
-        "",
-        null,
-        null,
-        0,
-        null
-      ],
-      [
-        "assistant",
-        "[{\"type\":\"text\",\"data\":{\"text\":\"he\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"errorfinish_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
-        "synthetic-model",
-        "synthetic-model",
-        "local",
-        0,
-        null
-      ]
-    ]
-  },
+  "passed": 28,
+  "total": 28,
   "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
 }
