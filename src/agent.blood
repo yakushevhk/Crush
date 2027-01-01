@@ -2903,8 +2903,12 @@ priv fn permission_execution_started_unix_ms(dispatch_started_unix_ms: i64, outc
 }
 
 priv fn emit_permission_execution_reset(bridge: view agent_events.AgentBridge, parent_tool_call_id: str, id: str, started_unix_ms: i64) {
-    if parent_tool_call_id.is_empty() && started_unix_ms > 0 && bridge.events is .Some(sink) {
-        let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolExecutionStart { id: id.clone(), started_unix_ms })
+    if started_unix_ms > 0 && bridge.events is .Some(sink) {
+        if parent_tool_call_id.is_empty() {
+            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolExecutionStart { id: id.clone(), started_unix_ms })
+        } else {
+            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .NestedToolExecutionStart { parent_id: parent_tool_call_id.clone(), id: id.clone(), started_unix_ms })
+        }
     }
 }
 
@@ -3034,8 +3038,12 @@ priv fn execute_single_tool_call(input: RunInput, call: provider.ChatToolCall, r
     let result = if (try std.json.Value.parse(call.function.arguments)) is .Ok(arguments) {
         let validation_error = validate_tool_arguments(request_specs, call.function.name.clone(), arguments.clone())
         if validation_error.is_empty() { dispatch_started_unix_ms = std.time.wall_ns() / 1_000_000 }
-        if validation_error.is_empty() && input.parent_tool_call_id.is_empty() && bridge.events is .Some(start_sink) {
-            let _ = std.sync.Sink.send<agent_events.AgentEvent>(start_sink, .ToolExecutionStart { id: call.id.clone(), started_unix_ms: dispatch_started_unix_ms })
+        if validation_error.is_empty() && bridge.events is .Some(start_sink) {
+            if input.parent_tool_call_id.is_empty() {
+                let _ = std.sync.Sink.send<agent_events.AgentEvent>(start_sink, .ToolExecutionStart { id: call.id.clone(), started_unix_ms: dispatch_started_unix_ms })
+            } else {
+                let _ = std.sync.Sink.send<agent_events.AgentEvent>(start_sink, .NestedToolExecutionStart { parent_id: input.parent_tool_call_id.clone(), id: call.id.clone(), started_unix_ms: dispatch_started_unix_ms })
+            }
         }
         let hook_outcome = if validation_error.is_empty() {
             run_tool_hooks(PreToolHookInput { hooks: input.pre_tool_hooks.clone(), session_id: input.session_id.clone(), root: root.clone(), tool_name: call.function.name.clone(), tool_call_id: call.id.clone(), arguments_json: std.json.encode(arguments) })
@@ -3169,7 +3177,7 @@ Use the $nested_readers $nested_noun to analyze this file." }
                 }
             } else {
                 let tool_bridge = agent_events.AgentBridge.share(bridge)
-                provide { std.sys.ProcSys } { tools.execute(call.function.name, effective_arguments, root, if input.agent_access == "fetch" || ((hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal") { "sysadmin" } else { mode }, allowed_commands, blocked_commands, safe_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, input.lsp_servers, call.id.clone(), move tool_bridge, input.max_background_jobs, dispatch_started_unix_ms) }
+                provide { std.sys.ProcSys } { tools.execute(call.function.name, effective_arguments, root, if input.agent_access == "fetch" || ((hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal") { "sysadmin" } else { mode }, allowed_commands, blocked_commands, safe_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, input.lsp_servers, call.id.clone(), move tool_bridge, input.max_background_jobs, dispatch_started_unix_ms, input.parent_tool_call_id) }
             }
         } else {
             if hook_outcome.halt {

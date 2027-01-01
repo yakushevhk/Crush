@@ -57,6 +57,7 @@ pub enum TuiShellMsg {
     ToolProgress { session_id: str = "", id: str, output: str },
     ToolEnd { session_id: str = "", id: str, name: str, content: str, is_error: bool, metadata_json: str, started_unix_ms: i64, finished_unix_ms: i64 },
     NestedToolStart { session_id: str = "", parent_id: str, id: str, name: str, arguments_json: str },
+    NestedToolExecutionStart { session_id: str = "", parent_id: str, id: str, started_unix_ms: i64 },
     NestedToolEnd { session_id: str = "", parent_id: str, id: str, name: str, content: str, is_error: bool, metadata_json: str, started_unix_ms: i64, finished_unix_ms: i64 },
     MCPPromptResult { text: str, error: str },
     JobFinished { session_id: str, shell_id: str },
@@ -3919,12 +3920,16 @@ priv fn finish_unmatched_parallel_tool(mut state: TuiShellState, session_id: str
     if arguments_json.is_empty() { return false }
     let args = std.json.Value.parse(arguments_json) ?? std.json.Value.Null
     let param = tool_header_param(name, args)
-    let expected = "┃TOOLPEND┃$name┃$param"
+    let expected_prefix = "┃TOOLPEND┃$name┃"
     let marker_line = state.lines.len()
     for i in 0u64..state.lines.len() {
-        if state.lines[i] == expected {
-            marker_line = i
-            break
+        if state.lines[i].starts_with(expected_prefix) {
+            let parts = state.lines[i].split("┃")
+            let row_param = if parts.len() > 3u64 { param_without_took(parts[3]) } else { "" }
+            if row_param == param {
+                marker_line = i
+                break
+            }
         }
     }
     if marker_line >= state.lines.len() { return false }
@@ -7937,6 +7942,7 @@ priv fn tui_permission_target_marker_line(state: view TuiShellState, prompt: vie
 }
 
 priv fn tui_mark_permission_waiting(mut state: TuiShellState, prompt: view TuiPermissionPromptData) {
+    if prompt.tool == "agentic_fetch" || prompt.tool == "agent" { return }
     let marker_line = tui_permission_target_marker_line(state, prompt)
     if marker_line < state.lines.len() {
         let end_line = marker_line + 1u64
@@ -8921,6 +8927,21 @@ priv fn remember_finished_tool_duration(mut state: TuiShellState, name: str, par
 }
 
 
+priv fn param_without_took(param: str) -> str {
+    if param.ends_with(")") {
+        if (try param.rfind(", took=")) is .Ok(took_at) {
+            let out = param[..took_at].clone()
+            out.push(")")
+            return out
+        }
+        if (try param.rfind(" (took=")) is .Ok(took_at) {
+            return param[..took_at].clone()
+        }
+        if param.starts_with("(took=") { return "" }
+    }
+    param.clone()
+}
+
 priv fn param_with_added_took(param: str, label: str) -> str {
     if param.ends_with(")") && param.contains("=") {
         let out = param[..param.len() - 1u64].clone()
@@ -9095,6 +9116,34 @@ priv fn clear_active_live_output_lines(mut state: TuiShellState) {
     state.active_tool_wait_line = tool_wait_line(state.lines, state.active_tool_marker_line)
 }
 
+/// Advance upstream-shaped `took=` labels on nested subagent tool rows.
+/// Nested rows are compact tool items embedded in their parent agent tree;
+/// their clocks come from typed execution-start events rather than the time
+/// their streamed input row happened to reach the UI.
+priv fn update_nested_tool_timer_lines(mut state: TuiShellState) -> bool needs { std.sys.Clock } {
+    let changed = false
+    for timing in state.nested_tool_starts {
+        if timing.started_ns <= 0i64 { continue }
+        let elapsed_seconds = wall_truncated_elapsed_seconds(timing.started_ns)
+        if elapsed_seconds < 2u64 { continue }
+        let duration = format_go_duration_seconds(elapsed_seconds)
+        for i in 0u64..state.lines.len() {
+            if !state.lines[i].starts_with("┃AGENTNEST┃${timing.id}┃pending┃") { continue }
+            let parts = state.lines[i].split("┃")
+            if parts.len() <= 5u64 { continue }
+            let param = parts[5].clone()
+            let base = param_without_took(param)
+            let updated_param = if base.is_empty() { "(took=$duration)" } else { "$base (took=$duration)" }
+            if updated_param != param {
+                state.lines[i] = "┃AGENTNEST┃${timing.id}┃pending┃${parts[4]}┃$updated_param"
+                changed = true
+            }
+        }
+    }
+    if changed { refresh_nested_tool_branches(mut state) }
+    changed
+}
+
 priv fn tui_shell_msg_event_session(msg: view TuiShellMsg) -> str {
     match msg {
         .AgentDelta { session_id, .. } => session_id.clone(),
@@ -9108,6 +9157,7 @@ priv fn tui_shell_msg_event_session(msg: view TuiShellMsg) -> str {
         .ToolProgress { session_id, .. } => session_id.clone(),
         .ToolEnd { session_id, .. } => session_id.clone(),
         .NestedToolStart { session_id, .. } => session_id.clone(),
+        .NestedToolExecutionStart { session_id, .. } => session_id.clone(),
         .NestedToolEnd { session_id, .. } => session_id.clone(),
         .JobReport { session_id, .. } => session_id.clone(),
         .QueuedPromptFolded { session_id, .. } => session_id.clone(),
@@ -9140,14 +9190,17 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 state.permission_reopen_frames -= 1u64
                 return .Redraw
             }
-            if state.animation_active || state.api_key_state == 1u64 || state.tool_running {
+            let nested_timer_changed = update_nested_tool_timer_lines(mut state)
+            if nested_timer_changed { return .Redraw }
+            let parent_agent_tool_running = !state.active_tool_call_id.is_empty() && (state.active_tool_name == "agentic_fetch" || state.active_tool_name == "agent")
+            if state.animation_active || state.api_key_state == 1u64 || state.tool_running || parent_agent_tool_running {
                 state.animation_frame += 1u64
-                if state.animation_active || state.tool_running {
+                if state.animation_active || state.tool_running || parent_agent_tool_running {
                     let next_elapsed = live_elapsed_since(state.turn_started_ns, std.time.wall_ns())
                     let timer_changed = next_elapsed != state.animation_elapsed
                     state.animation_elapsed = next_elapsed.clone()
                     let tool_timer_changed = false
-                    if state.tool_running && state.active_tool_started_ns > 0 && state.active_tool_marker_line < state.lines.len() {
+                    if (state.tool_running || parent_agent_tool_running) && state.active_tool_started_ns > 0 && state.active_tool_marker_line < state.lines.len() {
                         let tool_elapsed_seconds = wall_truncated_elapsed_seconds(state.active_tool_started_ns)
                         if tool_elapsed_seconds >= 2u64 && state.lines[state.active_tool_marker_line].starts_with("┃TOOLBASH┃") {
                             let current = state.lines[state.active_tool_marker_line][14u64..state.lines[state.active_tool_marker_line].len()].clone()
@@ -9161,12 +9214,12 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                                 state.lines[state.active_tool_marker_line] = "┃TOOLBASH┃$updated"
                                 tool_timer_changed = true
                             }
-                        } else if tool_elapsed_seconds >= 2u64 && state.lines[state.active_tool_marker_line].starts_with("┃TOOLPEND┃job_output┃") {
+                        } else if tool_elapsed_seconds >= 2u64 && state.lines[state.active_tool_marker_line].starts_with("┃TOOLPEND┃") {
                             let parts = state.lines[state.active_tool_marker_line].split("┃")
                             if parts.len() > 3u64 {
                                 let label = format_go_duration_seconds(tool_elapsed_seconds)
-                                let updated_param = job_param_with_took(parts[3], label)
-                                let updated = "┃TOOLPEND┃job_output┃$updated_param"
+                                let updated_param = if parts[2] == "job_output" { job_param_with_took(parts[3], label) } else { param_with_added_took(param_without_took(parts[3]), label) }
+                                let updated = "┃TOOLPEND┃${parts[2]}┃$updated_param"
                                 if updated != state.lines[state.active_tool_marker_line] {
                                     state.lines[state.active_tool_marker_line] = updated
                                     tool_timer_changed = true
@@ -9189,7 +9242,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 }
                 return .Redraw
             }
-            if state.animation_active || state.tool_running { .Redraw } else { .None }
+            if state.animation_active || state.tool_running || parent_agent_tool_running { .Redraw } else { .None }
         },
         .AgentDelta { text } => {
             if tui_event_is_hidden(state, event_session_id) {
@@ -9364,7 +9417,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                         if state.lines[state.active_tool_marker_line].starts_with("┃TOOLPEND┃") {
                             let parts = state.lines[state.active_tool_marker_line].split("┃")
                             if parts.len() > 3u64 {
-                                let param = if parts.len() > 3u64 { parts[3].clone() } else { "" }
+                                let param = if parts.len() > 3u64 { param_without_took(parts[3]) } else { "" }
                                 let duration = format_go_duration_seconds(result_elapsed_seconds)
                                 remember_finished_tool_duration(mut state, parts[2].clone(), param.clone(), duration.clone())
                                 param = param_with_added_took(param, duration)
@@ -9405,7 +9458,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             if parent_id == state.active_tool_call_id && (state.active_tool_name == "agentic_fetch" || state.active_tool_name == "agent") {
                 let args = std.json.Value.parse(arguments_json) ?? std.json.Value.Null
                 let nested_line = "┃AGENTNEST┃$id┃pending┃$name┃${nested_tool_param(name, args)}"
-                state.nested_tool_starts.push(NestedToolTiming { id: id.clone(), started_ns: std.time.wall_ns() })
+                state.nested_tool_starts.push(NestedToolTiming { id: id.clone(), started_ns: 0i64 })
                 let index = state.active_tool_wait_line
                 let insert_at = if index > 0u64 && state.lines[index - 1u64].is_empty() { index - 1u64 } else { index }
                 let updated: Vec<str> = []
@@ -9420,13 +9473,28 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
             .Redraw
         },
+        .NestedToolExecutionStart { parent_id, id, started_unix_ms } => {
+            if tui_event_is_hidden(state, event_session_id) { return .None }
+            if parent_id == state.active_tool_call_id {
+                let now_ns = if started_unix_ms > 0 { started_unix_ms * 1_000_000 } else { std.time.wall_ns() }
+                let found = false
+                for timing in mut state.nested_tool_starts {
+                    if timing.id == id {
+                        timing.started_ns = now_ns
+                        found = true
+                    }
+                }
+                if !found { state.nested_tool_starts.push(NestedToolTiming { id: id.clone(), started_ns: now_ns }) }
+            }
+            .None
+        },
         .NestedToolEnd { parent_id, id, name, content, is_error, metadata_json, started_unix_ms, finished_unix_ms } => {
             if tui_event_is_hidden(state, event_session_id) { return .None }
             if parent_id == state.active_tool_call_id {
                 for i in 0u64..state.lines.len() {
                     if state.lines[i].starts_with("┃AGENTNEST┃$id┃") {
                         let parts = state.lines[i].split("┃")
-                        let param = if parts.len() > 5u64 { parts[5].clone() } else { "" }
+                        let param = if parts.len() > 5u64 { param_without_took(parts[5]) } else { "" }
                         let started_ns: i64 = 0
                         let timing_index: u64 = 0
                         while timing_index < state.nested_tool_starts.len() {
@@ -11557,6 +11625,7 @@ priv fn agent_event_to_forwarded(move ev: agent_events.AgentEvent, event_session
         .SessionStarted { session_id } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.SessionStarted { session_id: move session_id } },
         .QueuedPromptFolded { queue_id, prompt, attachment_names } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.QueuedPromptFolded { session_id: event_session.clone(), queue_id: move queue_id, prompt: move prompt, attachment_names: move attachment_names } },
         .NestedToolStart { parent_id, id, name, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.NestedToolStart { session_id: event_session.clone(), parent_id: move parent_id, id: move id, name: move name, arguments_json: move arguments_json } },
+        .NestedToolExecutionStart { parent_id, id, started_unix_ms } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.NestedToolExecutionStart { session_id: event_session.clone(), parent_id: move parent_id, id: move id, started_unix_ms } },
         .NestedToolEnd { parent_id, id, name, content, is_error, metadata_json, started_unix_ms, finished_unix_ms } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.NestedToolEnd { session_id: event_session.clone(), parent_id: move parent_id, id: move id, name: move name, content: move content, is_error, metadata_json: move metadata_json, started_unix_ms, finished_unix_ms } },
     }
 }
@@ -15597,6 +15666,29 @@ test "editor ctrl h and ctrl d edit ranges" {
     let at_second = "first\n".len()
     let _ = joined.replace_range(at_second - 1u64, at_second, "")
     assert joined.text() == "firstsecond"
+}
+
+test "tool took replacement strips prior standalone and paired duration labels" {
+    assert param_without_took("http://example.test (took=2s)") == "http://example.test"
+    assert param_without_took("(format=text, took=2s)") == "(format=text)"
+    assert param_with_added_took(param_without_took("(format=text, took=2s)"), "3s") == "(format=text, took=3s)"
+    assert param_with_added_took(param_without_took("http://example.test (took=2s)"), "3s") == "http://example.test (took=3s)"
+}
+
+test "nested running tool timer uses exact execution start with endpoint snapping" {
+    provide { std.sys.Host } {
+        let now_seconds = std.time.wall_ns() / 1_000_000_000
+        let state = TuiShellState { input: tui.TextInputState.single_line() }
+        state.nested_tool_starts.push(NestedToolTiming { id: "nested-1", started_ns: (now_seconds - 2i64) * 1_000_000_000i64 })
+        state.lines.push("┃AGENTNEST┃nested-1┃pending┃web_fetch┃http://example.test")
+        assert update_nested_tool_timer_lines(mut state)
+        assert state.lines[0].starts_with("┃AGENTNEST┃nested-1┃pending┃web_fetch┃http://example.test (took=2s)")
+        let unchanged = TuiShellState { input: tui.TextInputState.single_line() }
+        unchanged.nested_tool_starts.push(NestedToolTiming { id: "nested-2", started_ns: 0i64 })
+        unchanged.lines.push("┃AGENTNEST┃nested-2┃pending┃web_fetch┃http://example.test")
+        assert !update_nested_tool_timer_lines(mut unchanged)
+        assert unchanged.lines[0] == "┃AGENTNEST┃nested-2┃pending┃web_fetch┃http://example.test"
+    }
 }
 
 test "parallel finished elapsed snaps exact endpoints to wall-clock seconds" {

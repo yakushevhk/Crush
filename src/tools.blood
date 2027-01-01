@@ -5439,7 +5439,7 @@ pub fn interactive_custom_permission_outcome(name: str, args: std.json.Value, jo
 }
 
 /// Execute one built-in tool call by name with a JSON object argument.
-pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, blocked_commands: Vec<str>, safe_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>, tool_call_id: str, move bridge: agent_events.AgentBridge, max_background_jobs: u64 = 0, dispatch_started_unix_ms: i64 = 0) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, http.Client } {
+pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, blocked_commands: Vec<str>, safe_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>, tool_call_id: str, move bridge: agent_events.AgentBridge, max_background_jobs: u64 = 0, dispatch_started_unix_ms: i64 = 0, parent_tool_call_id: str = "") -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, http.Client } {
     defer agent_events.AgentBridge.release(move bridge)
     let cancel_file = bridge.cancel_file.clone()
     let execution_started_unix_ms = if dispatch_started_unix_ms > 0 { dispatch_started_unix_ms } else { std.time.wall_ns() / 1_000_000 }
@@ -5480,7 +5480,11 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
                 if permission_outcome.prompt_granted_unix_ms > 0 {
                     execution_started_unix_ms = permission_outcome.prompt_granted_unix_ms
                     if bridge.events is .Some(sink) {
-                        let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolExecutionStart { id: tool_call_id.clone(), started_unix_ms: execution_started_unix_ms })
+                        if parent_tool_call_id.is_empty() {
+                            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolExecutionStart { id: tool_call_id.clone(), started_unix_ms: execution_started_unix_ms })
+                        } else {
+                            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .NestedToolExecutionStart { parent_id: parent_tool_call_id.clone(), id: tool_call_id.clone(), started_unix_ms: execution_started_unix_ms })
+                        }
                     }
                 }
             }
