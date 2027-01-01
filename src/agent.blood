@@ -581,7 +581,7 @@ priv struct HookExecution {
     env_prefix: str = "",
 }
 
-priv fn hook_failure(exec: HookExecution) -> HookDecision {
+priv fn hook_failure(exec: view HookExecution) -> HookDecision {
     if exec.on_error == "deny" {
         HookDecision { deny: true, reason: "hook command failed and on_error is deny" }
     } else {
@@ -589,7 +589,66 @@ priv fn hook_failure(exec: HookExecution) -> HookDecision {
     }
 }
 
-priv fn run_hook(exec: HookExecution) -> HookDecision needs { std.sys.Env, std.sys.Process } {
+priv fn hook_decision_from_output(exec: view HookExecution, output: std.sys.Output) -> HookDecision {
+    let allow = false
+    let deny = false
+    let halt = false
+    let updated_input = ""
+    let context = ""
+    let updated_output = ""
+    let reason = output.stderr.trim().clone()
+    let exit_code: u64 = 0
+    if output.status is .Code { code } {
+        exit_code = code.to_u64()
+    }
+    if (try std.json.Value.parse(output.stdout.trim())) is .Ok(value) {
+        if tools.string_field(value, "reason") is .Some(json_reason) && reason.is_empty() {
+            reason = json_reason
+        }
+        if tools.string_field(value, "decision") is .Some(decision) {
+            let lower = decision.lower()
+            if lower == "allow" || lower == "approve" { allow = true }
+            if lower == "deny" || lower == "block" { deny = true }
+        }
+        if tools.string_field(value, "context") is .Some(hook_context) {
+            context = hook_context
+        }
+        if (try value.get("updated_input")) is .Ok(patch) {
+            updated_input = std.json.encode(patch)
+        }
+        if tools.string_field(value, "updated_output") is .Some(replacement) {
+            updated_output = replacement
+        }
+        if tools.bool_field(value, "halt") ?? false {
+            halt = true
+        }
+    }
+    if exit_code == 2 || exit_code == 49 {
+        deny = true
+        if exit_code == 49 { halt = true }
+        if reason.is_empty() {
+            reason = if exit_code == 2 { "blocked by hook" } else { "turn halted by hook" }
+        }
+    }
+    if halt { deny = true }
+    if deny { return HookDecision { allow, deny: true, halt, reason, context, updated_input, updated_output } }
+    if exit_code != 0 { return hook_failure(exec) }
+    HookDecision { allow, context, updated_input, updated_output }
+}
+
+priv struct RunningHookProcess {
+    hook: config.HookConfig = config.HookConfig {},
+    exec: HookExecution = HookExecution {},
+    child: Option<std.sys.IoChild> = .None,
+    failure: HookDecision = HookDecision {},
+    failed: bool = false,
+}
+
+/// Spawn one hook process without waiting for it. Matching hooks are spawned
+/// before any close wait, so their shell commands execute concurrently like
+/// upstream's parallel hook runner while results remain aggregated in config
+/// order.
+priv fn start_hook_process(exec: view HookExecution) -> RunningHookProcess needs { std.sys.Env, std.sys.Process } {
     try {
         let cmd = std.sys.shell_command("${exec.env_prefix}; ${exec.command}")
         cmd.cwd = exec.root.clone()
@@ -603,56 +662,35 @@ priv fn run_hook(exec: HookExecution) -> HookDecision needs { std.sys.Env, std.s
         }
         if write_failed {
             child.abort()
-            return hook_failure(exec)
+            return RunningHookProcess { failed: true, failure: hook_failure(exec) }
         }
-        let output = child.close()?
-        let allow = false
-        let deny = false
-        let halt = false
-        let updated_input = ""
-        let context = ""
-        let updated_output = ""
-        let reason = output.stderr.trim().clone()
-        let exit_code: u64 = 0
-        if output.status is .Code { code } {
-            exit_code = code.to_u64()
-        }
-        if (try std.json.Value.parse(output.stdout.trim())) is .Ok(value) {
-            if tools.string_field(value, "reason") is .Some(json_reason) && reason.is_empty() {
-                reason = json_reason
-            }
-            if tools.string_field(value, "decision") is .Some(decision) {
-                let lower = decision.lower()
-                if lower == "allow" || lower == "approve" { allow = true }
-                if lower == "deny" || lower == "block" { deny = true }
-            }
-            if tools.string_field(value, "context") is .Some(hook_context) {
-                context = hook_context
-            }
-            if (try value.get("updated_input")) is .Ok(patch) {
-                updated_input = std.json.encode(patch)
-            }
-            if tools.string_field(value, "updated_output") is .Some(replacement) {
-                updated_output = replacement
-            }
-            if tools.bool_field(value, "halt") ?? false {
-                halt = true
-            }
-        }
-        if exit_code == 2 || exit_code == 49 {
-            deny = true
-            if exit_code == 49 { halt = true }
-            if reason.is_empty() {
-                reason = if exit_code == 2 { "blocked by hook" } else { "turn halted by hook" }
-            }
-        }
-        if halt { deny = true }
-        if deny { return HookDecision { allow, deny: true, halt, reason, context, updated_input, updated_output } }
-        if exit_code != 0 { return hook_failure(exec) }
-        HookDecision { allow, context, updated_input, updated_output }
+        child.close_stdin()
+        RunningHookProcess { child: .Some(child) }
     } catch {
-        std.sys.IoError { .. } => hook_failure(exec),
+        std.sys.IoError { .. } => RunningHookProcess { failed: true, failure: hook_failure(exec) },
     }
+}
+
+priv fn run_hook(exec: HookExecution) -> HookDecision needs { std.sys.Env, std.sys.Process } {
+    let running = start_hook_process(exec)
+    let RunningHookProcess { child, failure, failed, .. } = move running
+    let decision = match move child {
+        .Some(child_process) => {
+            if failed {
+                child_process.abort()
+                failure
+            } else {
+                try {
+                    let output = child_process.close()?
+                    hook_decision_from_output(exec, output)
+                } catch {
+                    std.sys.IoError { .. } => hook_failure(exec),
+                }
+            }
+        },
+        .None => if failed { failure } else { hook_failure(exec) },
+    }
+    decision
 }
 
 priv struct PreToolHookInput {
@@ -817,13 +855,16 @@ priv fn merge_hook_metadata(existing_json: str, pre: view PreToolHookOutcome, po
     merged
 }
 
-/// Run matching tool hooks sequentially. Input rewrite patches shallow-merge
-/// in hook order. Parallel execution/aggregation, halt propagation, non-string
-/// output rewriting, and hookSpecificOutput compatibility are remaining work.
+/// Spawn matching tool hooks concurrently, then aggregate their results in
+/// config order. Input rewrite patches shallow-merge in hook order. Timeout
+/// abandonment/cancellation propagation, halt breadth beyond metadata/turn
+/// stopping, non-string output rewriting, and hookSpecificOutput compatibility
+/// are remaining work.
 priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { std.sys.Env, std.sys.Process } {
     let current_input = input.arguments_json.clone()
     let outcome = PreToolHookOutcome {}
     let seen_commands: Vec<str> = []
+    let running_hooks: Vec<RunningHookProcess> = []
     for hook in input.hooks {
         if hook.command.trim().is_empty() || seen_commands.contains(hook.command) { continue }
         let matched = hook.matcher.is_empty()
@@ -854,7 +895,33 @@ priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { st
         }
         payload.push("}")
         seen_commands.push(hook.command.clone())
-        let decision = run_hook(HookExecution { command: hook.command.clone(), root: input.root.clone(), payload, timeout_seconds: hook.timeout, on_error: hook.on_error.clone(), env_prefix: hook_env_prefix(input, current_input) })
+        let exec = HookExecution { command: hook.command.clone(), root: input.root.clone(), payload, timeout_seconds: hook.timeout, on_error: hook.on_error.clone(), env_prefix: hook_env_prefix(input, current_input) }
+        let running = start_hook_process(exec)
+        running.hook = hook.clone()
+        running.exec = exec
+        running_hooks.push(running)
+    }
+
+    // All matching processes are already spawned. Closing in config order only
+    // determines result aggregation order; it does not serialize execution.
+    for running in move running_hooks {
+        let RunningHookProcess { hook, exec, child, failure, failed } = move running
+        let decision = match move child {
+            .Some(child_process) => {
+                if failed {
+                    child_process.abort()
+                    failure
+                } else {
+                    try {
+                        let output = child_process.close()?
+                        hook_decision_from_output(exec, output)
+                    } catch {
+                        std.sys.IoError { .. } => hook_failure(exec),
+                    }
+                }
+            },
+            .None => if failed { failure } else { hook_failure(exec) },
+        }
         outcome.hook_count += 1u64
         let input_rewritten = !decision.updated_input.is_empty()
         let output_rewritten = !decision.updated_output.is_empty()
@@ -866,19 +933,18 @@ priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { st
         if input_rewritten {
             current_input = merge_tool_input(current_input, decision.updated_input)
         }
-        if decision.allow { outcome.allow = true }
+        if decision.halt { outcome.halt = true }
         if !decision.context.is_empty() {
             if !outcome.context.is_empty() { outcome.context.push("\n") }
             outcome.context.push(decision.context)
         }
         if !decision.updated_output.is_empty() { outcome.updated_output = decision.updated_output }
-        if decision.deny {
-            outcome.deny_reason = if decision.reason.is_empty() { "blocked by hook" } else { decision.reason }
-            outcome.halt = decision.halt
-            outcome.updated_input = current_input
-            return outcome
+        if (decision.deny || decision.halt) && !decision.reason.is_empty() {
+            if !outcome.deny_reason.is_empty() { outcome.deny_reason.push("\n") }
+            outcome.deny_reason.push(decision.reason)
         }
     }
+    outcome.allow = outcome.decision == "allow"
     outcome.updated_input = current_input
     outcome
 }
