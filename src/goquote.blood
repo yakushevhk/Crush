@@ -174,3 +174,36 @@ test "go quote escapes zero width joiner like strconv" {
     assert unquote_inner("a\\u200db") == "a\u{200d}b"
     assert unquote_inner("x\\n\\t\\\\\\\"") == "x\n\t\\\""
 }
+
+/// Quote a JSON string with Go encoding/json's HTML-safe escaping. Go escapes
+/// controls, `<`, `>`, `&`, U+2028, and U+2029 while leaving other UTF-8 text
+/// intact.
+pub fn json(text: str) -> str {
+    let out = "\""
+    for c: u32 in text.chars() {
+        if c == '"' { out.push("\\\"")
+        } else if c == '\\' { out.push("\\\\")
+        } else if c == 0x08 { out.push("\\b")
+        } else if c == 0x0c { out.push("\\f")
+        } else if c == '\n' { out.push("\\n")
+        } else if c == '\r' { out.push("\\r")
+        } else if c == '\t' { out.push("\\t")
+        } else if c < 0x20 {
+            let digits = "0123456789abcdef"
+            out.push("\\u00")
+            out.push(digits[(c / 16u32).to_u64()..(c / 16u32).to_u64() + 1u64].clone())
+            out.push(digits[(c % 16u32).to_u64()..(c % 16u32).to_u64() + 1u64].clone())
+        } else if c == '<' { out.push("\\u003c")
+        } else if c == '>' { out.push("\\u003e")
+        } else if c == '&' { out.push("\\u0026")
+        } else if c == 0x2028 { out.push("\\u2028")
+        } else if c == 0x2029 { out.push("\\u2029")
+        } else {
+            let encoded = ""
+            encoded.push_char(std.text.Char(c))
+            out.push(encoded)
+        }
+    }
+    out.push("\"")
+    out
+}

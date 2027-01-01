@@ -1,0 +1,337 @@
+namespace session
+
+/// Path conversion for the upstream database. Real application stores use
+/// <data>/sessions as their JSONL bootstrap root, so the upstream database
+/// belongs beside it at <data>/crush.db. Isolated unit-test stores that pass
+/// an arbitrary root keep crush.db inside that root instead of escaping into
+/// the parent temporary directory.
+pub fn upstream_db_path(store: Store) -> str {
+    let normalized = std.path.normalize(store.root)
+    let base = std.path.file_name_in(std.path.host_flavor(), normalized) ?? ""
+    let dir = if base == "sessions" { std.path.parent_in(std.path.host_flavor(), normalized) ?? normalized.clone() } else { normalized }
+    std.path.join(dir, "crush.db")
+}
+
+priv fn sql_storage_error(path: str, err: sql.Error) -> std.sys.IoError {
+    let code = match err {
+        .Busy | .Timeout => std.os.EAGAIN,
+        .NotFound => std.os.ENOENT,
+        _ => std.os.EIO,
+    }
+    std.sys.io(std.sys.IoKind.Other { code }, path)
+}
+
+/// Apply the upstream connection pragmas not already owned by sql.sqlite.
+/// sql.sqlite.Open itself enables WAL, synchronous=NORMAL, foreign_keys=ON,
+/// and the busy timeout. page_size must be set before the first upstream
+/// table is created to affect the database format. bsqlite intentionally
+/// rejects auto_vacuum, temp_store, and secure_delete as unsupported, so
+/// those exact upstream runtime pragmas are documented parity gaps rather
+/// than silently fake-successful no-ops.
+priv fn configure_upstream_pragmas() needs { sql.sqlite.Sqlite } fails { sql.Error } {
+    sql.sqlite.Sqlite.pragma_exec("page_size = 4096")?
+    sql.sqlite.Sqlite.pragma_exec("cache_size = -2000")?
+}
+
+/// Ensure the goose-compatible migration table and apply pending upstream
+/// migrations. Upstream goose executes individual statements inside one
+/// transaction per migration; SQLite can execute the complete script in that
+/// same transaction shape, including trigger bodies, so no separate statement
+/// splitter or schema_migrations table is needed. If a statement fails,
+/// sql.sqlite rolls back the dangling transaction when the writer is released.
+pub fn ensure_upstream_schema() needs { sql.Db } fails { sql.Error } {
+    let has_version_table = sql"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'goose_db_version'".scalar<i64>()? > 0
+    if !has_version_table {
+        sql.exec_script(r##"BEGIN IMMEDIATE;
+CREATE TABLE goose_db_version (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		version_id INTEGER NOT NULL,
+		is_applied INTEGER NOT NULL,
+		tstamp TIMESTAMP DEFAULT (datetime('now'))
+	);
+INSERT INTO goose_db_version (version_id, is_applied) VALUES (0, 1);
+COMMIT;
+"##)?
+    }
+    let latest = sql"SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version".scalar<i64>()?
+    for migration in upstream_migrations() {
+        if migration.version <= latest { continue }
+        let script = "BEGIN IMMEDIATE;\n"
+        script.push(migration.up)
+        script.push("\nINSERT INTO goose_db_version (version_id, is_applied) VALUES (")
+        script.push_i64(migration.version)
+        script.push(", 1);\nCOMMIT;\n")
+        sql.exec_script(script)?
+    }
+}
+
+/// Open the upstream-shaped database and prepare its schema. The caller's
+/// ambient Clock/Random services also control SQLite connection time stamping
+/// and SQL randomness seeding, preserving deterministic test layers.
+pub fn with_upstream_schema(store: Store) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    let path = upstream_db_path(store)
+    try {
+        provide { std.sys.Random.Live } {
+            provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+                configure_upstream_pragmas()?
+                ensure_upstream_schema()?
+            }
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
+priv fn unix_seconds(unix_ms: i64) -> i64 {
+    unix_ms / 1000
+}
+
+/// Mirror the upstream session columns that Blood's bootstrap Meta model can
+/// represent. Blood-only cwd/model/total-token fields remain in JSONL for now
+/// because upstream has no corresponding sessions columns.
+pub fn mirror_meta_sql(meta: Meta) needs { sql.Db } fails { sql.Error } {
+    let id = meta.id.clone()
+    let title = meta.title.clone()
+    let message_count = meta.message_count.to_i64()
+    let prompt_tokens = meta.prompt_tokens.to_i64()
+    let completion_tokens = meta.completion_tokens.to_i64()
+    let cost = meta.cost
+    let updated_at = unix_seconds(meta.updated_unix_ms)
+    let created_at = unix_seconds(meta.created_unix_ms)
+    let changed = sql"UPDATE sessions SET title = $title, message_count = $message_count, prompt_tokens = $prompt_tokens, completion_tokens = $completion_tokens, cost = $cost, updated_at = $updated_at WHERE id = $id".exec()?
+    if changed == 0 {
+        let _ = sql"INSERT INTO sessions (id, parent_session_id, title, message_count, prompt_tokens, completion_tokens, cost, summary_message_id, updated_at, created_at) VALUES ($id, NULL, $title, $message_count, $prompt_tokens, $completion_tokens, $cost, NULL, $updated_at, $created_at)".exec()?
+    }
+}
+
+pub fn mirror_todos_sql(id: str, todos_json: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE sessions SET todos = $todos_json WHERE id = $id".exec()?
+}
+
+priv fn role_name(role: Role) -> str {
+    match role {
+        .System => "system",
+        .User => "user",
+        .Assistant => "assistant",
+        .Tool => "tool",
+    }
+}
+
+/// Encode the current single-string bootstrap message as one upstream-shaped
+/// text part. This is intentionally narrow: typed tool-call/result, finish,
+/// binary, hidden/context, reasoning, shell-command, and subagent-report parts
+/// still require the session model redesign tracked in the parity matrix.
+pub fn json_text_field(text: str) -> str {
+    goquote.json(text)
+}
+
+pub fn bootstrap_text_parts(content: str) -> str {
+    let encoded = json_text_field(content)
+    let out = r##"[{"type":"text","data":{"text":"##
+    out.push(encoded)
+    out.push("}}]")
+    out
+}
+
+/// Mirror one current bootstrap message row. Empty provider/model values are
+/// SQL NULL, matching sqlc's nullable fields in the upstream service.
+pub fn mirror_message_sql(message: Message) needs { sql.Db } fails { sql.Error } {
+    let id = message.id.clone()
+    let session_id = message.session_id.clone()
+    let role = role_name(message.role)
+    let parts = upstream_parts(message)
+    let model = if message.role == Role.Assistant { message.model.clone() } else { "" }
+    let model_name: Option<str> = if message.role == Role.Assistant && !message.model.is_empty() { .Some(message.model.clone()) } else { .None }
+    let provider: Option<str> = if message.role == Role.Assistant && !message.provider.is_empty() { .Some(message.provider.clone()) } else { .None }
+    let is_summary = is_compaction_checkpoint(message)
+    let created_at = unix_seconds(message.created_unix_ms)
+    let updated_at = created_at
+    let finished_at: Option<i64> = if message.role == Role.Assistant { .Some(unix_seconds(message.created_unix_ms)) } else { .None }
+    let changed = sql"UPDATE messages SET session_id = $session_id, role = $role, parts = $parts, model = $model, model_name = $model_name, provider = $provider, is_summary_message = $is_summary, updated_at = $updated_at, finished_at = $finished_at WHERE id = $id".exec()?
+    if changed == 0 {
+        let _ = sql"INSERT INTO messages (id, session_id, role, parts, model, model_name, provider, is_summary_message, created_at, updated_at, finished_at) VALUES ($id, $session_id, $role, $parts, $model, $model_name, $provider, $is_summary, $created_at, $updated_at, $finished_at)".exec()?
+    }
+}
+
+pub fn delete_session_sql(id: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM sessions WHERE id = $id".exec()?
+}
+
+@derive(std.Json)
+pub struct AssistantPartsMetadata {
+    pub tool_calls: Vec<provider.ChatToolCall> = [],
+    pub cancelled: bool = false,
+}
+
+priv fn push_part(mut out: str, part: str, mut first: bool) {
+    if !first { out.push(",") }
+    out.push(part)
+    first = false
+}
+
+priv fn text_part(text: str) -> str {
+    let part = r##"{"type":"text","data":{"text":"##
+    part.push(json_text_field(text))
+    part.push("}}")
+    part
+}
+
+priv fn finish_part(reason: str, time: i64) -> str {
+    let part = r##"{"type":"finish","data":{"reason":"##
+    part.push(json_text_field(reason))
+    part.push(r##","time":"##)
+    part.push_i64(time)
+    part.push("}}")
+    part
+}
+
+priv fn tool_call_part(call: provider.ChatToolCall, started_unix_ms: i64) -> str {
+    let part = r##"{"type":"tool_call","data":{"id":"##
+    part.push(json_text_field(call.id))
+    part.push(r##","name":"##)
+    part.push(json_text_field(call.function.name))
+    part.push(r##","input":"##)
+    part.push(json_text_field(call.function.arguments))
+    part.push(r##","provider_executed":false,"finished":true"##)
+    if started_unix_ms != 0 {
+        part.push(r##","started_at_ms":"##)
+        part.push_i64(started_unix_ms)
+    }
+    part.push("}}")
+    part
+}
+
+priv fn tool_result_part(message: Message) -> str {
+    let part = r##"{"type":"tool_result","data":{"tool_call_id":"##
+    part.push(json_text_field(message.tool_call_id))
+    part.push(r##","name":"##)
+    part.push(json_text_field(message.tool_name))
+    part.push(r##","content":"##)
+    part.push(json_text_field(message.content))
+    part.push(r##","data":"","mime_type":"","metadata":"##)
+    part.push(json_text_field(message.metadata_json))
+    part.push(r##","is_error":"##)
+    part.push(if message.tool_is_error { "true" } else { "false" })
+    if message.tool_finished_unix_ms != 0 {
+        part.push(r##","finished_at_ms":"##)
+        part.push_i64(message.tool_finished_unix_ms)
+    }
+    part.push("}}")
+    part
+}
+
+/// Encode the current bootstrap journal row using upstream's structured part
+/// envelope. This covers the shapes Blood can currently represent without a
+/// broader Message model migration: text, assistant tool calls, tool results,
+/// and finish markers. Hidden/context, images/binaries, reasoning, shell
+/// commands, subagent reports, precise per-call start times, and streamed
+/// partial-update states remain explicit parity gaps.
+pub fn upstream_parts(message: Message) -> str {
+    let out = "["
+    let first = true
+    if message.role == Role.Tool && !message.tool_call_id.is_empty() {
+        push_part(mut out, tool_result_part(message), mut first)
+        push_part(mut out, finish_part("stop", 0), mut first)
+    } else if message.role == Role.Assistant {
+        if !message.content.is_empty() { push_part(mut out, text_part(message.content), mut first) }
+        let metadata = std.json.decode<AssistantPartsMetadata>(message.metadata_json) ?? AssistantPartsMetadata {}
+        for call in metadata.tool_calls {
+            push_part(mut out, tool_call_part(call, message.created_unix_ms), mut first)
+        }
+        let reason = if metadata.cancelled { "canceled" } else if metadata.tool_calls.len() > 0u64 { "tool_use" } else { "end_turn" }
+        push_part(mut out, finish_part(reason, unix_seconds(message.created_unix_ms)), mut first)
+    } else {
+        push_part(mut out, text_part(message.content), mut first)
+        push_part(mut out, finish_part("stop", 0), mut first)
+    }
+    out.push("]")
+    out
+}
+
+/// Mirror one metadata row after ensuring the upstream schema.
+pub fn mirror_meta_store(store: Store, meta: Meta) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            mirror_meta_sql(meta)?
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
+/// Mirror one inserted/updated message row after ensuring the upstream schema.
+pub fn mirror_message_store(store: Store, message: Message) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            mirror_message_sql(message)?
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
+/// Replace all mirrored message rows for one session. This is not yet atomic;
+/// the upstream-shaped transaction service is part of the next persistence
+/// slice after the schema/write proof.
+pub fn mirror_messages_store(store: Store, id: str, messages: Vec<Message>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            let session_id = id.clone()
+            let _ = sql"DELETE FROM messages WHERE session_id = $session_id".exec()?
+            for message in messages {
+                mirror_message_sql(message)?
+            }
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
+pub fn mirror_todos_store(store: Store, id: str, todos_json: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            mirror_todos_sql(id, todos_json)?
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
+pub fn delete_session_store(store: Store, id: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            delete_session_sql(id)?
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
+test "upstream sqlite schema applies all goose migrations" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root = "/tmp/crush-session-sql-schema-test"
+        defer { let _ = (try std.os.remove_all(root)).ok() }
+        let _ = (try std.os.remove_all(root)).ok()
+        std.sys.Fs.make_dir_all(root)?
+        let store = Store.at(root)
+        with_upstream_schema(store)?
+        let path = upstream_db_path(store)
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            assert sql"SELECT count(*) FROM goose_db_version".scalar<i64>()? == 20
+            assert sql"SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version".scalar<i64>()? == 20261229000000
+            assert sql"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'sessions'".scalar<i64>()? == 1
+            assert sql"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'messages'".scalar<i64>()? == 1
+            assert sql"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'compaction_ledger'".scalar<i64>()? == 1
+        }
+    }
+}

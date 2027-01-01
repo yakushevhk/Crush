@@ -1,0 +1,389 @@
+{
+  "blocked_or_failed_gaps": [
+    "auto_vacuum=INCREMENTAL is unsupported by Blood's bsqlite engine and remains a measured file-format mismatch.",
+    "temp_store=MEMORY and secure_delete=ON runtime pragmas are unsupported by bsqlite; they are not claimed as parity.",
+    "Blood still reads JSONL as authoritative and dual-writes SQLite; upstream service reads, transactions, prompt history, files/read_files, compaction ledger, and exact event-time parts remain open."
+  ],
+  "blood_binary_sha256": "bf9e4fd0b6655b87b22da70f5d1b54bb87a747773c2c16cba82dffd95a3f65d8",
+  "comparisons": {
+    "auto_vacuum_exact": false,
+    "database_files_exist": true,
+    "four_messages_each": true,
+    "goose_versions_exact": true,
+    "journal_mode_wal_exact": true,
+    "message_finished_at_shape_exact": true,
+    "message_nullable_model_provider_exact": true,
+    "message_parts_exact_after_documented_normalization": true,
+    "message_roles_exact": true,
+    "one_session_each": true,
+    "page_size_exact": true,
+    "returncodes_zero": true,
+    "session_rows_shape_exact_after_documented_normalization": true,
+    "sqlite_master_schema_raw_exact": true,
+    "stderr_empty_exact": true,
+    "stdout_exact": true
+  },
+  "detail": {
+    "blood_file_pragmas": {
+      "auto_vacuum": 0,
+      "journal_mode": "wal",
+      "page_size": 4096
+    },
+    "blood_messages": [
+      {
+        "finished_at": null,
+        "is_summary_message": 0,
+        "model": "",
+        "model_name": null,
+        "parts": [
+          {
+            "data": {
+              "text": "x"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "reason": "stop",
+              "time": 0
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": null,
+        "role": "user"
+      },
+      {
+        "finished_at": "<TIME>",
+        "is_summary_message": 0,
+        "model": "synthetic-model",
+        "model_name": "synthetic-model",
+        "parts": [
+          {
+            "data": {
+              "finished": true,
+              "id": "filecall_0",
+              "input": "{\"file_path\":\"a.txt\"}",
+              "name": "view",
+              "provider_executed": false,
+              "started_at_ms": "<TIME_MS>"
+            },
+            "type": "tool_call"
+          },
+          {
+            "data": {
+              "reason": "tool_use",
+              "time": "<TIME>"
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": "local",
+        "role": "assistant"
+      },
+      {
+        "finished_at": null,
+        "is_summary_message": 0,
+        "model": "",
+        "model_name": null,
+        "parts": [
+          {
+            "data": {
+              "content": "<file>\n     1|alpha\n     2|beta\n     3|gamma\n     4|\n</file>\n",
+              "data": "",
+              "finished_at_ms": "<TIME_MS>",
+              "is_error": false,
+              "metadata": {
+                "file_path": "<PROJECT>/a.txt"
+              },
+              "mime_type": "",
+              "name": "view",
+              "tool_call_id": "filecall_0"
+            },
+            "type": "tool_result"
+          },
+          {
+            "data": {
+              "reason": "stop",
+              "time": 0
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": null,
+        "role": "tool"
+      },
+      {
+        "finished_at": "<TIME>",
+        "is_summary_message": 0,
+        "model": "synthetic-model",
+        "model_name": "synthetic-model",
+        "parts": [
+          {
+            "data": {
+              "text": "done"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "reason": "end_turn",
+              "time": "<TIME>"
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": "local",
+        "role": "assistant"
+      }
+    ],
+    "blood_session": [
+      {
+        "channel": null,
+        "completion_tokens": 5,
+        "cost": 0.0,
+        "created_at": "<TIME>",
+        "message_count": 4,
+        "parent_session_id": null,
+        "prev_summary_cut_message_id": null,
+        "prev_summary_message_id": null,
+        "prompt_tokens": 4,
+        "summary_cut_message_id": null,
+        "summary_message_id": null,
+        "title": "<NONEMPTY_TITLE>",
+        "todos": null,
+        "updated_at": "<TIME>"
+      }
+    ],
+    "goose_versions": [
+      [
+        0,
+        1
+      ],
+      [
+        20250424200609,
+        1
+      ],
+      [
+        20250515105448,
+        1
+      ],
+      [
+        20250624000000,
+        1
+      ],
+      [
+        20250627000000,
+        1
+      ],
+      [
+        20250810000000,
+        1
+      ],
+      [
+        20250812000000,
+        1
+      ],
+      [
+        20260127000000,
+        1
+      ],
+      [
+        20260902000000,
+        1
+      ],
+      [
+        20260912000000,
+        1
+      ],
+      [
+        20260921000000,
+        1
+      ],
+      [
+        20260928000000,
+        1
+      ],
+      [
+        20260928000001,
+        1
+      ],
+      [
+        20261106000000,
+        1
+      ],
+      [
+        20261109000000,
+        1
+      ],
+      [
+        20261130000000,
+        1
+      ],
+      [
+        20261201000000,
+        1
+      ],
+      [
+        20261201000001,
+        1
+      ],
+      [
+        20261221000000,
+        1
+      ],
+      [
+        20261229000000,
+        1
+      ]
+    ],
+    "schema_object_counts": [
+      25,
+      25
+    ],
+    "upstream_file_pragmas": {
+      "auto_vacuum": 2,
+      "journal_mode": "wal",
+      "page_size": 4096
+    },
+    "upstream_messages": [
+      {
+        "finished_at": null,
+        "is_summary_message": 0,
+        "model": "",
+        "model_name": null,
+        "parts": [
+          {
+            "data": {
+              "text": "x"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "reason": "stop",
+              "time": 0
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": null,
+        "role": "user"
+      },
+      {
+        "finished_at": "<TIME>",
+        "is_summary_message": 0,
+        "model": "synthetic-model",
+        "model_name": "synthetic-model",
+        "parts": [
+          {
+            "data": {
+              "finished": true,
+              "id": "filecall_0",
+              "input": "{\"file_path\":\"a.txt\"}",
+              "name": "view",
+              "provider_executed": false,
+              "started_at_ms": "<TIME_MS>"
+            },
+            "type": "tool_call"
+          },
+          {
+            "data": {
+              "reason": "tool_use",
+              "time": "<TIME>"
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": "local",
+        "role": "assistant"
+      },
+      {
+        "finished_at": null,
+        "is_summary_message": 0,
+        "model": "",
+        "model_name": null,
+        "parts": [
+          {
+            "data": {
+              "content": "<file>\n     1|alpha\n     2|beta\n     3|gamma\n     4|\n</file>\n",
+              "data": "",
+              "finished_at_ms": "<TIME_MS>",
+              "is_error": false,
+              "metadata": {
+                "file_path": "<PROJECT>/a.txt"
+              },
+              "mime_type": "",
+              "name": "view",
+              "tool_call_id": "filecall_0"
+            },
+            "type": "tool_result"
+          },
+          {
+            "data": {
+              "reason": "stop",
+              "time": 0
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": null,
+        "role": "tool"
+      },
+      {
+        "finished_at": "<TIME>",
+        "is_summary_message": 0,
+        "model": "synthetic-model",
+        "model_name": "synthetic-model",
+        "parts": [
+          {
+            "data": {
+              "text": "done"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "reason": "end_turn",
+              "time": "<TIME>"
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": "local",
+        "role": "assistant"
+      }
+    ],
+    "upstream_session": [
+      {
+        "channel": null,
+        "completion_tokens": 5,
+        "cost": 0.0,
+        "created_at": "<TIME>",
+        "message_count": 4,
+        "parent_session_id": null,
+        "prev_summary_cut_message_id": null,
+        "prev_summary_message_id": null,
+        "prompt_tokens": 4,
+        "summary_cut_message_id": null,
+        "summary_message_id": null,
+        "title": "<NONEMPTY_TITLE>",
+        "todos": null,
+        "updated_at": "<TIME>"
+      }
+    ]
+  },
+  "documented_normalizations": [
+    "UUIDs and wall-clock timestamps are not compared because the two processes generate them independently.",
+    "The nonempty session title is normalized because upstream asynchronous title generation is a separate agent parity gap; token/cost/message-count and nullable checkpoint/channel fields are compared exactly.",
+    "Temporary project paths inside tool metadata are normalized to <PROJECT>.",
+    "Tool start/finish milliseconds and finish times are shape-normalized because Blood does not yet transport original event timestamps through TranscriptEvent."
+  ],
+  "passed": true,
+  "proof": "session-sqlite-schema-write-mirror",
+  "scenario": "deterministic local mock provider; one view tool call; Python sqlite3 reads both crush.db files",
+  "scoped_comparison_count": 15,
+  "scoped_passed_comparison_count": 15,
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

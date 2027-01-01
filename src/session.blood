@@ -117,11 +117,12 @@ pub fn make_message(session_id: str, role: Role, content: str) -> Message needs 
     }
 }
 
-pub fn save_meta(store: Store, meta: Meta) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+pub fn save_meta(store: Store, meta: Meta) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed } {
     let dir = session_dir(store, meta.id)?
     std.sys.Fs.make_dir_all(dir)?
     let path = meta_path(store, meta.id)?
     std.sys.write_text(path, std.json.encode(meta))?
+    mirror_meta_store(store, meta)?
     path
 }
 
@@ -148,10 +149,11 @@ pub fn decode_messages_jsonl(text: str) -> Vec<Message> fails { std.json.Bad } {
     messages
 }
 
-pub fn save_messages(store: Store, id: str, messages: Vec<Message>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+pub fn save_messages(store: Store, id: str, messages: Vec<Message>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed } {
     let dir = session_dir(store, id)?
     std.sys.Fs.make_dir_all(dir)?
     std.sys.write_text(messages_path(store, id)?, encode_messages_jsonl(messages))?
+    mirror_messages_store(store, id, messages)?
 }
 
 pub fn load_messages(store: Store, id: str) -> Vec<Message> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
@@ -164,8 +166,9 @@ pub fn load_messages(store: Store, id: str) -> Vec<Message> needs { std.sys.Fs }
 
 /// Append one message by rewriting the small journal atomically. This is not
 /// the final high-concurrency storage design; it is a correctness-first
-/// bootstrap behind the store API until SQLite lands.
-pub fn append_message(store: Store, message: Message) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+/// bootstrap behind the store API until SQLite-backed reads and service
+/// transactions land.
+pub fn append_message(store: Store, message: Message) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed } {
     let dir = session_dir(store, message.session_id)?
     std.sys.Fs.make_dir_all(dir)?
     let path = messages_path(store, message.session_id)?
@@ -173,6 +176,7 @@ pub fn append_message(store: Store, message: Message) needs { std.sys.Fs } fails
     existing.push(std.json.encode(message))
     existing.push("\n")
     std.sys.write_text(path, existing)?
+    mirror_message_store(store, message)?
 }
 
 
@@ -250,7 +254,7 @@ pub fn active_view(messages: Vec<Message>) -> Vec<Message> {
 /// Recompute cheap derived metadata from the journal. SQLite will maintain
 /// these fields transactionally later; the JSONL bootstrap derives them after
 /// writes instead.
-pub fn sync_meta(store: Store, id: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+pub fn sync_meta(store: Store, id: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let meta = load_meta(store, id)?
     meta.message_count = load_messages(store, id)?.len()
     meta.updated_unix_ms = now_unix_ms()
@@ -262,20 +266,22 @@ pub fn sync_meta(store: Store, id: str) needs { std.sys.Fs, std.sys.Clock } fail
 /// Delete one validated session directory. This uses argv rather than a shell
 /// so custom data roots cannot inject shell syntax; id itself is restricted to
 /// UUID-safe characters.
-pub fn delete(store: Store, id: str) -> bool needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+pub fn delete(store: Store, id: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed } {
     let dir = session_dir(store, id)?
     if !(std.sys.Fs.exists(dir)?) { return false }
     let cmd = std.sys.command("rm")
     cmd.args.push("-rf")
     cmd.args.push("--")
     cmd.args.push(dir)
-    try {
+    let removed = try {
         let _ = std.sys.Process.run(cmd)?
         true
     } catch {
         std.sys.Nonzero { .. } => false,
         _ => ?,
     }
+    if removed { delete_session_store(store, id)? }
+    removed
 }
 
 /// Apply the estimated counters implied by an adopted compaction checkpoint.
@@ -283,7 +289,7 @@ pub fn delete(store: Store, id: str) -> bool needs { std.sys.Fs, std.sys.Process
 /// zero completion tokens; with a cut the prompt is checkpoint plus kept tail
 /// plus measured fixed overhead. Total cumulative tokens and cost are
 /// deliberately left untouched.
-pub fn apply_checkpoint_usage_with_prompt(store: Store, id: str, prompt_tokens: u64) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+pub fn apply_checkpoint_usage_with_prompt(store: Store, id: str, prompt_tokens: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let meta = load_meta(store, id)?
     meta.prompt_tokens = prompt_tokens
     meta.completion_tokens = 0u64
@@ -294,14 +300,14 @@ pub fn apply_checkpoint_usage_with_prompt(store: Store, id: str, prompt_tokens: 
 
 /// Legacy no-cut checkpoint counters used by the current preview acceptance
 /// path. Direct compaction uses apply_checkpoint_usage_with_prompt.
-pub fn apply_checkpoint_usage(store: Store, id: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+pub fn apply_checkpoint_usage(store: Store, id: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     apply_checkpoint_usage_with_prompt(store, id, 0u64)?
 }
 
 /// Record token usage from one completed agent run. Prompt and completion
 /// counters mirror upstream: they describe the latest provider step rather
 /// than a cumulative sum, while total tokens and cost remain cumulative.
-pub fn add_usage(store: Store, id: str, prompt: u64, completion: u64, total: u64, cost: f64) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+pub fn add_usage(store: Store, id: str, prompt: u64, completion: u64, total: u64, cost: f64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let meta = load_meta(store, id)?
     if prompt > 0 { meta.prompt_tokens = prompt }
     if completion > 0 { meta.completion_tokens = completion }
@@ -393,9 +399,11 @@ pub fn load_todos(store: Store, id: str) -> Vec<Todo> needs { std.sys.Fs } fails
 }
 
 /// Persist a session's structured todo list beside its transcript.
-pub fn save_todos(store: Store, id: str, todos: Vec<Todo>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+pub fn save_todos(store: Store, id: str, todos: Vec<Todo>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, std.Malformed } {
     if !valid_id(id) { fail Malformed { at: 0 } }
-    std.sys.write_text(todos_path(store, id), std.json.encode(todos))?
+    let encoded = std.json.encode(todos)
+    std.sys.write_text(todos_path(store, id), encoded)?
+    mirror_todos_store(store, id, encoded)?
 }
 
 test "message jsonl round trips" {

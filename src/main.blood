@@ -1791,7 +1791,7 @@ priv fn session_last_cmd(custom_data_dir: str) -> u8 needs { std.sys.Env, std.sy
     }
 }
 
-priv fn session_rename_cmd(custom_data_dir: str, id: str, words: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+priv fn session_rename_cmd(custom_data_dir: str, id: str, words: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     if words.len() == 0 { return usage_error("session rename requires a title") }
     let store = session.Store.at(sessions_root(custom_data_dir))
     try {
@@ -1817,7 +1817,7 @@ priv fn session_rename_cmd(custom_data_dir: str, id: str, words: Vec<str>) -> u8
 }
 
 
-priv fn session_delete_cmd(custom_data_dir: str, id: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn session_delete_cmd(custom_data_dir: str, id: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     let store = session.Store.at(sessions_root(custom_data_dir))
     try {
         if session.delete(store, id)? {
@@ -1839,7 +1839,7 @@ priv fn session_delete_cmd(custom_data_dir: str, id: str) -> u8 needs { std.sys.
     }
 }
 
-priv fn session_cmd(args: Vec<str>, custom_data_dir: str, json_output: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn session_cmd(args: Vec<str>, custom_data_dir: str, json_output: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
     if args.len() == 0 || args[0] == "list" {
         return session_list_cmd(custom_data_dir, json_output)
     }

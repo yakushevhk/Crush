@@ -2576,7 +2576,7 @@ priv fn question_result(input: RunInput, args: std.json.Value) -> tools.ToolResu
 }
 
 /// Validate, persist, and summarize one full todo-list replacement.
-priv fn todos_result(input: RunInput, args: std.json.Value) -> tools.ToolResult needs { std.sys.Fs } {
+priv fn todos_result(input: RunInput, args: std.json.Value) -> tools.ToolResult needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let list_value = if (try args.get("todos")) is .Ok(value) { value } else {
         return tools.ToolResult { content: "todos requires a todos array", is_error: true }
     }

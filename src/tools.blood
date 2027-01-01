@@ -5541,7 +5541,16 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
             let .Some(path) = file_path_field(args) else { return err("view requires file_path") }
             if path.is_empty() { return err("file_path is required") }
             let result = view_file(root, path, (u64_field(args, "offset") ?? 0) + 1, u64_field(args, "limit") ?? 0)
-            if !result.is_error { let _ = record_file_read(job_root, root, path) }
+            if !result.is_error {
+                let full = try { project_path(root, path)? } catch {
+                    std.Malformed { .. } => path.clone(),
+                }
+                let metadata = "{\"file_path\":"
+                metadata.push(goquote.json(full))
+                metadata.push("}")
+                result.metadata_json = metadata
+                let _ = record_file_read(job_root, root, path)
+            }
             result
         },
         "write" => {

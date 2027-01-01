@@ -10437,7 +10437,7 @@ priv fn tui_load_sessions_picker(mut state: TuiShellState) -> bool needs { std.s
     }
 }
 
-priv fn tui_switch_to_session(mut state: TuiShellState, id: str, queued_prompts: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, anim_sink: std.sync.Sink<bool>) needs { std.sys.Fs, std.sys.Clock } {
+priv fn tui_switch_to_session(mut state: TuiShellState, id: str, queued_prompts: view std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, anim_sink: std.sync.Sink<bool>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     tui_store_visible_stream(mut state)
     tui_store_visible_tool(mut state)
     let _ = tui_abandon_pending_preview(mut state)
@@ -10482,7 +10482,7 @@ priv fn tui_switch_to_session(mut state: TuiShellState, id: str, queued_prompts:
     tui_sync_running_tool_turn_timer(mut state)
 }
 
-priv fn tui_new_session(mut state: TuiShellState) needs { std.sys.Fs, std.sys.Clock } {
+priv fn tui_new_session(mut state: TuiShellState) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     tui_store_visible_stream(mut state)
     tui_store_visible_tool(mut state)
     let _ = tui_abandon_pending_preview(mut state)
@@ -11102,7 +11102,7 @@ priv fn tui_compaction_checkpoint_present(data_dir: str, session_id: str) -> boo
     }
 }
 
-priv fn tui_restore_checkpoint(data_dir: str, session_id: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+priv fn tui_restore_checkpoint(data_dir: str, session_id: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     if session_id.is_empty() { return false }
     try {
         let store = tui_session_store(data_dir)
@@ -11131,7 +11131,7 @@ priv fn tui_restore_checkpoint(data_dir: str, session_id: str) -> bool needs { s
     }
 }
 
-priv fn tui_settle_compaction_preview(data_dir: str, session_id: str, keep: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {
+priv fn tui_settle_compaction_preview(data_dir: str, session_id: str, keep: bool) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     if session_id.is_empty() { return false }
     try {
         let store = tui_session_store(data_dir)
@@ -11170,7 +11170,7 @@ priv fn tui_settle_compaction_preview(data_dir: str, session_id: str, keep: bool
     }
 }
 
-priv fn tui_apply_checkpoint_decision(mut state: TuiShellState, keep: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {
+priv fn tui_apply_checkpoint_decision(mut state: TuiShellState, keep: bool) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     if !tui_settle_compaction_preview(state.data_dir, state.session, keep) {
         state.status = "checkpoint decision failed"
         return false
@@ -11198,7 +11198,7 @@ priv fn tui_apply_checkpoint_decision(mut state: TuiShellState, keep: bool) -> b
     true
 }
 
-priv fn tui_abandon_pending_preview(mut state: TuiShellState) -> bool needs { std.sys.Fs, std.sys.Clock } {
+priv fn tui_abandon_pending_preview(mut state: TuiShellState) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     if !state.compact_preview_pending { return false }
     let dropped = tui_settle_compaction_preview(state.data_dir, state.session, false)
     state.compact_preview_pending = false
@@ -12409,7 +12409,7 @@ priv fn tui_send_permission_answer(mut state: TuiShellState, move answer: str, a
     }
 }
 
-priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
+priv fn tui_command_palette_confirm(mut state: TuiShellState, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.os.Libc } {
     let matches = filtered_command_palette_items(state)
     if matches.len() == 0u64 { return .Redraw }
     let index = if state.commands_selected >= matches.len() { 0u64 } else { state.commands_selected }
