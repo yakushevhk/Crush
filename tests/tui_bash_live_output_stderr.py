@@ -30,6 +30,15 @@ def plain_row(cells):
     return ''.join(ch for ch, _ in cells).rstrip()
 
 
+
+
+def without_optional_took(cells):
+    plain = plain_row(cells)
+    at = plain.find(' (took=')
+    if at < 0:
+        return cells
+    return cells[:at]
+
 def wait_stripped_line(session, text, timeout=3.0):
     start = time.time()
     while time.time() - start < timeout:
@@ -147,6 +156,9 @@ def run_side(binary, side, project, root, out_dir):
 
 def compare_exact_rows(comparisons, reports, prefix, up_rows, blood_rows, digit_rows=()):
     for index, (up, blood) in enumerate(zip(up_rows, blood_rows)):
+        if prefix == 'second_row' and index == 2:
+            up = without_optional_took(up)
+            blood = without_optional_took(blood)
         if index in digit_rows:
             up = normalize_digits(up)
             blood = normalize_digits(blood)
@@ -236,7 +248,7 @@ def main():
     artifact = {
         'date': '2027-01-01',
         'purpose': 'Prove fullscreen running bash tool state, live timers, and combined stdout/stderr live output rendering for an auto-approved foreground bash command against exact upstream revision ' + UPSTREAM_SHA + '.',
-        'method': 'Paired real tmux sessions at 80x24 with a deterministic loopback Anthropic SSE server. The model calls bash with `python3 streamerr.py`; an exact configured `python3 streamerr.py` safe-command entry auto-approves the script. Captures cover the first live output snapshot, the updated stdout-block/stderr-block snapshot, a later state after the two-second tool timer threshold, and the completed turn. Canonical terminal cells plus SGR are compared with only clock/duration digits normalized. Random editor placeholder wording and machine-specific project paths are outside the compared rows.',
+        'method': 'Paired real tmux sessions at 80x24 with a deterministic loopback Anthropic SSE server. The model calls bash with `python3 streamerr.py`; an exact configured `python3 streamerr.py` safe-command entry auto-approves the script. Captures cover the first live output snapshot, the updated stdout-block/stderr-block snapshot, a later state after the two-second tool timer threshold, and the completed turn. Canonical terminal cells plus SGR are compared with only clock/duration digits normalized. Because upstream intentionally truncates both wall-clock endpoints to whole seconds, the optional `(took=` header at the immediate second-output capture is phase-dependent when paired processes run sequentially; that suffix is masked only in second_row2, while first-capture absence and late/final presence remain asserted. Random editor placeholder wording and machine-specific project paths are outside the compared rows.',
         'scope_limitations': ['Covers one auto-approved foreground bash command with short ASCII stdout plus stderr at 80x24. Output truncation/tailing, stderr interleaving/chronological ordering beyond upstream stdout-block/stderr-block combination, CRLF/tabs/ANSI/control normalization, binary/invalid UTF-8, live stderr-only output, permission-interacted live output, background jobs/job_output progress, multi-tool concurrent execution, resize/narrow/light themes, and pixel parity remain open.'],
         'upstream_sha256': sha256(upstream_bin),
         'blood_sha256': sha256(blood_bin),

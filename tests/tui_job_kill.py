@@ -109,7 +109,24 @@ class KillHandler(BaseHTTPRequestHandler):
                     self.wfile.flush()
                     time.sleep(0.02)
                 return
-            self.wfile.write(cw.text_stream('done'))
+            if tool_index == 3:
+                self.wfile.write(cw.text_stream('done'))
+                return
+            if tool_index == 4:
+                pieces = [
+                    cw.message_start(),
+                    cw.event({'type':'content_block_start','index':0,'content_block':{'type':'tool_use','id':'toolu_job_output_after_kill','name':'job_output','input':{}}}),
+                    cw.event({'type':'content_block_delta','index':0,'delta':{'type':'input_json_delta','partial_json':'{"shell_id":"001"}'}}),
+                    cw.event({'type':'content_block_stop','index':0}),
+                    cw.event({'type':'message_delta','delta':{'stop_reason':'tool_use'},'usage':{'output_tokens':5}}),
+                    cw.event({'type':'message_stop'}),
+                ]
+                for raw in pieces:
+                    self.wfile.write(raw)
+                    self.wfile.flush()
+                    time.sleep(0.02)
+                return
+            self.wfile.write(cw.text_stream('gone'))
         except Exception as exc:
             type(self).errors.append(repr(exc))
             try:
@@ -147,6 +164,11 @@ def wait_process_end(pid, timeout=3.0):
 def run_side(binary, side, project, root, out_dir):
     data = root / f'data-{side}'
     data.mkdir()
+    for marker in ('job.pid', 'finished', 'got-int'):
+        try:
+            (project / marker).unlink()
+        except FileNotFoundError:
+            pass
     KillHandler.second_started = threading.Event()
     KillHandler.allow_second = threading.Event()
     session, _ = bp.launch(binary, side, project, data, 80, 30, 'jobkill' + side, global_data=root / f'global-{side}')
@@ -179,6 +201,12 @@ def run_side(binary, side, project, root, out_dir):
         final_seen, final_wait, _ = bp.wait_text(session, 'done', timeout=7)
         time.sleep(0.25)
         final_raw = capture_sgr(session, out_dir / f'{side}-final.sgr.txt')
+        bp.send(session, 'y')
+        time.sleep(0.1)
+        bp.send(session, 'Enter')
+        post_seen, post_wait, _ = bp.wait_text(session, 'gone', timeout=7)
+        time.sleep(0.25)
+        post_raw = capture_sgr(session, out_dir / f'{side}-post.sgr.txt')
         process_done, end_state, process_wait = wait_process_end(pid)
         finished_exists = (project / 'finished').exists()
         with KillHandler.lock:
@@ -186,15 +214,20 @@ def run_side(binary, side, project, root, out_dir):
         return {
             'mid_rows': terminal_rows(mid_raw, list(range(3, 24))),
             'final_rows': terminal_rows(final_raw, list(range(3, 24))),
+            'post_rows': terminal_rows(post_raw, list(range(3, 24))),
             'mid_plain': mid_raw,
             'final_plain': final_raw,
+            'post_plain': post_raw,
             'final_seen': final_seen,
             'final_wait_seconds': final_wait,
+            'post_seen': post_seen,
+            'post_wait_seconds': post_wait,
             'pid': pid,
             'process_done': process_done,
             'process_end_state': end_state,
             'process_wait_seconds': process_wait,
             'finished_exists': finished_exists,
+            'got_int_exists': (project / 'got-int').exists(),
             'payloads': [p for p in payloads if p.get('tools')],
         }
     finally:
@@ -231,7 +264,7 @@ def main():
     thread.start()
     try:
         project = lifecycle.make_project(root / 'project', server.server_port)
-        (project / 'longjob.py').write_text('import os, pathlib, time\npathlib.Path(\'job.pid\').write_text(str(os.getpid()))\nprint(\'job-start\', flush=True)\ntime.sleep(30)\npathlib.Path(\'finished\').write_text(\'bad\')\n')
+        (project / 'longjob.py').write_text('import os, pathlib, signal, time\ndef interrupted(signum, frame):\n    pathlib.Path(\'got-int\').write_text(str(signum))\n    raise SystemExit(4)\nsignal.signal(signal.SIGINT, interrupted)\npathlib.Path(\'job.pid\').write_text(str(os.getpid()))\nprint(\'job-start\', flush=True)\ntime.sleep(30)\npathlib.Path(\'finished\').write_text(\'bad\')\n')
         config = json.loads((project / 'crush.json').read_text())
         config['permissions'] = {'safe_commands': ['python3 longjob.py']}
         (project / 'crush.json').write_text(json.dumps(config))
@@ -252,6 +285,8 @@ def main():
         'job_process_ended_blood': blood['process_done'],
         'job_never_finished_upstream': not upstream['finished_exists'],
         'job_never_finished_blood': not blood['finished_exists'],
+        'sigint_observed_upstream': upstream['got_int_exists'],
+        'sigint_observed_blood': blood['got_int_exists'],
         'mid_job_start_upstream': any('Job' in text and '(Start)' in text and 'PID 001' in text for text in stripped_rows(upstream['mid_rows'])),
         'mid_job_start_blood': any('Job' in text and '(Start)' in text and 'PID 001' in text for text in stripped_rows(blood['mid_rows'])),
         'mid_intertool_animation_upstream': any(is_intertool_animation_row(row) for row in upstream['mid_rows']),
@@ -260,12 +295,17 @@ def main():
         'final_job_kill_blood': any('Job' in text and '(Kill)' in text and 'PID 001' in text and 'Stream job' in text for text in stripped_rows(blood['final_rows'])),
         'final_kill_output_upstream': 'Background shell 001 terminated successfully' in stripped_rows(upstream['final_rows']),
         'final_kill_output_blood': 'Background shell 001 terminated successfully' in stripped_rows(blood['final_rows']),
-        'three_tool_payloads_each': len(upstream['payloads']) == 3 and len(blood['payloads']) == 3,
-        'payloads_exact': up_payloads == blood_payloads and len(up_payloads) == 3,
+        'five_tool_payloads_each': len(upstream['payloads']) == 5 and len(blood['payloads']) == 5,
+        'payloads_exact': up_payloads == blood_payloads and len(up_payloads) == 5,
+        'post_visible_upstream': upstream['post_seen'],
+        'post_visible_blood': blood['post_seen'],
+        'post_not_found_upstream': any('background shell not found: 001' in text for text in stripped_rows(upstream['post_rows'])),
+        'post_not_found_blood': any('background shell not found: 001' in text for text in stripped_rows(blood['post_rows'])),
     }
     reports = {}
     compare_exact_rows(comparisons, reports, 'mid_row', upstream['mid_rows'], blood['mid_rows'])
     compare_exact_rows(comparisons, reports, 'final_row', upstream['final_rows'], blood['final_rows'])
+    compare_exact_rows(comparisons, reports, 'post_row', upstream['post_rows'], blood['post_rows'])
     artifact = {
         'date': '2027-01-01',
         'purpose': 'Prove fullscreen explicit-background bash followed by job_kill execution metadata, rendering, provider wires, and child-process termination against exact upstream revision ' + UPSTREAM_SHA + '.',
@@ -273,8 +313,8 @@ def main():
         'scope_limitations': ['Covers one auto-approved explicit background job killed while running at 80x30. Pending job_kill streaming-input animation, missing/unknown/already-exited shell IDs, stubborn descendant cleanup and kill timeout errors, concurrent jobs, job reports, cancellation, resize/narrow/light themes, and pixel parity remain open.'],
         'upstream_sha256': sha256(upstream_bin),
         'blood_sha256': sha256(blood_bin),
-        'upstream': {k:v for k,v in upstream.items() if k not in ('mid_rows','final_rows','payloads')},
-        'blood': {k:v for k,v in blood.items() if k not in ('mid_rows','final_rows','payloads')},
+        'upstream': {k:v for k,v in upstream.items() if k not in ('mid_rows','final_rows','post_rows','payloads')},
+        'blood': {k:v for k,v in blood.items() if k not in ('mid_rows','final_rows','post_rows','payloads')},
         'upstream_payloads': up_payloads,
         'blood_payloads': blood_payloads,
         'row_canonical': reports,

@@ -3937,6 +3937,20 @@ priv fn job_error_text(job_root: str, shell_id: str) -> str needs { std.sys.Fs }
     try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } => "[error reading job error output]\n", std.Malformed { .. } => "[error reading job error output]\n" }
 }
 
+priv fn job_killed(job_root: str, shell_id: str) -> bool needs { std.sys.Fs } {
+    let path = std.path.join(job_dir(job_root, shell_id), "killed")
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn mark_job_killed(job_root: str, shell_id: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.write_text(std.path.join(job_dir(job_root, shell_id), "killed"), "1")?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
 /// Normalize the Bash executable-lookup diagnostic to the mvdan/sh wording
 /// upstream exposes. This is presentation-only compatibility while Bash is
 /// the temporary execution engine; blocked-command errors are already exact.
@@ -4036,6 +4050,7 @@ priv fn list_background_jobs(job_root: str) -> ToolResult needs { std.sys.Fs } {
     for file in files {
         if !file.ends_with("/meta.json") { continue }
         let shell_id = try { std.text.strip_suffix(file, "/meta.json")? } catch { std.NotFound { .. } => file.clone() }
+        if job_killed(job_root, shell_id) { continue }
         if load_job_meta(job_root, shell_id) is .Some(meta) {
             let status = if job_exit_text(job_root, shell_id) is .Some(code) { "exited $code" } else { "running" }
             let label = if meta.description.is_empty() { meta.command.clone() } else { meta.description.clone() }
@@ -4111,12 +4126,13 @@ priv fn background_job_output(job_root: str, shell_id: str, wait_for_finish: boo
 /// wait the shell leader remains as a zombie while the long-lived TUI process
 /// stays alive. `ECHILD` is success because another waiter may already have
 /// reaped the pid.
-priv fn reap_detached_job_pid(pid: i64) -> bool needs { std.sys.ProcSys, std.sys.Clock } {
+priv fn wait_detached_job_pid(pid: i64, timeout_ms: u64) -> bool needs { std.sys.ProcSys, std.sys.Clock } {
     if pid <= 0i64 { return true }
     if std.os.target() is .Windows || std.os.target() is .Wasm { return true }
     let raw_pid = pid.to_u32()
+    let max_attempts = if timeout_ms == 0u64 { 1u64 } else { (timeout_ms + 9u64) / 10u64 }
     let attempt: u64 = 0
-    while attempt < 50u64 {
+    while attempt < max_attempts {
         let info: std.sys.WaitSigInfo = std.sys.WaitSigInfo.zero()
         let errno: i32 = try {
             std.sys.ProcSys.waitid(std.sys.P_PID, raw_pid, mut info, std.sys.WEXITED | std.sys.WNOHANG)?
@@ -4135,6 +4151,10 @@ priv fn reap_detached_job_pid(pid: i64) -> bool needs { std.sys.ProcSys, std.sys
     false
 }
 
+priv fn reap_detached_job_pid(pid: i64) -> bool needs { std.sys.ProcSys, std.sys.Clock } {
+    wait_detached_job_pid(pid, 500u64)
+}
+
 /// Terminate the process group of one session-owned background job.
 priv fn job_kill_metadata_json(meta: BackgroundJobMeta) -> str {
     let pairs: Vec<(str, std.json.Value)> = []
@@ -4148,17 +4168,28 @@ pub fn kill_background_job(job_root: str, shell_id: str) -> ToolResult needs { s
     if shell_id.is_empty() { return err("missing shell_id") }
     if load_job_meta(job_root, shell_id) is .Some(meta) {
         if job_exit_text(job_root, shell_id).is_none() {
-            let _ = run_shell(job_root, "kill -TERM -${meta.pid} 2>/dev/null || kill -TERM ${meta.pid} 2>/dev/null || true", 2_000)
-            let _ = try {
-                std.sys.write_text(std.path.join(job_dir(job_root, shell_id), "exit_code"), "143")?
-                true
-            } catch {
-                std.sys.IoError { .. } => false,
+            let _ = mark_job_killed(job_root, shell_id)
+            let _ = run_shell(job_root, "kill -INT -${meta.pid} 2>/dev/null || kill -INT ${meta.pid} 2>/dev/null || true", 2_000)
+            if !wait_detached_job_pid(meta.pid, 2_000u64) {
+                let _ = run_shell(job_root, "kill -KILL -${meta.pid} 2>/dev/null || kill -KILL ${meta.pid} 2>/dev/null || true", 2_000)
             }
+            if !wait_detached_job_pid(meta.pid, 3_000u64) {
+                return err("kill signal sent, process may still be exiting")
+            }
+            if job_exit_text(job_root, shell_id).is_none() {
+                let _ = try {
+                    std.sys.write_text(std.path.join(job_dir(job_root, shell_id), "exit_code"), "143")?
+                    true
+                } catch {
+                    std.sys.IoError { .. } => false,
+                }
+            }
+        } else {
+            let _ = reap_detached_job_pid(meta.pid)
         }
-        let _ = reap_detached_job_pid(meta.pid)
         let result = ok("Background shell $shell_id terminated successfully")
         result.metadata_json = job_kill_metadata_json(meta)
+        let _ = remove_tree_if_present(job_dir(job_root, shell_id))
         result
     } else {
         err("background shell not found: $shell_id")
@@ -5461,7 +5492,11 @@ test "bash foreground output uses upstream cwd framing exit status and sequentia
         let killed = kill_background_job(jobs, "004")
         assert !killed.is_error
         let job_out = background_job_output(jobs, "004", false)
-        assert job_out.content == "Status: completed\n\nExit code 143"
+        assert job_out.is_error
+        assert job_out.content == "background shell not found: 004"
+        let repeated = kill_background_job(jobs, "004")
+        assert repeated.is_error
+        assert repeated.content == "background shell not found: 004"
     }
 }
 

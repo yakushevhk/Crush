@@ -3958,6 +3958,13 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             v.span(" ", tui.Style {})
             push_bash_description_with_took(mut v, line[15u64..line.len()].clone())
         }
+    } else if line.starts_with("┃TOOLERRLINE┃") {
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            v.span("  ", tui.Style {})
+            v.span(" ERROR ", tui.Style { foreground: ansi256(231u8), background: ansi256(204u8) })
+            v.span(" ", tui.Style {})
+            v.span(line[17u64..line.len()], ansi_style(251u8))
+        }
     } else if line.starts_with("┃TOOLWARN┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             let warn_bg = tui.Style { foreground: ansi256(235u8), background: ansi256(209u8), bold: true }
@@ -4108,10 +4115,52 @@ priv fn push_wrapped_ascii_lines<Msg>(mut v: tui.View<Msg>, text: str, width: u6
     }
 }
 
+priv fn clamp01(value: f64) -> f64 {
+    if value < 0.0 { return 0.0 }
+    if value > 1.0 { return 1.0 }
+    value
+}
+
+priv fn srgb_delinearize(value: f64) -> f64 {
+    if value < 0.0 { return -srgb_delinearize(-value) }
+    if value <= 0.0031308 { return 12.92 * value }
+    1.055 * std.f64.pow(value, 1.0 / 2.4) - 0.055
+}
+
+priv fn lab_inverse(value: f64) -> f64 {
+    if value > 6.0 / 29.0 { return value * value * value }
+    3.0 * (6.0 / 29.0) * (6.0 / 29.0) * (value - 4.0 / 29.0)
+}
+
+priv fn cube_channel(value: f64) -> u64 {
+    if value < 48.0 { return 0u64 }
+    if value < 115.0 { return 1u64 }
+    ((value - 35.0) / 40.0).to_u64()
+}
+
+/// ANSI256 color of upstream's Charmtone primary-to-secondary CIELAB blend.
+/// The saturated purple ramp always resolves to the xterm color cube for the
+/// measured widths, so the grayscale tie-breaker upstream applies never wins
+/// here. Endpoint Lab values are the D65 conversion of #6B50FF and #FF60FF.
 priv fn permission_slash_gradient_color(index: u64, count: u64) -> u8 {
     if count <= 1u64 { return 63u8 }
     let t = index.to_f64() / (count - 1u64).to_f64()
-    if t < 0.032 { 63u8 } else if t < 0.26376 { 99u8 } else if t < 0.5335 { 135u8 } else if t < 0.83405 { 171u8 } else { 207u8 }
+    let lab_l = 0.4708276941986197 + t * (0.67163219058318968 - 0.4708276941986197)
+    let lab_a = 0.56695399540848512 + t * (0.78571782919623245 - 0.56695399540848512)
+    let lab_b = -0.83197240723681642 + t * (-0.49952628147837497 + 0.83197240723681642)
+    let white_x = 0.95045592705167159
+    let white_z = 1.0890577507598784
+    let scaled_l = (lab_l + 0.16) / 1.16
+    let x = white_x * lab_inverse(scaled_l + lab_a / 5.0)
+    let y = lab_inverse(scaled_l)
+    let z = white_z * lab_inverse(scaled_l - lab_b / 2.0)
+    let linear_r = 3.2409699419045214 * x - 1.5373831775700935 * y - 0.49861076029300328 * z
+    let linear_g = -0.96924363628087983 * x + 1.8759675015077207 * y + 0.041555057407175613 * z
+    let linear_b = 0.055630079696993609 * x - 0.20397695888897657 * y + 1.0569715142428786 * z
+    let r = (std.f64.round(clamp01(srgb_delinearize(linear_r)) * 65535.0).to_u64() / 256u64).to_f64()
+    let g = (std.f64.round(clamp01(srgb_delinearize(linear_g)) * 65535.0).to_u64() / 256u64).to_f64()
+    let b = (std.f64.round(clamp01(srgb_delinearize(linear_b)) * 65535.0).to_u64() / 256u64).to_f64()
+    (16u64 + 36u64 * cube_channel(r) + 6u64 * cube_channel(g) + cube_channel(b)).to_u8()
 }
 
 priv fn push_permission_title<Msg>(mut v: tui.View<Msg>, width: u64) {
@@ -7640,6 +7689,9 @@ priv fn tool_result_sentinel_lines(content: str, is_error: bool) -> Vec<str> {
     if is_error && content == "User denied permission" {
         return ["┃TOOLWARN┃Permission denied."]
     }
+    if is_error {
+        return ["┃TOOLERRLINE┃${content.replace("\n", " ")}"]
+    }
     tool_output_sentinel_lines(content)
 }
 
@@ -8877,6 +8929,15 @@ priv fn tui_tool_duration_label(messages: Vec<session.Message>, tool_call_id: st
     ""
 }
 
+priv fn tui_tool_is_error_for(messages: Vec<session.Message>, tool_call_id: str) -> bool {
+    for msg in messages {
+        if msg.role == session.Role.Tool && msg.tool_call_id == tool_call_id {
+            return msg.tool_is_error
+        }
+    }
+    false
+}
+
 priv fn tui_tool_metadata_for(messages: Vec<session.Message>, tool_call_id: str) -> str {
     for msg in messages {
         if msg.role == session.Role.Tool && msg.tool_call_id == tool_call_id {
@@ -9209,14 +9270,14 @@ priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Mess
     if find_substr_from(output, "\n\n<cwd>", 0u64) is .Some(cwd_at) {
         output = output[..cwd_at].clone()
     }
-    let denied = output == "User denied permission"
+    let tool_is_error = tui_tool_is_error_for(messages, tool_call_id)
     let duration_label = if done { tui_tool_duration_label(messages, tool_call_id) } else { "" }
     let result_metadata_json = tui_tool_metadata_for(messages, tool_call_id)
     if tool_name == "bash" && done && metadata_bool(result_metadata_json, "background") {
         let shell_id = metadata_text(result_metadata_json, "shell_id")
         let description_meta = metadata_text(result_metadata_json, "description")
         let job_description = if description_meta.is_empty() { command.clone() } else { description_meta.clone() }
-        let marker = if denied { "┃TOOLERRHEAD┃" } else { "┃TOOLFIN┃" }
+        let marker = if tool_is_error { "┃TOOLERRHEAD┃" } else { "┃TOOLFIN┃" }
         let job_param = job_header_param("Start", shell_id, job_description, duration_label)
         lines.push("${marker}job_output┃$job_param")
         lines.push("")
@@ -9229,7 +9290,7 @@ priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Mess
     }
     if tool_name == "bash" {
         if !duration_label.is_empty() { description.push(" (took=$duration_label)") }
-        let marker = if done { if denied { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" } } else { "┃TOOLBASH┃" }
+        let marker = if done { if tool_is_error { "┃TOOLERROR┃" } else { "┃TOOLDONE┃" } } else { "┃TOOLBASH┃" }
         lines.push("$marker$description")
     } else {
         let param = tool_header_param(tool_name, args, duration_label)
@@ -9250,7 +9311,7 @@ priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Mess
             let meta_command = metadata_text(result_metadata_json, "command")
             param = job_header_param(action, shell_id, if !meta_description.is_empty() { meta_description } else { meta_command }, duration_label)
         }
-        let marker = if done { if denied { "┃TOOLERRHEAD┃" } else { "┃TOOLFIN┃" } } else { "┃TOOLPEND┃" }
+        let marker = if done { if tool_is_error { "┃TOOLERRHEAD┃" } else { "┃TOOLFIN┃" } } else { "┃TOOLPEND┃" }
         lines.push("$marker$header_name┃$param")
     }
     lines.push("")
@@ -9260,11 +9321,11 @@ priv fn tui_push_tool_card_lines(mut lines: Vec<str>, messages: Vec<session.Mess
         lines.push("")
     }
     if !command.is_empty() {
-        lines.push(if denied { "┃TOOLCMDERR┃$command" } else { "┃TOOLCMD┃$command" })
+        lines.push(if tool_is_error { "┃TOOLCMDERR┃$command" } else { "┃TOOLCMD┃$command" })
         lines.push("")
     }
     if done {
-        for output_line in tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: tool_name.clone(), arguments_json: arguments_json.clone(), content: output.clone(), metadata_json: tui_tool_metadata_for(messages, tool_call_id), is_error: denied }) {
+        for output_line in tool_result_sentinel_lines_for(ToolResultRenderInput { tool_name: tool_name.clone(), arguments_json: arguments_json.clone(), content: output.clone(), metadata_json: tui_tool_metadata_for(messages, tool_call_id), is_error: tool_is_error }) {
             lines.push(output_line.clone())
         }
     } else if tool_name == "agentic_fetch" {
