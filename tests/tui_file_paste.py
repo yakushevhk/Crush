@@ -12,6 +12,7 @@ from cell_sgr_compare import parse_cells
 UPSTREAM_SHA = runtime.UPSTREAM_SHA
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
 WAV = (b'RIFF' + (36).to_bytes(4,'little') + b'WAVEfmt ' + (16).to_bytes(4,'little') + (1).to_bytes(2,'little') + (1).to_bytes(2,'little') + (8000).to_bytes(4,'little') + (8000).to_bytes(4,'little') + (1).to_bytes(2,'little') + (8).to_bytes(2,'little') + b'data' + (0).to_bytes(4,'little'))
+MP3 = b'ID3\x04\x00\x00\x00\x00\x00\x00' + b'\x00' * 32
 
 
 def paste_text(session, text):
@@ -34,6 +35,7 @@ def make_project(root, port):
     (project/'crush.json').write_text(json.dumps(cfg))
     (project/'img one.png').write_bytes(PNG)
     (project/'sound.wav').write_bytes(WAV)
+    (project/'sound.mp3').write_bytes(MP3)
     (project/'plain.txt').write_text('not an attachment\n')
     return project
 
@@ -120,19 +122,21 @@ def main():
         cases={
           'image': escaped(project/'img one.png'),
           'audio': escaped(project/'sound.wav'),
+          'mp3': escaped(project/'sound.mp3'),
           'multiple': escaped(project/'img one.png')+' '+escaped(project/'sound.wav'),
           'fallback': escaped(project/'plain.txt'),
         }
         up_cases={case:run_editor_case(upstream_bin,'upstream',project,root,out_dir,case,pasted) for case,pasted in cases.items()}
         blood_cases={case:run_editor_case(blood_bin,'blood',project,root,out_dir,case,pasted) for case,pasted in cases.items()}
-        up_submit={case:run_submit(upstream_bin,'upstream',project,root,out_dir,case,pasted) for case,pasted in {'image':cases['image'],'audio':cases['audio'],'multiple':cases['multiple']}.items()}
-        blood_submit={case:run_submit(blood_bin,'blood',project,root,out_dir,case,pasted) for case,pasted in {'image':cases['image'],'audio':cases['audio'],'multiple':cases['multiple']}.items()}
+        up_submit={case:run_submit(upstream_bin,'upstream',project,root,out_dir,case,pasted) for case,pasted in {'image':cases['image'],'audio':cases['audio'],'mp3':cases['mp3'],'multiple':cases['multiple']}.items()}
+        blood_submit={case:run_submit(blood_bin,'blood',project,root,out_dir,case,pasted) for case,pasted in {'image':cases['image'],'audio':cases['audio'],'mp3':cases['mp3'],'multiple':cases['multiple']}.items()}
     finally:
         server.shutdown(); server.server_close(); thread.join(3); shutil.rmtree(root,ignore_errors=True)
     comparisons={
       'editor_cursor_states_exact':all(up_cases[c]['cursor']==blood_cases[c]['cursor'] and up_cases[c]['cursor'].get('visible') for c in cases),
       'image_chip_attached':up_cases['image']['raw_has_img'] and blood_cases['image']['raw_has_img'],
       'audio_chip_attached':up_cases['audio']['raw_has_audio'] and blood_cases['audio']['raw_has_audio'],
+      'mp3_chip_attached':'sound.mp3' in ''.join(ch for row in up_cases['mp3']['rows'] for ch,_ in row) and 'sound.mp3' in ''.join(ch for row in blood_cases['mp3']['rows'] for ch,_ in row),
       'multiple_chips_attached':up_cases['multiple']['raw_has_img'] and up_cases['multiple']['raw_has_audio'] and blood_cases['multiple']['raw_has_img'] and blood_cases['multiple']['raw_has_audio'],
       'unsupported_file_pastes_as_text':up_cases['fallback']['raw_has_plain'] and blood_cases['fallback']['raw_has_plain'],
       'provider_request_counts_exact':all(len(up_submit[c]['payloads'])==2 and len(blood_submit[c]['payloads'])==2 and len(up_submit[c]['second_payloads'])==1 and len(blood_submit[c]['second_payloads'])==1 for c in up_submit),

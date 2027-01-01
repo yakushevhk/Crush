@@ -275,6 +275,27 @@ pub fn chat_request(model: str, move messages: Vec<ChatMessage>, move tools: Vec
 /// One content block in Anthropic's messages protocol. The sparse wire shape
 /// intentionally shares one struct across text, tool_use, and tool_result.
 @derive(std.Eq, std.Show, std.Json)
+pub struct AnthropicImageSource {
+    pub data: str = "",
+    pub media_type: str = "",
+    pub type: str = "base64",
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct AnthropicCacheControl {
+    pub type: str = "ephemeral",
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct AnthropicToolResultContent {
+    pub type: str = "",
+    @std.Json(omit_empty: true)
+    pub text: str = "",
+    @std.Json(omit_empty: true)
+    pub source: Option<AnthropicImageSource> = .None,
+}
+
+@derive(std.Eq, std.Show, std.Json)
 pub struct AnthropicBlock {
     pub type: str = "",
     @std.Json(omit_empty: true)
@@ -288,7 +309,11 @@ pub struct AnthropicBlock {
     @std.Json(omit_empty: true)
     pub tool_use_id: str = "",
     @std.Json(omit_empty: true)
-    pub content: str = "",
+    pub content: Vec<AnthropicToolResultContent> = [],
+    @std.Json(omit_empty: true)
+    pub source: Option<AnthropicImageSource> = .None,
+    @std.Json(omit_empty: true)
+    pub cache_control: Option<AnthropicCacheControl> = .None,
 }
 
 @derive(std.Eq, std.Show, std.Json)
@@ -302,6 +327,14 @@ pub struct AnthropicTool {
     pub name: str = "",
     pub description: str = "",
     pub input_schema: std.json.Value = .Null,
+    @std.Json(omit_empty: true)
+    pub cache_control: Option<AnthropicCacheControl> = .None,
+}
+
+@derive(std.Eq, std.Show, std.Json)
+pub struct AnthropicToolChoice {
+    pub type: str = "auto",
+    pub disable_parallel_tool_use: bool = false,
 }
 
 /// Anthropic messages request. OpenAI-only sampling fields are intentionally
@@ -311,10 +344,12 @@ pub struct AnthropicRequest {
     pub model: str = "",
     pub max_tokens: u64 = 4096,
     @std.Json(omit_empty: true)
-    pub system: str = "",
+    pub system: Vec<AnthropicBlock> = [],
     pub messages: Vec<AnthropicMessage> = [],
     @std.Json(omit_empty: true)
     pub tools: Vec<AnthropicTool> = [],
+    @std.Json(omit_empty: true)
+    pub tool_choice: Option<AnthropicToolChoice> = .None,
     pub stream: bool = false,
     @std.Json(omit_empty: true)
     pub temperature: Option<f64>,
@@ -351,71 +386,164 @@ priv fn text_block(role_text: str) -> AnthropicBlock {
     AnthropicBlock { type: "text", text: role_text.clone() }
 }
 
-priv fn flush_pending_tool_results(mut out: Vec<AnthropicMessage>, mut pending: Vec<AnthropicBlock>) {
-    if pending.len() > 0 {
-        out.push(AnthropicMessage { role: "user", content: std.mem.take(mut pending) })
+priv fn cached_block(block: AnthropicBlock, cache: bool) -> AnthropicBlock {
+    AnthropicBlock {
+        type: block.type.clone(),
+        text: block.text.clone(),
+        id: block.id.clone(),
+        name: block.name.clone(),
+        input: block.input.clone(),
+        tool_use_id: block.tool_use_id.clone(),
+        content: block.content.clone(),
+        source: block.source.clone(),
+        cache_control: if cache { .Some(AnthropicCacheControl { type: "ephemeral" }) } else { block.cache_control.clone() },
     }
 }
 
-/// Convert the OpenAI-shaped internal transcript to Anthropic's system field
-/// plus alternating user/assistant block messages. Consecutive tool results
-/// are grouped into one user turn as required by the messages API.
-pub fn anthropic_messages(messages: Vec<ChatMessage>) -> (str, Vec<AnthropicMessage>) {
-    let system = ""
-    let out: Vec<AnthropicMessage> = []
-    let pending_tools: Vec<AnthropicBlock> = []
-    for message in messages {
-        if message.role == "system" {
-            if message.content is .Some(content) {
-                if !system.is_empty() { system.push("\n\n") }
-                system.push(content)
-            }
-        } else if message.role == "tool" {
-            pending_tools.push(AnthropicBlock {
-                type: "tool_result",
-                tool_use_id: message.tool_call_id.clone(),
-                content: if message.content is .Some(content) { content.clone() } else { "" },
-            })
-        } else if message.role == "assistant" {
-            flush_pending_tool_results(mut out, mut pending_tools)
-            let blocks: Vec<AnthropicBlock> = []
-            if message.content is .Some(content) {
-                if !content.is_empty() { blocks.push(text_block(content)) }
-            }
-            for call in message.tool_calls {
-                blocks.push(AnthropicBlock {
-                    type: "tool_use",
-                    id: call.id.clone(),
-                    name: call.function.name.clone(),
-                    input: .Some(std.json.Value.parse(call.function.arguments) ?? empty_json_object()),
-                })
-            }
-            if blocks.len() > 0 { out.push(AnthropicMessage { role: "assistant", content: blocks }) }
-        } else if message.role == "user" {
-            if pending_tools.len() > 0 {
-                if message.content is .Some(content) {
-                    if !content.is_empty() { pending_tools.push(text_block(content)) }
-                }
-                flush_pending_tool_results(mut out, mut pending_tools)
-            } else {
-                let blocks: Vec<AnthropicBlock> = []
-                if message.content is .Some(content) { blocks.push(text_block(content)) }
-                out.push(AnthropicMessage { role: "user", content: blocks })
+priv fn cache_message_position(enabled: bool, index: u64, len: u64) -> bool {
+    enabled && index + 2u64 >= len
+}
+
+priv fn anthropic_image_block(data_url: str) -> Option<AnthropicBlock> {
+    if !data_url.starts_with("data:") { return .None }
+    if (try data_url.find(";base64,")) is .Ok(at) {
+        if at <= 5u64 { return .None }
+        return .Some(AnthropicBlock {
+            type: "image",
+            source: .Some(AnthropicImageSource {
+                data: data_url[at + 8u64..data_url.len()].clone(),
+                media_type: data_url[5u64..at].clone(),
+                type: "base64",
+            }),
+        })
+    }
+    .None
+}
+
+priv fn anthropic_user_content_blocks(message: ChatMessage, cache_last: bool) -> Vec<AnthropicBlock> {
+    let blocks: Vec<AnthropicBlock> = []
+    if message.content_parts.len() > 0u64 {
+        for part_index in 0u64..message.content_parts.len() {
+            let part = message.content_parts[part_index]
+            let cache_part = cache_last && part_index + 1u64 == message.content_parts.len()
+            if part.type == "text" {
+                blocks.push(cached_block(text_block(part.text), cache_part))
+            } else if part.type == "image_url" && part.image_url is .Some(image_url) {
+                if anthropic_image_block(image_url.url) is .Some(block) { blocks.push(cached_block(block, cache_part)) }
             }
         }
+    } else if message.content is .Some(content) {
+        blocks.push(cached_block(text_block(content), cache_last))
     }
-    flush_pending_tool_results(mut out, mut pending_tools)
-    (system, out)
+    blocks
+}
+
+priv fn anthropic_assistant_content_blocks(message: ChatMessage, cache_last: bool) -> Vec<AnthropicBlock> {
+    let blocks: Vec<AnthropicBlock> = []
+    if message.content is .Some(content) {
+        if !content.is_empty() { blocks.push(cached_block(text_block(content), cache_last && message.tool_calls.len() == 0u64)) }
+    }
+    for call_index in 0u64..message.tool_calls.len() {
+        let call = message.tool_calls[call_index]
+        blocks.push(cached_block(AnthropicBlock {
+            type: "tool_use",
+            id: call.id.clone(),
+            name: call.function.name.clone(),
+            input: .Some(std.json.Value.parse(call.function.arguments) ?? empty_json_object()),
+        }, cache_last && call_index + 1u64 == message.tool_calls.len()))
+    }
+    blocks
+}
+
+priv fn anthropic_tool_result_block(message: ChatMessage, cache: bool) -> AnthropicBlock {
+    cached_block(AnthropicBlock {
+        type: "tool_result",
+        tool_use_id: message.tool_call_id.clone(),
+        content: [AnthropicToolResultContent {
+            type: "text",
+            text: if message.content is .Some(content) { content.clone() } else { "" },
+        }],
+    }, cache)
+}
+
+/// Convert the OpenAI-shaped internal transcript to Anthropic's system blocks
+/// plus grouped user/assistant block messages. Consecutive user and tool-role
+/// messages form one Anthropic user turn, matching Fantasy's block grouping.
+pub fn anthropic_messages(messages: Vec<ChatMessage>, cache: bool) -> (Vec<AnthropicBlock>, Vec<AnthropicMessage>) {
+    let system_blocks: Vec<AnthropicBlock> = []
+    let out: Vec<AnthropicMessage> = []
+    let len = messages.len()
+
+    let first_non_system = 0u64
+    let cache_system_index: Option<u64> = .None
+    while first_non_system < len && messages[first_non_system].role == "system" {
+        cache_system_index = .Some(first_non_system)
+        first_non_system += 1u64
+    }
+    if first_non_system == len { cache_system_index = .None }
+
+    let i = 0u64
+    let finished_system = false
+    while i < len {
+        let role = messages[i].role.clone()
+        if role == "system" {
+            if finished_system {
+                i += 1u64
+                continue
+            }
+            while i < len && messages[i].role == "system" {
+                let cache_system = cache && cache_system_index is .Some(system_index) && i == system_index
+                if messages[i].content is .Some(content) {
+                    system_blocks.push(cached_block(text_block(content), cache_system))
+                }
+                i += 1u64
+            }
+            continue
+        }
+        finished_system = true
+        if role == "user" || role == "tool" {
+            let content_blocks: Vec<AnthropicBlock> = []
+            while i < len && (messages[i].role == "user" || messages[i].role == "tool") {
+                let cache_message = cache_message_position(cache, i, len)
+                if messages[i].role == "user" {
+                    for block in anthropic_user_content_blocks(messages[i], cache_message) {
+                        content_blocks.push(block.clone())
+                    }
+                } else {
+                    content_blocks.push(anthropic_tool_result_block(messages[i], cache_message))
+                }
+                i += 1u64
+            }
+            if content_blocks.len() > 0u64 { out.push(AnthropicMessage { role: "user", content: content_blocks }) }
+            continue
+        }
+        if role == "assistant" {
+            let content_blocks: Vec<AnthropicBlock> = []
+            while i < len && messages[i].role == "assistant" {
+                let cache_message = cache_message_position(cache, i, len)
+                for block in anthropic_assistant_content_blocks(messages[i], cache_message) {
+                    content_blocks.push(block.clone())
+                }
+                i += 1u64
+            }
+            if content_blocks.len() > 0u64 { out.push(AnthropicMessage { role: "assistant", content: content_blocks }) }
+            continue
+        }
+        i += 1u64
+    }
+    (system_blocks, out)
 }
 
 /// Convert OpenAI-shaped tool metadata to Anthropic tool definitions.
-pub fn anthropic_tools(tools: Vec<ChatTool>) -> Vec<AnthropicTool> {
+pub fn anthropic_tools(tools: Vec<ChatTool>, cache: bool) -> Vec<AnthropicTool> {
     let out: Vec<AnthropicTool> = []
-    for tool in tools {
+    for tool_index in 0u64..tools.len() {
+        let tool = tools[tool_index]
         out.push(AnthropicTool {
             name: tool.function.name.clone(),
             description: tool.function.description.clone(),
             input_schema: tool.function.parameters.clone(),
+            cache_control: if cache && tool_index + 1u64 == tools.len() { .Some(AnthropicCacheControl { type: "ephemeral" }) } else { .None },
         })
     }
     out
@@ -423,13 +551,16 @@ pub fn anthropic_tools(tools: Vec<ChatTool>) -> Vec<AnthropicTool> {
 
 /// Build an Anthropic messages request from the internal OpenAI-shaped request.
 pub fn anthropic_request(selection: Selection, request: ChatRequest) -> AnthropicRequest {
-    let (system, messages) = anthropic_messages(request.messages)
+    let cache = request.tools.len() > 0u64
+    let (system, messages) = anthropic_messages(request.messages, cache)
+    let converted_tools = anthropic_tools(request.tools, cache)
     AnthropicRequest {
         model: request.model.clone(),
-        max_tokens: if selection.max_tokens > 0 { selection.max_tokens } else { 4096 },
+        max_tokens: if request.max_tokens is .Some(limit) { limit } else if selection.max_tokens > 0 { selection.max_tokens } else { 4096 },
         system,
         messages,
-        tools: anthropic_tools(request.tools),
+        tool_choice: if converted_tools.len() > 0u64 { .Some(AnthropicToolChoice { type: "auto", disable_parallel_tool_use: false }) } else { .None },
+        tools: converted_tools,
         stream: false,
         temperature: request.temperature,
         top_p: request.top_p,
@@ -2445,8 +2576,10 @@ test "anthropic conversion extracts system and groups tool results" {
         user_message("hi"),
         assistant_message(move assistant),
         tool_message("tu1", "files"),
-    ])
-    assert system == "sys"
+    ], false)
+    assert system.len() == 1
+    assert system[0].type == "text"
+    assert system[0].text == "sys"
     assert messages.len() == 3
     assert messages[0].role == "user"
     assert messages[1].role == "assistant"
@@ -2623,4 +2756,30 @@ test "provider retry matrix matches upstream retryable statuses" {
     assert retryable_provider_status(504)
     assert !retryable_provider_status(400)
     assert !retryable_provider_status(401)
+}
+
+test "anthropic conversion maps image data urls and skips audio parts" {
+    let message = ChatMessage {
+        role: "user",
+        content: .None,
+        content_parts: [
+            ChatContentPart { type: "text", text: "look" },
+            ChatContentPart { type: "image_url", image_url: .Some(ChatImageUrl { url: "data:image/png;base64,AQID" }) },
+            ChatContentPart { type: "input_audio", input_audio: .Some(ChatInputAudio { data: "AQID", format: "mp3" }) },
+        ],
+    }
+    let (_system, messages) = anthropic_messages([message], false)
+    assert messages.len() == 1
+    assert messages[0].role == "user"
+    assert messages[0].content.len() == 2
+    assert messages[0].content[0].type == "text"
+    assert messages[0].content[0].text == "look"
+    assert messages[0].content[1].type == "image"
+    if messages[0].content[1].source is .Some(source) {
+        assert source.type == "base64"
+        assert source.media_type == "image/png"
+        assert source.data == "AQID"
+    } else { assert false }
+    let encoded = std.json.encode(messages[0])
+    assert encoded.contains("\"source\":{\"data\":\"AQID\",\"media_type\":\"image/png\",\"type\":\"base64\"}")
 }

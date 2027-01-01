@@ -224,17 +224,31 @@ priv fn persisted_binary_attachments(metadata_json: str) -> Vec<PromptAttachment
     out
 }
 
+priv fn prompt_binary_content_part(att: PromptAttachment) -> Option<provider.ChatContentPart> {
+    if att.mime_type.starts_with("image/") {
+        let data_url = "data:${att.mime_type};base64,"
+        data_url.push(std.enc.base64_str(att.binary_content, std.enc.Base64.Standard))
+        return .Some(provider.ChatContentPart { type: "image_url", image_url: .Some(provider.ChatImageUrl { url: data_url.clone() }) })
+    }
+    if att.mime_type == "audio/wav" || att.mime_type == "audio/mpeg" || att.mime_type == "audio/mp3" {
+        return .Some(provider.ChatContentPart {
+            type: "input_audio",
+            input_audio: .Some(provider.ChatInputAudio {
+                data: std.enc.base64_str(att.binary_content, std.enc.Base64.Standard),
+                format: if att.mime_type == "audio/wav" { "wav" } else { "mp3" },
+            }),
+        })
+    }
+    .None
+}
+
 priv fn multimodal_user_message_unfiltered(prompt: str, attachments: Vec<PromptAttachment>) -> provider.ChatMessage {
     let parts: Vec<provider.ChatContentPart> = []
     let has_binary_attachment = false
     for att in attachments {
         if att.binary_content.len() == 0u64 { continue }
         has_binary_attachment = true
-        if att.mime_type.starts_with("image/") {
-            let data_url = "data:${att.mime_type};base64,"
-            data_url.push(std.enc.base64_str(att.binary_content, std.enc.Base64.Standard))
-            parts.push(provider.ChatContentPart { type: "image_url", image_url: .Some(provider.ChatImageUrl { url: data_url.clone() }) })
-        }
+        if prompt_binary_content_part(att) is .Some(part) { parts.push(part) }
     }
     if !has_binary_attachment { return provider.user_message(prompt) }
     let ordered: Vec<provider.ChatContentPart> = [provider.ChatContentPart { type: "text", text: prompt.clone() }]
@@ -249,10 +263,9 @@ priv fn multimodal_user_message(prompt: str, attachments: Vec<PromptAttachment>,
     for att in attachments {
         if att.binary_content.len() == 0u64 { continue }
         has_binary_attachment = true
-        if att.mime_type.starts_with("image/") && selection.supports_vision {
-            let data_url = "data:${att.mime_type};base64,"
-            data_url.push(std.enc.base64_str(att.binary_content, std.enc.Base64.Standard))
-            parts.push(provider.ChatContentPart { type: "image_url", image_url: .Some(provider.ChatImageUrl { url: data_url.clone() }) })
+        let supported = (att.mime_type.starts_with("image/") && selection.supports_vision) || ((att.mime_type == "audio/wav" || att.mime_type == "audio/mpeg" || att.mime_type == "audio/mp3") && selection.supports_audio)
+        if supported && prompt_binary_content_part(att) is .Some(part) {
+            parts.push(part)
             binary_parts += 1u64
         }
     }
@@ -3301,4 +3314,27 @@ test "custom permission content uses upstream summary ordering and details" {
     let resolved = resolve_custom_tool(tool, args)
     assert custom_permission_summary(tool, resolved, args) == "demo comment\n\nComment on an item"
     assert custom_permission_details(tool, resolved, args) == "target: staging\nnumber: 7\nbody: hi\nzeta: z\n\nRuns:\n  printf comment"
+}
+
+test "binary prompt parts use exact OpenAI image and audio wire shapes" {
+    let image_att = PromptAttachment { mime_type: "image/png", binary_content: [1u8, 2u8, 3u8] }
+    if prompt_binary_content_part(image_att) is .Some(image_part) {
+        assert image_part.type == "image_url"
+        if image_part.image_url is .Some(image_url) {
+            assert image_url.url == "data:image/png;base64,AQID"
+        } else { assert false }
+    } else { assert false }
+    let mp3_att = PromptAttachment { mime_type: "audio/mpeg", binary_content: [1u8, 2u8, 3u8] }
+    if prompt_binary_content_part(mp3_att) is .Some(mp3_part) {
+        assert mp3_part.type == "input_audio"
+        if mp3_part.input_audio is .Some(audio) {
+            assert audio.data == "AQID"
+            assert audio.format == "mp3"
+        } else { assert false }
+    } else { assert false }
+    let wav_att = PromptAttachment { mime_type: "audio/wav", binary_content: [1u8, 2u8, 3u8] }
+    if prompt_binary_content_part(wav_att) is .Some(wav_part) {
+        if wav_part.input_audio is .Some(audio) { assert audio.format == "wav" } else { assert false }
+    } else { assert false }
+    assert prompt_binary_content_part(PromptAttachment { mime_type: "audio/x-wav", binary_content: [1u8] }) is .None
 }
