@@ -1386,17 +1386,7 @@ priv fn queue_single_line(prompt: str) -> str {
 }
 
 priv fn queue_truncate_cells(text: str, max_cells: u64) -> str {
-    if ui.tokens.str_width_with(text, .Wcwidth) <= max_cells { return text.clone() }
-    if max_cells <= 1u64 { return "…" }
-    let out = ""
-    for c in text.chars() {
-        let candidate = out.clone()
-        candidate.push_char(std.text.Char(c))
-        if ui.tokens.str_width_with(candidate, .Wcwidth) >= max_cells { break }
-        out.push_char(std.text.Char(c))
-    }
-    out.push("…")
-    out
+    textwidth.truncate_cells(text, max_cells)
 }
 
 priv fn ansi_csi_end(text: str, pos: u64) -> u64 {
@@ -10208,16 +10198,16 @@ priv struct ParsedJobReport {
     failed: bool = false,
 }
 
-/// Parse the simple upstream `<job-report id="..." label="...">` prompt
-/// shape back into display fields. Escaped attribute breadth is deliberately
-/// narrow here; generated reports currently use ordinary ASCII job labels.
+/// Parse the upstream `<job-report id="..." label="...">` prompt shape back
+/// into display fields. Attribute values use Go strconv quoting, so escaped
+/// zero-width/control text is decoded before rendering.
 priv fn parse_job_report_prompt(content: str) -> Option<ParsedJobReport> {
     if !content.starts_with("<job-report id=") { return .None }
     if find_substr_from(content, " label=\"", 0u64) is .None { return .None }
     let label_key = find_substr_from(content, " label=\"", 0u64) ?? 0u64
     let label_start = label_key + " label=\"".len()
-    if find_substr_from(content, "\"", label_start) is .None { return .None }
-    let label_end = find_substr_from(content, "\"", label_start) ?? 0u64
+    if goquote.quoted_end(content, label_start - 1u64) is .None { return .None }
+    let label_end = goquote.quoted_end(content, label_start - 1u64) ?? 0u64
     if find_substr_from(content, "\n", label_end) is .None { return .None }
     let output_start = (find_substr_from(content, "\n", label_end) ?? 0u64) + 1u64
     let close_index: u64 = 0
@@ -10230,7 +10220,7 @@ priv fn parse_job_report_prompt(content: str) -> Option<ParsedJobReport> {
     if !close_found || close_index < output_start { return .None }
     let output = content[output_start..close_index].clone()
     let failed = output.contains("\nFailed") || output.starts_with("Failed")
-    .Some(ParsedJobReport { label: content[label_start..label_end].clone(), output, failed })
+    .Some(ParsedJobReport { label: goquote.unquote_inner(content[label_start..label_end].clone()), output, failed })
 }
 
 priv fn push_job_report_card_lines(mut lines: Vec<str>, report: ParsedJobReport) {

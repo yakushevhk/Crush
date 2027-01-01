@@ -4154,12 +4154,8 @@ pub struct JobReportData {
 }
 
 priv fn collapse_job_label(text: str) -> str {
-    let collapsed = collapse_ascii_whitespace(text)
-    if collapsed.len() <= 60u64 { return collapsed }
-    if collapsed.len() == 0u64 { return "" }
-    let out = collapsed[..59u64].clone()
-    out.push("…")
-    out
+    let collapsed = textwidth.collapse_whitespace(text)
+    textwidth.truncate_cells(collapsed, 60u64)
 }
 
 /// Build the upstream job-report content for a completed filesystem-backed
@@ -4185,8 +4181,8 @@ $outcome
 
 $output_text"
     let label = collapse_job_label(if meta.description.is_empty() { meta.command.clone() } else { meta.description.clone() })
-    let quoted_id = std.json.encode(shell_id)
-    let quoted_label = std.json.encode(label)
+    let quoted_id = goquote.quote(shell_id)
+    let quoted_label = goquote.quote(label)
     let prompt = "<job-report id=$quoted_id label=$quoted_label>
 $output
 </job-report>"

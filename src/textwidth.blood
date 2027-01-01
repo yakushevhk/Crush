@@ -1,0 +1,66 @@
+namespace textwidth
+
+/// Collapse Unicode White_Space runs the way Go strings.Fields + Join does:
+/// leading/trailing fields disappear and every interior run becomes one ASCII space.
+pub fn collapse_whitespace(text: str) -> str {
+    let out = ""
+    let pending_space = false
+    for c: u32 in text.chars() {
+        if std.text.is_whitespace(std.text.Char(c)) {
+            if !out.is_empty() { pending_space = true }
+        } else {
+            if pending_space {
+                out.push(" ")
+                pending_space = false
+            }
+            out.push_char(std.text.Char(c))
+        }
+    }
+    out
+}
+
+pub fn width(text: str) -> u64 {
+    std.text.str_width(text)
+}
+
+/// Truncate plain text to terminal cells, keeping grapheme clusters intact
+/// and reserving one cell for the ellipsis like upstream x/ansi.Truncate.
+pub fn truncate_cells(text: str, max_cells: u64) -> str {
+    if width(text) <= max_cells { return text.clone() }
+    if max_cells == 0u64 { return "" }
+    let budget = max_cells - 1u64
+    let used: u64 = 0
+    let pos: u64 = 0
+    let out = ""
+    while pos < text.len() {
+        let end = std.text.next_grapheme(text, pos)
+        let cluster = text[pos..end].clone()
+        let cluster_width = std.text.grapheme_width(cluster)
+        if used + cluster_width > budget { break }
+        out.push(cluster)
+        used += cluster_width
+        pos = end
+    }
+    out.push("…")
+    out
+}
+
+test "unicode whitespace collapse matches fields join shape" {
+    assert collapse_whitespace("\u{3000}alpha\u{3000}\u{3000}beta\n") == "alpha beta"
+    assert collapse_whitespace("  alpha\tbeta  ") == "alpha beta"
+}
+
+test "grapheme cell widths cover composed emoji forms" {
+    assert width("e\u{301}") == 1u64
+    assert width("\u{2728}\u{fe0f}") == 2u64
+    assert width("\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}") == 2u64
+    assert width("\u{1f1eb}\u{1f1ee}") == 2u64
+}
+
+test "cell truncation preserves grapheme clusters and reserves ellipsis" {
+    assert truncate_cells("abcdef", 4u64) == "abc…"
+    assert truncate_cells("ab漢cd", 4u64) == "ab…"
+    assert truncate_cells("e\u{301}xy", 2u64) == "e\u{301}…"
+    assert truncate_cells("abc", 0u64) == ""
+    assert truncate_cells("👨\u{200d}👩\u{200d}👧xy", 3u64) == "👨\u{200d}👩\u{200d}👧…"
+}

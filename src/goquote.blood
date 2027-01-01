@@ -1,0 +1,176 @@
+namespace goquote
+
+priv fn hex_value(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - '0') }
+    if b >= 'a' && b <= 'f' { return .Some(b - 'a' + 10u8) }
+    if b >= 'A' && b <= 'F' { return .Some(b - 'A' + 10u8) }
+    .None
+}
+
+priv fn push_hex_fixed(mut out: str, prefix: str, value: u32, width: u64) {
+    out.push(prefix)
+    let hex = std.text.fmt_hex_u64(value.to_u64(), 0u64)
+    if hex.len() < width {
+        for _i in 0u64..(width - hex.len()) { out.push("0") }
+    }
+    out.push(hex)
+}
+
+priv fn in_range(c: u32, lo: u32, hi: u32) -> bool {
+    c >= lo && c <= hi
+}
+
+priv fn is_unicode_format(c: u32) -> bool {
+    c == 0xadu32 ||
+    in_range(c, 0x600u32, 0x605u32) || c == 0x61cu32 || c == 0x6ddu32 || c == 0x70fu32 || c == 0x8e2u32 ||
+    c == 0x180eu32 || in_range(c, 0x200bu32, 0x200fu32) || in_range(c, 0x202au32, 0x202eu32) ||
+    in_range(c, 0x2060u32, 0x2064u32) || in_range(c, 0x2066u32, 0x206fu32) || c == 0xfeffu32 ||
+    in_range(c, 0xfff9u32, 0xfffbu32) || c == 0x110bdu32 || c == 0x110cdu32 ||
+    in_range(c, 0x13430u32, 0x13438u32) || in_range(c, 0x1bca0u32, 0x1bca3u32) ||
+    in_range(c, 0x1d173u32, 0x1d17au32) || c == 0xe0001u32 || in_range(c, 0xe0020u32, 0xe007fu32)
+}
+
+priv fn is_nonascii_space_separator(c: u32) -> bool {
+    c == 0xa0u32 || c == 0x1680u32 || in_range(c, 0x2000u32, 0x200au32) ||
+    c == 0x2028u32 || c == 0x2029u32 || c == 0x202fu32 || c == 0x205fu32 || c == 0x3000u32
+}
+
+priv fn is_private_or_noncharacter(c: u32) -> bool {
+    in_range(c, 0xe000u32, 0xf8ffu32) || in_range(c, 0xf0000u32, 0xffffdu32) ||
+    in_range(c, 0x100000u32, 0x10fffdu32) || in_range(c, 0xfdd0u32, 0xfdefu32) ||
+    (c & 0xfffeu32) == 0xfffeu32
+}
+
+/// Approximate Go's unicode.IsPrint printable set closely enough for report
+/// attributes: categories L/M/N/P/S plus ASCII space. Blood does not expose a
+/// full Unicode category table, so this explicitly excludes controls, format
+/// characters, separators, private-use codepoints, and encoded noncharacters.
+priv fn is_go_printable(c: u32) -> bool {
+    if c == 0x20u32 { return true }
+    if c < 0x20u32 || in_range(c, 0x7fu32, 0x9fu32) { return false }
+    if is_unicode_format(c) || is_nonascii_space_separator(c) || is_private_or_noncharacter(c) { return false }
+    true
+}
+
+/// Quote like Go strconv.Quote/fmt %q for valid UTF-8 strings. The Unicode
+/// category coverage above is intentionally conservative; ordinary printable
+/// text passes through verbatim while zero-width/format characters use Go's
+/// lowercase \u/\U forms.
+pub fn quote(text: str) -> str {
+    let out = "\""
+    for c: u32 in text.chars() {
+        if c == 0x22u32 {
+            out.push("\\\"")
+        } else if c == 0x5cu32 {
+            out.push("\\\\")
+        } else if c == 0x07u32 {
+            out.push("\\a")
+        } else if c == 0x08u32 {
+            out.push("\\b")
+        } else if c == 0x09u32 {
+            out.push("\\t")
+        } else if c == 0x0au32 {
+            out.push("\\n")
+        } else if c == 0x0bu32 {
+            out.push("\\v")
+        } else if c == 0x0cu32 {
+            out.push("\\f")
+        } else if c == 0x0du32 {
+            out.push("\\r")
+        } else if is_go_printable(c) {
+            out.push_char(std.text.Char(c))
+        } else if c < 0x80u32 {
+            push_hex_fixed(mut out, "\\x", c, 2u64)
+        } else if c <= 0xffffu32 {
+            push_hex_fixed(mut out, "\\u", c, 4u64)
+        } else {
+            push_hex_fixed(mut out, "\\U", c, 8u64)
+        }
+    }
+    out.push("\"")
+    out
+}
+
+priv fn parse_hex_at(text: str, at: u64, count: u64) -> Option<u32> {
+    if at + count > text.len() { return .None }
+    let value: u32 = 0
+    for i in 0u64..count {
+        if hex_value(text.byte(at + i)) is .Some(nibble) {
+            value = value * 16u32 + nibble.to_u32()
+        } else {
+            return .None
+        }
+    }
+    .Some(value)
+}
+
+/// Unquote the interior of a Go double-quoted string. Invalid or unsupported
+/// escapes are preserved literally; report parsing treats those as malformed
+/// rather than silently changing user text.
+pub fn unquote_inner(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) != '\\' {
+            out.push_byte(text.byte(i))
+            i += 1u64
+            continue
+        }
+        if i + 1u64 >= text.len() {
+            out.push_byte('\\')
+            i += 1u64
+            continue
+        }
+        let esc = text.byte(i + 1u64)
+        let consumed: u64 = 2u64
+        let decoded: u32 = 0
+        let valid = true
+        if esc == 'a' { decoded = 0x07u32 } else if esc == 'b' { decoded = 0x08u32 } else if esc == 't' { decoded = 0x09u32 } else if esc == 'n' { decoded = 0x0au32 } else if esc == 'v' { decoded = 0x0bu32 } else if esc == 'f' { decoded = 0x0cu32 } else if esc == 'r' { decoded = 0x0du32 } else if esc == '\\' { decoded = 0x5cu32 } else if esc == '"' { decoded = 0x22u32 } else if esc == 'x' {
+            if parse_hex_at(text, i + 2u64, 2u64) is .Some(value) { decoded = value; consumed = 4u64 } else { valid = false }
+        } else if esc == 'u' {
+            if parse_hex_at(text, i + 2u64, 4u64) is .Some(value) { decoded = value; consumed = 6u64 } else { valid = false }
+        } else if esc == 'U' {
+            if parse_hex_at(text, i + 2u64, 8u64) is .Some(value) { decoded = value; consumed = 10u64 } else { valid = false }
+        } else {
+            valid = false
+        }
+        if valid {
+            if decoded < 0x80u32 {
+                out.push_byte(decoded.to_u8())
+            } else {
+                let piece = ""
+                piece.push_char(std.text.Char(decoded))
+                out.push_str(piece)
+            }
+            i += consumed
+        } else {
+            out.push_byte('\\')
+            i += 1u64
+        }
+    }
+    out.into_str_lossy()
+}
+
+/// Return the closing quote byte index for a Go-quoted string starting at
+/// `start`, honoring backslash escaping sufficiently for strconv.QuotedPrefix
+/// shapes generated by upstream report prompts.
+pub fn quoted_end(text: str, start: u64) -> Option<u64> {
+    if start >= text.len() || text.byte(start) != '"' { return .None }
+    let i = start + 1u64
+    while i < text.len() {
+        if text.byte(i) == '\\' {
+            i += 2u64
+            continue
+        }
+        if text.byte(i) == '"' { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+test "go quote escapes zero width joiner like strconv" {
+    assert quote("a\u{200d}b") == "\"a\\u200db\""
+    assert quote("é ✨️ 🙂") == "\"é ✨️ 🙂\""
+    assert unquote_inner("a\\u200db") == "a\u{200d}b"
+    assert unquote_inner("x\\n\\t\\\\\\\"") == "x\n\t\\\""
+}
