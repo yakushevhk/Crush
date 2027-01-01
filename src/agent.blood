@@ -317,6 +317,7 @@ pub struct RunInput {
     pub compaction_tail_tokens: u64 = 0,
     pub max_cost_usd: f64 = 0.0,
     pub max_subagent_steps: i64 = 0,
+    pub max_background_jobs: u64 = 0,
     pub starting_cost_usd: f64 = 0.0,
     pub system_prompt_override: str = "",
     pub force_todo_reminder: bool = false,
@@ -2143,6 +2144,7 @@ priv fn subagent_input(input: RunInput, prompt: str, access: str) -> RunInput {
         compaction_tail_tokens: input.compaction_tail_tokens,
         max_cost_usd: input.max_cost_usd,
         max_subagent_steps: input.max_subagent_steps,
+        max_background_jobs: input.max_background_jobs,
         system_prompt_override: input.system_prompt_override.clone(),
         force_todo_reminder: input.force_todo_reminder,
         parent_tool_call_id: input.parent_tool_call_id.clone(),
@@ -2874,7 +2876,7 @@ Use the $nested_readers $nested_noun to analyze this file." }
                         }
                     } else {
                         let tool_bridge = agent_events.AgentBridge.share(bridge)
-                        provide { std.sys.ProcSys } { tools.execute(call.function.name, effective_arguments, root, if input.agent_access == "fetch" || ((hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal") { "sysadmin" } else { mode }, allowed_commands, blocked_commands, safe_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, input.lsp_servers, call.id.clone(), move tool_bridge) }
+                        provide { std.sys.ProcSys } { tools.execute(call.function.name, effective_arguments, root, if input.agent_access == "fetch" || ((hook_outcome.allow || allowed_tools.contains(call.function.name)) && mode == "normal") { "sysadmin" } else { mode }, allowed_commands, blocked_commands, safe_commands, allowed_write_paths, std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id), input.interactive, input.lsp_servers, call.id.clone(), move tool_bridge, input.max_background_jobs) }
                     }
                 } else {
                     if hook_outcome.halt {

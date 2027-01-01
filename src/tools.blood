@@ -3722,6 +3722,7 @@ pub struct BackgroundJobStart {
     pub command: str = "",
     pub display_command: str = "",
     pub description: str = "",
+    pub max_jobs: u64 = 0,
     pub job_root: str = "",
     pub cancel_file: str = "",
 }
@@ -3843,6 +3844,34 @@ priv fn valid_shell_id(shell_id: str) -> bool {
 }
 
 /// Start a detached shell command whose output and exit state live under the session job root.
+priv fn count_running_jobs(job_root: str) -> (u64, u64) needs { std.sys.Fs } {
+    let parent = std.path.parent(job_root) ?? ""
+    if parent.is_empty() || (try { !std.sys.Fs.exists(parent)? } catch { std.sys.IoError { .. } => true }) { return (0u64, 0u64) }
+    let files: Vec<str> = []
+    let scan_failed = try {
+        walk_files(parent, ".", mut files, 0)?
+        false
+    } catch {
+        std.sys.IoError { .. } => true,
+        std.Malformed { .. } => true,
+    }
+    if scan_failed { return (0u64, 0u64) }
+    let session_running = 0u64
+    let total_running = 0u64
+    for file in files {
+        if !file.ends_with("/meta.json") { continue }
+        let dir = std.path.join(parent, try { std.text.strip_suffix(file, "/meta.json")? } catch { std.NotFound { .. } => file.clone() })
+        let exit_path = std.path.join(dir, "exit_code")
+        let exited = try { std.sys.Fs.exists(exit_path)? } catch { std.sys.IoError { .. } => false }
+        if exited { continue }
+        total_running += 1u64
+        if (std.path.parent(dir) ?? "") == job_root && !job_killed(job_root, try { std.path.file_name(dir)? } catch { std.NotFound { .. } => dir.clone() }) {
+            session_running += 1u64
+        }
+    }
+    (session_running, total_running)
+}
+
 pub fn start_background_job(input: BackgroundJobStart) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let id = next_job_id(input.job_root)
     start_background_job_with_id(input, id)
@@ -3850,6 +3879,15 @@ pub fn start_background_job(input: BackgroundJobStart) -> ToolResult needs { std
 
 priv fn start_background_job_with_id(input: BackgroundJobStart, id: str) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if input.job_root.is_empty() { return err("background jobs require a session job root") }
+    let max_jobs = if input.max_jobs == 0u64 { 50u64 } else { input.max_jobs }
+    let (session_running, total_running) = count_running_jobs(input.job_root)
+    if session_running >= max_jobs {
+        return err("Failed to start background shell: maximum number of running background jobs in this session ($max_jobs) reached. Please terminate or wait for some jobs to complete")
+    }
+    let total_cap = if max_jobs > 500u64 { max_jobs } else { 500u64 }
+    if total_running >= total_cap {
+        return err("Failed to start background shell: maximum number of running background jobs across all sessions ($total_cap) reached. Please terminate or wait for some jobs to complete")
+    }
     let dir = job_dir(input.job_root, id)
     if try {
         std.sys.Fs.make_dir_all(dir)?
@@ -5079,7 +5117,7 @@ pub fn interactive_custom_permission_allowed(name: str, args: std.json.Value, jo
 }
 
 /// Execute one built-in tool call by name with a JSON object argument.
-pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, blocked_commands: Vec<str>, safe_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>, tool_call_id: str, move bridge: agent_events.AgentBridge) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, http.Client } {
+pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_commands: Vec<str>, blocked_commands: Vec<str>, safe_commands: Vec<str>, allowed_write_paths: Vec<str>, job_root: str, interactive: bool, lsp_servers: Vec<config.NamedLspServer>, tool_call_id: str, move bridge: agent_events.AgentBridge, max_background_jobs: u64 = 0) -> ToolResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, std.sys.Stdio, http.Client } {
     defer agent_events.AgentBridge.release(move bridge)
     let cancel_file = bridge.cancel_file.clone()
     let saving_fetch = name == "fetch" && file_path_field(args).is_some()
@@ -5226,7 +5264,7 @@ pub fn execute(name: str, args: std.json.Value, root: str, mode: str, allowed_co
                     runtime_command.push(command)
                 }
             }
-            run_shell_managed(BackgroundJobStart { working_root, command: runtime_command, display_command: command.clone(), description: string_field(args, "description") ?? "", job_root: job_root.clone(), cancel_file }, bool_field(args, "run_in_background") ?? false, u64_field(args, "auto_background_after") ?? 0, u64_field(args, "timeout_ms") ?? 0, tool_call_id, move agent_events.AgentBridge.share(bridge), interactive)
+            run_shell_managed(BackgroundJobStart { working_root, command: runtime_command, display_command: command.clone(), description: string_field(args, "description") ?? "", max_jobs: max_background_jobs, job_root: job_root.clone(), cancel_file }, bool_field(args, "run_in_background") ?? false, u64_field(args, "auto_background_after") ?? 0, u64_field(args, "timeout_ms") ?? 0, tool_call_id, move agent_events.AgentBridge.share(bridge), interactive)
         },
         "job_output" => background_job_output_with_progress(job_root, string_field(args, "shell_id") ?? "", bool_field(args, "wait") ?? false, tool_call_id, move agent_events.AgentBridge.share(bridge), interactive),
         "job_kill" => kill_background_job(job_root, string_field(args, "shell_id") ?? ""),
