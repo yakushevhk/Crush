@@ -2684,16 +2684,6 @@ priv fn execute_single_tool_call(input: RunInput, call: provider.ChatToolCall, r
             tools.ToolResult { content: validation_error, is_error: true }
         } else if hook_outcome.deny_reason.is_empty() {
             ran_tool = true
-            if bridge.events is .Some(sink) {
-                if input.parent_tool_call_id.is_empty() {
-                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolStart { id: call.id.clone(), name: call.function.name.clone(), arguments_json: executed_arguments_json.clone() })
-                } else {
-                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .NestedToolStart { parent_id: input.parent_tool_call_id.clone(), id: call.id.clone(), name: call.function.name.clone(), arguments_json: executed_arguments_json.clone() })
-                    let dbg: Vec<u8> = []
-                    dbg.push_bytes(std.bytes.of_str("nested-start ${input.parent_tool_call_id} ${call.id} ${call.function.name}\n"))
-                    let _ = try { std.sys.Fs.write("/tmp/crush-nested-debug.log", dbg)?; true } catch { std.sys.IoError { .. } => false }
-                }
-            }
             if input.disabled_tools.contains(call.function.name) {
                 tools.ToolResult { content: "tool ${call.function.name} is disabled by configuration", is_error: true }
             } else if call.function.name == "agent" {
@@ -3136,6 +3126,15 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
         }
         let step_signature_material = ""
         let executions: Vec<ToolExecutionOutput> = []
+        if bridge.events is .Some(sink) {
+            for call in message.tool_calls {
+                if input.parent_tool_call_id.is_empty() {
+                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolStart { id: call.id.clone(), name: call.function.name.clone(), arguments_json: call.function.arguments.clone() })
+                } else {
+                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .NestedToolStart { parent_id: input.parent_tool_call_id.clone(), id: call.id.clone(), name: call.function.name.clone(), arguments_json: call.function.arguments.clone() })
+                }
+            }
+        }
         let has_parallel_tool = false
         for call in message.tool_calls {
             if upstream_parallel_tool(call.function.name) { has_parallel_tool = true }
