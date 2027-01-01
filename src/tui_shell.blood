@@ -243,6 +243,8 @@ priv struct TuiShellState {
     agent_busy: bool = false,
     session_turn_busy: bool = false,
     active_turn_sessions: Vec<TuiActiveTurn> = [],
+    client_turn_owner_active: bool = false,
+    client_turn_owner_session: str = "",
     next_turn_id: u64 = 0,
     pending_job_reports: Vec<str> = [],
     pending_job_report_labels: Vec<str> = [],
@@ -3810,6 +3812,7 @@ priv fn render_animation_line<Msg>(mut v: tui.View<Msg>, frame: u64, label: str,
 }
 
 priv fn restore_animation_after_tool(mut state: TuiShellState) {
+    if !tui_session_owns_turn_timer(state, state.session) { return }
     if state.animation_active {
         for line in state.lines {
             if line.starts_with("┃ANIM┃") { return }
@@ -7682,7 +7685,9 @@ priv fn tui_confirm_plan_handoff(mut state: TuiShellState, confirm: u64, job_sin
     state.mode = if confirm == 1u64 { "yolo" } else { "normal" }
     state.mode_banner = if confirm == 1u64 { "System level commands stay blocked. The rest run unprompted." } else { "Back to coding. Tools that need permission ask first." }
     if state.agent_enabled && !state.session_turn_busy {
-        return tui_start_agent_prompt_ex(mut state, "Implement the plan.", "", true, true, job_sink, anim_sink)
+        let sent = tui_start_agent_prompt_ex(mut state, "Implement the plan.", "", true, true, job_sink, anim_sink)
+        if sent { tui_claim_client_turn_owner(mut state, state.session) }
+        return sent
     }
     true
 }
@@ -7953,6 +7958,44 @@ priv fn tui_clear_hidden_tool(mut state: TuiShellState, session_id: str) {
     }
 }
 
+priv fn tui_claim_client_turn_owner(mut state: TuiShellState, session_id: str) {
+    state.client_turn_owner_active = true
+    state.client_turn_owner_session = session_id.clone()
+}
+
+priv fn tui_clear_client_turn_owner(mut state: TuiShellState, session_id: str) {
+    if state.client_turn_owner_active && state.client_turn_owner_session == session_id {
+        state.client_turn_owner_active = false
+        state.client_turn_owner_session = ""
+    }
+}
+
+priv fn tui_session_has_active_turn(state: TuiShellState, session_id: str) -> bool {
+    for turn in state.active_turn_sessions {
+        if turn.session_id == session_id { return true }
+    }
+    false
+}
+
+priv fn tui_session_owns_turn_timer(state: TuiShellState, session_id: str) -> bool {
+    if state.client_turn_owner_active {
+        return state.client_turn_owner_session == session_id
+    }
+    session_id == state.session && tui_session_has_active_turn(state, session_id)
+}
+
+priv fn tui_sync_running_tool_turn_timer(mut state: TuiShellState) {
+    if state.active_tool_call_id.is_empty() || !state.tool_running { return }
+    if state.active_tool_wait_line >= state.lines.len() { return }
+    if tui_session_owns_turn_timer(state, state.session) {
+        if state.lines[state.active_tool_wait_line].is_empty() {
+            state.lines[state.active_tool_wait_line] = "┃TOOLRUNNING┃"
+        }
+    } else if state.lines[state.active_tool_wait_line].starts_with("┃TOOLRUNNING┃") {
+        state.lines[state.active_tool_wait_line] = ""
+    }
+}
+
 priv fn tui_store_visible_tool(mut state: TuiShellState) {
     if !state.active_tool_call_id.is_empty() {
         tui_set_hidden_tool(mut state, state.session, state.active_tool_call_id, state.active_tool_name, state.active_tool_arguments_json, state.active_tool_started_ns)
@@ -8017,6 +8060,9 @@ priv fn tui_restore_hidden_tool(mut state: TuiShellState, session_id: str) {
         restore_animation_after_tool(mut state)
     } else {
         state.tool_running = name != "agentic_fetch" && name != "agent"
+        if !tui_session_owns_turn_timer(state, session_id) && state.active_tool_wait_line < state.lines.len() && state.lines[state.active_tool_wait_line].starts_with("┃TOOLRUNNING┃") {
+            state.lines[state.active_tool_wait_line] = ""
+        }
     }
 }
 
@@ -9098,7 +9144,9 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
             state.agent_busy = false
             if !text.is_empty() {
-                let _ = tui_start_agent_prompt(mut state, text, "", true, job_sink, anim_sink)
+                if tui_start_agent_prompt(mut state, text, "", true, job_sink, anim_sink) {
+                    tui_claim_client_turn_owner(mut state, state.session)
+                }
             } else {
                 state.status = "ready"
             }
@@ -9128,6 +9176,9 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 }
             }
             if assigned_active {
+                if state.client_turn_owner_active && state.client_turn_owner_session.is_empty() {
+                    state.client_turn_owner_session = session_id.clone()
+                }
                 tui_assign_blank_queued_prompts(queued_prompts, session_id)
             }
             if state.session.is_empty() || state.session == "-" {
@@ -9186,16 +9237,20 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 tui_clear_hidden_stream(mut state, event_session_id)
                 tui_clear_hidden_tool(mut state, event_session_id)
                 tui_clear_hidden_tool_input(mut state, event_session_id)
+                tui_clear_client_turn_owner(mut state, event_session_id)
                 tui_remove_active_turn_session(mut state, event_session_id)
                 tui_refresh_current_busy(mut state)
+                tui_sync_running_tool_turn_timer(mut state)
                 state.animation_active = state.agent_busy
                 tui_sync_animation_clock(state, anim_sink)
                 return .Redraw
             }
             tui_clear_hidden_tool(mut state, event_session_id)
             tui_clear_hidden_tool_input(mut state, event_session_id)
+            tui_clear_client_turn_owner(mut state, event_session_id)
             tui_remove_active_turn_session(mut state, event_session_id)
             tui_refresh_current_busy(mut state)
+            tui_sync_running_tool_turn_timer(mut state)
             state.tool_running = false
             let live_nested_rows: Vec<str> = []
             for line in state.lines {
@@ -9733,6 +9788,7 @@ priv fn tui_switch_to_session(mut state: TuiShellState, id: str, queued_prompts:
     }
     tui_restore_hidden_tool_input(mut state, id)
     tui_restore_hidden_tool(mut state, id)
+    tui_sync_running_tool_turn_timer(mut state)
 }
 
 priv fn tui_new_session(mut state: TuiShellState) needs { std.sys.Fs, std.sys.Clock } {
@@ -13003,6 +13059,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 state.compact_instructions = ""
                 state.compact_instructions_cursor = 0u64
                 if tui_start_agent_prompt_ex(mut state, "/compact", instructions, state.compact_dialog_preview, true, job_sink, anim_sink) {
+                    tui_claim_client_turn_owner(mut state, state.session)
                     state.status = if instructions.is_empty() { "compacting session" } else { "compacting session with instructions" }
                 }
                 return .Redraw
@@ -13077,6 +13134,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                         state.compact_preview_redo_open = false
                         state.compact_preview_notes = ""
                         if tui_start_agent_prompt_ex(mut state, "/compact", notes, true, true, job_sink, anim_sink) {
+                            tui_claim_client_turn_owner(mut state, state.session)
                             state.status = "rewriting checkpoint"
                         }
                     }
@@ -13148,7 +13206,9 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                         state.plan_handoff_open = false
                         state.plan_handoff_editing = false
                         state.plan_handoff_feedback = ""
-                        let _ = tui_start_agent_prompt(mut state, feedback, "", true, job_sink, anim_sink)
+                        if tui_start_agent_prompt(mut state, feedback, "", true, job_sink, anim_sink) {
+                            tui_claim_client_turn_owner(mut state, state.session)
+                        }
                     }
                     return .Redraw
                 }
@@ -13804,6 +13864,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 let _ = tui_abandon_pending_preview(mut state)
                 let sent = tui_start_agent_prompt(mut state, prompt, "", true, job_sink, anim_sink)
                 if sent {
+                    tui_claim_client_turn_owner(mut state, state.session)
                     state.paste_attachments = []
                     reset_paste_attachment_interaction(mut state)
                 }
@@ -15178,6 +15239,20 @@ test "queued prompt mutex queue preserves order and removes fallback selection" 
     assert session_filtered.len() == 1u64
     assert session_filtered[0].queue_id == "q8"
     assert session_filtered[0].session_id == "s2"
+}
+
+test "client-owned pending turn gates hidden running restoration" {
+    let state = TuiShellState {
+        input: tui.TextInputState.single_line(),
+        session: "alpha",
+        active_turn_sessions: [TuiActiveTurn { session_id: "alpha" }, TuiActiveTurn { session_id: "gamma" }],
+    }
+    assert tui_session_owns_turn_timer(state, "alpha")
+    tui_claim_client_turn_owner(mut state, "gamma")
+    assert !tui_session_owns_turn_timer(state, "alpha")
+    assert tui_session_owns_turn_timer(state, "gamma")
+    tui_clear_client_turn_owner(mut state, "gamma")
+    assert tui_session_owns_turn_timer(state, "alpha")
 }
 
 test "editor ctrl h and ctrl d edit ranges" {
