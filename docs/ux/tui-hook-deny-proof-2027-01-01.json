@@ -1,5 +1,5 @@
 {
-  "blood_sha256": "af069518f5b898b5b463148b6c4ad7bb37e6dd380c5c027b3b5989ba887ccf66",
+  "blood_sha256": "f4970804eb85d28ce7c7fc021c67da92e64464ad18ef3fc2b3d900b24be53133",
   "comparisons": {
     "bash_not_run_blood": true,
     "bash_not_run_upstream": true,
@@ -83,26 +83,26 @@
   "hook_events": {
     "blood": [
       {
-        "end": 1798795613.630265,
-        "event": "deny-alpha",
-        "start": 1798795613.6302645
+        "end": 1798796170.1666074,
+        "event": "deny-beta",
+        "start": 1798796170.166607
       },
       {
-        "end": 1798795613.6370053,
-        "event": "deny-beta",
-        "start": 1798795613.6370049
+        "end": 1798796170.1666074,
+        "event": "deny-alpha",
+        "start": 1798796170.166607
       }
     ],
     "upstream": [
       {
-        "end": 1798795611.0624933,
-        "event": "deny-beta",
-        "start": 1798795611.0624928
+        "end": 1798796167.4843156,
+        "event": "deny-alpha",
+        "start": 1798796167.484315
       },
       {
-        "end": 1798795611.0625203,
-        "event": "deny-alpha",
-        "start": 1798795611.06252
+        "end": 1798796167.4920309,
+        "event": "deny-beta",
+        "start": 1798796167.4920304
       }
     ]
   },
@@ -110,14 +110,14 @@
     "blood": {
       "deny-alpha_duration": 4.76837158203125e-07,
       "deny-beta_duration": 4.76837158203125e-07,
-      "pre_overlap": -0.00673985481262207,
-      "pre_span": 0.0067408084869384766
+      "pre_overlap": 4.76837158203125e-07,
+      "pre_span": 4.76837158203125e-07
     },
     "upstream": {
-      "deny-alpha_duration": 2.384185791015625e-07,
+      "deny-alpha_duration": 7.152557373046875e-07,
       "deny-beta_duration": 4.76837158203125e-07,
-      "pre_overlap": -2.6702880859375e-05,
-      "pre_span": 2.7418136596679688e-05
+      "pre_overlap": -0.007714748382568359,
+      "pre_span": 0.007715940475463867
     }
   },
   "method": "Paired real tmux sessions at 100x30 use one deterministic loopback provider. A safe bash command itself exits immediately, while two matching PreToolUse hooks exit 2 with distinct stderr reasons while a PostToolUse hook is configured but must not run because the tool is blocked. Captures compare canonical terminal cells plus SGR state with dynamic placeholders/durations normalized; hook execution, aggregate reason order, blocked-tool provider content, and terminal rows are verified exactly where deterministic.",

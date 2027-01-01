@@ -578,15 +578,51 @@ priv struct HookExecution {
     payload: str = "",
     timeout_seconds: u64 = 30,
     on_error: str = "allow",
+    fail_closed: bool = false,
     env_prefix: str = "",
 }
 
-priv fn hook_failure(exec: view HookExecution) -> HookDecision {
-    if exec.on_error == "deny" {
-        HookDecision { deny: true, reason: "hook command failed and on_error is deny" }
+priv fn hook_failure(exec: view HookExecution, detail: str = "no output") -> HookDecision {
+    if exec.fail_closed {
+        HookDecision { deny: true, reason: "hook failed: $detail" }
     } else {
         HookDecision {}
     }
+}
+
+priv fn hook_decision_name(text: str) -> str {
+    let lower = text.lower()
+    if lower == "allow" || lower == "approve" { return "allow" }
+    if lower == "deny" || lower == "block" { return "deny" }
+    "none"
+}
+
+/// Match upstream rawToString: JSON strings are unwrapped, while objects,
+/// arrays, numbers, and booleans remain opaque JSON text. Blood re-encodes
+/// non-string values, so insignificant whitespace is not yet preserved.
+priv fn hook_raw_to_string(value: view std.json.Value) -> str {
+    if value.is_null() { return "" }
+    if value.as_str() is .Some(text) { return text }
+    std.json.encode(value)
+}
+
+/// Match upstream parseContext: either one string or an array of strings,
+/// with empty array entries dropped and newline joining.
+priv fn hook_context_string(value: view std.json.Value) -> str {
+    if value.as_str() is .Some(text) { return text }
+    let out = ""
+    if value.is_array() {
+        for i in 0..value.len() {
+            if (try value.at(i)) is .Ok(item) {
+                if item.as_str() is .Some(part) {
+                    if part.is_empty() { continue }
+                    if !out.is_empty() { out.push("\n") }
+                    out.push(part)
+                }
+            }
+        }
+    }
+    out
 }
 
 priv fn hook_decision_from_output(exec: view HookExecution, output: std.sys.Output) -> HookDecision {
@@ -596,44 +632,75 @@ priv fn hook_decision_from_output(exec: view HookExecution, output: std.sys.Outp
     let updated_input = ""
     let context = ""
     let updated_output = ""
-    let reason = output.stderr.trim().clone()
+    let json_reason = ""
+    let has_json = false
     let exit_code: u64 = 0
     if output.status is .Code { code } {
         exit_code = code.to_u64()
     }
     if (try std.json.Value.parse(output.stdout.trim())) is .Ok(value) {
-        if tools.string_field(value, "reason") is .Some(json_reason) && reason.is_empty() {
-            reason = json_reason
+        has_json = true
+        if tools.string_field(value, "reason") is .Some(reason_text) { json_reason = reason_text }
+        if tools.string_field(value, "decision") is .Some(decision_text) {
+            let parsed_decision = hook_decision_name(decision_text)
+            allow = parsed_decision == "allow"
+            deny = parsed_decision == "deny"
         }
-        if tools.string_field(value, "decision") is .Some(decision) {
-            let lower = decision.lower()
-            if lower == "allow" || lower == "approve" { allow = true }
-            if lower == "deny" || lower == "block" { deny = true }
-        }
-        if tools.string_field(value, "context") is .Some(hook_context) {
-            context = hook_context
+        if (try value.get("context")) is .Ok(raw_context) {
+            context = hook_context_string(raw_context)
         }
         if (try value.get("updated_input")) is .Ok(patch) {
-            updated_input = std.json.encode(patch)
+            updated_input = hook_raw_to_string(patch)
         }
-        if tools.string_field(value, "updated_output") is .Some(replacement) {
-            updated_output = replacement
+        if (try value.get("updated_output")) is .Ok(replacement) {
+            updated_output = hook_raw_to_string(replacement)
         }
-        if tools.bool_field(value, "halt") ?? false {
+        if tools.bool_field(value, "halt") ?? false { halt = true }
+        if tools.bool_field(value, "continue") is .Some(continue_value) && !continue_value {
             halt = true
+            if tools.string_field(value, "stopReason") is .Some(stop_reason) && !stop_reason.is_empty() {
+                json_reason = stop_reason
+            }
+        }
+        if (try value.get("hookSpecificOutput")) is .Ok(hso) {
+            if tools.string_field(hso, "permissionDecision") is .Some(permission_text) {
+                let permission_decision = hook_decision_name(permission_text)
+                if permission_decision != "none" {
+                    allow = permission_decision == "allow"
+                    deny = permission_decision == "deny"
+                }
+            }
+            if tools.string_field(hso, "permissionDecisionReason") is .Some(permission_reason) && !permission_reason.is_empty() {
+                json_reason = permission_reason
+            }
+            if tools.string_field(hso, "additionalContext") is .Some(additional_context) && !additional_context.is_empty() {
+                context = "$context\n$additional_context".trim().clone()
+            }
+            if (try hso.get("updatedInput")) is .Ok(patch) {
+                let patch_text = hook_raw_to_string(patch)
+                if !patch_text.is_empty() { updated_input = patch_text }
+            }
+            if (try hso.get("updatedToolOutput")) is .Ok(replacement) {
+                let replacement_text = hook_raw_to_string(replacement)
+                if !replacement_text.is_empty() { updated_output = replacement_text }
+            }
         }
     }
     if exit_code == 2 || exit_code == 49 {
-        deny = true
-        if exit_code == 49 { halt = true }
+        let reason = output.stderr.trim().clone()
+        if reason.is_empty() { reason = json_reason.clone() }
         if reason.is_empty() {
             reason = if exit_code == 2 { "blocked by hook" } else { "turn halted by hook" }
         }
+        return HookDecision { deny: true, halt: exit_code == 49, reason }
     }
-    if halt { deny = true }
-    if deny { return HookDecision { allow, deny: true, halt, reason, context, updated_input, updated_output } }
-    if exit_code != 0 { return hook_failure(exec) }
-    HookDecision { allow, context, updated_input, updated_output }
+    if exit_code == 0 || has_json {
+        return HookDecision { allow, deny, halt, reason: json_reason, context, updated_input, updated_output }
+    }
+    let detail = output.stderr.trim().clone()
+    if detail.is_empty() { detail = "no output" }
+    detail.push(" (exit code $exit_code)")
+    hook_failure(exec, detail)
 }
 
 priv struct RunningHookProcess {
@@ -895,7 +962,7 @@ priv fn run_tool_hooks(input: PreToolHookInput) -> PreToolHookOutcome needs { st
         }
         payload.push("}")
         seen_commands.push(hook.command.clone())
-        let exec = HookExecution { command: hook.command.clone(), root: input.root.clone(), payload, timeout_seconds: hook.timeout, on_error: hook.on_error.clone(), env_prefix: hook_env_prefix(input, current_input) }
+        let exec = HookExecution { command: hook.command.clone(), root: input.root.clone(), payload, timeout_seconds: hook.timeout, on_error: hook.on_error.clone(), fail_closed: input.event == "PreToolUse" && hook.on_error == "deny", env_prefix: hook_env_prefix(input, current_input) }
         let running = start_hook_process(exec)
         running.hook = hook.clone()
         running.exec = exec
@@ -4278,6 +4345,54 @@ test "permission execution clock resets only for an actual granted prompt" {
     assert permission_execution_started_unix_ms(1000i64, tools.InteractivePermissionOutcome { allowed: true, prompt_granted_unix_ms: 2500i64 }) == 2500i64
     assert permission_execution_started_unix_ms(1000i64, tools.InteractivePermissionOutcome { allowed: false, prompt_granted_unix_ms: 2500i64 }) == 1000i64
 }
+
+test "hook output parser accepts Claude Code compatibility forms" {
+    let exec = HookExecution {}
+    let output = std.sys.Output { status: .Code { code: 3u8 }, stdout: r#"{"decision":"deny","context":["pre array one","","pre array two"],"updated_input":"{\"command\":\"lost\"}","hookSpecificOutput":{"permissionDecision":"allow","permissionDecisionReason":"approved","additionalContext":"hso extra","updatedInput":{"command":"won"},"updatedToolOutput":{"text":"object replacement"}}}"#, stderr: "ignored stderr" }
+    let decision = hook_decision_from_output(exec, output)
+    assert decision.allow
+    assert !decision.deny
+    assert decision.reason == "approved"
+    assert decision.context == "pre array one\npre array two\nhso extra"
+    let whitespace_output = std.sys.Output { status: .Code { code: 0u8 }, stdout: r#"{"hookSpecificOutput":{"additionalContext":"  padded context  "}}"#, stderr: "" }
+    assert hook_decision_from_output(exec, whitespace_output).context == "padded context"
+    assert decision.updated_input == r#"{"command":"won"}"#
+    assert decision.updated_output == r#"{"text":"object replacement"}"#
+}
+
+
+test "hook output parser preserves stringified patches and halt without deny" {
+    let exec = HookExecution {}
+    let output = std.sys.Output { status: .Code { code: 0u8 }, stdout: r#"{"continue":false,"stopReason":"stop here","updated_input":"{\"command\":\"string patch\"}"}"#, stderr: "" }
+    let decision = hook_decision_from_output(exec, output)
+    assert decision.halt
+    assert !decision.deny
+    assert decision.reason == "stop here"
+    assert decision.updated_input == r#"{"command":"string patch"}"#
+}
+
+
+test "hook exit codes use stderr reasons and discard json rewrites" {
+    let exec = HookExecution {}
+    let output = std.sys.Output { status: .Code { code: 49u8 }, stdout: r#"{"context":"lost","updated_input":{"command":"lost"}}"#, stderr: r#"halt stderr
+"# }
+    let decision = hook_decision_from_output(exec, output)
+    assert decision.deny
+    assert decision.halt
+    assert decision.reason == "halt stderr"
+    assert decision.context.is_empty()
+    assert decision.updated_input.is_empty()
+}
+
+
+test "hook fail closed reason applies only when requested" {
+    let open = hook_failure(HookExecution {}, "no output (exit code 7)")
+    assert !open.deny
+    let closed = hook_failure(HookExecution { fail_closed: true }, "no output (exit code 7)")
+    assert closed.deny
+    assert closed.reason == "hook failed: no output (exit code 7)"
+}
+
 
 test "hook metadata merge emits upstream-shaped parseable object" {
     let pre = PreToolHookOutcome { hook_count: 1u64, decision: "none" }
