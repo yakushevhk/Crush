@@ -450,6 +450,15 @@ When you need an exact quote, error message, or file body from before this check
     message.provider = selection.provider.clone()
     let checkpoint_prompt_tokens = if cut.found { compaction.tokens(checkpoint) + cut.kept_tokens + overhead_tokens } else { 0u64 }
     message.metadata_json = if options.preview { r#"{"crush_compaction_preview":true,"format":"blood-bootstrap-v1"}"# } else { r#"{"crush_compaction_checkpoint":true,"format":"blood-bootstrap-v1"}"# }
+    if options.preview && !appendix_text.is_empty() {
+        // Upstream carries Preview.DecayBudget only in process memory. The
+        // transitional journal is Blood's cross-thread transport for the same
+        // runtime value; adoption removes it before the checkpoint is kept.
+        message.metadata_json = message.metadata_json[..message.metadata_json.len() - 1u64].clone()
+        message.metadata_json.push(",\"memory_decay_budget\":")
+        message.metadata_json.push_u64(appendix_budget)
+        message.metadata_json.push("}")
+    }
     message.metadata_json = message.metadata_json[..message.metadata_json.len() - 1u64].clone()
     message.metadata_json.push(",\"finished_at\":")
     message.metadata_json.push_i64(session.now_unix_ms() / 1000i64)

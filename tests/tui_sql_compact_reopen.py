@@ -189,6 +189,11 @@ def normalize_capture_paths(raw):
             pos = line.index("/compaction/") + len("/compaction/")
             line = line[:pos] + mask_alnum_outside_sgr(line[pos:])
             continuation = True
+        elif re.sub(r"\x1b\[[0-9;]*m", "", line).lstrip().startswith("compaction/"):
+            pos = line.find("compaction/") + len("compaction/")
+            has_txt_end = line.find(".txt", pos) >= 0
+            line = line[:pos] + mask_alnum_outside_sgr(line[pos:])
+            continuation = not has_txt_end
         elif continuation:
             end = line.find(".txt")
             if end >= 0:

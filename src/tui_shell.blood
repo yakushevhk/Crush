@@ -3501,7 +3501,7 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, mut state: TuiShellSta
     let running = state.agent_busy || state.permission_pending
     if state.plan_handoff_open {
         render_plan_handoff(mut v, state)
-    } else {
+    } else if !compact_inline_active(state) {
     if state.attachments.len() > 0u64 || state.paste_attachments.len() > 0u64 {
         let chip_atts: Vec<TuiAttachment> = []
         for mentioned in state.attachments {
@@ -3691,8 +3691,6 @@ priv fn render_upstream_editor<Msg>(mut v: tui.View<Msg>, mut state: TuiShellSta
         if !state.notice.is_empty() {
             if state.notice_warning {
             } else {
-                v.span("OKAY!  ", tui.Style { foreground: ansi256(235u8), background: ansi256(42u8), bold: true })
-                v.span(state.notice, ansi_style(251u8))
             }
             return
         }
@@ -7670,13 +7668,12 @@ priv fn render_transcript_lines<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
 
 priv fn render_compact_preview_prompt<Msg>(mut v: tui.View<Msg>, state: TuiShellState) {
     if !state.compact_preview_pending || !state.compact_preview_inline_open { return }
-    v.text("")
     if state.compact_preview_redo_open {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span("  ", tui.Style {})
-            v.span(" ? ", ansi_style(49u8))
+            v.span(" ? ", tui.Style { foreground: ansi256(255u8), background: ansi256(63u8), bold: true })
             v.span(" ", tui.Style {})
-            v.span("What should the next one do differently?", ansi_style(251u8))
+            v.span("What should the next one do differently?", ansi_style(255u8))
         }
         v.text("")
         let notes = if state.compact_preview_notes.is_empty() { "  > Describe what to change..." } else { "  > ${state.compact_preview_notes}" }
@@ -7685,24 +7682,68 @@ priv fn render_compact_preview_prompt<Msg>(mut v: tui.View<Msg>, state: TuiShell
     }
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         v.span("  ", tui.Style {})
-        v.span(" ? ", ansi_style(49u8))
+        v.span(" ? ", tui.Style { foreground: ansi256(255u8), background: ansi256(63u8), bold: true })
         v.span(" ", tui.Style {})
-        v.span("Keep this checkpoint?", ansi_style(251u8))
+        v.span("Keep this checkpoint?", ansi_style(255u8))
     }
     v.text("")
     v.rich(tui.TextOptions { width: .Fill }) { mut v =>
         v.span("  ", tui.Style {})
-        let labels = ["Keep", "Discard", "Redo with notes"]
-        for i in 0u64..3u64 {
-            if i > 0u64 { v.span(" ", tui.Style {}) }
-            let selected = state.compact_preview_focused && state.compact_preview_selected == i
-            let button_style = if selected { tui.Style { foreground: ansi256(235u8), background: ansi256(255u8), bold: true } } else { ansi_style(102u8) }
-            v.span("   ", button_style)
-            v.span(labels[i], button_style)
-            v.span("   ", button_style)
-        }
+        push_checkpoint_choice_button(mut v, "Keep", 1u64, state.compact_preview_focused && state.compact_preview_selected == 0u64)
+        v.span(" ", tui.Style {})
+        push_checkpoint_choice_button(mut v, "Discard", 2u64, state.compact_preview_focused && state.compact_preview_selected == 1u64)
+        v.span(" ", tui.Style {})
+        push_checkpoint_choice_button(mut v, "Redo with notes", 5u64, state.compact_preview_focused && state.compact_preview_selected == 2u64)
     }
     v.text("")
+}
+
+priv fn push_checkpoint_choice_button<Msg>(mut v: tui.View<Msg>, label: str, underline_at: u64, selected: bool) {
+    let fg = if selected { 231u8 } else { 255u8 }
+    let bg = if selected { 207u8 } else { 237u8 }
+    let base = tui.Style { foreground: ansi256(fg), background: ansi256(bg) }
+    v.span("   ", base)
+    let pos = 0u64
+    while pos < label.len() {
+        let end = pos + 1u64
+        let style = base
+        style.underline = pos == underline_at
+        v.span(label[pos..end], style)
+        pos = end
+    }
+    v.span("   ", base)
+}
+
+priv fn render_info_notice_overlay<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
+    if state.notice.is_empty() || state.notice_warning || height < 2u16 { return }
+    let wide = state.lines.len() > 0u64 && width >= 120u16 && height >= 30u16 && !state.force_compact_mode
+    let notice_width = if wide && width > 33u16 { width - 33u16 } else { width }
+    v.overlay("info-notice",
+        width: .fixed(notice_width),
+        height: .fixed(1),
+        border: .None,
+        padding: .all(0),
+        backdrop: false,
+        trap_focus: false,
+        anchor: .Absolute,
+        offset_x: 0i16,
+        offset_y: (height - 2u16).to_i16(),
+    ) { mut v =>
+        v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+            let message_field_width = if notice_width.to_u64() > 9u64 { notice_width.to_u64() - 9u64 } else { 0u64 }
+            let notice_text = truncate_display_cells(state.notice, message_field_width)
+            let width_cells = ui.tokens.str_width_with(notice_text, .Wcwidth)
+            v.span(" ", tui.Style { background: ansi256(49u8) })
+            v.span("OKAY!", tui.Style { foreground: ansi256(237u8), background: ansi256(49u8), bold: true })
+            v.span(" ", tui.Style { background: ansi256(49u8) })
+            v.span(" ", tui.Style { background: ansi256(42u8) })
+            v.span(notice_text, tui.Style { foreground: ansi256(237u8), background: ansi256(42u8) })
+            if message_field_width > width_cells {
+                v.span(repeat_piece(" ", message_field_width - width_cells), tui.Style { foreground: ansi256(237u8), background: ansi256(42u8) })
+            }
+            v.span(" ", tui.Style { background: ansi256(42u8) })
+        }
+    }
 }
 
 priv fn render_notice_overlay<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
@@ -7797,16 +7838,14 @@ priv fn render_chat_main<Msg>(mut v: tui.View<Msg>, mut state: TuiShellState, th
             render_transcript_lines(mut v, state, theme, terminal_width, wrap_width)
         }
     }
-    if !state.plan_handoff_open && state.lines.len() > 0u64 { v.text("") }
+    if !state.plan_handoff_open && state.lines.len() > 0u64 && !compact_inline_active(state) { v.text("") }
     if compaction_in_progress(state) {
         render_compaction_pill(mut v, state)
     } else {
         render_queue_pills(mut v, state, terminal_width)
     }
     render_compact_preview_prompt(mut v, state)
-    if !compact_inline_active(state) {
-        render_upstream_editor(mut v, mut state, terminal_width, terminal_height)
-    }
+    render_upstream_editor(mut v, mut state, terminal_width, terminal_height)
 }
 
 priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
@@ -7846,6 +7885,7 @@ priv fn tui_shell_draw(mut state: TuiShellState, mut v: tui.View<TuiShellMsg>) {
             render_chat_main(mut v, mut state, theme, width, height)
         }
     }
+    render_info_notice_overlay(mut v, state, width, height)
     render_notice_overlay(mut v, state, width, height)
     render_transcript_scrollbar(mut v, state, width, height)
     render_completions_popup(mut v, state, width, height)
@@ -10107,6 +10147,8 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                     state.compact_preview_selected = 0u64
                     state.compact_preview_inline_open = true
                     state.compact_preview_focused = true
+                    let (replaced_count, kept_count) = tui_compaction_preview_counts(state.data_dir, latest.id)
+                    show_timed_info(mut state, "Checkpoint previewed: $replaced_count messages would be replaced, $kept_count kept verbatim.")
                 }
             }
             if !rebuilt_transcript {
@@ -11253,6 +11295,32 @@ priv fn tui_compaction_preview_pending(data_dir: str, session_id: str) -> bool n
     }
 }
 
+priv fn tui_compaction_preview_counts(data_dir: str, session_id: str) -> (u64, u64) needs { std.sys.Fs } {
+    if session_id.is_empty() { return (0u64, 0u64) }
+    try {
+        let messages = session.load_messages(tui_session_store(data_dir), session_id)?
+        for message in messages {
+            if message.metadata_json.contains("\"crush_compaction_preview\":true") {
+                return (compaction_attr_u64(message.content, "replaced_messages"), compaction_attr_u64(message.content, "kept_messages"))
+            }
+        }
+        (0u64, 0u64)
+    } catch {
+        std.sys.IoError { .. } => (0u64, 0u64),
+        std.Malformed { .. } => (0u64, 0u64),
+        std.json.Bad { .. } => (0u64, 0u64),
+    }
+}
+
+priv fn show_timed_info(mut state: TuiShellState, text: str) needs { std.sys.Clock } {
+    state.notice = text.clone()
+    state.notice_warning = false
+    state.notice_seq += 1u64
+    state.notice_ttl_seq = state.notice_seq
+    state.notice_ttl_text = text.clone()
+    state.notice_deadline_ns = std.time.wall_ns().to_u64() + 5_000_000_000u64
+}
+
 priv fn tui_compaction_checkpoint_present(data_dir: str, session_id: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     if session_id.is_empty() { return false }
     let store = tui_session_store(data_dir)
@@ -11353,12 +11421,19 @@ priv fn tui_settle_compaction_preview(data_dir: str, session_id: str, keep: bool
         let messages = session.load_messages(store, session_id)?
         let kept: Vec<session.Message> = []
         let found = false
+        let checkpoint_id = ""
+        let decay_budget = 0u64
         for message in messages {
             if message.metadata_json.contains("\"crush_compaction_preview\":true") {
                 found = true
                 if keep {
+                    checkpoint_id = message.id.clone()
+                    decay_budget = metadata_u64(message.metadata_json, "memory_decay_budget") ?? 0u64
                     let adopted = message.clone()
                     adopted.metadata_json = message.metadata_json.replace("\"crush_compaction_preview\":true", "\"crush_compaction_checkpoint\":true")
+                    if decay_budget > 0u64 {
+                        adopted.metadata_json = adopted.metadata_json.replace(",\"memory_decay_budget\":$decay_budget", "")
+                    }
                     kept.push(adopted)
                 }
             } else {
@@ -11376,6 +11451,15 @@ priv fn tui_settle_compaction_preview(data_dir: str, session_id: str, keep: bool
                 }
             }
             session.apply_checkpoint_usage_with_prompt(store, session_id, prompt_tokens)?
+            if decay_budget > 0u64 && !checkpoint_id.is_empty() {
+                // Memory decay is part of checkpoint adoption, not preview
+                // generation, and remains best-effort like upstream.
+                let _memory_decayed = try {
+                    session.decay_memory_store(store, session_id, checkpoint_id, decay_budget)?
+                } catch {
+                    std.sys.IoError { .. } => 0u64,
+                }
+            }
         }
         true
     } catch {
@@ -11716,7 +11800,7 @@ priv fn tui_transcript_lines(data_dir: str, id: str, custom_tools: Vec<config.Na
             if session.is_compaction_checkpoint(msg) || session.is_compaction_preview(msg) {
                 lines.push("┃COMPACTSCI┃")
                 lines.push("")
-                lines.push(if session.is_compaction_preview(msg) { "┃COMPACTHEAD┃Session Summary Preview" } else { "┃COMPACTHEAD┃Session Summary" })
+                lines.push("┃COMPACTHEAD┃Session Summary")
                 let body = compaction_card_body(msg.content)
                 if !body.is_empty() {
                     lines.push("")

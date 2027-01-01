@@ -762,7 +762,11 @@ pub fn mirror_message_sql(message: Message) needs { sql.Db, std.sys.Clock } fail
     let model = if message.role == Role.Assistant { message.model.clone() } else { "" }
     let model_name: Option<str> = if message.role == Role.Assistant && !message.model.is_empty() { .Some(message.model.clone()) } else { .None }
     let provider: Option<str> = if message.role == Role.Assistant && !message.provider.is_empty() { .Some(message.provider.clone()) } else { .None }
-    let is_summary = is_compaction_checkpoint(message)
+    let is_preview = is_compaction_preview(message)
+    // Preview checkpoints are real summary rows before adoption: upstream
+    // writes the row finished and only keeps the adoption pointer/runtime
+    // decision separate. The pointer update below remains checkpoint-only.
+    let is_summary = is_compaction_checkpoint(message) || is_preview
     let created_at = unix_seconds(message.created_unix_ms)
     let finished_unix = if message.role == Role.Assistant {
         // Summary rows are created before the summarization stream starts and
@@ -779,7 +783,7 @@ pub fn mirror_message_sql(message: Message) needs { sql.Db, std.sys.Clock } fail
     if changed == 0 {
         let _ = sql"INSERT INTO messages (id, session_id, role, parts, model, model_name, provider, is_summary_message, created_at, updated_at, finished_at) VALUES ($id, $session_id, $role, $parts, $model, $model_name, $provider, $is_summary, $created_at, $updated_at, $finished_at)".exec()?
     }
-    if is_summary {
+    if is_compaction_checkpoint(message) {
         // Upstream's SetSessionCheckpoint owns the active checkpoint pointer
         // separately from the message row. Keep the same ownership shape here:
         // a newly adopted checkpoint becomes active, the displaced active one
