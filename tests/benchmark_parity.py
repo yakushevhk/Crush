@@ -407,6 +407,20 @@ class BenchHandler(BaseHTTPRequestHandler):
                 self.write(base.sse_chunk({}, "tool_calls"))
                 self.write("data: [DONE]\n\n")
                 return
+            if text.startswith("toolhiddenrepeat") and not has_tool_result:
+                delay = type(self).tool_prompt_delays.get(text.strip(), 0)
+                if delay:
+                    time.sleep(delay)
+                self.send_headers()
+                self.write(base.sse_chunk({"role": "assistant"}))
+                args = json.dumps({"description": "benchmark hidden repeat bash", "command": "sleep 10"})
+                first = {"id": "hiddencall_repeatalpha", "type": "function", "index": 0, "function": {"name": "bash", "arguments": ""}}
+                self.write(base.sse_chunk({"tool_calls": [first]}))
+                piece = {"index": 0, "function": {"arguments": args}}
+                self.write(base.sse_chunk({"tool_calls": [piece]}))
+                self.write(base.sse_chunk({}, "tool_calls"))
+                self.write("data: [DONE]\n\n")
+                return
             if text.startswith("toolhiddenout") and not has_tool_result:
                 delay = type(self).tool_prompt_delays.get(text.strip(), 0)
                 if delay:
@@ -459,6 +473,8 @@ class BenchHandler(BaseHTTPRequestHandler):
                 cancel_matches = re.findall(r"cancelcall_([A-Za-z0-9_-]+)", json.dumps(payload))
                 if cancel_matches:
                     token = "cancel-final-" + cancel_matches[-1]
+                if "hiddencall_repeatalpha" in json.dumps(payload):
+                    token = "hidden-final-repeat-alpha"
                 if "hiddencall_outalpha" in json.dumps(payload):
                     delay = type(self).tool_prompt_delays.get("hidden-final-out-alpha", 0)
                     if delay:
@@ -1310,7 +1326,7 @@ def make_project(root, port):
     (project / "crush.json").write_text(json.dumps({
         "providers": {"local": {"type": "openai-compat", "base_url": f"http://127.0.0.1:{port}/v1", "api_key": "synthetic", "models": [{"id": "synthetic-model"}]}},
         "models": {"large": {"provider": "local", "model": "synthetic-model"}},
-        "permissions": {"safe_commands": ["sleep 2", "sleep 3", "sleep 5", "sleep 6"]},
+        "permissions": {"safe_commands": ["sleep 2", "sleep 3", "sleep 5", "sleep 6", "sleep 10"]},
     }))
     return project
 
