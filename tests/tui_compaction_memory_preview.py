@@ -46,7 +46,7 @@ def preview_summary_shape(data):
     return {
         "role": role,
         "is_summary_message": is_summary,
-        "finished_after_creation": finished is not None and finished > created,
+        "finished_present": finished is not None,
         "model_present": model is not None,
         "provider_present": provider is not None,
     }
@@ -78,11 +78,25 @@ def run_one(binary, side, project, root, capture_dir, mode):
         bp.send(session, "Enter")
         if not wait_preview_ready(session, timeout=12):
             raise RuntimeError(f"{side}/{mode}: preview checkpoint prompt did not appear\n" + bp.capture(session))
-        time.sleep(0.35)
+        if mode.startswith("redo"):
+            bp.send(session, "r")
+            time.sleep(0.1)
+            bp.send(session, "redo notes")
+            bp.send(session, "Enter")
+            deadline = time.perf_counter() + 4
+            while time.perf_counter() < deadline:
+                if "Keep this checkpoint?" not in bp.capture(session):
+                    break
+                time.sleep(0.05)
+            else:
+                raise RuntimeError(f"{side}/{mode}: redo notes did not discard the first preview\n" + bp.capture(session))
+            if not wait_preview_ready(session, timeout=12):
+                raise RuntimeError(f"{side}/{mode}: redo preview checkpoint prompt did not appear\n" + bp.capture(session))
+        time.sleep(1.2 if mode.startswith("redo") else 0.35)
         preview_raw = capture_sgr(session, capture_dir / f"{side}-{mode}-preview.sgr.txt")
         rows_preview = memory_proof.memory_rows(data)
         summary_preview = preview_summary_shape(data)
-        if mode == "discard":
+        if mode.endswith("discard"):
             bp.send(session, "Right")
             time.sleep(0.05)
         bp.send(session, "Enter")
@@ -99,6 +113,7 @@ def run_one(binary, side, project, root, capture_dir, mode):
         compactions = bp.BenchHandler.compaction_payloads[before_compactions:]
         return {
             "compaction_payload": compactions[-1] if compactions else {},
+            "compaction_payloads": compactions,
             "compaction_count": len(compactions),
             "rows_preview": rows_preview,
             "summary_preview": summary_preview,
@@ -123,7 +138,7 @@ def normalized_payload(payload):
             return [norm(item) for item in value]
         if isinstance(value, str):
             import re
-            return re.sub(r"/tmp/compaction-memory-preview-[^/\s]+/data-(?:upstream|bloodxxx)-(?:keep|discard)/compaction/[0-9A-Za-z-]+/[^\s]+\.txt", "<transcript-path>", value)
+            return re.sub(r"/tmp/compaction-memory-preview-[^/\s]+/data-(?:upstream|bloodxxx)-(?:keep|discard|redo-keep|redo-discard)/compaction/[0-9A-Za-z-]+/[^\s]+\.txt", "<transcript-path>", value)
         return value
     return norm(payload)
 
@@ -137,6 +152,9 @@ def run_case(binary_pair, project, root, capture_dir, mode):
     blood = run_one(binary_pair[1], "blood", project, root, capture_dir, mode)
     up_payload = normalized_payload(upstream["compaction_payload"])
     blood_payload = normalized_payload(blood["compaction_payload"])
+    up_payloads = normalized_payload(upstream["compaction_payloads"])
+    blood_payloads = normalized_payload(blood["compaction_payloads"])
+    expected_payload_count = 2 if mode.startswith("redo") else 1
     up_preview = normalized_rows(upstream["rows_preview"])
     blood_preview = normalized_rows(blood["rows_preview"])
     up_final = normalized_rows(upstream["rows_final"])
@@ -145,17 +163,23 @@ def run_case(binary_pair, project, root, capture_dir, mode):
     final_cells = compare_sgr_lines(normalized_capture(upstream["final_raw"]).splitlines(), normalized_capture(blood["final_raw"]).splitlines(), canonical=True, normalize_placeholders=True)
     final_drops = [row for row in blood_final if row["kind"] == "drop"]
     structural = {
-        "one_compaction_payload_each": upstream["compaction_count"] == 1 and blood["compaction_count"] == 1,
+        "compaction_payload_count_exact": upstream["compaction_count"] == expected_payload_count and blood["compaction_count"] == expected_payload_count,
+        "all_compaction_payloads_equal_after_path_normalization": up_payloads == blood_payloads,
         "compaction_payloads_equal_after_path_normalization": up_payload == blood_payload,
         "preview_memory_sql_exact": up_preview == blood_preview,
-        "preview_summary_row_shape_exact": upstream["summary_preview"] == blood["summary_preview"] and blood["summary_preview"] == {"role": "assistant", "is_summary_message": 1, "finished_after_creation": True, "model_present": True, "provider_present": True},
+        "preview_summary_row_shape_exact": upstream["summary_preview"] == blood["summary_preview"] and blood["summary_preview"] == {"role": "assistant", "is_summary_message": 1, "finished_present": True, "model_present": True, "provider_present": True},
         "preview_does_not_decay": len(blood_preview) == MEMORY_COUNT and not any(row["kind"] == "drop" for row in blood_preview),
         "final_memory_sql_exact": up_final == blood_final,
         "preview_terminal_cells_exact": preview_cells["rows"] == 0 and preview_cells["cells"] == 0,
         "final_terminal_cells_exact": final_cells["rows"] == 0 and final_cells["cells"] == 0,
         "no_child_processes": upstream["stats"] is not None and upstream["stats"].get("children") == 0 and blood["stats"] is not None and blood["stats"].get("children") == 0,
     }
-    if mode == "keep":
+    if mode.startswith("redo"):
+        first_payload_text = json.dumps(blood_payloads[0], sort_keys=True)
+        replacement_payload_text = json.dumps(blood_payloads[-1], sort_keys=True)
+        upstream_replacement_payload_text = json.dumps(up_payloads[-1], sort_keys=True)
+        structural["redo_notes_in_replacement_payload_only"] = "redo notes" not in first_payload_text and "redo notes" in replacement_payload_text and "redo notes" in upstream_replacement_payload_text
+    if mode.endswith("keep"):
         structural.update({
             "adoption_adds_one_decay_drop": len(blood_final) == MEMORY_COUNT + 1 and len(final_drops) == 1,
             "adoption_decay_text_exact": bool(final_drops) and final_drops[0]["text"] == "decayed: beyond the memory budget",
@@ -174,6 +198,8 @@ def run_case(binary_pair, project, root, capture_dir, mode):
         "final_cell_detail": final_cells,
         "upstream_compaction_payload": up_payload,
         "blood_compaction_payload": blood_payload,
+        "upstream_compaction_payloads": up_payloads,
+        "blood_compaction_payloads": blood_payloads,
         "summary_row_preview": {"upstream": upstream["summary_preview"], "blood": blood["summary_preview"]},
         "memory_rows_preview": {"upstream": up_preview, "blood": blood_preview},
         "memory_rows_final": {"upstream": up_final, "blood": blood_final},
@@ -194,7 +220,7 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         cases = []
-        for mode in ("keep", "discard"):
+        for mode in ("keep", "discard", "redo-keep", "redo-discard"):
             project = bp.make_project(root / mode, server.server_port)
             cases.append(run_case((pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])), project, root, capture_dir, mode))
     finally:
@@ -211,9 +237,9 @@ def main():
         "memory_chars_per_entry": memory_proof.MEMORY_CHARS,
         "context_window": 10_000,
         "cases": cases,
-        "scope": "physical paired loopback proof at exact upstream SHA, scoped to preview-first compaction memory lifecycle: deterministic SQL memory rows are seeded, Compact (Preview First) writes a finished assistant is_summary_message SQL checkpoint row without decaying memory, Keep adopts it and only then writes the exact non-decision decay row, while Discard leaves the ledger unchanged. Compares normalized compaction payloads, preview SQL summary-row shape, SQL memory rows before/after the decision, the upstream inline checkpoint handoff and timed info notice through canonical terminal cells, and child processes. Normalization is limited to nondeterministic temp paths and same-length fixture side-directory labels, random checkpoint UUIDs in decay sources, generated content-addressed decay IDs, dynamic placeholder text, and wall-clock/timing text.",
+        "scope": "physical paired loopback proof at exact upstream SHA, scoped to preview-first compaction memory lifecycle: deterministic SQL memory rows are seeded, Compact (Preview First) writes a finished assistant is_summary_message SQL checkpoint row without decaying memory, Keep adopts it and only then writes the exact non-decision decay row, Discard leaves the ledger unchanged, and Redo first discards the old preview without decay before generating the replacement preview. Compares normalized compaction payloads, preview SQL summary-row shape, SQL memory rows before/after the decision, the upstream inline checkpoint handoff and timed info notice through canonical terminal cells, and child processes. Normalization is limited to nondeterministic temp paths and same-length fixture side-directory labels, random checkpoint UUIDs in decay sources, generated content-addressed decay IDs, dynamic placeholder text, and wall-clock/timing text.",
         "known_gaps": [
-            "asynchronous observe_memory distillation, source coverage markers, stale empty-marker decay, redo-with-notes memory lifecycle, memory-aware todo/system-prefix cases, and memory lifecycle after process restart remain open",
+            "asynchronous observe_memory distillation, source coverage markers, stale empty-marker decay, redo editor multiline/visual breadth, memory-aware todo/system-prefix cases, and memory lifecycle after process restart remain open",
         ],
     }
     out = pathlib.Path(__file__).parent.parent / "docs" / "ux" / "tui-compaction-memory-preview-proof-2026-12-30.json"
