@@ -192,6 +192,7 @@ priv struct TuiShellState {
     inprocess: bool = false,
     agent_busy: bool = false,
     pending_job_reports: Vec<str> = [],
+    pending_job_report_labels: Vec<str> = [],
     dropped_job_reports: Vec<tools.JobReportData> = [],
     queued_prompts: Vec<str> = [],
     queued_prompt_ids: Vec<str> = [],
@@ -1497,8 +1498,8 @@ priv fn render_compaction_pill<Msg>(mut v: tui.View<Msg>, state: TuiShellState) 
 }
 
 priv fn render_queue_pills<Msg>(mut v: tui.View<Msg>, state: TuiShellState, terminal_width: u16) {
-    // Upstream counts hidden queued job reports in ServerQueued even though
-    // only user prompts appear in the expanded queue list.
+    // Upstream counts hidden queued job reports in ServerQueued and renders
+    // each one in the expanded list as its transcript-style report title.
     let count = state.queued_prompts.len() + state.pending_job_reports.len()
     if count == 0u64 { return }
     let triangle_count = if count > 9u64 { 9u64 } else { count }
@@ -1543,6 +1544,22 @@ priv fn render_queue_pills<Msg>(mut v: tui.View<Msg>, state: TuiShellState, term
                 v.span("  •", ansi_style(102u8))
                 v.span(" ", tui.Style {})
                 v.span(item, ansi_style(102u8))
+            }
+        }
+        for report_index in 0u64..state.pending_job_reports.len() {
+            let label = if report_index < state.pending_job_report_labels.len() { state.pending_job_report_labels[report_index].clone() } else { "" }
+            let fixed_width = 13u64
+            let label_width = if max_item > fixed_width { max_item - fixed_width } else { 0u64 }
+            let report_label = queue_truncate_cells(label, label_width)
+            v.rich(tui.TextOptions { width: .Fill }) { mut v =>
+                v.span("   ", tui.Style {})
+                v.span("  •", ansi_style(102u8))
+                v.span(" ", tui.Style {})
+                v.span("Job Report", ansi_style(39u8))
+                v.span(" ", tui.Style {})
+                v.span("→", ansi_style(39u8))
+                v.span(" ", tui.Style {})
+                v.span(report_label, ansi_style(59u8))
             }
         }
     }
@@ -3905,6 +3922,10 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
         let parts = line.split("┃")
         let status = if parts.len() > 2u64 { parts[2].clone() } else { "done" }
         let label = if parts.len() > 3u64 { parts[3].clone() } else { "" }
+        let report_width = if wrap_width > 2u64 { wrap_width - 2u64 } else { 1u64 }
+        let param_width = if report_width > 13u64 { report_width - 13u64 } else { 0u64 }
+        let label_width = if param_width > 2u64 { param_width - 2u64 } else { 0u64 }
+        let shown_label = queue_truncate_cells(label, label_width)
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span("  ", tui.Style {})
             if status == "error" { v.span("×", ansi_style(203u8)) } else { v.span("✓", ansi_style(49u8)) }
@@ -3913,7 +3934,7 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             v.span(" ", tui.Style {})
             v.span("→", ansi_style(39u8))
             v.span(" ", tui.Style {})
-            v.span(label, ansi_style(59u8))
+            v.span(shown_label, ansi_style(59u8))
         }
     } else if line.starts_with("┃JOBREPOUT┃") {
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
@@ -7739,6 +7760,7 @@ priv fn tui_drop_queued_job_reports(mut state: TuiShellState) -> Vec<tools.JobRe
         dropped.push(report.clone())
     }
     state.pending_job_reports = []
+    state.pending_job_report_labels = []
     dropped
 }
 
@@ -8702,7 +8724,10 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 let job_root = std.path.join(std.path.join(state.data_dir, "jobs"), state.session)
                 if tools.finished_job_report(job_root, shell_id) is .Some(report) {
                     let _ = tools.write_midturn_job_report(job_root, shell_id, report)
-                    if !state.pending_job_reports.contains(shell_id) { state.pending_job_reports.push(shell_id.clone()) }
+                    if !state.pending_job_reports.contains(shell_id) {
+                        state.pending_job_reports.push(shell_id.clone())
+                        state.pending_job_report_labels.push(report.label.clone())
+                    }
                 }
                 return .None
             }
@@ -8738,11 +8763,17 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             .Redraw
         },
         .JobReport { shell_id, label, output, failed } => {
-            let remaining_reports: Vec<str> = []
-            for pending_shell_id in state.pending_job_reports {
-                if pending_shell_id != shell_id { remaining_reports.push(pending_shell_id.clone()) }
+            let remove_report_index = state.pending_job_reports.len()
+            for i in 0u64..state.pending_job_reports.len() {
+                if state.pending_job_reports[i] == shell_id {
+                    remove_report_index = i
+                    break
+                }
             }
-            state.pending_job_reports = remaining_reports
+            if remove_report_index < state.pending_job_reports.len() {
+                let _ = state.pending_job_reports.remove(remove_report_index) ?? ""
+                if remove_report_index < state.pending_job_report_labels.len() { let _ = state.pending_job_report_labels.remove(remove_report_index) ?? "" }
+            }
             push_job_report_card_lines(mut state.lines, ParsedJobReport { label, output, failed })
             .Redraw
         },
@@ -8904,6 +8935,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 state.cancel_queue_mark_ids = []
                 state.queue_expanded = false
                 state.pending_job_reports = []
+                state.pending_job_report_labels = []
             }
             if state.queued_prompts.len() > 0u64 {
                 let next = state.queued_prompts.remove(0) ?? ""
@@ -8929,6 +8961,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 }
             } else if state.pending_job_reports.len() > 0u64 {
                 let next_report = state.pending_job_reports.remove(0) ?? ""
+                if state.pending_job_report_labels.len() > 0u64 { let _ = state.pending_job_report_labels.remove(0) ?? "" }
                 let _ = tui_deliver_job_report(mut state, next_report, job_sink, anim_sink)
             }
             .Redraw
@@ -9588,6 +9621,19 @@ priv fn push_tool_header_line<Msg>(mut v: tui.View<Msg>, status: str, tool_name:
             let shell_id = if fields.len() > 1u64 { fields[1].clone() } else { "" }
             let description = if fields.len() > 2u64 { fields[2].clone() } else { "" }
             let took = if fields.len() > 3u64 { fields[3].clone() } else { "" }
+            let job_width = if wrap_width > 2u64 { wrap_width - 2u64 } else { 1u64 }
+            let prefix_text = if shell_id.is_empty() { "✓ Job ($action)" } else { "✓ Job ($action) PID $shell_id" }
+            let took_text = if took.is_empty() { "" } else { " (took=$took)" }
+            let prefix_width = ui.tokens.str_width_with(prefix_text, .Wcwidth)
+            let took_width = ui.tokens.str_width_with(took_text, .Wcwidth)
+            if prefix_width + took_width <= job_width && !description.is_empty() {
+                let available_width = if job_width > prefix_width + took_width + 1u64 { job_width - prefix_width - took_width - 1u64 } else { 0u64 }
+                if available_width < 10u64 {
+                    description = ""
+                } else {
+                    description = queue_truncate_cells(description, available_width)
+                }
+            }
             v.span("Job", ansi_style(39u8))
             v.span(" ", tui.Style {})
             v.span("($action)", ansi_style(31u8))
