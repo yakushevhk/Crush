@@ -1424,8 +1424,8 @@ priv fn render_upstream_landing<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
         v.text("")
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span(" ◇", ansi_style(59u8))
-            if !state.model_title.is_empty() { v.span(" ${state.model_title}", ansi_style(102u8)) }
-            v.span(if state.model_title.is_empty() { "  via " } else { " via " }, ansi_style(59u8))
+            if !state.sidebar_model_title.is_empty() { v.span(" ${state.sidebar_model_title}", ansi_style(102u8)) }
+            v.span(if state.sidebar_model_title.is_empty() { "  via " } else { " via " }, ansi_style(102u8))
             v.span(if state.provider.is_empty() { "local" } else { state.provider }, ansi_style(102u8))
         }
         v.text("")
@@ -1447,8 +1447,8 @@ priv fn render_upstream_landing<Msg>(mut v: tui.View<Msg>, state: TuiShellState,
         }
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span(" ◇", ansi_style(59u8))
-            if !state.model_title.is_empty() { v.span(" ${state.model_title}", ansi_style(102u8)) }
-            v.span(if state.model_title.is_empty() { "  via " } else { " via " }, ansi_style(59u8))
+            if !state.sidebar_model_title.is_empty() { v.span(" ${state.sidebar_model_title}", ansi_style(102u8)) }
+            v.span(if state.sidebar_model_title.is_empty() { "  via " } else { " via " }, ansi_style(102u8))
             v.span(if state.provider.is_empty() { "local" } else { state.provider }, ansi_style(102u8))
         }
         budget -= 1i64
@@ -7822,8 +7822,11 @@ priv fn push_checkpoint_choice_button<Msg>(mut v: tui.View<Msg>, label: str, und
 
 priv fn render_info_notice_overlay<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
     if state.notice.is_empty() || state.notice_warning || height < 2u16 { return }
-    let wide = state.lines.len() > 0u64 && width >= 120u16 && height >= 30u16 && !state.force_compact_mode
-    let notice_width = if wide && width > 33u16 { width - 33u16 } else { width }
+    let terminal_wide = width >= 120u16 && height >= 30u16 && !state.force_compact_mode
+    // Wide transcripts reserve 33 cells beside the main pane. The landing
+    // page has no visible sidebar but upstream still measures the notice one
+    // cell narrower than the transcript main pane.
+    let notice_width = if terminal_wide && state.lines.len() > 0u64 && width > 33u16 { width - 33u16 } else if terminal_wide && width > 34u16 { width - 34u16 } else { width }
     v.overlay("info-notice",
         width: .fixed(notice_width),
         height: .fixed(1),
@@ -10795,6 +10798,9 @@ priv fn tui_new_session(mut state: TuiShellState) needs { std.sys.Fs, std.sys.Cl
     state.session = "-"
     state.lines = []
     state.stream_open = false
+    // Upstream Ctrl+N always lands in the fresh editor, even when the old
+    // session had a collapsed inline/chat focus selection.
+    state.chat_focused = false
     state.compact_preview_pending = false
     state.compact_preview_inline_open = false
     state.compact_preview_focused = false
