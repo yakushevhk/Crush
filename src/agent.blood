@@ -1260,23 +1260,45 @@ priv fn repair_tool_arguments_json(input: str) -> str {
     let trimmed = input.trim().clone()
     if trimmed.is_empty() { return "{}" }
     if !trimmed.starts_with("{") { return input.clone() }
-    let out = trimmed.clone()
+    let chars = Vec.with_capacity<std.text.Char>(trimmed.len())
+    for (_, ch) in trimmed.char_indices() { chars.push(ch) }
+    let out = ""
     let in_string = false
     let escaped = false
     let object_depth = 0u64
     let array_depth = 0u64
-    for ch in trimmed.chars() {
+    let pos = 0u64
+    while pos < chars.len() {
+        let ch = chars[pos]
         if escaped {
+            out.push_char(ch)
             escaped = false
+            pos += 1u64
             continue
         }
         if ch == '\\' && in_string {
+            out.push_char(ch)
             escaped = true
+            pos += 1u64
             continue
         }
         if ch == '"' {
             in_string = !in_string
+            out.push_char(ch)
+            pos += 1u64
             continue
+        }
+        if !in_string && ch == ',' {
+            let lookahead = pos + 1u64
+            while lookahead < chars.len() {
+                let next = chars[lookahead]
+                if next != ' ' && next != '\t' && next != '\r' && next != '\n' { break }
+                lookahead += 1u64
+            }
+            if lookahead < chars.len() && (chars[lookahead] == '}' || chars[lookahead] == ']') {
+                pos += 1u64
+                continue
+            }
         }
         if !in_string {
             if ch == '{' { object_depth += 1u64 }
@@ -1284,6 +1306,8 @@ priv fn repair_tool_arguments_json(input: str) -> str {
             if ch == '[' { array_depth += 1u64 }
             if ch == ']' && array_depth > 0u64 { array_depth -= 1u64 }
         }
+        out.push_char(ch)
+        pos += 1u64
     }
     if in_string { out.push("\"") }
     if out.ends_with(":") {
@@ -3698,4 +3722,16 @@ test "binary prompt parts use exact OpenAI image and audio wire shapes" {
         if wav_part.input_audio is .Some(audio) { assert audio.format == "wav" } else { assert false }
     } else { assert false }
     assert prompt_binary_content_part(PromptAttachment { mime_type: "audio/x-wav", binary_content: [1u8] }) is .None
+}
+
+test "jsonrepair removes trailing object and array commas" {
+    let object = repair_tool_arguments_json("{\"url\":\"loop\",\"format\":\"text\",}")
+    let parsed_object = std.json.Value.parse(object)?
+    assert std.json.encode(parsed_object) == "{\"url\":\"loop\",\"format\":\"text\"}"
+    let array = repair_tool_arguments_json("{\"items\":[\"a\",],}")
+    let parsed_array = std.json.Value.parse(array)?
+    assert std.json.encode(parsed_array) == "{\"items\":[\"a\"]}"
+    let unicode = repair_tool_arguments_json("{\"url\":\"hé🙂\",}")
+    let parsed_unicode = std.json.Value.parse(unicode)?
+    assert std.json.encode(parsed_unicode) == "{\"url\":\"hé🙂\"}"
 }
