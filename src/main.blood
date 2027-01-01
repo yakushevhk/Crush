@@ -1101,6 +1101,9 @@ $arg_prompt" }
         },
     }
     append_log(data_dir(custom_data_dir), "INFO", "run start session=$session_id cwd=$root mode=$mode")
+    if bridge.events is .Some(sink) {
+        let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .SessionStarted { session_id: session_id.clone() })
+    }
     if provider.resolve(cfg) is .Some(resolved) {
         let effective_model_override = if model_override.is_empty() && resumed { sticky_reply_model_override(cfg, prior) } else { model_override.clone() }
         let model_result = provider.resolve_model_override(cfg, resolved, effective_model_override)

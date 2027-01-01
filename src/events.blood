@@ -21,6 +21,8 @@ pub enum AgentEvent {
     ToolProgress { id: str, output: str },
     ToolEnd { id: str, name: str, content: str, is_error: bool, metadata_json: str },
     JobReport { shell_id: str, label: str, output: str, failed: bool },
+    SessionStarted { session_id: str },
+    QueuedPromptFolded { queue_id: str, prompt: str },
     NestedToolStart { parent_id: str, id: str, name: str, arguments_json: str },
     NestedToolEnd { parent_id: str, id: str, name: str, content: str, is_error: bool, metadata_json: str },
     PermissionRequest { tool: str, detail: str, description: str, session_program: str, danger: str, arguments_json: str },

@@ -1,6 +1,7 @@
 namespace agent
 
 pub const MAX_STEPS: u64 = 12
+pub const MIDTURN_USER_NOTE: str = "<system_reminder>The user sent the following message while you were working. Read it before your next action, decide whether it changes your plan, and address it as you continue.</system_reminder>\n\n"
 
 /// Assistant metadata persisted beside one transcript message. The legacy
 /// bootstrap stored only the raw tool-call array; decoding accepts both forms
@@ -141,6 +142,19 @@ priv fn invalid_arguments_result() -> tools.ToolResult {
 }
 
 
+priv fn persisted_user_wire_content(message: session.Message) -> str {
+    if !message.metadata_json.is_empty() {
+        if (try std.json.Value.parse(message.metadata_json)) is .Ok(metadata) {
+            if (try metadata.get("crush_user_context")) is .Ok(context_value) && context_value.as_str() is .Some(context) {
+                let out = context.clone()
+                out.push(message.content)
+                return out
+            }
+        }
+    }
+    message.content.clone()
+}
+
 /// Convert persisted journal messages back into OpenAI-compatible conversation
 /// messages. Assistant tool-call metadata that does not decode is degraded to
 /// plain assistant text rather than making the whole session unusable.
@@ -153,16 +167,16 @@ pub fn transcript_history(messages: Vec<session.Message>) -> Vec<provider.ChatMe
             // then places the verbatim tail selected by the checkpoint cut
             // after it. The journal remains append-only; active_view performs
             // the logical reordering without deleting either side.
-            out.push(provider.user_message(message.content))
+            out.push(provider.user_message(persisted_user_wire_content(message)))
             continue
         }
         match message.role {
             session.Role.User => {
                 let attachments = persisted_binary_attachments(message.metadata_json)
                 if attachments.len() > 0u64 {
-                    out.push(multimodal_user_message_unfiltered(message.content, attachments))
+                    out.push(multimodal_user_message_unfiltered(persisted_user_wire_content(message), attachments))
                 } else {
-                    out.push(provider.user_message(message.content))
+                    out.push(provider.user_message(persisted_user_wire_content(message)))
                 }
             },
             session.Role.Tool => out.push(provider.tool_message_with_error(message.tool_call_id, message.content, message.tool_is_error)),
@@ -2610,6 +2624,20 @@ pub fn run_coder(input: RunInput, move history: Vec<provider.ChatMessage>, move 
             return failure(error, steps, tool_calls, move events, prompt_tokens, completion_tokens, total_tokens)
         }
         if input.depth == 0 && input.interactive && !input.session_id.is_empty() {
+            // Upstream's insertQueued keeps user prompts ahead of queued job
+            // reports and drains uncanceled calls together at the next step.
+            for queued in session.take_queued_user_prompts(input.data_dir, input.session_id) {
+                let folded_prompt = MIDTURN_USER_NOTE.clone()
+                folded_prompt.push(queued.prompt)
+                messages.push(provider.user_message(folded_prompt))
+                let metadata_json = "{\"crush_user_context\":"
+                metadata_json.push(std.json.encode(MIDTURN_USER_NOTE))
+                metadata_json.push("}")
+                events.push(TranscriptEvent { role: session.Role.User, content: queued.prompt.clone(), metadata_json })
+                if bridge.events is .Some(sink) {
+                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .QueuedPromptFolded { queue_id: queued.queue_id.clone(), prompt: queued.prompt.clone() })
+                }
+            }
             let job_root = std.path.join(std.path.join(input.data_dir, "jobs"), input.session_id)
             for report in tools.take_midturn_job_reports(job_root) {
                 let folded_prompt = report.prompt.clone()
@@ -3264,6 +3292,24 @@ test "checkpoint cut id restores checkpoint then verbatim tail in provider order
     assert history[2].content == .Some("tail answer")
     assert history[3].role == "user"
     assert history[3].content == .Some("after")
+}
+
+test "persisted midturn user context is restored into provider wire" {
+    let metadata_json = "{\"crush_user_context\":"
+    metadata_json.push(std.json.encode(MIDTURN_USER_NOTE))
+    metadata_json.push("}")
+    let history = transcript_history([
+        session.Message { id: "1", session_id: "s", role: session.Role.User, content: "while working", metadata_json },
+    ])
+    assert history.len() == 1
+    assert history[0].role == "user"
+    if history[0].content is .Some(text) {
+        let expected = MIDTURN_USER_NOTE.clone()
+        expected.push("while working")
+        assert text == expected
+    } else {
+        assert false
+    }
 }
 
 test "persisted tool transcript converts back to provider messages" {

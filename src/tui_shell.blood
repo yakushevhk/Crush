@@ -54,6 +54,8 @@ pub enum TuiShellMsg {
     MCPPromptResult { text: str, error: str },
     JobFinished { session_id: str, shell_id: str },
     JobReport { shell_id: str, label: str, output: str, failed: bool },
+    SessionStarted { session_id: str },
+    QueuedPromptFolded { queue_id: str, prompt: str },
     Warning { text: str },
     AgentOutput { text: str, failed: bool, cancelled: bool, meta: bool = false, elapsed_seconds: u64 = 0, finished_hhmm: str = "", },
 }
@@ -190,6 +192,7 @@ priv struct TuiShellState {
     pending_job_reports: Vec<str> = [],
     dropped_job_reports: Vec<tools.JobReportData> = [],
     queued_prompts: Vec<str> = [],
+    queued_prompt_ids: Vec<str> = [],
     queue_expanded: bool = false,
     terminal_bg_enabled: bool = true,
     terminal_bg_owned: bool = false,
@@ -7604,6 +7607,54 @@ priv fn tui_session_message_count(data_dir: str, session_id: str) -> u64 needs {
 }
 
 
+/// Write one queued user prompt where the in-process agent can consume it at
+/// the next model step. The in-memory queue remains the fallback for prompts
+/// written before the worker has published its freshly allocated session ID.
+priv fn tui_file_queued_user_prompt(state: TuiShellState, prompt: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    if state.session.is_empty() || state.session == "-" { return "" }
+    session.queue_user_prompt(state.data_dir, state.session, prompt)
+}
+
+priv fn tui_flush_queued_user_prompt_files(mut state: TuiShellState) needs { std.sys.Fs, std.sys.Clock } {
+    let index: u64 = 0
+    while index < state.queued_prompts.len() && index < state.queued_prompt_ids.len() {
+        if state.queued_prompt_ids[index].is_empty() {
+            let queue_id = tui_file_queued_user_prompt(state, state.queued_prompts[index])
+            if !queue_id.is_empty() { state.queued_prompt_ids[index] = queue_id }
+        }
+        index += 1u64
+    }
+}
+
+priv fn tui_clear_queued_user_prompt_files(state: TuiShellState) needs { std.sys.Fs } {
+    if state.session.is_empty() || state.session == "-" { return }
+    let _ = session.take_queued_user_prompts(state.data_dir, state.session)
+}
+
+priv fn tui_push_folded_user_prompt_lines(mut state: TuiShellState, prompt: str) {
+    let insertion: Vec<str> = []
+    insertion.push("┃USER┃$prompt")
+    insertion.push("")
+    let insert_at = state.lines.len()
+    for i in 0u64..state.lines.len() {
+        if state.lines[i].starts_with("┃ANIM┃") {
+            insert_at = i
+            break
+        }
+    }
+    let updated: Vec<str> = []
+    for i in 0u64..state.lines.len() {
+        if i == insert_at {
+            for line in insertion { updated.push(line.clone()) }
+        }
+        updated.push(state.lines[i].clone())
+    }
+    if insert_at >= state.lines.len() {
+        for line in insertion { updated.push(line.clone()) }
+    }
+    state.lines = updated
+}
+
 /// Remove queued background-job reports from the active-turn queue without
 /// forgetting their data. Upstream queue clearing drops the report as a wakeup
 /// but still records the report itself in the transcript; Blood defers the
@@ -7955,6 +8006,13 @@ priv fn tool_result_sentinel_lines_for(input: ToolResultRenderInput) -> Vec<str>
         let metadata_output = metadata_text(metadata_json, "output")
         if !metadata_output.is_empty() { content = metadata_output.clone() }
         if content == "no output" { return [] }
+        // BashDisplayOutput hides the machine-readable cwd suffix from the
+        // user-visible output while keeping it in the model/tool content.
+        if (try content.rfind("
+
+<cwd>")) is .Ok(cwd_at) && content[cwd_at..content.len()].contains("</cwd>") {
+            content = content[..cwd_at].clone()
+        }
     }
     if is_error {
         let patch = metadata_text(metadata_json, "diff")
@@ -8017,6 +8075,31 @@ priv fn tool_result_sentinel_lines_for(input: ToolResultRenderInput) -> Vec<str>
         return out
     }
     tool_result_sentinel_lines(content, is_error)
+}
+
+/// Replace a streamed tool-input placeholder with its complete tool card.
+/// The placeholder may have been separated from a just-finished sibling card
+/// before that sibling's final body replaced its wait row. Collapse those
+/// transient separators back to the single blank line upstream renders
+/// between adjacent cards, and drop a following placeholder separator when
+/// the replacement already ends with the card's trailing blank.
+priv fn replace_tool_input_card_lines(lines: Vec<str>, input_line: u64, replacement: Vec<str>) -> Vec<str> {
+    let before: Vec<str> = []
+    for i in 0u64..input_line {
+        before.push(lines[i].clone())
+    }
+    while before.len() >= 2u64 && before[before.len() - 1u64].is_empty() && before[before.len() - 2u64].is_empty() {
+        let _ = before.remove(before.len() - 1u64) ?? ""
+    }
+    let after_at = input_line + 1u64
+    if replacement.len() > 0u64 && replacement[replacement.len() - 1u64].is_empty() {
+        while after_at < lines.len() && lines[after_at].is_empty() { after_at += 1u64 }
+    }
+    let out: Vec<str> = []
+    for line in before { out.push(line.clone()) }
+    for line in replacement { out.push(line.clone()) }
+    for i in after_at..lines.len() { out.push(lines[i].clone()) }
+    out
 }
 
 priv fn replace_tool_wait_lines(lines: Vec<str>, wait_line: u64, replacement: Vec<str>) -> Vec<str> {
@@ -8094,7 +8177,7 @@ priv fn finish_background_bash_active_tool(mut state: TuiShellState, content: st
     let command = tools.string_field(args, "command") ?? ""
     let description = tools.string_field(args, "description") ?? command.clone()
     let shell_id = metadata_text(metadata_json, "shell_id")
-    let elapsed_seconds = wall_truncated_elapsed_seconds(state.active_tool_started_ns)
+    let elapsed_seconds = if metadata_elapsed_seconds(metadata_json) is .Some(metadata_elapsed) { metadata_elapsed } else { wall_truncated_elapsed_seconds(state.active_tool_started_ns) }
     let duration = if elapsed_seconds >= 2u64 { format_go_duration_seconds(elapsed_seconds) } else { "" }
     let job_param = job_header_param("Start", shell_id, description, duration)
     let replacement: Vec<str> = []
@@ -8104,12 +8187,20 @@ priv fn finish_background_bash_active_tool(mut state: TuiShellState, content: st
     for line in plain_tool_output_sentinel_lines(job_content, false) {
         replacement.push(line.clone())
     }
+    if replacement.len() == 0u64 || !replacement[replacement.len() - 1u64].is_empty() { replacement.push("") }
     let updated: Vec<str> = []
+    let replacement_has_trailing_blank = replacement.len() > 0u64 && replacement[replacement.len() - 1u64].is_empty()
     for i in 0u64..state.lines.len() {
         if i == state.active_tool_marker_line {
             for replacement_line in replacement { updated.push(replacement_line.clone()) }
         }
         if i < state.active_tool_marker_line || i > state.active_tool_wait_line {
+            // The pending card already owned one trailing blank after its
+            // wait row. Keep exactly one separator when the completed
+            // replacement supplies that blank itself.
+            if replacement_has_trailing_blank && i == state.active_tool_wait_line + 1u64 && state.lines[i].is_empty() {
+                continue
+            }
             updated.push(state.lines[i].clone())
         }
     }
@@ -8369,15 +8460,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 let replacement: Vec<str> = []
                 let no_messages: Vec<session.Message> = []
                 tui_push_tool_card_lines(mut replacement, no_messages, name, id, arguments_json, false, state.custom_tools)
-                let updated: Vec<str> = []
-                for i in 0u64..state.lines.len() {
-                    if i == input_line {
-                        for line in replacement { updated.push(line.clone()) }
-                    } else {
-                        updated.push(state.lines[i].clone())
-                    }
-                }
-                state.lines = updated
+                state.lines = replace_tool_input_card_lines(state.lines, input_line, replacement)
                 let marker_line = input_line
                 state.active_tool_call_id = id.clone()
                 state.active_tool_name = name.clone()
@@ -8418,7 +8501,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             clear_active_live_output_lines(mut state)
             if state.active_tool_call_id == id {
                 if state.active_tool_started_ns > 0 {
-                    let elapsed_seconds = wall_truncated_elapsed_seconds(state.active_tool_started_ns)
+                    let elapsed_seconds = if metadata_elapsed_seconds(metadata_json) is .Some(metadata_elapsed) { metadata_elapsed } else { wall_truncated_elapsed_seconds(state.active_tool_started_ns) }
                     if elapsed_seconds >= 2u64 && state.active_tool_marker_line < state.lines.len() {
                         if state.lines[state.active_tool_marker_line].starts_with("┃TOOLPEND┃") {
                             let parts = state.lines[state.active_tool_marker_line].split("┃")
@@ -8555,6 +8638,36 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 return .None
             }
             if tui_deliver_job_report(mut state, shell_id, job_sink, anim_sink) { .Redraw } else { .None }
+        },
+        .SessionStarted { session_id } => {
+            if state.session.is_empty() || state.session == "-" {
+                state.session = session_id.clone()
+                tui_flush_queued_user_prompt_files(mut state)
+            }
+            .None
+        },
+        .QueuedPromptFolded { queue_id, prompt } => {
+            let remove_index = state.queued_prompt_ids.len()
+            for i in 0u64..state.queued_prompt_ids.len() {
+                if state.queued_prompt_ids[i] == queue_id {
+                    remove_index = i
+                    break
+                }
+            }
+            if remove_index >= state.queued_prompt_ids.len() {
+                for i in 0u64..state.queued_prompts.len() {
+                    if state.queued_prompts[i] == prompt {
+                        remove_index = i
+                        break
+                    }
+                }
+            }
+            if remove_index < state.queued_prompts.len() {
+                let _ = state.queued_prompts.remove(remove_index) ?? ""
+                if remove_index < state.queued_prompt_ids.len() { let _ = state.queued_prompt_ids.remove(remove_index) ?? "" }
+            }
+            tui_push_folded_user_prompt_lines(mut state, prompt)
+            .Redraw
         },
         .JobReport { shell_id, label, output, failed } => {
             let remaining_reports: Vec<str> = []
@@ -8701,11 +8814,15 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
                 for report in persisted_dropped_reports {
                     push_job_report_card_lines(mut state.lines, ParsedJobReport { label: report.label.clone(), output: report.output.clone(), failed: report.failed })
                 }
+                tui_clear_queued_user_prompt_files(state)
                 state.queued_prompts = []
+                state.queued_prompt_ids = []
                 state.queue_expanded = false
                 state.pending_job_reports = []
             } else if state.queued_prompts.len() > 0u64 {
                 let next = state.queued_prompts.remove(0) ?? ""
+                let next_queue_id = if state.queued_prompt_ids.len() > 0u64 { state.queued_prompt_ids.remove(0) ?? "" } else { "" }
+                let _ = session.remove_queued_user_prompt(state.data_dir, state.session, next_queue_id)
                 if tui_start_agent_prompt(mut state, next, "", true, job_sink, anim_sink) && state.queued_prompts.len() == 0u64 {
                     state.queue_expanded = false
                 }
@@ -9031,6 +9148,7 @@ priv fn tui_load_sessions_picker(mut state: TuiShellState) -> bool needs { std.s
 priv fn tui_switch_to_session(mut state: TuiShellState, id: str) needs { std.sys.Fs, std.sys.Clock } {
     let _ = tui_abandon_pending_preview(mut state)
     state.queued_prompts = []
+    state.queued_prompt_ids = []
     state.queue_expanded = false
     state.session = id.clone()
     state.lines = tui_transcript_lines(state.data_dir, id, state.custom_tools)
@@ -9046,6 +9164,7 @@ priv fn tui_switch_to_session(mut state: TuiShellState, id: str) needs { std.sys
 priv fn tui_new_session(mut state: TuiShellState) needs { std.sys.Fs, std.sys.Clock } {
     let _ = tui_abandon_pending_preview(mut state)
     state.queued_prompts = []
+    state.queued_prompt_ids = []
     state.queue_expanded = false
     reset_paste_attachment_interaction(mut state)
     state.session = "-"
@@ -9412,6 +9531,29 @@ priv fn push_tool_header_line<Msg>(mut v: tui.View<Msg>, status: str, tool_name:
             }
         }
     }
+}
+
+priv fn metadata_u64(metadata_json: str, key: str) -> Option<u64> {
+    if (try std.json.Value.parse(metadata_json)) is .Ok(value) {
+        if (try value.get(key)) is .Ok(field) {
+            return field.as_u64()
+        }
+    }
+    .None
+}
+
+/// Finished bash calls carry their execution timestamps in result metadata.
+/// Use those rather than UI event delivery time: upstream formats the call's
+/// own elapsed time, so a busy frame queue cannot invent a longer took= value.
+priv fn metadata_elapsed_seconds(metadata_json: str) -> Option<u64> {
+    if metadata_u64(metadata_json, "start_time") is .Some(started) {
+        if metadata_u64(metadata_json, "end_time") is .Some(finished) {
+            let start_seconds = started / 1_000u64
+            let end_seconds = finished / 1_000u64
+            if end_seconds >= start_seconds { return .Some(end_seconds - start_seconds) }
+        }
+    }
+    .None
 }
 
 priv fn metadata_bool(metadata_json: str, key: str) -> bool {
@@ -10429,6 +10571,8 @@ priv fn agent_event_to_forwarded(move ev: agent_events.AgentEvent) -> ForwardedA
         .ToolProgress { id, output } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolProgress { id: move id, output: move output } },
         .ToolEnd { id, name, content, is_error, metadata_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.ToolEnd { id: move id, name: move name, content: move content, is_error, metadata_json: move metadata_json } },
         .JobReport { shell_id, label, output, failed } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.JobReport { shell_id: move shell_id, label: move label, output: move output, failed } },
+        .SessionStarted { session_id } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.SessionStarted { session_id: move session_id } },
+        .QueuedPromptFolded { queue_id, prompt } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.QueuedPromptFolded { queue_id: move queue_id, prompt: move prompt } },
         .NestedToolStart { parent_id, id, name, arguments_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.NestedToolStart { parent_id: move parent_id, id: move id, name: move name, arguments_json: move arguments_json } },
         .NestedToolEnd { parent_id, id, name, content, is_error, metadata_json } => ForwardedAgentEvent.Msg { msg: TuiShellMsg.NestedToolEnd { parent_id: move parent_id, id: move id, name: move name, content: move content, is_error, metadata_json: move metadata_json } },
     }
@@ -12625,7 +12769,9 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                 return .Redraw
             }
             if state.agent_enabled && (state.queued_prompts.len() > 0u64 || state.pending_job_reports.len() > 0u64) {
+                tui_clear_queued_user_prompt_files(state)
                 state.queued_prompts = []
+                state.queued_prompt_ids = []
                 state.queue_expanded = false
                 state.cancel_armed = false
                 state.cancel_armed_deadline_ns = 0u64
@@ -12912,6 +13058,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
             let local_control = prompt == "/exit" || prompt == "/quit" || prompt == "/sessions" || prompt == "/new" || prompt == "/session" || prompt.starts_with("/session ")
             if state.agent_enabled && state.agent_busy && !local_control {
                 state.queued_prompts.push(prompt.clone())
+                state.queued_prompt_ids.push(tui_file_queued_user_prompt(state, prompt))
                 return .Redraw
             }
             if state.permission_pending {
@@ -12937,6 +13084,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
             if prompt == "/new" {
                 let _ = tui_abandon_pending_preview(mut state)
                 state.queued_prompts = []
+                state.queued_prompt_ids = []
                 state.queue_expanded = false
                 state.session = "-"
                 state.lines = []
@@ -12968,6 +13116,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
                     .Ok(id) => {
                         let _ = tui_abandon_pending_preview(mut state)
                         state.queued_prompts = []
+                        state.queued_prompt_ids = []
                         state.queue_expanded = false
                         state.session = id.clone()
                         state.lines = tui_transcript_lines(state.data_dir, id, state.custom_tools)
@@ -14241,4 +14390,30 @@ test "editor ctrl h and ctrl d edit ranges" {
     let at_second = "first\n".len()
     let _ = joined.replace_range(at_second - 1u64, at_second, "")
     assert joined.text() == "firstsecond"
+}
+
+test "finished tool metadata elapsed snaps both endpoints to wall-clock seconds" {
+    assert metadata_elapsed_seconds(r#"{"start_time":1000,"end_time":1999}"#) == .Some(0u64)
+    assert metadata_elapsed_seconds(r#"{"start_time":1999,"end_time":2000}"#) == .Some(1u64)
+    assert metadata_elapsed_seconds(r#"{"start_time":999,"end_time":2000}"#) == .Some(2u64)
+    assert metadata_elapsed_seconds(r#"{"start_time":2000}"#) == .None
+}
+
+test "streamed sibling tool input replacement collapses transient card separators" {
+    let lines = [
+        "┃TOOLFIN┃job_output┃Start\u{1f}001\u{1f}Report job\u{1f}",
+        "",
+        "┃TOOLOUT┃Command: python3 reportjob.py",
+        "┃TOOLOUT┃done",
+        "",
+        "",
+        "┃TOOLINPUT┃toolu_foreground┃bash",
+        "",
+    ]
+    let replacement = ["┃TOOLBASH┃Foreground wait", "", "┃TOOLCMD┃python3 foreground.py", "", "┃TOOLRUNNING┃", ""]
+    let out = replace_tool_input_card_lines(lines.to_vec(), 6u64, replacement.to_vec())
+    assert out.len() == 11u64
+    assert out[4] == ""
+    assert out[5] == "┃TOOLBASH┃Foreground wait"
+    assert out[10] == ""
 }
