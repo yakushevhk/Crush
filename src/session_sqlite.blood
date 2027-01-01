@@ -233,6 +233,7 @@ pub fn sql_message_to_legacy(session_id: str, row: SqlMessageRead) -> Message fa
     let root = human_message_root(row)?
     let tool_calls: Vec<provider.ChatToolCall> = []
     let tool_call_started_unix_ms: Vec<i64> = []
+    let tool_call_finished: Vec<bool> = []
     let cancelled = false
     let turn_end = false
     let hidden = false
@@ -252,6 +253,7 @@ pub fn sql_message_to_legacy(session_id: str, row: SqlMessageRead) -> Message fa
                 },
             })
             tool_call_started_unix_ms.push(show_json_u64(data, "started_at_ms").to_i64())
+            tool_call_finished.push(show_json_bool_field(data, "finished"))
         } else if part_type == "tool_result" {
             message.tool_call_id = show_json_text(data, "tool_call_id")
             message.tool_name = show_json_text(data, "name")
@@ -280,7 +282,7 @@ pub fn sql_message_to_legacy(session_id: str, row: SqlMessageRead) -> Message fa
         }
         message.metadata_json.push("}")
     } else if message.role == Role.Assistant && (tool_calls.len() > 0u64 || cancelled || turn_end) {
-        message.metadata_json = std.json.encode(AssistantPartsMetadata { tool_calls, tool_call_started_unix_ms, cancelled, turn_end })
+        message.metadata_json = std.json.encode(AssistantPartsMetadata { tool_calls, tool_call_started_unix_ms, tool_call_finished, cancelled, turn_end })
     } else if hidden {
         message.metadata_json = r#"{"crush_hidden_user_message":true}"#
     }
@@ -831,6 +833,7 @@ pub fn delete_session_sql(id: str) needs { sql.Db } fails { sql.Error } {
 pub struct AssistantPartsMetadata {
     pub tool_calls: Vec<provider.ChatToolCall> = [],
     pub tool_call_started_unix_ms: Vec<i64> = [],
+    pub tool_call_finished: Vec<bool> = [],
     pub cancelled: bool = false,
     pub turn_end: bool = false,
 }
@@ -857,14 +860,15 @@ priv fn finish_part(reason: str, time: i64) -> str {
     part
 }
 
-priv fn tool_call_part(call: provider.ChatToolCall, started_unix_ms: i64) -> str {
+priv fn tool_call_part(call: provider.ChatToolCall, started_unix_ms: i64, finished: bool) -> str {
     let part = r##"{"type":"tool_call","data":{"id":"##
     part.push(json_text_field(call.id))
     part.push(r##","name":"##)
     part.push(json_text_field(call.function.name))
     part.push(r##","input":"##)
     part.push(json_text_field(call.function.arguments))
-    part.push(r##","provider_executed":false,"finished":true"##)
+    part.push(r##","provider_executed":false,"finished":"##)
+    part.push(if finished { "true" } else { "false" })
     if started_unix_ms != 0 {
         part.push(r##","started_at_ms":"##)
         part.push_i64(started_unix_ms)
@@ -922,7 +926,8 @@ priv fn upstream_parts_with_finish_inclusion(message: Message, finish_unix: i64,
         let call_index = 0u64
         for call in metadata.tool_calls {
             let started_unix_ms = if call_index < metadata.tool_call_started_unix_ms.len() { metadata.tool_call_started_unix_ms[call_index] } else { 0i64 }
-            push_part(mut out, tool_call_part(call, started_unix_ms), mut first)
+            let call_finished = if call_index < metadata.tool_call_finished.len() { metadata.tool_call_finished[call_index] } else { true }
+            push_part(mut out, tool_call_part(call, started_unix_ms, call_finished), mut first)
             call_index += 1u64
         }
         let reason = if metadata.cancelled { "canceled" } else if metadata.tool_calls.len() > 0u64 { "tool_use" } else { "end_turn" }

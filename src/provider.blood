@@ -1277,8 +1277,19 @@ priv fn post_chat(selection: Selection, payload: str) -> str
     text
 }
 
-priv fn process_stream_chunk(chunk: StreamChunk, mut content: str, mut builders: Vec<ToolBuilder>, mut finish: str) -> Option<ChatUsage> {
+priv struct StreamToolInputStart {
+    id: str = "",
+    name: str = "",
+}
+
+priv struct ProcessedStreamChunk {
+    usage: Option<ChatUsage> = .None,
+    tool_input_starts: Vec<StreamToolInputStart> = [],
+}
+
+priv fn process_stream_chunk(chunk: StreamChunk, mut content: str, mut builders: Vec<ToolBuilder>, mut finish: str) -> ProcessedStreamChunk {
     let usage = chunk.usage
+    let tool_input_starts: Vec<StreamToolInputStart> = []
     for choice in chunk.choices {
         if choice.delta.content is .Some(text) {
             content.push(text)
@@ -1292,6 +1303,15 @@ priv fn process_stream_chunk(chunk: StreamChunk, mut content: str, mut builders:
                         builders.push(ToolBuilder {})
                     }
                 }
+                if builders[call.index].id.is_empty() && (!call.function.name.is_empty() || !call.function.arguments.is_empty()) {
+                    let start_id = call.id.clone()
+                    if start_id.is_empty() {
+                        start_id = "tool-call-"
+                        start_id.push_u64(call.index)
+                    }
+                    builders[call.index].id = start_id.clone()
+                    tool_input_starts.push(StreamToolInputStart { id: start_id, name: call.function.name.clone() })
+                }
                 if !call.id.is_empty() { builders[call.index].id = call.id.clone() }
                 if !call.type.is_empty() { builders[call.index].type = call.type.clone() }
                 if !call.function.name.is_empty() { builders[call.index].name.push(call.function.name) }
@@ -1302,7 +1322,7 @@ priv fn process_stream_chunk(chunk: StreamChunk, mut content: str, mut builders:
             finish = reason.clone()
         }
     }
-    usage
+    ProcessedStreamChunk { usage, tool_input_starts }
 }
 
 
@@ -1791,7 +1811,7 @@ priv fn emit_stream_delta(delta: str, emit_text: bool, event_sink: Option<std.sy
     }
 }
 
-priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str, mut answer_state: AnswerPrintState) -> (ChatResponse, bool, bool)
+priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, persistence_sink: std.sync.Sink<agent_events.AgentEvent>, cancel_file: str, mut answer_state: AnswerPrintState) -> (ChatResponse, bool, bool)
     needs { http.Client, std.sys.Stdio, std.sys.Fs }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
@@ -1856,8 +1876,11 @@ priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_
                                     if json_string_field(block, "type") == "tool_use" {
                                         let tool_id = json_string_field(block, "id")
                                         let tool_name = json_string_field(block, "name")
-                                        if !tool_id.is_empty() && event_sink is .Some(sink) {
-                                            let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolInputStart { id: tool_id.clone(), name: tool_name.clone() })
+                                        if !tool_id.is_empty() {
+                                            let _ = std.sync.Sink.send<agent_events.AgentEvent>(persistence_sink, .ToolInputStart { id: tool_id.clone(), name: tool_name.clone() })
+                                            if event_sink is .Some(sink) {
+                                                let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolInputStart { id: tool_id.clone(), name: tool_name.clone() })
+                                            }
                                         }
                                     }
                                 }
@@ -1888,12 +1911,15 @@ priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_
                     }
                     if parsed.choices.len() > 0 {
                         if parsed.choices[0].message.content is .Some(text) {
-                            if event_sink.is_some() && text.len() > printed_len {
+                            if text.len() > printed_len {
                                 let delta = text[printed_len..text.len()].clone()
                                 printed_len = text.len()
-                                emit_stream_delta(delta, emit_text, event_sink)
-                            } else if emit_text {
-                                emit_stdout_answer_update(mut answer_state, text)
+                                let _ = std.sync.Sink.send<agent_events.AgentEvent>(persistence_sink, .TextDelta { text: delta.clone() })
+                                if event_sink.is_some() {
+                                    emit_stream_delta(delta, emit_text, event_sink)
+                                } else if emit_text {
+                                    emit_stdout_answer_update(mut answer_state, text)
+                                }
                             }
                         }
                     }
@@ -1946,7 +1972,7 @@ priv fn open_protocol_stream(selection: Selection, protocol: str, payload: str, 
 }
 
 /// Execute an incremental OpenAI Responses streaming request.
-pub fn complete_responses_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str, mut answer_state: AnswerPrintState) -> (ChatResponse, bool)
+pub fn complete_responses_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, persistence_sink: std.sync.Sink<agent_events.AgentEvent>, cancel_file: str, mut answer_state: AnswerPrintState) -> (ChatResponse, bool)
     needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
@@ -1962,12 +1988,12 @@ pub fn complete_responses_live(selection: Selection, move request: ChatRequest, 
         let error_text = read_open_body_text(move body, 65_536)
         fail ProviderError { message: error_text, status }
     }
-    let (response, did_stream, _): (ChatResponse, bool, bool) = consume_sse_incremental(move body, "responses", emit_text, event_sink, cancel_file, mut answer_state)?
+    let (response, did_stream, _): (ChatResponse, bool, bool) = consume_sse_incremental(move body, "responses", emit_text, event_sink, persistence_sink, cancel_file, mut answer_state)?
     (response, did_stream)
 }
 
 /// Execute an incremental Anthropic messages streaming request.
-pub fn complete_anthropic_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str, anthropic_cache: bool, mut answer_state: AnswerPrintState) -> (ChatResponse, bool)
+pub fn complete_anthropic_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, persistence_sink: std.sync.Sink<agent_events.AgentEvent>, cancel_file: str, anthropic_cache: bool, mut answer_state: AnswerPrintState) -> (ChatResponse, bool)
     needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
@@ -1987,9 +2013,10 @@ pub fn complete_anthropic_live(selection: Selection, move request: ChatRequest, 
             let error_text = read_open_body_text(move body, 65_536)
             fail ProviderError { message: error_text, status }
         }
-        let (response, did_stream, incomplete): (ChatResponse, bool, bool) = consume_sse_incremental(move body, "anthropic", emit_text, event_sink, cancel_file, mut answer_state)?
+        let (response, did_stream, incomplete): (ChatResponse, bool, bool) = consume_sse_incremental(move body, "anthropic", emit_text, event_sink, persistence_sink, cancel_file, mut answer_state)?
         if !incomplete { return (response, did_stream) }
         if attempt == 3u64 { break }
+        let _ = std.sync.Sink.send<agent_events.AgentEvent>(persistence_sink, .StreamReset)
         if event_sink is .Some(sink) {
             let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .StreamReset)
         }
@@ -2001,20 +2028,34 @@ pub fn complete_anthropic_live(selection: Selection, move request: ChatRequest, 
     fail ProviderError { message: "unexpected EOF", status: 0 }
 }
 
-/// Dispatch one incremental top-level completion through the selected provider
-/// protocol. The boolean reports whether output was emitted from SSE events.
+/// Dispatch one streaming completion without a persistence observer. Streaming
+/// callbacks are discarded after transport parsing; interactive agent turns use
+/// the persisted variant so upstream's incremental SQL lifecycle is preserved.
 pub fn complete_chat_streaming_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str, anthropic_cache: bool, mut answer_state: AnswerPrintState) -> (ChatResponse, bool)
+    needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
+    fails { ProviderError, http.ClientError, std.json.Bad }
+{
+    let discarded_stream_events = std.sync.Channel.unbounded<agent_events.AgentEvent>()
+    defer std.sync.Channel.release(discarded_stream_events)
+    let discarded_sink = discarded_stream_events.sink()
+    defer std.sync.Sink.release<agent_events.AgentEvent>(move discarded_sink)
+    complete_chat_streaming_live_persisted(selection, move request, emit_text, event_sink, discarded_sink, cancel_file, anthropic_cache, mut answer_state)?
+}
+
+/// Dispatch one incremental top-level completion and mirror text/input-start/
+/// stream-reset callbacks into `persistence_sink` in addition to UI events.
+pub fn complete_chat_streaming_live_persisted(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, persistence_sink: std.sync.Sink<agent_events.AgentEvent>, cancel_file: str, anthropic_cache: bool, mut answer_state: AnswerPrintState) -> (ChatResponse, bool)
     needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
     answer_state.content = ""
     answer_state.shown = false
     if selection.provider_type == "anthropic" {
-        complete_anthropic_live(selection, request, emit_text, event_sink, cancel_file, anthropic_cache, mut answer_state)?
+        complete_anthropic_live(selection, request, emit_text, event_sink, persistence_sink, cancel_file, anthropic_cache, mut answer_state)?
     } else if selection.provider_type == "responses" {
-        complete_responses_live(selection, request, emit_text, event_sink, cancel_file, mut answer_state)?
+        complete_responses_live(selection, request, emit_text, event_sink, persistence_sink, cancel_file, mut answer_state)?
     } else {
-        complete_openai_streaming_live(selection, move request, emit_text, event_sink, cancel_file, mut answer_state)?
+        complete_openai_streaming_live(selection, move request, emit_text, event_sink, persistence_sink, cancel_file, mut answer_state)?
     }
 }
 
@@ -2160,8 +2201,8 @@ pub fn parse_sse_chat(text: str) -> ChatResponse fails { std.json.Bad } {
         }
         if !chunk.id.is_empty() { id = chunk.id.clone() }
         if !chunk.model.is_empty() { model = chunk.model.clone() }
-        let new_usage = process_stream_chunk(chunk, mut content, mut builders, mut finish)
-        if new_usage is .Some(u) { usage = .Some(u) }
+        let processed_chunk = process_stream_chunk(chunk, mut content, mut builders, mut finish)
+        if processed_chunk.usage is .Some(u) { usage = .Some(u) }
     }
     if !saw_done && text.len() > 0 {
         // OpenAI-compatible servers are expected to terminate with [DONE], but
@@ -2411,7 +2452,7 @@ priv fn json_stream_error_detail(data: str) -> str {
 /// arrive; when `emit_text` is true, content deltas are written immediately.
 /// The boolean result reports whether at least one SSE event was consumed so
 /// callers can avoid duplicating already-rendered text.
-pub fn complete_openai_streaming_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, cancel_file: str, mut answer_state: AnswerPrintState) -> (ChatResponse, bool)
+pub fn complete_openai_streaming_live(selection: Selection, move request: ChatRequest, emit_text: bool, event_sink: Option<std.sync.Sink<agent_events.AgentEvent>>, persistence_sink: std.sync.Sink<agent_events.AgentEvent>, cancel_file: str, mut answer_state: AnswerPrintState) -> (ChatResponse, bool)
     needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
     fails { ProviderError, http.ClientError, std.json.Bad }
 {
@@ -2491,14 +2532,23 @@ pub fn complete_openai_streaming_live(selection: Selection, move request: ChatRe
                         if !stream_chunk.id.is_empty() { id = stream_chunk.id.clone() }
                         if !stream_chunk.model.is_empty() { model = stream_chunk.model.clone() }
                         let before = content.len()
-                        let new_usage = process_stream_chunk(stream_chunk, mut content, mut builders, mut finish)
-                        if new_usage is .Some(u) { usage = .Some(u) }
+                        let processed_chunk = process_stream_chunk(stream_chunk, mut content, mut builders, mut finish)
+                        if processed_chunk.usage is .Some(u) { usage = .Some(u) }
                         if content.len() > before {
+                            let delta = content[before..content.len()].clone()
+                            let _ = std.sync.Sink.send<agent_events.AgentEvent>(persistence_sink, .TextDelta { text: delta.clone() })
                             if event_sink.is_some() {
-                                let delta = content[before..content.len()].clone()
                                 emit_stream_delta(delta, emit_text, event_sink)
                             } else if emit_text {
                                 emit_stdout_answer_update(mut answer_state, content)
+                            }
+                        }
+                        for input_start in processed_chunk.tool_input_starts {
+                            if !input_start.id.is_empty() {
+                                let _ = std.sync.Sink.send<agent_events.AgentEvent>(persistence_sink, .ToolInputStart { id: input_start.id.clone(), name: input_start.name.clone() })
+                                if event_sink is .Some(sink) {
+                                    let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .ToolInputStart { id: input_start.id.clone(), name: input_start.name.clone() })
+                                }
                             }
                         }
                     }

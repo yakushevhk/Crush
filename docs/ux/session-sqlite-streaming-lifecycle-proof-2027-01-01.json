@@ -1,0 +1,690 @@
+{
+  "blood": {
+    "alpha_rows": [
+      [
+        "user",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"x\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+        "",
+        null,
+        null,
+        0,
+        null
+      ],
+      [
+        "assistant",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"alpha\"}}]",
+        "synthetic-model",
+        "synthetic-model",
+        "local",
+        0,
+        null
+      ]
+    ],
+    "final_normalized": [
+      {
+        "finished_at": null,
+        "is_summary_message": 0,
+        "model": "",
+        "model_name": null,
+        "parts": [
+          {
+            "data": {
+              "text": "x"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "reason": "stop",
+              "time": 0
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": null,
+        "role": "user"
+      },
+      {
+        "finished_at": "<TIME>",
+        "is_summary_message": 0,
+        "model": "synthetic-model",
+        "model_name": "synthetic-model",
+        "parts": [
+          {
+            "data": {
+              "text": "alpha"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "finished": true,
+              "id": "streamcall_0",
+              "input": "{\"file_path\":\"a.txt\"}",
+              "name": "view",
+              "provider_executed": false,
+              "started_at_ms": "<TIME_MS>"
+            },
+            "type": "tool_call"
+          },
+          {
+            "data": {
+              "reason": "tool_use",
+              "time": "<TIME>"
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": "local",
+        "role": "assistant"
+      },
+      {
+        "finished_at": null,
+        "is_summary_message": 0,
+        "model": "",
+        "model_name": null,
+        "parts": [
+          {
+            "data": {
+              "content": "<file>\n     1|alpha\n     2|beta\n     3|gamma\n     4|\n</file>\n",
+              "data": "",
+              "finished_at_ms": "<TIME_MS>",
+              "is_error": false,
+              "metadata": {
+                "file_path": "<PROJECT>/a.txt"
+              },
+              "mime_type": "",
+              "name": "view",
+              "tool_call_id": "streamcall_0"
+            },
+            "type": "tool_result"
+          },
+          {
+            "data": {
+              "reason": "stop",
+              "time": 0
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": null,
+        "role": "tool"
+      },
+      {
+        "finished_at": "<TIME>",
+        "is_summary_message": 0,
+        "model": "synthetic-model",
+        "model_name": "synthetic-model",
+        "parts": [
+          {
+            "data": {
+              "text": "done"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "reason": "end_turn",
+              "time": "<TIME>"
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": "local",
+        "role": "assistant"
+      }
+    ],
+    "first_rows": [
+      [
+        "user",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"x\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+        "",
+        null,
+        null,
+        0,
+        null
+      ],
+      [
+        "assistant",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"alp\"}}]",
+        "synthetic-model",
+        "synthetic-model",
+        "local",
+        0,
+        null
+      ]
+    ],
+    "input_start_rows": [
+      [
+        "user",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"x\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+        "",
+        null,
+        null,
+        0,
+        null
+      ],
+      [
+        "assistant",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"alpha\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"streamcall_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
+        "synthetic-model",
+        "synthetic-model",
+        "local",
+        0,
+        null
+      ]
+    ],
+    "partial_rows": [
+      [
+        "user",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"x\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+        "",
+        null,
+        null,
+        0,
+        null
+      ],
+      [
+        "assistant",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"alpha\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"streamcall_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
+        "synthetic-model",
+        "synthetic-model",
+        "local",
+        0,
+        null
+      ]
+    ]
+  },
+  "blood_binary_sha256": "07587346b8339049f45bd1a24d83f5e43ba6191ca73f8221ac3fa77608990956",
+  "comparisons": [
+    {
+      "detail": {
+        "code": 0,
+        "stderr": ""
+      },
+      "name": "upstream exits successfully",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "upstream first text delta persisted mid-stream",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "upstream accumulated text delta persisted mid-stream",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "upstream unfinished empty tool input persisted at input start",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "upstream partial tool input fragments stay unpersisted",
+      "pass": true
+    },
+    {
+      "detail": {
+        "code": 0,
+        "stderr": ""
+      },
+      "name": "blood exits successfully",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "blood first text delta persisted mid-stream",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "blood accumulated text delta persisted mid-stream",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "blood unfinished empty tool input persisted at input start",
+      "pass": true
+    },
+    {
+      "detail": null,
+      "name": "blood partial tool input fragments stay unpersisted",
+      "pass": true
+    },
+    {
+      "detail": {
+        "blood": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "x"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "alpha"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "finished": true,
+                  "id": "streamcall_0",
+                  "input": "{\"file_path\":\"a.txt\"}",
+                  "name": "view",
+                  "provider_executed": false,
+                  "started_at_ms": "<TIME_MS>"
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "reason": "tool_use",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "<file>\n     1|alpha\n     2|beta\n     3|gamma\n     4|\n</file>\n",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": false,
+                  "metadata": {
+                    "file_path": "<PROJECT>/a.txt"
+                  },
+                  "mime_type": "",
+                  "name": "view",
+                  "tool_call_id": "streamcall_0"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "done"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ],
+        "upstream": [
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "text": "x"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "user"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "alpha"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "finished": true,
+                  "id": "streamcall_0",
+                  "input": "{\"file_path\":\"a.txt\"}",
+                  "name": "view",
+                  "provider_executed": false,
+                  "started_at_ms": "<TIME_MS>"
+                },
+                "type": "tool_call"
+              },
+              {
+                "data": {
+                  "reason": "tool_use",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          },
+          {
+            "finished_at": null,
+            "is_summary_message": 0,
+            "model": "",
+            "model_name": null,
+            "parts": [
+              {
+                "data": {
+                  "content": "<file>\n     1|alpha\n     2|beta\n     3|gamma\n     4|\n</file>\n",
+                  "data": "",
+                  "finished_at_ms": "<TIME_MS>",
+                  "is_error": false,
+                  "metadata": {
+                    "file_path": "<PROJECT>/a.txt"
+                  },
+                  "mime_type": "",
+                  "name": "view",
+                  "tool_call_id": "streamcall_0"
+                },
+                "type": "tool_result"
+              },
+              {
+                "data": {
+                  "reason": "stop",
+                  "time": 0
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": null,
+            "role": "tool"
+          },
+          {
+            "finished_at": "<TIME>",
+            "is_summary_message": 0,
+            "model": "synthetic-model",
+            "model_name": "synthetic-model",
+            "parts": [
+              {
+                "data": {
+                  "text": "done"
+                },
+                "type": "text"
+              },
+              {
+                "data": {
+                  "reason": "end_turn",
+                  "time": "<TIME>"
+                },
+                "type": "finish"
+              }
+            ],
+            "provider": "local",
+            "role": "assistant"
+          }
+        ]
+      },
+      "name": "upstream and blood final SQL rows exactly match",
+      "pass": true
+    }
+  ],
+  "passed": 11,
+  "total": 11,
+  "upstream": {
+    "alpha_rows": [
+      [
+        "user",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"x\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+        "",
+        null,
+        null,
+        0,
+        null
+      ],
+      [
+        "assistant",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"alpha\"}}]",
+        "synthetic-model",
+        "synthetic-model",
+        "local",
+        0,
+        null
+      ]
+    ],
+    "final_normalized": [
+      {
+        "finished_at": null,
+        "is_summary_message": 0,
+        "model": "",
+        "model_name": null,
+        "parts": [
+          {
+            "data": {
+              "text": "x"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "reason": "stop",
+              "time": 0
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": null,
+        "role": "user"
+      },
+      {
+        "finished_at": "<TIME>",
+        "is_summary_message": 0,
+        "model": "synthetic-model",
+        "model_name": "synthetic-model",
+        "parts": [
+          {
+            "data": {
+              "text": "alpha"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "finished": true,
+              "id": "streamcall_0",
+              "input": "{\"file_path\":\"a.txt\"}",
+              "name": "view",
+              "provider_executed": false,
+              "started_at_ms": "<TIME_MS>"
+            },
+            "type": "tool_call"
+          },
+          {
+            "data": {
+              "reason": "tool_use",
+              "time": "<TIME>"
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": "local",
+        "role": "assistant"
+      },
+      {
+        "finished_at": null,
+        "is_summary_message": 0,
+        "model": "",
+        "model_name": null,
+        "parts": [
+          {
+            "data": {
+              "content": "<file>\n     1|alpha\n     2|beta\n     3|gamma\n     4|\n</file>\n",
+              "data": "",
+              "finished_at_ms": "<TIME_MS>",
+              "is_error": false,
+              "metadata": {
+                "file_path": "<PROJECT>/a.txt"
+              },
+              "mime_type": "",
+              "name": "view",
+              "tool_call_id": "streamcall_0"
+            },
+            "type": "tool_result"
+          },
+          {
+            "data": {
+              "reason": "stop",
+              "time": 0
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": null,
+        "role": "tool"
+      },
+      {
+        "finished_at": "<TIME>",
+        "is_summary_message": 0,
+        "model": "synthetic-model",
+        "model_name": "synthetic-model",
+        "parts": [
+          {
+            "data": {
+              "text": "done"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "reason": "end_turn",
+              "time": "<TIME>"
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": "local",
+        "role": "assistant"
+      }
+    ],
+    "first_rows": [
+      [
+        "user",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"x\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+        "",
+        null,
+        null,
+        0,
+        null
+      ],
+      [
+        "assistant",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"alp\"}}]",
+        "synthetic-model",
+        "synthetic-model",
+        "local",
+        0,
+        null
+      ]
+    ],
+    "input_start_rows": [
+      [
+        "user",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"x\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+        "",
+        null,
+        null,
+        0,
+        null
+      ],
+      [
+        "assistant",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"alpha\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"streamcall_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
+        "synthetic-model",
+        "synthetic-model",
+        "local",
+        0,
+        null
+      ]
+    ],
+    "partial_rows": [
+      [
+        "user",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"x\"}},{\"type\":\"finish\",\"data\":{\"reason\":\"stop\",\"time\":0}}]",
+        "",
+        null,
+        null,
+        0,
+        null
+      ],
+      [
+        "assistant",
+        "[{\"type\":\"text\",\"data\":{\"text\":\"alpha\"}},{\"type\":\"tool_call\",\"data\":{\"id\":\"streamcall_0\",\"name\":\"view\",\"input\":\"\",\"provider_executed\":false,\"finished\":false}}]",
+        "synthetic-model",
+        "synthetic-model",
+        "local",
+        0,
+        null
+      ]
+    ]
+  },
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+}

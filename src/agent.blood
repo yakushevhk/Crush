@@ -14,6 +14,9 @@ pub struct AssistantMetadata {
     /// write upstream's `started_at_ms` SQL tool-call field after each tool
     /// actually begins (including permission-reset execution starts).
     pub tool_call_started_unix_ms: Vec<i64> = [],
+    /// Whether each structured tool call has completed input streaming.
+    /// Upstream persists false at OnToolInputStart and true at OnToolCall.
+    pub tool_call_finished: Vec<bool> = [],
     pub prompt_tokens: u64 = 0,
     pub completion_tokens: u64 = 0,
     pub total_tokens: u64 = 0,
@@ -218,6 +221,82 @@ priv fn live_make_tool_message(input: view RunInput, call: view provider.ChatToo
         return message
     }
     session.Message {}
+}
+
+priv fn live_stream_sql_consumer(stream_events: std.sync.Channel<agent_events.AgentEvent>, input: RunInput, assistant: session.Message) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let live_assistant = assistant.clone()
+    loop {
+        let event = try { stream_events.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+        match event {
+            .TextDelta { text } => {
+                live_assistant.content.push(text)
+                let _updated_stream_text = live_update_assistant(input, live_assistant)
+            },
+            .ToolInputStart { id, name } => {
+                let metadata = std.json.decode<AssistantMetadata>(live_assistant.metadata_json) ?? AssistantMetadata {}
+                while metadata.tool_call_finished.len() < metadata.tool_calls.len() {
+                    metadata.tool_call_finished.push(true)
+                }
+                let found = false
+                for index in 0u64..metadata.tool_calls.len() {
+                    if metadata.tool_calls[index].id == id {
+                        if index < metadata.tool_call_finished.len() { metadata.tool_call_finished[index] = false }
+                        found = true
+                    }
+                }
+                if !found {
+                    metadata.tool_calls.push(provider.ChatToolCall { id: id.clone(), function: provider.ToolCallFunction { name: name.clone(), arguments: "" } })
+                    metadata.tool_call_finished.push(false)
+                }
+                live_assistant.metadata_json = std.json.encode(metadata)
+                let _updated_tool_input = live_update_assistant(input, live_assistant)
+            },
+            .StreamReset => {
+                live_assistant.content = ""
+                let metadata = std.json.decode<AssistantMetadata>(live_assistant.metadata_json) ?? AssistantMetadata {}
+                metadata.tool_calls = []
+                metadata.tool_call_started_unix_ms = []
+                metadata.tool_call_finished = []
+                live_assistant.metadata_json = std.json.encode(metadata)
+                let _reset_streamed_content = live_update_assistant(input, live_assistant)
+            },
+            _ => {},
+        }
+    }
+    0
+}
+
+/// Run one streaming provider request while persistently mirroring upstream's
+/// incremental callbacks into the live assistant SQL row. The consumer task
+/// leaves the existing UI/stdout stream untouched and gives SQL writes wire order.
+priv fn complete_chat_streaming_persistent(input: RunInput, selection: provider.Selection, move request: provider.ChatRequest, emit_text: bool, bridge: view agent_events.AgentBridge, live_assistant: session.Message, mut answer_state: provider.AnswerPrintState) -> (provider.ChatResponse, bool)
+    needs { http.Client, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Random, std.tasks.Tasks }
+    fails { provider.ProviderError, http.ClientError, std.json.Bad }
+{
+    if !live_sql_enabled(input) || live_assistant.id.is_empty() {
+        return provider.complete_chat_streaming_live(selection, move request, emit_text, bridge.events, bridge.cancel_file.clone(), true, mut answer_state)?
+    }
+    let response_pair = scope {
+        let stream_events = std.sync.Channel.new<agent_events.AgentEvent>(1024)
+        defer std.sync.Channel.release(stream_events)
+        let stream_sink = stream_events.sink()
+        let forward_task = fork { live_stream_sql_consumer(stream_events, input.clone(), live_assistant.clone()) }
+        let pair = try {
+            provider.complete_chat_streaming_live_persisted(selection, move request, emit_text, bridge.events, stream_sink, bridge.cancel_file.clone(), true, mut answer_state)?
+        } catch {
+            e => {
+                std.sync.Sink.close<agent_events.AgentEvent>(stream_sink)
+                let _ = std.tasks.Task.join_ok<u8>(move forward_task)
+                std.sync.Sink.release<agent_events.AgentEvent>(move stream_sink)
+                fail e
+            },
+        }
+        std.sync.Sink.close<agent_events.AgentEvent>(stream_sink)
+        let _ = std.tasks.Task.join_ok<u8>(move forward_task)
+        std.sync.Sink.release<agent_events.AgentEvent>(move stream_sink)
+        pair
+    }
+    response_pair
 }
 
 priv fn invalid_arguments_result(move content: str) -> tools.ToolResult {
@@ -3934,7 +4013,7 @@ pub fn run_coder(mut input: RunInput, move history: Vec<provider.ChatMessage>, m
         let response = try {
             if input.depth == 0 {
                 let stream_to_stdout = !bridge.events.is_some()
-                let (live_response, did_stream) = provider.complete_chat_streaming_live(selection, request, stream_to_stdout, bridge.events, bridge.cancel_file, true, mut answer_state)?
+                let (live_response, did_stream) = complete_chat_streaming_persistent(input, selection, move request, stream_to_stdout, bridge, live_assistant, mut answer_state)?
                 if did_stream { streamed_output = true }
                 live_response
             } else {
