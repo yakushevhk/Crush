@@ -4145,7 +4145,7 @@ priv fn wait_detached_job_pid(pid: i64, timeout_ms: u64) -> bool needs { std.sys
         if errno == 0i32 && std.sys.decode_waitid_siginfo(std.os.linux(), info) is .Some(matched) && matched.pid.to_i64() == pid {
             return true
         }
-        std.sys.Clock.sleep(std.time.millis(10))
+        if attempt + 1u64 < max_attempts { std.sys.Clock.sleep(std.time.millis(10)) }
         attempt += 1u64
     }
     false
@@ -4153,6 +4153,53 @@ priv fn wait_detached_job_pid(pid: i64, timeout_ms: u64) -> bool needs { std.sys
 
 priv fn reap_detached_job_pid(pid: i64) -> bool needs { std.sys.ProcSys, std.sys.Clock } {
     wait_detached_job_pid(pid, 500u64)
+}
+
+priv fn signal_job_group(pid: i64, signal_number: i32) -> bool needs { std.sys.ProcSys } {
+    if pid <= 0i64 { return false }
+    if std.os.target() is .Windows || std.os.target() is .Wasm { return true }
+    let group_pid = (0i64 - pid).to_i32()
+    try {
+        let _ = std.sys.ProcSys.send_signal(group_pid, signal_number)?
+        true
+    } catch {
+        std.os.Errno { .. } => false,
+    }
+}
+
+priv fn job_group_exists(pid: i64) -> bool needs { std.sys.ProcSys } {
+    if pid <= 0i64 { return false }
+    if std.os.target() is .Windows || std.os.target() is .Wasm { return true }
+    let group_pid = (0i64 - pid).to_i32()
+    try {
+        let _ = std.sys.ProcSys.send_signal(group_pid, 0i32)?
+        true
+    } catch {
+        std.os.Errno { code, .. } => code != std.os.ESRCH,
+    }
+}
+
+/// Mirror upstream process-group cancellation after SIGINT: if the leader
+/// exits but a descendant still holds the group, the original two-second
+/// timer still expires before SIGKILL. If no group remains when the leader
+/// is reaped, cancellation completes without that delay.
+priv fn wait_job_group_after_interrupt(pid: i64) -> bool needs { std.sys.ProcSys, std.sys.Clock } {
+    let leader_done = false
+    let descendants_when_leader_done = false
+    let elapsed_ms: u64 = 0
+    while elapsed_ms < 2_000u64 {
+        if !leader_done && wait_detached_job_pid(pid, 0u64) {
+            leader_done = true
+            descendants_when_leader_done = job_group_exists(pid)
+            if !descendants_when_leader_done { return true }
+        }
+        std.sys.Clock.sleep(std.time.millis(10))
+        elapsed_ms += 10u64
+    }
+    if !leader_done || descendants_when_leader_done {
+        let _ = signal_job_group(pid, std.sys.SIGKILL)
+    }
+    wait_detached_job_pid(pid, 3_000u64)
 }
 
 /// Terminate the process group of one session-owned background job.
@@ -4169,11 +4216,8 @@ pub fn kill_background_job(job_root: str, shell_id: str) -> ToolResult needs { s
     if load_job_meta(job_root, shell_id) is .Some(meta) {
         if job_exit_text(job_root, shell_id).is_none() {
             let _ = mark_job_killed(job_root, shell_id)
-            let _ = run_shell(job_root, "kill -INT -${meta.pid} 2>/dev/null || kill -INT ${meta.pid} 2>/dev/null || true", 2_000)
-            if !wait_detached_job_pid(meta.pid, 2_000u64) {
-                let _ = run_shell(job_root, "kill -KILL -${meta.pid} 2>/dev/null || kill -KILL ${meta.pid} 2>/dev/null || true", 2_000)
-            }
-            if !wait_detached_job_pid(meta.pid, 3_000u64) {
+            let _ = signal_job_group(meta.pid, std.os.SIGINT)
+            if !wait_job_group_after_interrupt(meta.pid) {
                 return err("kill signal sent, process may still be exiting")
             }
             if job_exit_text(job_root, shell_id).is_none() {
