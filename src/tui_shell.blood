@@ -149,6 +149,20 @@ priv struct TuiHiddenTool {
     finished_ns: i64 = 0,
 }
 
+priv struct TuiHiddenNestedTool {
+    session_id: str = "",
+    parent_id: str = "",
+    id: str = "",
+    name: str = "",
+    arguments_json: str = "",
+    started_ns: i64 = 0,
+    finished: bool = false,
+    content: str = "",
+    metadata_json: str = "",
+    is_error: bool = false,
+    finished_ns: i64 = 0,
+}
+
 priv struct TuiHiddenToolInput {
     session_id: str = "",
     id: str = "",
@@ -228,6 +242,7 @@ priv struct TuiShellState {
     queued_permission_prompts: Vec<TuiPermissionPromptData> = [],
     hidden_streams: Vec<TuiHiddenStream> = [],
     hidden_tools: Vec<TuiHiddenTool> = [],
+    hidden_nested_tools: Vec<TuiHiddenNestedTool> = [],
     hidden_tool_inputs: Vec<TuiHiddenToolInput> = [],
     permission_diff_scroll: u64 = 0,
     permission_diff_x_scroll: u64 = 0,
@@ -8102,6 +8117,53 @@ priv fn tui_hidden_tool_input_index(state: TuiShellState, session_id: str) -> u6
     state.hidden_tool_inputs.len()
 }
 
+priv fn nested_container_tool_name(name: str) -> bool {
+    name == "agentic_fetch" || name == "agent" || name == "agent_dispatch"
+}
+
+priv fn tui_hidden_nested_tool_index(state: TuiShellState, session_id: str, parent_id: str, id: str) -> u64 {
+    for index in 0u64..state.hidden_nested_tools.len() {
+        if state.hidden_nested_tools[index].session_id == session_id && state.hidden_nested_tools[index].parent_id == parent_id && state.hidden_nested_tools[index].id == id { return index }
+    }
+    state.hidden_nested_tools.len()
+}
+
+priv fn tui_set_hidden_nested_tool(mut state: TuiShellState, session_id: str, parent_id: str, id: str, name: str, arguments_json: str) {
+    if session_id.is_empty() || session_id == "-" || parent_id.is_empty() || id.is_empty() { return }
+    let index = tui_hidden_nested_tool_index(state, session_id, parent_id, id)
+    if index < state.hidden_nested_tools.len() {
+        state.hidden_nested_tools[index].name = name.clone()
+        state.hidden_nested_tools[index].arguments_json = arguments_json.clone()
+        state.hidden_nested_tools[index].started_ns = 0i64
+        state.hidden_nested_tools[index].finished = false
+        state.hidden_nested_tools[index].content = ""
+        state.hidden_nested_tools[index].metadata_json = ""
+        state.hidden_nested_tools[index].is_error = false
+        state.hidden_nested_tools[index].finished_ns = 0i64
+    } else {
+        state.hidden_nested_tools.push(TuiHiddenNestedTool { session_id: session_id.clone(), parent_id: parent_id.clone(), id: id.clone(), name: name.clone(), arguments_json: arguments_json.clone() })
+    }
+}
+
+priv fn tui_start_hidden_nested_tool(mut state: TuiShellState, session_id: str, parent_id: str, id: str, started_ns: i64) {
+    let index = tui_hidden_nested_tool_index(state, session_id, parent_id, id)
+    if index < state.hidden_nested_tools.len() && !state.hidden_nested_tools[index].finished {
+        state.hidden_nested_tools[index].started_ns = started_ns
+    }
+}
+
+priv fn tui_finish_hidden_nested_tool(mut state: TuiShellState, session_id: str, parent_id: str, id: str, content: str, is_error: bool, metadata_json: str, started_ns: i64, finished_ns: i64) {
+    let index = tui_hidden_nested_tool_index(state, session_id, parent_id, id)
+    if index < state.hidden_nested_tools.len() {
+        state.hidden_nested_tools[index].finished = true
+        state.hidden_nested_tools[index].content = content.clone()
+        state.hidden_nested_tools[index].metadata_json = metadata_json.clone()
+        state.hidden_nested_tools[index].is_error = is_error
+        if started_ns > 0 { state.hidden_nested_tools[index].started_ns = started_ns }
+        state.hidden_nested_tools[index].finished_ns = finished_ns
+    }
+}
+
 priv fn tui_set_hidden_tool_input(mut state: TuiShellState, session_id: str, id: str, name: str) {
     if session_id.is_empty() || session_id == "-" || id.is_empty() { return }
     let index = tui_hidden_tool_input_index(state, session_id)
@@ -8175,6 +8237,11 @@ priv fn tui_clear_hidden_tool(mut state: TuiShellState, session_id: str) {
         if tool.session_id != session_id { kept.push(tool.clone()) }
     }
     state.hidden_tools = kept
+    let kept_nested: Vec<TuiHiddenNestedTool> = []
+    for nested in state.hidden_nested_tools {
+        if nested.session_id != session_id { kept_nested.push(nested.clone()) }
+    }
+    state.hidden_nested_tools = kept_nested
 }
 
 priv fn tui_claim_client_turn_owner(mut state: TuiShellState, session_id: str) {
@@ -8221,6 +8288,39 @@ priv fn tui_store_visible_tool(mut state: TuiShellState) {
     }
 }
 
+/// Rebuild compact nested-tool rows shadowed while their parent agent session
+/// was hidden. Rows are process-local live shadows, not restart persistence.
+priv fn tui_insert_shadowed_nested_tools(mut state: TuiShellState, session_id: str, parent_id: str, parent_name: str) {
+    if !nested_container_tool_name(parent_name) { return }
+    let rows: Vec<str> = []
+    for nested in state.hidden_nested_tools {
+        if nested.session_id != session_id || nested.parent_id != parent_id { continue }
+        let args = std.json.Value.parse(nested.arguments_json) ?? std.json.Value.Null
+        let param = nested_tool_param(nested.name, args)
+        let status = if !nested.finished { "pending" } else if nested.is_error { "error" } else { "done" }
+        if nested.finished && nested.started_ns > 0i64 && nested.finished_ns >= nested.started_ns {
+            let elapsed_seconds = ((nested.finished_ns / 1_000_000_000i64) - (nested.started_ns / 1_000_000_000i64)).to_u64()
+            if elapsed_seconds >= 2u64 {
+                let duration = format_go_duration_seconds(elapsed_seconds)
+                param.push(" (took=$duration)")
+            }
+        }
+        rows.push("┃AGENTNEST┃${nested.id}┃$status┃${nested.name}┃$param")
+        if !nested.finished && nested.started_ns > 0i64 {
+            state.nested_tool_starts.push(NestedToolTiming { id: nested.id.clone(), started_ns: nested.started_ns })
+        }
+    }
+    if rows.len() == 0u64 { return }
+    let index = state.active_tool_wait_line
+    let insert_at = if index > 0u64 && index <= state.lines.len() && state.lines[index - 1u64].is_empty() { index - 1u64 } else { index }
+    if insert_at <= state.lines.len() {
+        let row_count = rows.len()
+        state.lines = tui_insert_lines_at(state.lines, insert_at, rows)
+        state.active_tool_wait_line += row_count
+        refresh_nested_tool_branches(mut state)
+    }
+}
+
 priv fn tui_restore_hidden_tool(mut state: TuiShellState, session_id: str) needs { std.sys.Clock } {
     let restore_tools: Vec<TuiHiddenTool> = []
     for tool in state.hidden_tools {
@@ -8264,6 +8364,7 @@ priv fn tui_restore_hidden_tool(mut state: TuiShellState, session_id: str) needs
         state.active_tool_marker_line = marker_line
         state.active_tool_wait_line = tool_wait_line(state.lines, marker_line)
         state.active_tool_live_lines = 0u64
+        tui_insert_shadowed_nested_tools(mut state, session_id, id, name)
         if finished {
             state.tool_running = false
             if started_ns > 0 && finished_ns >= started_ns {
@@ -9192,7 +9293,7 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             }
             let nested_timer_changed = update_nested_tool_timer_lines(mut state)
             if nested_timer_changed { return .Redraw }
-            let parent_agent_tool_running = !state.active_tool_call_id.is_empty() && (state.active_tool_name == "agentic_fetch" || state.active_tool_name == "agent")
+            let parent_agent_tool_running = !state.active_tool_call_id.is_empty() && (nested_container_tool_name(state.active_tool_name))
             if state.animation_active || state.api_key_state == 1u64 || state.tool_running || parent_agent_tool_running {
                 state.animation_frame += 1u64
                 if state.animation_active || state.tool_running || parent_agent_tool_running {
@@ -9454,8 +9555,9 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             .Redraw
         },
         .NestedToolStart { parent_id, id, name, arguments_json } => {
+            tui_set_hidden_nested_tool(mut state, event_session_id, parent_id.clone(), id.clone(), name.clone(), arguments_json.clone())
             if tui_event_is_hidden(state, event_session_id) { return .None }
-            if parent_id == state.active_tool_call_id && (state.active_tool_name == "agentic_fetch" || state.active_tool_name == "agent") {
+            if parent_id == state.active_tool_call_id && (nested_container_tool_name(state.active_tool_name)) {
                 let args = std.json.Value.parse(arguments_json) ?? std.json.Value.Null
                 let nested_line = "┃AGENTNEST┃$id┃pending┃$name┃${nested_tool_param(name, args)}"
                 state.nested_tool_starts.push(NestedToolTiming { id: id.clone(), started_ns: 0i64 })
@@ -9474,9 +9576,10 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             .Redraw
         },
         .NestedToolExecutionStart { parent_id, id, started_unix_ms } => {
+            let now_ns = if started_unix_ms > 0 { started_unix_ms * 1_000_000 } else { std.time.wall_ns() }
+            tui_start_hidden_nested_tool(mut state, event_session_id, parent_id.clone(), id.clone(), now_ns)
             if tui_event_is_hidden(state, event_session_id) { return .None }
             if parent_id == state.active_tool_call_id {
-                let now_ns = if started_unix_ms > 0 { started_unix_ms * 1_000_000 } else { std.time.wall_ns() }
                 let found = false
                 for timing in mut state.nested_tool_starts {
                     if timing.id == id {
@@ -9489,6 +9592,9 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             .None
         },
         .NestedToolEnd { parent_id, id, name, content, is_error, metadata_json, started_unix_ms, finished_unix_ms } => {
+            let nested_started_ns = started_unix_ms * 1_000_000
+            let nested_finished_ns = if finished_unix_ms > 0 { finished_unix_ms * 1_000_000 } else { std.time.wall_ns() }
+            tui_finish_hidden_nested_tool(mut state, event_session_id, parent_id.clone(), id.clone(), content.clone(), is_error, metadata_json.clone(), nested_started_ns, nested_finished_ns)
             if tui_event_is_hidden(state, event_session_id) { return .None }
             if parent_id == state.active_tool_call_id {
                 for i in 0u64..state.lines.len() {
