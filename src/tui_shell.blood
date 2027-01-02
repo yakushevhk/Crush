@@ -527,7 +527,6 @@ priv struct TuiShellState {
     editor_selection_head: u64 = 0,
     editor_selection_active: bool = false,
     editor_mouse_selecting: bool = false,
-    editor_clipboard: str = "",
     paste_stream_open: bool = false,
     paste_stream_text: str = "",
     prompt_history: Vec<str> = [],
@@ -2019,13 +2018,21 @@ priv fn transcript_selected_copy_text(state: TuiShellState) -> str {
     text
 }
 
-priv fn transcript_copy_selected_to_clipboard(mut state: TuiShellState) -> bool needs { std.sys.Stdio, std.sys.Clock } {
-    let text = transcript_selected_copy_text(state)
-    if text.is_empty() { return false }
-    state.editor_clipboard = text.clone()
+priv fn copy_text_to_clipboard_with_notice(mut state: TuiShellState, text: str, success_message: str) needs { std.sys.Stdio, std.sys.Clock, terminal.ClipboardSys } {
+    let write_result = terminal.clipboard_write_text_result(text)
     let sequence = terminal.clip_seq(text)
     if !sequence.is_empty() { let _ = write_terminal_control(sequence) }
-    show_timed_info(mut state, "Message copied to clipboard")
+    if write_result is .Failed {
+        show_timed_warning(mut state, "Failed to copy to clipboard")
+    } else {
+        show_timed_info(mut state, success_message)
+    }
+}
+
+priv fn transcript_copy_selected_to_clipboard(mut state: TuiShellState) -> bool needs { std.sys.Stdio, std.sys.Clock, terminal.ClipboardSys } {
+    let text = transcript_selected_copy_text(state)
+    if text.is_empty() { return false }
+    copy_text_to_clipboard_with_notice(mut state, text, "Message copied to clipboard")
     true
 }
 
@@ -2074,7 +2081,7 @@ priv fn transcript_move_shell_selection(mut state: TuiShellState, delta: i64) ->
     true
 }
 
-priv fn transcript_copy_shell_to_clipboard(mut state: TuiShellState) -> bool needs { std.sys.Stdio, std.sys.Clock } {
+priv fn transcript_copy_shell_to_clipboard(mut state: TuiShellState) -> bool needs { std.sys.Stdio, std.sys.Clock, terminal.ClipboardSys } {
     if state.shell_items.len() == 0u64 { return false }
     let selected_index = transcript_selected_shell_index(state)
     if selected_index < 0i64 { return false }
@@ -2082,10 +2089,7 @@ priv fn transcript_copy_shell_to_clipboard(mut state: TuiShellState) -> bool nee
     let text = "$ ${item.command}
 "
     text.push(ansi_strip(item.output))
-    state.editor_clipboard = text.clone()
-    let sequence = terminal.clip_seq(text)
-    if !sequence.is_empty() { let _ = write_terminal_control(sequence) }
-    show_timed_info(mut state, "Shell output copied to clipboard")
+    copy_text_to_clipboard_with_notice(mut state, text, "Shell output copied to clipboard")
     true
 }
 
@@ -2583,13 +2587,10 @@ priv fn transcript_clear_mouse_highlight(mut state: TuiShellState) {
     state.chat_highlight_copy_deadline_ns = 0u64
 }
 
-priv fn transcript_copy_mouse_highlight_to_clipboard(mut state: TuiShellState) -> bool needs { std.sys.Stdio, std.sys.Clock } {
+priv fn transcript_copy_mouse_highlight_to_clipboard(mut state: TuiShellState) -> bool needs { std.sys.Stdio, std.sys.Clock, terminal.ClipboardSys } {
     let text = transcript_mouse_highlight_text(state)
     if text.is_empty() { return false }
-    state.editor_clipboard = text.clone()
-    let sequence = terminal.clip_seq(text)
-    if !sequence.is_empty() { let _ = write_terminal_control(sequence) }
-    show_timed_info(mut state, "Selected text copied to clipboard")
+    copy_text_to_clipboard_with_notice(mut state, text, "Selected text copied to clipboard")
     true
 }
 
@@ -5058,17 +5059,11 @@ priv fn editor_selected_text(state: TuiShellState) -> str {
     state.input.text()[range.0..range.1].clone()
 }
 
-priv fn editor_copy_selection_to_clipboard(mut state: TuiShellState, cut: bool) -> bool needs { std.sys.Stdio, std.sys.Clock } {
+priv fn editor_copy_selection_to_clipboard(mut state: TuiShellState, cut: bool) -> bool needs { std.sys.Stdio, std.sys.Clock, terminal.ClipboardSys } {
     let range = editor_selection_range(state)
     if !range.2 { return false }
     let selected = editor_selected_text(state)
-    state.editor_clipboard = selected.clone()
-    let sequence = terminal.clip_seq(selected)
-    if !sequence.is_empty() { let _ = write_terminal_control(sequence) }
-    // In a headless terminal upstream has no native clipboard backend, but
-    // still reports success after fire-and-forget OSC 52. Native clipboard
-    // verification/failure feedback remains an open desktop-integration gap.
-    show_timed_info(mut state, if cut { "Selection cut to clipboard" } else { "Selection copied to clipboard" })
+    copy_text_to_clipboard_with_notice(mut state, selected, if cut { "Selection cut to clipboard" } else { "Selection copied to clipboard" })
     if cut {
         let before_cut = state.input.text()
         if editor_delete_selection(mut state) { tui_history_note_edit(mut state, before_cut) }
@@ -6165,7 +6160,19 @@ priv fn interactive_terminal_spawn(job: InteractiveTerminalJob, rows: u64, cols:
     }
 }
 
-priv fn interactive_terminal_execute_one(move job: InteractiveTerminalJob, shared_handle: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Clock, terminal.TermWakeSys } {
+priv fn interactive_terminal_write_osc52_clipboard(encoded_bytes: std.bytes.Bytes) needs { terminal.ClipboardSys } {
+    let encoded = std.text.from_utf8_lossy(encoded_bytes.view_of())
+    let standard = try std.enc.base64_decode_vec(encoded, std.enc.Base64.Standard)
+    let decoded = if standard is .Ok(bytes) {
+        bytes
+    } else {
+        try { std.enc.base64_decode_vec(encoded, std.enc.Base64.StandardNoPad)? } catch { std.Malformed { .. } => return }
+    }
+    let text = std.text.from_utf8_lossy(decoded.view_of())
+    let _ = terminal.clipboard_write_text(text)
+}
+
+priv fn interactive_terminal_execute_one(move job: InteractiveTerminalJob, shared_handle: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Clock, terminal.TermWakeSys, terminal.ClipboardSys } {
     let out_sink = inbox.sink()
     defer std.sync.Sink.release<TuiShellMsg>(move out_sink)
     let initial_cols = job.initial_cols
@@ -6298,6 +6305,9 @@ priv fn interactive_terminal_execute_one(move job: InteractiveTerminalJob, share
                     let _wrote_reply = try { pty_handle.write_all(reply_bytes.view_of())?; true } catch { std.sys.IoError { .. } => false }
                 }
             }
+            if event is .OscExt(.Clipboard { data: .Some(clip_data), .. }) {
+                interactive_terminal_write_osc52_clipboard(clip_data)
+            }
         }
         let waited = pty_handle.try_wait()
         if waited is .Some(status) && !(exit_status is .Some(_)) {
@@ -6328,7 +6338,7 @@ priv fn interactive_terminal_execute_one(move job: InteractiveTerminalJob, share
     0u8
 }
 
-priv fn interactive_terminal_manager(jobs: std.sync.Channel<InteractiveTerminalJob>, move shared_handle: std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Clock, terminal.TermWakeSys } {
+priv fn interactive_terminal_manager(jobs: std.sync.Channel<InteractiveTerminalJob>, move shared_handle: std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Clock, terminal.TermWakeSys, terminal.ClipboardSys } {
     loop {
         let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
         let _ = interactive_terminal_execute_one(move job, shared_handle, inbox, waker)
@@ -14482,14 +14492,14 @@ priv fn tui_shell_msg_event_session(msg: view TuiShellMsg) -> str {
 }
 
 
-priv fn tui_shell_message_interactive(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, interactive_shared: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc } {
+priv fn tui_shell_message_interactive(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, interactive_shared: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, terminal.ClipboardSys } {
     let action = tui_shell_message_interactive_inner(mut state, move msg, job_sink, anim_sink, queued_prompts, title_job_sink, utility_event_sink, interactive_shared, query_time)
     let _mouse_motion_synced = tui_sync_mouse_motion_mode(mut state)
     let _keyboard_enhancements_synced = tui_sync_keyboard_enhancements(mut state, query_time)
     action
 }
 
-priv fn tui_shell_message_interactive_inner(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, interactive_shared: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc } {
+priv fn tui_shell_message_interactive_inner(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, interactive_shared: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, terminal.ClipboardSys } {
     if msg is .InitializeInputMode {
         let _ = tui_initialize_input_mode_restore(mut state, query_time)
         return .None
@@ -14510,7 +14520,7 @@ priv fn tui_shell_message_interactive_inner(mut state: TuiShellState, move msg: 
     action
 }
 
-priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, terminal.ClipboardSys } {
     let event_session_id = tui_shell_msg_event_session(msg)
     match msg {
         .InitializeInputMode => { return .None },
@@ -18218,6 +18228,34 @@ priv fn show_timed_error(mut state: TuiShellState, text: str) needs { std.sys.Cl
     state.notice_deadline_ns = std.time.wall_ns().to_u64() + 5_000_000_000u64
 }
 
+priv fn tui_paste_image_from_clipboard(mut state: TuiShellState, paste_job_sink: std.sync.Sink<PasteFileReadJob>) -> tui.Action needs { std.sys.Clock, std.sys.Fs, terminal.ClipboardSys } {
+    if !state.supports_vision { return .None }
+    if terminal.clipboard_read_image() is .Some(image_bytes) {
+        if image_bytes.len() > 5_242_880u64 {
+            show_timed_error(mut state, "File too large, max 5MB")
+            return .Redraw
+        }
+        let name = "paste_${paste_attachment_index(state)}.png"
+        state.paste_attachments.push(TuiAttachment { file_path: name.clone(), file_name: name, mime_type: sniff_binary_mime(image_bytes), binary_content: image_bytes.clone() })
+        return .Redraw
+    }
+    if terminal.clipboard_read_text() is .Some(raw_text) {
+        let path = raw_text.trim().replace("\\ ", " ")
+        if pasted_path_stat(path) is .Some(stat) {
+            if !is_pasted_image_path(path) {
+                show_timed_info(mut state, "File type is not a supported image format")
+                return .Redraw
+            }
+            if stat.len > 5_242_880u64 {
+                show_timed_error(mut state, "File too large, max 5MB")
+                return .Redraw
+            }
+            let _ = std.sync.Sink.send<PasteFileReadJob>(paste_job_sink, PasteFileReadJob { path })
+        }
+    }
+    .Redraw
+}
+
 priv fn tui_apply_paste_text(mut state: TuiShellState, raw: str, paste_job_sink: std.sync.Sink<PasteFileReadJob>) -> tui.Action needs { std.sys.Clock, std.sys.Fs, std.sys.Env } {
     let normalized_raw = raw.replace("\r\n", "\n")
     let dialog_input_open = state.commands_dialog_open || state.mcp_arguments_dialog_open || state.sessions_dialog_open || state.models_dialog_open || state.api_key_dialog_open || state.compact_dialog_open || state.quit_dialog_open
@@ -18491,14 +18529,14 @@ priv fn interactive_terminal_finish_if_exited(mut state: TuiShellState, anim_sin
     tui_sync_animation_clock(state, anim_sink)
 }
 
-priv fn tui_shell_event_interactive(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<TuiPermissionDecisionEnvelope>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, paste_job_sink: std.sync.Sink<PasteFileReadJob>, shell_job_sink: std.sync.Sink<BangShellJob>, terminal_job_sink: std.sync.Sink<InteractiveTerminalJob>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, interactive_shared: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, std.tasks.Tasks } {
+priv fn tui_shell_event_interactive(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<TuiPermissionDecisionEnvelope>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, paste_job_sink: std.sync.Sink<PasteFileReadJob>, shell_job_sink: std.sync.Sink<BangShellJob>, terminal_job_sink: std.sync.Sink<InteractiveTerminalJob>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, interactive_shared: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, std.tasks.Tasks, terminal.ClipboardSys } {
     let action = tui_shell_event_interactive_inner(mut state, ev, rx, job_sink, answer_sink, decision_sink, anim_sink, queued_prompts, paste_job_sink, shell_job_sink, terminal_job_sink, title_job_sink, utility_event_sink, interactive_shared, query_time)
     let _mouse_motion_synced = tui_sync_mouse_motion_mode(mut state)
     let _keyboard_enhancements_synced = tui_sync_keyboard_enhancements(mut state, query_time)
     action
 }
 
-priv fn tui_shell_event_interactive_inner(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<TuiPermissionDecisionEnvelope>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, paste_job_sink: std.sync.Sink<PasteFileReadJob>, shell_job_sink: std.sync.Sink<BangShellJob>, terminal_job_sink: std.sync.Sink<InteractiveTerminalJob>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, interactive_shared: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, std.tasks.Tasks } {
+priv fn tui_shell_event_interactive_inner(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<TuiPermissionDecisionEnvelope>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, paste_job_sink: std.sync.Sink<PasteFileReadJob>, shell_job_sink: std.sync.Sink<BangShellJob>, terminal_job_sink: std.sync.Sink<InteractiveTerminalJob>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, interactive_shared: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, std.tasks.Tasks, terminal.ClipboardSys } {
     let _ = tui_initialize_input_mode_restore(mut state, query_time)
     if ev is .Resize { cols, rows, .. } && state.interactive_terminal_active {
         state.window_width = cols.to_u16()
@@ -18655,7 +18693,7 @@ priv fn tui_shell_event_interactive_inner(mut state: TuiShellState, ev: terminal
     tui_shell_event(mut state, ev, rx, job_sink, answer_sink, decision_sink, anim_sink, queued_prompts, paste_job_sink, shell_job_sink, title_job_sink, utility_event_sink, query_time)
 }
 
-priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<TuiPermissionDecisionEnvelope>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, paste_job_sink: std.sync.Sink<PasteFileReadJob>, shell_job_sink: std.sync.Sink<BangShellJob>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, std.tasks.Tasks } {
+priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<TuiPermissionDecisionEnvelope>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, paste_job_sink: std.sync.Sink<PasteFileReadJob>, shell_job_sink: std.sync.Sink<BangShellJob>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, std.tasks.Tasks , terminal.ClipboardSys } {
     if ev is .Paste { span } {
         let off = span.off.to_u64()
         let len = span.len.to_u64()
@@ -20796,12 +20834,14 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
             if editor_copy_selection_to_clipboard(mut state, true) { return .Redraw }
         }
         if kind != terminal.KEY_RELEASE && (code == 'v' || code == 'V') && (mods & terminal.MOD_CTRL) != 0 && (mods & terminal.MOD_SHIFT) != 0 && (mods & terminal.MOD_ALT) == 0 {
-            if !state.editor_clipboard.is_empty() {
-                let clipboard_text = state.editor_clipboard.clone()
+            if terminal.clipboard_read_text() is .Some(clipboard_text) {
                 return tui_apply_paste_text(mut state, clipboard_text, paste_job_sink)
             }
             show_timed_error(mut state, "Clipboard is empty or does not contain text")
             return .Redraw
+        }
+        if kind != terminal.KEY_RELEASE && editor_ctrl_key_matches(code, 'v') && (mods & terminal.MOD_CTRL) != 0 && (mods & (terminal.MOD_SHIFT | terminal.MOD_ALT)) == 0 {
+            return tui_paste_image_from_clipboard(mut state, paste_job_sink)
         }
         if kind != terminal.KEY_RELEASE && (code == 'a' || code == 'A') && (mods & terminal.MOD_CTRL) != 0 && (mods & terminal.MOD_SHIFT) != 0 {
             let end = state.input.text().len()
@@ -21277,7 +21317,7 @@ priv fn tui_initial_provider_selections(root: str, model_override: str, small_mo
 /// Run the bootstrapped full-screen shell. It currently proves native
 /// terminal rendering, resize handling, keyboard editing, scroll layout, and
 /// submission state without replacing the proven line-oriented agent path.
-pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.sys.Stdio, http.Client, std.sys.Dns, std.tasks.Tasks, std.sys.Signals, pty.PtySys } {
+pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.ProcSys, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.ClipboardSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.sys.Stdio, http.Client, std.sys.Dns, std.tasks.Tasks, std.sys.Signals, pty.PtySys } {
     let signal_watcher: Option<std.sys.SignalWatcher> = try {
         .Some(std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup])?)
     } catch {
@@ -21689,7 +21729,7 @@ test "tui shell draws bootstrapped transcript and prompt" {
     assert app.contains("ctrl+p")
 }
 
-priv fn tui_shell_event_for_test(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<TuiPermissionDecisionEnvelope>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, std.tasks.Tasks } {
+priv fn tui_shell_event_for_test(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<TuiPermissionDecisionEnvelope>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, std.tasks.Tasks, terminal.ClipboardSys } {
     let paste_jobs = std.sync.Channel.unbounded<PasteFileReadJob>()
     defer std.sync.Channel.release(paste_jobs)
     let paste_sink = paste_jobs.sink()
@@ -21715,7 +21755,7 @@ priv fn tui_shell_event_for_test(mut state: TuiShellState, ev: terminal.Event, r
 
 test "tui shell enter records a submission" {
     let state = TuiShellState { input: tui.TextInputState.single_line().with_text("hello"), agent_enabled: true }
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, terminal.ClipboardSys } {
         let jobs = std.sync.Channel.new<TuiAgentJob>(1)
         defer std.sync.Channel.release(jobs)
         let job_sink = jobs.sink()
@@ -21916,7 +21956,7 @@ test "markdown intraword underscores stay literal" {
 }
 
 test "double escape arms then requests child cancellation" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, terminal.ClipboardSys } {
         let jobs = std.sync.Channel.new<TuiAgentJob>(1)
         defer std.sync.Channel.release(jobs)
         let job_sink = jobs.sink()
@@ -21964,7 +22004,7 @@ test "double escape arms then requests child cancellation" {
 }
 
 test "plain escape in idle editor redraws without quitting" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, terminal.ClipboardSys } {
         let jobs = std.sync.Channel.new<TuiAgentJob>(1)
         defer std.sync.Channel.release(jobs)
         let job_sink = jobs.sink()
@@ -21991,7 +22031,7 @@ test "plain escape in idle editor redraws without quitting" {
 }
 
 test "ctrl c remains the fullscreen quit key" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, terminal.ClipboardSys } {
         let jobs = std.sync.Channel.new<TuiAgentJob>(1)
         defer std.sync.Channel.release(jobs)
         let job_sink = jobs.sink()
@@ -22020,7 +22060,7 @@ test "ctrl c remains the fullscreen quit key" {
 }
 
 test "fullscreen session slash commands list switch and restore transcript" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, terminal.ClipboardSys } {
         let data_dir = "/tmp/crush-tui-session-cmd-${std.os.current_pid()}"
         let store = tui_session_store(data_dir)
         let id = "01a2c766-7729-77eb-b71d-31708f862f21"
@@ -22074,7 +22114,7 @@ test "fullscreen session slash commands list switch and restore transcript" {
 
 test "fullscreen new and compact child commands have correct session shape" {
     let state = TuiShellState { input: tui.TextInputState.single_line(), root: "/tmp/project", data_dir: "/tmp/data", binary: "/tmp/crush", session: "-", cancel_file: "/tmp/cancel" }
-    provide { std.sys.Host } {
+    provide { std.sys.Host, terminal.ClipboardSys } {
         let command = tui_child_command(state, "hello", false)
         assert !command.contains("--continue")
         assert !command.contains("--session")
@@ -22088,7 +22128,7 @@ test "fullscreen new and compact child commands have correct session shape" {
 }
 
 test "fullscreen permission enter confirms the selected allow action" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, terminal.ClipboardSys } {
         let jobs = std.sync.Channel.new<TuiAgentJob>(1)
         defer std.sync.Channel.release(jobs)
         let job_sink = jobs.sink()
@@ -22157,7 +22197,7 @@ test "compaction note wrapping prefers path separators" {
 }
 
 test "streaming compaction rebuilds one open card and first token progress" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, terminal.ClipboardSys } {
         let state = TuiShellState { input: tui.TextInputState.single_line(), agent_busy: true, compaction_active: true, animation_active: true, animation_label: "Summarizing" }
         state.lines.push("before")
         state.lines.push("┃ANIM┃")
@@ -22173,7 +22213,7 @@ test "streaming compaction rebuilds one open card and first token progress" {
     }
 }
 
-priv fn tui_shell_message_for_test(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+priv fn tui_shell_message_for_test(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, terminal.ClipboardSys } {
     let title_jobs = std.sync.Channel.new<agent_events.TitleJob>(1)
     let title_sink = title_jobs.sink()
     let utility_events = std.sync.Channel.new<agent_events.AgentEvent>(1)
@@ -22188,7 +22228,7 @@ priv fn tui_shell_message_for_test(mut state: TuiShellState, move msg: TuiShellM
 }
 
 test "cancelled streaming compaction drops the open card without partial text" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, terminal.ClipboardSys } {
         let state = TuiShellState { input: tui.TextInputState.single_line(), agent_busy: true, compaction_active: true, animation_active: true, animation_label: "Summarizing" }
         state.lines.push("before")
         state.lines.push("┃ANIM┃")
@@ -22215,7 +22255,7 @@ test "cancelled streaming compaction drops the open card without partial text" {
 }
 
 test "failed streaming compaction renders upstream error and warning state" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, terminal.ClipboardSys } {
         let state = TuiShellState { input: tui.TextInputState.single_line(), agent_busy: true, compaction_active: true, animation_active: true, animation_label: "Summarizing" }
         state.lines.push("before")
         state.lines.push("")
@@ -22239,7 +22279,7 @@ test "failed streaming compaction renders upstream error and warning state" {
 }
 
 test "failed streaming compaction retains partial text before the upstream error" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, terminal.ClipboardSys } {
         let state = TuiShellState { input: tui.TextInputState.single_line(), agent_busy: true, compaction_active: true, animation_active: true, animation_label: "Summarizing" }
         state.lines.push("before")
         state.lines.push("")
@@ -22310,7 +22350,7 @@ test "assistant animation has deterministic birth dots scramble and elapsed suff
 }
 
 test "compaction adoption keeps visible transcript rows like upstream" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, terminal.ClipboardSys } {
         let data_dir = "/tmp/crush-tui-preview-${std.os.current_pid()}"
         let store = tui_session_store(data_dir)
         let id = "01a2c850-0000-7000-8000-000000000001"
@@ -22423,7 +22463,7 @@ test "commands palette fuzzy aliases order clear and undo like upstream" {
 }
 
 test "sessions picker loader sorts metadata newest first" {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, terminal.ClipboardSys } {
         let data_dir = "/tmp/crush-tui-sessions-${std.os.current_pid()}"
         let store = tui_session_store(data_dir)
         let old = session.make_meta("01a2c871-0000-7000-8000-000000000001", "old", "/tmp/project")
@@ -22836,7 +22876,7 @@ test "tool took replacement strips prior standalone and paired duration labels" 
 }
 
 test "nested running tool timer uses exact execution start with endpoint snapping" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, terminal.ClipboardSys } {
         let now_seconds = std.time.wall_ns() / 1_000_000_000
         let state = TuiShellState { input: tui.TextInputState.single_line() }
         state.nested_tool_starts.push(NestedToolTiming { id: "nested-1", started_ns: (now_seconds - 2i64) * 1_000_000_000i64 })

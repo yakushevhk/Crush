@@ -11,7 +11,7 @@ Package {
     deps: [Dep { name: "ansi", source: .Blood }, Dep { name: "ui.tokens", source: .Blood }]
     ffi: Ffi {
         symbols: [
-            "blood_term_wake",
+            "blood_term_wake", "blood_xclip_*",
             "GetStdHandle", "SetStdHandle", "GetFileType", "GetConsoleMode", "SetConsoleMode", "GetConsoleCP", "SetConsoleCP",
             "GetConsoleOutputCP", "SetConsoleOutputCP", "GetConsoleScreenBufferInfo", "WaitForSingleObject",
             "WaitForMultipleObjects", "GetNumberOfConsoleInputEvents", "ReadConsoleInputW", "WriteConsoleInputW",
@@ -19,5 +19,11 @@ Package {
             "CreateEventW", "SetEvent", "SwitchToThread", "AllocConsole", "FreeConsole", "CreateFileW",
             "CreateConsoleScreenBuffer", "CloseHandle",
         ]
+        linux: Link {
+            c_sources: ["x11_clipboard.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra"]
+            libs: ["optional=X11"]
+            ld_flags: ["-pthread"]
+        }
     }
 }

@@ -1,0 +1,78 @@
+/// Linux desktop clipboard text access used by terminal applications (`namespace terminal`).
+///
+/// The implementation lives in `x11_clipboard.c` and intentionally mirrors the behavior needed
+/// by Crush's upstream clipboard abstraction: writes own CLIPBOARD and verify a read-back, while
+/// reads return no text when the selection is absent, empty, or does not offer UTF8_STRING.
+namespace terminal
+
+/// Thread-safe foreign clipboard operations. The Linux implementation creates one serving
+/// thread per write and uses independent X11 connections per operation; no mutable global
+/// clipboard state is shared between callers.
+pub shareable extern service ClipboardSys {
+    @target(os: "linux")
+    fn xclip_available() -> u64 = "blood_xclip_available";
+    @target(os: "linux")
+    fn xclip_read_text(mut out: [u8]) -> u64 = "blood_xclip_read_text";
+    @target(os: "linux")
+    fn xclip_read_image(mut out: [u8]) -> u64 = "blood_xclip_read_image";
+    @target(os: "linux")
+    fn xclip_write_text(text: [u8]) -> u64 = "blood_xclip_write_text";
+}
+
+/// Native clipboard write outcome. `Unsupported` means no platform clipboard backend exists;
+/// upstream treats that as tolerable because OSC 52 may still reach the terminal emulator.
+/// `Failed` means the backend was present but the write could not be verified.
+@derive(std.Eq, std.Show, Copy)
+pub enum ClipboardWriteResult {
+    Unsupported,
+    Failed,
+    Written,
+}
+
+/// Writes UTF-8 text to the native CLIPBOARD selection and verifies that it reads back exactly.
+pub fn clipboard_write_text_result(text: str) -> ClipboardWriteResult needs { ClipboardSys } {
+    if std.os.target_os() != 0u8 || ClipboardSys.xclip_available() == 0u64 { return .Unsupported }
+    if ClipboardSys.xclip_write_text(text) == 0u64 { .Failed } else { .Written }
+}
+
+/// Writes UTF-8 text to the native clipboard, reporting only whether the data is pasteable or
+/// could be forwarded by the terminal emulator. Unsupported native backends are therefore true.
+pub fn clipboard_write_text(text: str) -> bool needs { ClipboardSys } {
+    !(clipboard_write_text_result(text) is .Failed)
+}
+
+/// Reads UTF-8 clipboard text, or `.None` when the native clipboard is unsupported, empty,
+/// unavailable, not UTF-8 text, or changes while the bounded read is in progress.
+pub fn clipboard_read_text() -> Option<str> needs { ClipboardSys } {
+    if std.os.target_os() != 0u8 || ClipboardSys.xclip_available() == 0u64 { return .None }
+    let empty: Vec<u8> = []
+    let needed = ClipboardSys.xclip_read_text(mut empty)
+    if needed == 0u64 { return .None }
+    for _attempt in 0u64..3u64 {
+        let buf = Vec.filled(needed, 0u8)
+        let got = ClipboardSys.xclip_read_text(mut buf)
+        if got == needed {
+            return .Some(std.text.from_utf8_lossy(buf.view_of()))
+        }
+        if got == 0u64 { return .None }
+    }
+    .None
+}
+
+
+/// Reads image/png clipboard bytes, or `.None` when unsupported, empty, unavailable, absent in
+/// that target, or changing during the bounded read. Bytes are returned without transcoding,
+/// matching the upstream X11 clipboard target semantics for already-encoded PNG clipboard data.
+pub fn clipboard_read_image() -> Option<Vec<u8>> needs { ClipboardSys } {
+    if std.os.target_os() != 0u8 || ClipboardSys.xclip_available() == 0u64 { return .None }
+    let empty: Vec<u8> = []
+    let needed = ClipboardSys.xclip_read_image(mut empty)
+    if needed == 0u64 { return .None }
+    for _attempt in 0u64..3u64 {
+        let buf = Vec.filled(needed, 0u8)
+        let got = ClipboardSys.xclip_read_image(mut buf)
+        if got == needed { return .Some(buf) }
+        if got == 0u64 { return .None }
+    }
+    .None
+}

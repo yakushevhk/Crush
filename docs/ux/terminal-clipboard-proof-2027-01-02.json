@@ -1,0 +1,142 @@
+{
+  "blood_binary": "/tmp/crush-blood-xclip2",
+  "blood_binary_sha256": "91127a39b7dc01bac0cb6184e175eb3170ebced20ebf584a6b59c0e8c4998a1c",
+  "cases": {
+    "query_refused": {
+      "clipboard_blood": {
+        "bytes_hex": "73656e74696e656c2d636c6970626f6172642d3432",
+        "rc": 0,
+        "stderr": ""
+      },
+      "clipboard_upstream": {
+        "bytes_hex": "73656e74696e656c2d636c6970626f6172642d3432",
+        "rc": 0,
+        "stderr": ""
+      },
+      "cursor_blood": {
+        "visible": true,
+        "x": 2,
+        "y": 4
+      },
+      "cursor_upstream": {
+        "visible": true,
+        "x": 2,
+        "y": 4
+      },
+      "errors": [],
+      "pass": true,
+      "visual": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
+      }
+    },
+    "write_invalid": {
+      "clipboard_blood": {
+        "bytes_hex": "73656e74696e656c2d636c6970626f6172642d3432",
+        "rc": 0,
+        "stderr": ""
+      },
+      "clipboard_upstream": {
+        "bytes_hex": "73656e74696e656c2d636c6970626f6172642d3432",
+        "rc": 0,
+        "stderr": ""
+      },
+      "cursor_blood": {
+        "visible": true,
+        "x": 2,
+        "y": 4
+      },
+      "cursor_upstream": {
+        "visible": true,
+        "x": 2,
+        "y": 4
+      },
+      "errors": [],
+      "pass": true,
+      "visual": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
+      }
+    },
+    "write_padded": {
+      "clipboard_blood": {
+        "bytes_hex": "696e7465726163746976652d636c69702d3432",
+        "rc": 0,
+        "stderr": ""
+      },
+      "clipboard_upstream": {
+        "bytes_hex": "696e7465726163746976652d636c69702d3432",
+        "rc": 0,
+        "stderr": ""
+      },
+      "cursor_blood": {
+        "visible": true,
+        "x": 2,
+        "y": 4
+      },
+      "cursor_upstream": {
+        "visible": true,
+        "x": 2,
+        "y": 4
+      },
+      "errors": [],
+      "pass": true,
+      "visual": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
+      }
+    },
+    "write_raw_unicode": {
+      "clipboard_blood": {
+        "bytes_hex": "696e7465726163746976652de29c932d3432",
+        "rc": 0,
+        "stderr": ""
+      },
+      "clipboard_upstream": {
+        "bytes_hex": "696e7465726163746976652de29c932d3432",
+        "rc": 0,
+        "stderr": ""
+      },
+      "cursor_blood": {
+        "visible": true,
+        "x": 2,
+        "y": 4
+      },
+      "cursor_upstream": {
+        "visible": true,
+        "x": 2,
+        "y": 4
+      },
+      "errors": [],
+      "pass": true,
+      "visual": {
+        "cells": 0,
+        "details": [],
+        "rows": 0
+      }
+    }
+  },
+  "comparisons": 20,
+  "known_gaps": [
+    "Wayland data-control backend",
+    "image/png clipboard format",
+    "INCR large-transfer protocol",
+    "non-Linux native clipboard backends",
+    "clipboard failure injection and asynchronous ordering breadth",
+    "invalid UTF-8 payload byte preservation",
+    "pixel parity"
+  ],
+  "pass": true,
+  "proof": "paired upstream/Blood embedded-terminal OSC52 native clipboard lifecycle",
+  "scope": "interactive !! child OSC52 padded standard-base64 write, raw unpadded Unicode write, invalid payload ignored without clobbering an external owner, and query privacy refusal with no clipboard read reply or clobber; native clipboard state is verified by an independent X11 owner/requestor process while the application remains alive. Canonical cell+SGR is terminal-cell evidence, not pixel parity.",
+  "terminal": {
+    "cols": 80,
+    "rows": 24,
+    "type": "tmux canonical cells+SGR plus independent X11 clipboard probes"
+  },
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

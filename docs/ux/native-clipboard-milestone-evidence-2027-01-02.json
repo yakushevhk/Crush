@@ -1,0 +1,56 @@
+{
+  "date": "2027-01-02",
+  "milestone": "native-x11-clipboard-text-image-and-embedded-osc52",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9",
+  "blood_binary_sha256": "91127a39b7dc01bac0cb6184e175eb3170ebced20ebf584a6b59c0e8c4998a1c",
+  "proofs": {
+    "editor_copy_cut": {
+      "path": "docs/ux/tui-editor-copy-cut-proof-2027-01-02.json",
+      "sha256": "fbb240fa9fd3e8866c5105f2e8ad23f3fed97f4d41b338623f61b53ccbdb9ef8"
+    },
+    "terminal_clipboard": {
+      "path": "docs/ux/terminal-clipboard-proof-2027-01-02.json",
+      "sha256": "fbeb0ce64dcdd3c85727078c7d34ae88863a0de9eb852c624b40b311a6df6642"
+    },
+    "clipboard_image_paste": {
+      "path": "docs/ux/clipboard-image-paste-proof-2027-01-02.json",
+      "sha256": "4517bf45735c2cb24be8b38d8f36b59a8c7649819bf20c41dcc0bcc4871a1434"
+    },
+    "interactive_terminal_regression": {
+      "path": "docs/ux/interactive-terminal-proof-2027-01-02.json",
+      "sha256": "3c1ca2e1011e8fa9004b19b88289da97230753ebdcc96cb6da5c6783ad502ba7"
+    }
+  },
+  "results": {
+    "editor_copy_cut": "86/86 comparisons, 10 cases, PASS",
+    "embedded_terminal_osc52": "20/20 comparisons, 4 cases, PASS",
+    "clipboard_image_paste": "77/77 comparisons, 7 cases, PASS",
+    "interactive_terminal_regression": "46/46 comparisons, PASS",
+    "native_tests": "285/285 PASS",
+    "blood_check": "PASS",
+    "blood_lint": "0 findings",
+    "git_diff_check": "PASS"
+  },
+  "implemented_scope": [
+    "X11 selection ownership in native C with detached owner threads and TARGETS/UTF8_STRING serving.",
+    "Bounded independent-connection reads of UTF8_STRING text and image/png bytes.",
+    "Three write attempts with exact non-empty readback verification, typed unsupported/failure/written results, native-first copy plus upstream always-emitted OSC52 fallback sequence.",
+    "ctrl+shift+v system text paste and exact empty/unsupported notice behavior in the measured fixture.",
+    "ctrl+v direct PNG clipboard attachment, text file-path fallback including escaped spaces, non-image notice, invalid/empty silence, and non-vision no-op.",
+    "Embedded-terminal OSC52 padded/raw standard base64 clipboard writes, invalid-payload non-clobber, and query privacy refusal."
+  ],
+  "honest_limits": [
+    "X11 only; Wayland data-control, XWayland-specific behavior, and non-Linux native backends are not implemented.",
+    "Clipboard reads currently run synchronously in the UI update path rather than upstream tea.Cmd scheduling; slow-owner responsiveness/failure injection is not yet proven.",
+    "INCR large-transfer negotiation, direct oversized-image breadth, JPEG clipboard targets, malformed/non-UTF8 text byte preservation, clipboard ownership race breadth, and clipboard-manager persistence beyond the measured owner lifecycle remain open.",
+    "Canonical terminal cell+SGR equality is not pixel parity; renderer frame bytes are not byte-identical."
+  ],
+  "line_counts": {
+    "first_party_blood_lines": 56574,
+    "vendored_blood_lines": 28885,
+    "vendored_c_lines": 383,
+    "python_test_lines": 65588,
+    "c_test_lines": 163,
+    "upstream_go_lines": 337704
+  }
+}
