@@ -1593,8 +1593,13 @@ priv fn td_cell(g: Grid, mut e: Encoder, c: TdCell, fa: [u64], na: [u64], fb: [u
                 d + w
             }
             e.col = end
+            // Match ultraviolet's drift model: printable non-ASCII cells whose
+            // width is one under both width methods are safe to print through;
+            // only wide or otherwise width-ambiguous content needs the explicit
+            // cursor-position guard. Treating every non-ASCII glyph as unsafe
+            // fragmented even the ordinary octant/logo rows.
             e.pos_known = end < cols
-                && !(e.explicit_cursor_pos && gl >= 0x80)
+                && !(e.explicit_cursor_pos && gl >= 0x80 && w > 1)
                 && (used_osc66 || !is_pooled_glyph(gl))
             end
         }
@@ -1784,6 +1789,8 @@ pub fn diff(mut g: Grid, mut e: Encoder, mut out: std.bytes.Bytes) -> u64 {
         e.pal_dirty = false
         e.depth_dirty = false
     }
+    let initial_full_clear = !e.has_frame && !e.inline && !erased
+    if initial_full_clear { note_front_physically_blank(mut g) }
     let changed: u64 = settle_damage(mut g)
     let sync_open = e.sync && (changed > 0 || erased)
     if sync_open {
@@ -1791,6 +1798,23 @@ pub fn diff(mut g: Grid, mut e: Encoder, mut out: std.bytes.Bytes) -> u64 {
     }
     let body: u64 = out.len()
     if erased { td_area(mut e, mut out); }
+    if initial_full_clear {
+        // Ultraviolet treats the first fullscreen frame as unknown terminal
+        // contents: home and clear the whole screen before emitting cell
+        // damage. Without this the encoder preserves an arbitrary prior grid
+        // and emits line-local erase/positioning bytes unlike Bubble Tea.
+        out.push_str("\u{1b}[H\u{1b}[2J")
+        e.pos_known = true
+        e.col = 0
+        e.row = 0
+        // At process startup Bubble Tea/ultraviolet also assumes the terminal
+        // pen is in its default SGR state. Keeping that pen known lets blank
+        // indentation print through instead of becoming CUF, and lets the
+        // first colour be emitted without a redundant reset leader.
+        e.pen_known = true
+        e.pen_attr = 0
+        e.pen_b = 0
+    }
     let scrolls: u64 = e.stats.scrolls
     let hashed: bool = if erased { false } else { scroll_if_cheaper(mut g, mut e, mut out, changed) }
     td_encode_rows(g, mut e, mut out, e.stats.scrolls != scrolls)
@@ -1899,7 +1923,7 @@ priv fn td_through_cost(g: Grid, e: Encoder, base: u64, from: u64, to: u64, room
             let blocked = wrapped
                 || w == 0
                 || is_pooled_glyph(gl)
-                || (e.explicit_cursor_pos && gl >= 0x80)
+                || (e.explicit_cursor_pos && gl >= 0x80 && w > 1)
                 || bytes > room
                 || !td_pen_draws(e, a, g.next_b.get(base + i))
             if blocked {

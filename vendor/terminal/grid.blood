@@ -176,6 +176,24 @@ pub fn damaged_row_count(g: Grid) -> u64 {
     n
 }
 
+/// Records that the physical terminal was just cleared outside the cell diff. The encoder can
+/// then treat `front` as blank even when a same-size resize had invalidated it; rows that paint
+/// nonblank cells stay damaged, while untouched blank rows cost no erase or positioning bytes.
+pub fn note_front_physically_blank(mut g: Grid) {
+    let total: u64 = g.cols * g.rows
+    if total > 0 {
+        {
+            let fa: [u64] = std.buf.slice_mut<u64>(mut g.front_a, 0, total)
+            let fb: [u64] = std.buf.slice_mut<u64>(mut g.front_b, 0, total)
+            if total <= fa.len() && total <= fb.len() {
+                for i in 0..total { fa[i] = BLANK_A; fb[i] = BLANK_B }
+            }
+        }
+    }
+    let h = blank_hash(g.cols)
+    for row in 0..g.rows { g.front_hashes.set(row, h) }
+}
+
 /// Invalidates `front` (`INVALID_CELL_A`) and marks every row damaged while keeping `next` intact.
 pub fn invalidate(mut g: Grid) {
     let total: u64 = g.cols * g.rows

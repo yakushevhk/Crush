@@ -1,0 +1,59 @@
+{
+  "artifacts": {
+    "docs/ux/interactive-terminal-cursor-proof-2027-01-02.json": {
+      "bytes": 1718,
+      "sha256": "9573a868b3de4f85f9d6ab918246c445d4a8f696a6e79980e1ce5d07ca939f12"
+    },
+    "docs/ux/interactive-terminal-persistence-proof-2027-01-02.json": {
+      "bytes": 1452,
+      "sha256": "5002227c95e5b20d78a4f5e559ea07ef26f0bf7e47eb5cc711a8026c21e8d4c7"
+    },
+    "docs/ux/interactive-terminal-proof-2027-01-02.json": {
+      "bytes": 6721,
+      "sha256": "0bc9c9f916735e362f824df64839c07324be27a8bcaee4c811bcdcad2eb71c0d"
+    },
+    "docs/ux/keyboard-mode-blood.raw.bin": {
+      "bytes": 4127,
+      "sha256": "8a269b10ba48d3e6f30fec4a87cec83b7d8591960755ed8a8c4fc7a56d8f89fb"
+    },
+    "docs/ux/keyboard-mode-proof-2027-01-02.json": {
+      "bytes": 5613,
+      "sha256": "83c24ae7a2220ceccf144d829e517eb79e240e08f9da3b35a316b9d05e04835d"
+    },
+    "docs/ux/keyboard-mode-upstream.raw.bin": {
+      "bytes": 7870,
+      "sha256": "53bf8f823ce8e2d95345feecb0de3dcc3dc4d909c9c488d3394bce20ab96923e"
+    }
+  },
+  "blood_binary": "/tmp/crush-blood-render4",
+  "blood_binary_sha256": "efbbf542c5330906705dc16133261696e72a947fcf19a6b1f3b6472146af02c4",
+  "changes": [
+    "first fullscreen frame now emits upstream-shaped CSI H + CSI 2J full-screen clear before cell damage",
+    "same-size startup resize invalidation is reconciled with that physical clear so untouched blank rows do not cost line-erasure or positioning bytes",
+    "startup default SGR state is tracked as known after process launch, allowing blank indentation to print through and first colors to avoid redundant reset leaders",
+    "tmux explicit cursor-position guarding is limited to wide/width-ambiguous non-ASCII cells rather than every non-ASCII cell, matching ultraviolet drift behavior for ordinary width-1 logo glyphs"
+  ],
+  "date": "2027-01-02",
+  "limitations": [
+    "renderer output is closer but not byte-identical: logo/meta-row style segmentation and later frame diff bytes still diverge after the first matched prefix",
+    "paired visual_parity.py final transcript still has canonical cell+SGR mismatches caused by row-position/content lifecycle differences; this milestone is raw startup renderer shape only, not visual parity",
+    "bottom-cursor movement before alternate-screen exit and final DA1 drain lifecycle remain open",
+    "upstream QueryCmd/frame interleaving is scheduler-dependent; byte-prefix measurements are evidence for this captured valid interleaving, not a deterministic ordering proof",
+    "pixel parity and non-tmux terminal breadth remain open"
+  ],
+  "measured": {
+    "blood_check": "PASS",
+    "interactive_cursor_proof": "2/2 PASS exact host DECSCUSR sequence [1,4,6,3,2,0,2,1]",
+    "interactive_persistence_proof": "2/2 PASS",
+    "interactive_terminal_proof": "46/46 PASS",
+    "keyboard_mouse_title_proof": "4/4 PASS",
+    "native_blood_test": "283/283 PASS (executed=62 cached=221)",
+    "startup_blood_raw_bytes_after": "4127",
+    "startup_blood_raw_bytes_before": "7424",
+    "startup_prefix_equal_bytes_current_capture": 289,
+    "startup_upstream_raw_bytes_same_capture_run": "7870"
+  },
+  "suite": "renderer_startup_contiguous_milestone",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}
