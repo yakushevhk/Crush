@@ -1,30 +1,35 @@
 {
-  "blood_binary": "/tmp/crush-blood-da2",
-  "blood_binary_sha256": "eaf0d5617e2674b378a246c1d4d73a4ad919653c370ff86fa544ce933e6960a1",
+  "blood_binary": "/tmp/crush-blood-closefinal",
+  "blood_binary_sha256": "04799a6925bc03ec8e9f769ae7e8bbf2fb4e5b3fb9ea5a29576c692df9b5d138",
   "date": "2027-01-02",
   "implementation": [
     "application keyboard restoration is registered in the runtime replaceable fullscreen close-step slot and the renderer replaces it at graceful shutdown with keyboard restoration plus the dynamically computed bottom-cursor movement, preserving upstream ordering inside the contiguous teardown stream",
-    "fullscreen host teardown now ends with the upstream final DA1 query after alternate-screen/cursor/paste/mouse/title/background restoration",
+    "renderer damage comparison now treats foreground, bold/dim/italic, blink, and concealed state on plain blanks as invisible when the background is unchanged; this removes redundant erase/repaint rows while preserving exact comparison of glyph, width, background, visible blank attributes, and hyperlinks",
+    "fullscreen host teardown ends with the upstream final DA1 query after alternate-screen/cursor/paste/mouse/title/background restoration",
     "Linux shutdown re-enters raw mode without flushing input immediately after cooked restoration, drains the DA1 reply with the bounded 500 ms host drain, then restores the exact cooked mode so the reply is not echoed into the shell",
-    "the tmux proof now explicitly validates keyboard-restore then bottom-cursor then alternate-screen ordering and final DA1-after-background ordering in both normal and home/control-title fixtures"
+    "the tmux proof validates the complete close teardown byte group, not only ordering, in both normal and home/control-title fixtures",
+    "the interactive persistence harness now delays only the synthetic title response, making the upstream-concurrent title/main SQL writer race deterministic so both sides are tested in the post-turn additive-utility settlement ordering"
   ],
   "limitations": [
-    "bottom-cursor travel distance is not yet byte-identical (upstream 7 rows versus Blood 3 rows in this 80x24 quit-dialog fixture) because renderer frame byte ordering/dirty-row emission still differs",
-    "the Linux drain handoff re-enters raw mode immediately after cooked restoration; two repeated paired runs observed no echo, but a very small theoretical terminal-reply race remains and non-Linux platforms retain the explicit drain gap",
+    "the Linux drain handoff re-enters raw mode immediately after cooked restoration; repeated paired runs observed no echo, but a very small theoretical terminal-reply race remains and non-Linux platforms retain the explicit drain gap",
     "the replaceable close-step slot is shared with inline-reservation teardown and is therefore valid only for fullscreen hosts; this is an implementation constraint documented in the host API",
-    "renderer frame bytes after CSI H are not byte-identical",
+    "renderer frame bytes after CSI H are not byte-identical; the exact close group is proven for the 80x24 quit-dialog fixture, not every frame or workflow",
     "upstream prequery/frame interleaving is scheduler-dependent; byte-exact startup-prefix captures are valid captured interleavings, not a deterministic upstream ordering guarantee",
     "capability-aware fallback and direct non-tmux terminal breadth remain open",
-    "terminal clipboard integration, Ctrl+T/agent-owned terminals, byte-identical OSC8 renderer emission, and pixel parity remain open"
+    "the upstream post-exit logo/session resume banner is not implemented",
+    "terminal clipboard integration, Ctrl+T/agent-owned terminals, byte-identical OSC8 renderer emission, and pixel parity remain open",
+    "other concurrent title/main writer orderings remain inherently scheduler-dependent and are not claimed byte-deterministic"
   ],
   "measured_close_sequence": {
-    "blood": "CSI >4m CSI <1u CR CSI 3B CSI ?1049l CSI ?25h CSI ?2004l CSI ?1002l CSI ?1003l CSI ?1006l OSC2-empty OSC111 CSI c",
-    "bottom_cursor_down_blood": 3,
+    "blood": "CSI >4m CSI <1u CR CSI 7B CSI ?1049l CSI ?25h CSI ?2004l CSI ?1002l CSI ?1003l CSI ?1006l OSC2-empty OSC111 CSI c",
+    "bottom_cursor_down_blood": 7,
     "bottom_cursor_down_upstream": 7,
+    "close_group_bytes": 75,
+    "close_group_exact": true,
     "final_da_after_background_pass_both": true,
     "keyboard_bottom_alt_order_pass_both": true,
     "query_reply_echo_observed_both": false,
-    "repeat": "two consecutive paired 4/4 keyboard proof runs passed on the exact Blood binary; the second refreshed the committed raw captures",
+    "repeat": "three consecutive paired 4/4 keyboard proof runs passed on the exact Blood binary after the renderer damage fix; the final run also enforced exact close-group bytes",
     "upstream": "CSI >4m CSI <1u CR CSI 7B CSI ?1049l CSI ?25h CSI ?2004l CSI ?1002l CSI ?1003l CSI ?1006l OSC2-empty OSC111 CSI c"
   },
   "native_gates": {
@@ -37,47 +42,81 @@
   "proofs": {
     "tui_interactive_terminal": {
       "artifact": "docs/ux/interactive-terminal-proof-2027-01-02.json",
-      "artifact_sha256": "c1b5bfc563ae3640d1e736da7dc8a29ecda837e4106d1fbd1feab22c46b67625",
+      "artifact_sha256": "c1b237ed3a75ac53beada10b1d2c7930b28a0b787213d3dca12ac714b3c58973",
       "comparisons": 46,
       "passed": 46
     },
     "tui_interactive_terminal_cursor": {
       "artifact": "docs/ux/interactive-terminal-cursor-proof-2027-01-02.json",
-      "artifact_sha256": "29a956251afbd136d9b8d1476582bc51034c8ad48de01ba3043051872be0f1f1",
+      "artifact_sha256": "9ec370d44890aae5a839b99658d2b329d34e5dda6d22673058ff22cc625e4703",
       "comparisons": 2,
       "passed": 2
     },
     "tui_interactive_terminal_persistence": {
       "artifact": "docs/ux/interactive-terminal-persistence-proof-2027-01-02.json",
-      "artifact_sha256": "6e4afb07f347202bdc1c93eafea13e43806503dfdcec58547a206b8ddaba667d",
+      "artifact_sha256": "6d461148ff10a17cfd41448246f8f6a9155b640b4cc0e3eb0fa227e7a605eeb3",
       "comparisons": 2,
-      "passed": 2
+      "deterministic_title_delay_seconds": 0.35,
+      "passed": 2,
+      "repeat": "two consecutive PASS runs before scope-text refresh, plus one PASS run on the final artifact"
     },
     "tui_keyboard_modes": {
       "artifact": "docs/ux/keyboard-mode-proof-2027-01-02.json",
-      "artifact_sha256": "bd61e45f40fbb6459c8dde8cbb380f9d1b0392a80c2d388266ea3cc268365d82",
+      "artifact_sha256": "20b296be6df24d392140cba24a81803e1ec92cba554eac81e1e5b68b1dd43a1e",
+      "bottom_cursor_down_exact": true,
+      "close_group_exact": true,
       "comparisons": 4,
       "passed": 4
+    },
+    "visual_parity_widths": {
+      "100x30": {
+        "artifact": "docs/visual-parity/visual-parity-100x30.json",
+        "artifact_sha256": "64b732c6b1e9b3a3c5fe93318f24b9883a63c0a6112f6b25278d2879413bd064",
+        "canonical_diff_cells": 0,
+        "canonical_diff_rows": 0,
+        "passed": true
+      },
+      "120x30": {
+        "artifact": "docs/visual-parity/visual-parity-120x30.json",
+        "artifact_sha256": "6053341cf919e2fe73423955baf5085e87b11e36a2e321e6e2560cbc01ce9de5",
+        "canonical_diff_cells": 0,
+        "canonical_diff_rows": 0,
+        "passed": true
+      },
+      "160x40": {
+        "artifact": "docs/visual-parity/visual-parity-160x40.json",
+        "artifact_sha256": "66f8f96a10db32e0ac33b9652bd80a67bcc37d919a828e0867d9130c2e0c1362",
+        "canonical_diff_cells": 0,
+        "canonical_diff_rows": 0,
+        "passed": true
+      },
+      "80x24": {
+        "artifact": "docs/visual-parity/visual-parity-80x24.json",
+        "artifact_sha256": "45660c2ee7c86feb0e784d380bec293348346ee3ae4d2d4b1648b6d68f9fee45",
+        "canonical_diff_cells": 0,
+        "canonical_diff_rows": 0,
+        "passed": true
+      }
     }
   },
   "source_loc": {
     "artifact": "docs/ux/source-loc-count-2027-01-02.json",
-    "artifact_sha256": "cd93edc5f296f839c9b5093cc9fff7b9298f63d96c9737f24cb657542f16e0b2",
+    "artifact_sha256": "7b69ac10693bb341e50e5668f5d9667b7b43693b22da54486ec22e2ba4867d18",
     "blood_first_party": {
       "files": 29,
       "lines": 56252
     },
     "blood_total": {
       "files": 81,
-      "lines": 84980
+      "lines": 85000
     },
     "blood_vendored_terminal_tui": {
       "files": 52,
-      "lines": 28728
+      "lines": 28748
     },
     "python_tests": {
       "files": 331,
-      "lines": 64682
+      "lines": 64712
     },
     "upstream_go_total": {
       "files": 1555,
@@ -87,5 +126,5 @@
   "suite": "exit-ordering-control-plane-milestone",
   "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
   "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9",
-  "verified_exact_exit_group": "both sides contain keyboard restoration CSI >4m CSI <1u, then CR plus relative cursor-down, then CSI ?1049l CSI ?25h CSI ?2004l CSI ?1002l CSI ?1003l CSI ?1006l, empty OSC2 title, OSC111, and final CSI c; Blood additionally has zero caret-notation terminal query reply echo in normal and home/control-title fixtures"
+  "verified_exact_exit_group": true
 }

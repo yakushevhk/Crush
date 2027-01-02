@@ -194,6 +194,9 @@ class BenchHandler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
                 return
             if not has_tools:
+                title_delay = getattr(type(self), 'title_delay', 0.0)
+                if title_delay:
+                    time.sleep(title_delay)
                 body = self.finish_payload("synthetic-title").encode()
                 self.send_response(200)
                 self.send_header("content-type", "text/event-stream")

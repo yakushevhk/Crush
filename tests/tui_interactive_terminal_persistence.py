@@ -68,6 +68,11 @@ def main():
     else:
         out=pathlib.Path(tempfile.mkdtemp(prefix='iterm-persist-proof-'));cleanup=True
     bp.BenchHandler.request_count=0
+    # Title generation is intentionally concurrent upstream. Delay only the
+    # synthetic title response so this SQL proof measures the deterministic
+    # post-turn additive-settlement ordering instead of randomly passing or
+    # failing on which writer wins the same-row race.
+    bp.BenchHandler.title_delay=.35
     server=ThreadingHTTPServer(('127.0.0.1',0),bp.BenchHandler)
     threading.Thread(target=server.serve_forever,daemon=True).start()
     root=pathlib.Path(tempfile.mkdtemp(prefix='iterm-persist-root-'))
@@ -90,11 +95,12 @@ def main():
         if up['requests']!=bl['requests']:
             errors.append(f'provider request count mismatch upstream={up["requests"]} blood={bl["requests"]}')
         else:results['provider_requests_each']=up['requests']
-        artifact={'suite':'tui_interactive_terminal_persistence','passed':not errors,'comparisons':comparisons,'errors':errors,'geometry_results':results,'upstream_sha':UPSTREAM_SHA,'upstream_binary':str(upstream),'upstream_binary_sha256':sha(upstream),'blood_binary':str(blood),'blood_binary_sha256':sha(blood),'width':80,'height':24,'scope':'Interactive terminal SQL persistence in an established chat session: natural !! completion, ctrl+q SIGKILL exit 137 completion, omission of !!! private terminal output, live transcript, and exact --session resume. SQL comparison excludes random ids/timestamps and canonicalizes same-second random-id row ordering, but compares message part JSON byte-exactly.','known_gaps':['agent-owned terminal tools and handover are not implemented','landing-hidden terminal rows are sessionless and are not persisted upstream or in Blood','terminal scrollback/mouse/paste breadth, resize reflow, and pixel parity remain open']}
+        artifact={'suite':'tui_interactive_terminal_persistence','passed':not errors,'comparisons':comparisons,'errors':errors,'geometry_results':results,'upstream_sha':UPSTREAM_SHA,'upstream_binary':str(upstream),'upstream_binary_sha256':sha(upstream),'blood_binary':str(blood),'blood_binary_sha256':sha(blood),'width':80,'height':24,'scope':'Interactive terminal SQL persistence in an established chat session: natural !! completion, ctrl+q SIGKILL exit 137 completion, omission of !!! private terminal output, live transcript, and exact --session resume. SQL comparison excludes random ids/timestamps and canonicalizes same-second random-id row ordering, but compares message part JSON byte-exactly; the mock title response is delayed so both sides deterministically exercise post-turn additive utility settlement rather than the upstream-concurrent writer race.','known_gaps':['agent-owned terminal tools and handover are not implemented','landing-hidden terminal rows are sessionless and are not persisted upstream or in Blood','terminal scrollback/mouse/paste breadth, resize reflow, and pixel parity remain open']}
         ARTIFACT.write_text(json.dumps(artifact,indent=2,sort_keys=True)+'\n')
         print(json.dumps({'passed':not errors,'comparisons':comparisons,'errors':errors,'artifact':str(ARTIFACT)}))
         return 0 if not errors else 1
     finally:
+        bp.BenchHandler.title_delay=0.0
         server.shutdown();shutil.rmtree(root,ignore_errors=True)
         if cleanup:shutil.rmtree(out,ignore_errors=True)
 if __name__=='__main__':raise SystemExit(main())

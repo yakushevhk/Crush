@@ -51,6 +51,12 @@ def side_result(raw, exited, project, title_display=None):
     e2 = raw.find(ENTER2)
     x1 = raw.find(EXIT1, e2 + len(ENTER2) if e2 >= 0 else 0)
     x2 = raw.find(EXIT2, x1 + len(EXIT1) if x1 >= 0 else 0)
+    close_group = b''
+    close_at = raw.rfind(EXIT1)
+    if close_at >= 0:
+        close_da = raw.find(b'\x1b[c', close_at)
+        if close_da >= 0:
+            close_group = raw[close_at:close_da + 3]
     title = b'\x1b]2;crush ' + (title_display or str(project)).encode() + b'\x07'
     title_at = raw.find(title)
     kitty_query = e2 + len(ENTER2) if e2 >= 0 else -1
@@ -100,6 +106,7 @@ def side_result(raw, exited, project, title_display=None):
         'dialog_all_motion_transition_exact': dialog_transition >= 0,
         'mode_menu_keyboard_flags_on': menu_flags_on >= 0,
         'mode_menu_keyboard_flags_off_after': menu_flags_off >= 0,
+        'close_group_hex': close_group.hex(),
     }
 
 def main():
@@ -154,6 +161,17 @@ def main():
             if not br[key]: errors.append(f'blood missing {key}')
             if not uhr[key]: errors.append(f'upstream home/control title missing {key}')
             if not bhr[key]: errors.append(f'blood home/control title missing {key}')
+        bottom_exact = ur['bottom_cursor_down'] == br['bottom_cursor_down'] and uhr['bottom_cursor_down'] == bhr['bottom_cursor_down']
+        bottom_home_exact = uhr['bottom_cursor_down'] == bhr['bottom_cursor_down']
+        close_group_exact = ur['close_group_hex'] == br['close_group_hex'] and uhr['close_group_hex'] == bhr['close_group_hex'] and bool(ur['close_group_hex']) and bool(br['close_group_hex'])
+        if ur['close_group_hex'] != br['close_group_hex']:
+            errors.append('close teardown byte group differs')
+        if uhr['close_group_hex'] != bhr['close_group_hex']:
+            errors.append('home/control close teardown byte group differs')
+        if ur['bottom_cursor_down'] != br['bottom_cursor_down']:
+            errors.append(f"bottom cursor travel upstream {ur['bottom_cursor_down']} != blood {br['bottom_cursor_down']}")
+        if uhr['bottom_cursor_down'] != bhr['bottom_cursor_down']:
+            errors.append(f"home/control bottom cursor travel upstream {uhr['bottom_cursor_down']} != blood {bhr['bottom_cursor_down']}")
         artifact = {
             'suite': 'tui_keyboard_modes',
             'passed': not errors,
@@ -164,9 +182,12 @@ def main():
             'upstream_binary_sha256': sha(upstream),
             'blood_binary': str(blood),
             'blood_binary_sha256': sha(blood),
+            'close_group_exact': close_group_exact,
+            'bottom_cursor_down_exact': bottom_exact,
+            'bottom_cursor_down_home_exact': bottom_home_exact,
             'results': {'upstream': ur, 'blood': br, 'upstream_home_control': uhr, 'blood_home_control': bhr},
-            'scope': 'Raw tmux pipe-pane proof that host startup reaches the same effective upstream keyboard/mouse/title lifecycle: modifyOtherKeys level 2 plus Kitty disambiguation immediately followed by the Kitty flags query, exact project window title before keyboard enablement including home contraction and control-character stripping, tab reset, initial cell-motion mouse mode, exact quit-dialog all-motion transition, exact mode-menu Kitty keyboard flag updates, and clean restoration as CSI >4m then CSI <1u on double-Ctrl-C exit. It also validates keyboard-restoration then bottom-cursor then alternate-screen teardown ordering, the final DA1 drain query after background restoration, and absence of terminal query reply echo on the Linux tmux fixture. This validates exact negotiation/restoration bytes, effective mouse/title ordering, and byte-exact control-plane startup through DEC2026/DEC2027/DA1/modifyOtherKeys/focus/XTVERSION/window-pixel/Kitty-capability prequeries, alternate-screen entry, input modes, cursor color/shape, background color, and OSC7501 idle status. Renderer frame diffing after the startup prefix is not byte-identical.',
-            'known_gaps': ['bottom-cursor travel distance still differs because renderer frame byte ordering differs (upstream 7 rows, Blood 3 rows in this fixture)', 'non-Linux final-query drain raw/no-flush handoff', 'upstream prequery/frame interleaving is scheduler-dependent even though the captured control-plane prefix can be byte-identical', 'capability-aware fallback outside the tmux fixture', 'renderer frame byte shape after CSI H', 'direct non-tmux terminal breadth'],
+            'scope': 'Raw tmux pipe-pane proof that host startup reaches the same effective upstream keyboard/mouse/title lifecycle: modifyOtherKeys level 2 plus Kitty disambiguation immediately followed by the Kitty flags query, exact project window title before keyboard enablement including home contraction and control-character stripping, tab reset, initial cell-motion mouse mode, exact quit-dialog all-motion transition, exact mode-menu Kitty keyboard flag updates, and clean restoration as CSI >4m then CSI <1u on double-Ctrl-C exit. It also validates keyboard-restoration then bottom-cursor then alternate-screen teardown ordering, the final DA1 drain query after background restoration, the exact close teardown byte group, and absence of terminal query reply echo on the Linux tmux fixture. This validates exact negotiation/restoration bytes, effective mouse/title ordering, and byte-exact control-plane startup through DEC2026/DEC2027/DA1/modifyOtherKeys/focus/XTVERSION/window-pixel/Kitty-capability prequeries, alternate-screen entry, input modes, cursor color/shape, background color, and OSC7501 idle status. Renderer frame diffing after the startup prefix is not byte-identical.',
+            'known_gaps': ['non-Linux final-query drain raw/no-flush handoff', 'upstream prequery/frame interleaving is scheduler-dependent even though the captured control-plane prefix can be byte-identical', 'capability-aware fallback outside the tmux fixture', 'renderer frame byte shape after CSI H', 'direct non-tmux terminal breadth'],
         }
         ARTIFACT.write_text(json.dumps(artifact, indent=2, sort_keys=True) + '\n')
         print(json.dumps({'passed': not errors, 'comparisons': 4, 'errors': errors, 'artifact': str(ARTIFACT)}))

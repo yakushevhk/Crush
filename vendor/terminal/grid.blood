@@ -309,10 +309,23 @@ pub fn resize(mut g: Grid, cols: u64, rows: u64) {
     compact_pool(mut g)
 }
 
-/// Whether row `row` of `next` differs from `front`: one hoisted slice length check, then sixteen
-/// cells at a time folded into `acc = acc | (fa[i] ^ na[i]) | (fb[i] ^ nb[i])` (no bounds or
-/// overflow checks, so LLVM unrolls it), stopping at the first block that differs. A changed row
-/// is usually decided in its first block; an unchanged one is read once.
+/// Cells equal for damage purposes. Exact lanes always compare equal; two plain
+/// blanks on the same background also compare equal because foreground,
+/// bold/dim/italic, blink, and concealed state do not change the visible or
+/// erasable cell. Visible blank attributes and hyperlinks still compare exactly.
+priv fn tg_cell_damage_equal(fa: u64, fb: u64, na: u64, nb: u64) -> bool {
+    (fa == na && fb == nb)
+        || (plain_blank(fa) && plain_blank(na) && unpack_bg_raw(fb) == unpack_bg_raw(nb))
+}
+
+/// Whether row `row` of `next` has damage-significant differences from `front`:
+/// one hoisted slice length check, then sixteen cells at a time folded into
+/// `acc = acc | (fa[i] ^ na[i]) | (fb[i] ^ nb[i])` (no bounds or overflow
+/// checks, so LLVM unrolls it). A block that differs exactly is rechecked cell
+/// by cell so invisible pen state on plain blanks does not repaint the row;
+/// glyph, background, visible blank attributes, hyperlinks, and width still
+/// compare exactly. A changed row is usually decided in its first block; an
+/// unchanged one is read once.
 pub fn row_differs(g: Grid, row: u64) -> bool {
     let cols: u64 = g.cols
     if row >= g.rows || cols == 0 {
@@ -336,7 +349,14 @@ pub fn row_differs(g: Grid, row: u64) -> bool {
                         acc = acc | (fa[i] ^ na[i]) | (fb[i] ^ nb[i])
                     }
                     if acc != 0 {
-                        break true
+                        let visual_diff = false
+                        for i in c..end {
+                            if !tg_cell_damage_equal(fa[i], fb[i], na[i], nb[i]) {
+                                visual_diff = true
+                                break
+                            }
+                        }
+                        if visual_diff { break true }
                     }
                     continue(end)
                 }
