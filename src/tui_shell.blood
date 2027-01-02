@@ -719,7 +719,7 @@ priv fn tui_initialize_input_mode_restore(mut state: TuiShellState) -> bool need
     let title = state.window_title.clone()
     let _host_title_written = write_terminal_control("\u{1b}]2;${title}\u{7}")
     let off = "\u{1b}[>4m\u{1b}[<1u"
-    if std.os.term_exit_step_for(1i32, 1i32, b"", off) == 0i32 {
+    if std.os.term_exit_set_prop_for(1i32, 4i32, 1i32, b"", off) == 0i32 {
         let _input_modes_written = write_terminal_control(tui_input_mode_enter_sequence())
         let _cursor_color_written = write_terminal_control("\u{1b}]12;#ff60ff\u{7}")
         if state.terminal_bg_enabled && !state.transparent {
@@ -21116,7 +21116,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         std.Malformed { .. } => provider = "invalid-config",
         std.json.Bad { .. } => provider = "invalid-config",
     }
-    let run_config = tui.RunConfig { title: "", mouse: initial_mouse_enabled, kitty: false, probes: false }
+    let run_config = tui.RunConfig { title: "", mouse: initial_mouse_enabled, kitty: false, probes: false, close_input_restore: "\u{1b}[>4m\u{1b}[<1u" }
     let caps = terminal.caps_from_env()
     // Upstream writes shell-output OSC 8 hyperlinks into the rendered item
     // unconditionally; terminal multiplexers do not gate that application

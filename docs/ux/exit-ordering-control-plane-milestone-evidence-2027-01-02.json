@@ -1,56 +1,91 @@
 {
-  "blood_binary": "/tmp/crush-blood-exit6",
-  "blood_binary_sha256": "887e363e1a0f4c1a44ebf9a5753d4d5c530a73d75edada14b749a40296a4aa82",
+  "blood_binary": "/tmp/crush-blood-da2",
+  "blood_binary_sha256": "eaf0d5617e2674b378a246c1d4d73a4ad919653c370ff86fa544ce933e6960a1",
   "date": "2027-01-02",
   "implementation": [
-    "startup capability prequeries moved behind raw-mode entry so terminal replies cannot echo through a still-cooked tty",
-    "one grouped vendored-host inverse teardown now preserves upstream ordering: leave alternate screen and show cursor, reset bracketed paste, reset cell/all-motion/SGR mouse, clear window title, then reset application background",
-    "application background entry no longer registers a separate inverse step, avoiding reverse-order teardown caused by prepended cleanup snapshots",
-    "the final DA1 drain query is deliberately omitted until runtime support can drain its reply before cooked-mode restoration; this avoids leaking echoed control bytes into the shell"
+    "application keyboard restoration is registered in the runtime replaceable fullscreen close-step slot and the renderer replaces it at graceful shutdown with keyboard restoration plus the dynamically computed bottom-cursor movement, preserving upstream ordering inside the contiguous teardown stream",
+    "fullscreen host teardown now ends with the upstream final DA1 query after alternate-screen/cursor/paste/mouse/title/background restoration",
+    "Linux shutdown re-enters raw mode without flushing input immediately after cooked restoration, drains the DA1 reply with the bounded 500 ms host drain, then restores the exact cooked mode so the reply is not echoed into the shell",
+    "the tmux proof now explicitly validates keyboard-restore then bottom-cursor then alternate-screen ordering and final DA1-after-background ordering in both normal and home/control-title fixtures"
   ],
   "limitations": [
-    "final DA1 drain query is absent, so exact upstream close-byte parity remains incomplete even though the visible shell no longer receives echoed reply bytes",
-    "cursor movement to the bottom of the screen before alternate-screen exit is still missing; upstream measured CR + CSI 7B in the 80x24 fixture",
+    "bottom-cursor travel distance is not yet byte-identical (upstream 7 rows versus Blood 3 rows in this 80x24 quit-dialog fixture) because renderer frame byte ordering/dirty-row emission still differs",
+    "the Linux drain handoff re-enters raw mode immediately after cooked restoration; two repeated paired runs observed no echo, but a very small theoretical terminal-reply race remains and non-Linux platforms retain the explicit drain gap",
+    "the replaceable close-step slot is shared with inline-reservation teardown and is therefore valid only for fullscreen hosts; this is an implementation constraint documented in the host API",
     "renderer frame bytes after CSI H are not byte-identical",
     "upstream prequery/frame interleaving is scheduler-dependent; byte-exact startup-prefix captures are valid captured interleavings, not a deterministic upstream ordering guarantee",
     "capability-aware fallback and direct non-tmux terminal breadth remain open",
-    "terminal clipboard integration and pixel parity remain open"
+    "terminal clipboard integration, Ctrl+T/agent-owned terminals, byte-identical OSC8 renderer emission, and pixel parity remain open"
   ],
+  "measured_close_sequence": {
+    "blood": "CSI >4m CSI <1u CR CSI 3B CSI ?1049l CSI ?25h CSI ?2004l CSI ?1002l CSI ?1003l CSI ?1006l OSC2-empty OSC111 CSI c",
+    "bottom_cursor_down_blood": 3,
+    "bottom_cursor_down_upstream": 7,
+    "final_da_after_background_pass_both": true,
+    "keyboard_bottom_alt_order_pass_both": true,
+    "query_reply_echo_observed_both": false,
+    "repeat": "two consecutive paired 4/4 keyboard proof runs passed on the exact Blood binary; the second refreshed the committed raw captures",
+    "upstream": "CSI >4m CSI <1u CR CSI 7B CSI ?1049l CSI ?25h CSI ?2004l CSI ?1002l CSI ?1003l CSI ?1006l OSC2-empty OSC111 CSI c"
+  },
   "native_gates": {
     "blood_check": "PASS",
-    "blood_lint": "exit 1 on accumulated advisory/warning output only",
-    "blood_test": "283/283 passed (62 executed, 221 cached)",
+    "blood_lint": "0 findings",
+    "blood_test": "284/284 passed (62 executed, 222 cached)",
     "git_diff_check": "PASS"
   },
   "passed": true,
   "proofs": {
     "tui_interactive_terminal": {
       "artifact": "docs/ux/interactive-terminal-proof-2027-01-02.json",
-      "artifact_sha256": "2317da7d9d0303e6509d0c1a8ce5145f035b8cd0775f38cc2c9d6ebbc70144e7",
+      "artifact_sha256": "c1b5bfc563ae3640d1e736da7dc8a29ecda837e4106d1fbd1feab22c46b67625",
       "comparisons": 46,
       "passed": 46
     },
     "tui_interactive_terminal_cursor": {
       "artifact": "docs/ux/interactive-terminal-cursor-proof-2027-01-02.json",
-      "artifact_sha256": "ed57dd10269e314cb6e7bd05915e47537d5bc4a65a675341a3c48d688b157e49",
+      "artifact_sha256": "29a956251afbd136d9b8d1476582bc51034c8ad48de01ba3043051872be0f1f1",
       "comparisons": 2,
       "passed": 2
     },
     "tui_interactive_terminal_persistence": {
       "artifact": "docs/ux/interactive-terminal-persistence-proof-2027-01-02.json",
-      "artifact_sha256": "6d3f1bae709d88c35a05a8b7b7e1a04b9dd575a4adff9baa071298d038f4437f",
+      "artifact_sha256": "6e4afb07f347202bdc1c93eafea13e43806503dfdcec58547a206b8ddaba667d",
       "comparisons": 2,
       "passed": 2
     },
     "tui_keyboard_modes": {
       "artifact": "docs/ux/keyboard-mode-proof-2027-01-02.json",
-      "artifact_sha256": "e72e2e5fa66074a660ec3d6db70d447f09558effe603f8dc078ef82e2f7fe02e",
+      "artifact_sha256": "bd61e45f40fbb6459c8dde8cbb380f9d1b0392a80c2d388266ea3cc268365d82",
       "comparisons": 4,
       "passed": 4
+    }
+  },
+  "source_loc": {
+    "artifact": "docs/ux/source-loc-count-2027-01-02.json",
+    "artifact_sha256": "cd93edc5f296f839c9b5093cc9fff7b9298f63d96c9737f24cb657542f16e0b2",
+    "blood_first_party": {
+      "files": 29,
+      "lines": 56252
+    },
+    "blood_total": {
+      "files": 81,
+      "lines": 84980
+    },
+    "blood_vendored_terminal_tui": {
+      "files": 52,
+      "lines": 28728
+    },
+    "python_tests": {
+      "files": 331,
+      "lines": 64682
+    },
+    "upstream_go_total": {
+      "files": 1555,
+      "lines": 337704
     }
   },
   "suite": "exit-ordering-control-plane-milestone",
   "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
   "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9",
-  "verified_exact_exit_group": "both sides contain the contiguous teardown group CSI ?1049l, CSI ?25h, CSI ?2004l, CSI ?1002l, CSI ?1003l, CSI ?1006l, empty OSC2 title, OSC111 after keyboard restoration; Blood additionally has zero caret-notation terminal query reply echo"
+  "verified_exact_exit_group": "both sides contain keyboard restoration CSI >4m CSI <1u, then CR plus relative cursor-down, then CSI ?1049l CSI ?25h CSI ?2004l CSI ?1002l CSI ?1003l CSI ?1006l, empty OSC2 title, OSC111, and final CSI c; Blood additionally has zero caret-notation terminal query reply echo in normal and home/control-title fixtures"
 }

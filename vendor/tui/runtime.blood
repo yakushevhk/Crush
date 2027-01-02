@@ -21,6 +21,9 @@ pub struct RunConfig {
     tick_ms: u64 = 0u64,
     title: str = "",
     init_cap: u64 = 256u64,
+    /// Application-owned keyboard/input restoration bytes prepended to the
+    /// dynamic bottom-cursor close step (empty for ordinary library users).
+    close_input_restore: str = "",
 }
 
 /// Retained TUI runtime: one `View`, layout, focus, terminal grid, encoder, input stream and
@@ -48,6 +51,7 @@ pub struct Runtime<Msg> {
     title: str,
     progress: terminal.ProgressState,
     cursor_shape: terminal.CursorShape,
+    close_input_restore: str = "",
     meta_dirty: u8,
     frame_count: u64,
     hover_chain: Vec<Id>,
@@ -145,6 +149,7 @@ pub fn Runtime.new<Msg>(cols: u16, rows: u16, mode: ui.tokens.Theme, caps: termi
         title: config.title.clone(),
         progress: terminal.ProgressState.Hidden,
         cursor_shape: terminal.CursorShape.Default,
+        close_input_restore: config.close_input_restore.clone(),
         meta_dirty: if has_title { META_TITLE } else { 0u8 },
         frame_count: 0,
         hover_chain: Vec.with_capacity<Id>(16),

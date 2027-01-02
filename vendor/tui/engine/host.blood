@@ -403,6 +403,41 @@ priv fn encode_frame<Msg>(mut rt: Runtime<Msg>) -> u64 {
     n
 }
 
+/// Writes the upstream renderer's shutdown move to the bottom-left screen cell.
+/// Bubble Tea emits this after keyboard restoration and before the host leaves
+/// the alternate screen. The shortest-sequence choice relevant to that target
+/// is carriage return plus relative cursor-down when the column is nonzero;
+/// with an unknown physical position it falls back to absolute CUP.
+priv fn write_close_bottom_cursor<Msg>(mut rt: Runtime<Msg>, mut h: terminal.Host) -> bool needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    if rt.inline_rows > 0u16 || !h.is_tty() { return true }
+    let ws = h.size()
+    if ws.ws_row == 0u16 { return true }
+    let target = ws.ws_row.to_u64() - 1u64
+    let out = std.bytes.Bytes.with_capacity(16u64)
+    if !rt.enc.pos_known {
+        out.push_str("\u{1b}[")
+        out.push_u64(target + 1u64)
+        out.push_str(";1H")
+    } else {
+        let current_row = if rt.enc.row > target { target } else { rt.enc.row }
+        let down = target - current_row
+        if rt.enc.col != 0u64 { out.push_byte(13u8) }
+        if down > 0u64 {
+            out.push_str("\u{1b}[")
+            out.push_u64(down)
+            out.push_byte(66u8)
+        }
+    }
+    if rt.close_input_restore.is_empty() {
+        if out.len() == 0u64 { return true }
+        return h.write(out.view_of())
+    }
+    let inverse = std.bytes.Bytes.with_capacity(rt.close_input_restore.len() + out.len())
+    inverse.push_str(rt.close_input_restore)
+    inverse.push_bytes(out.view_of())
+    h.replace_fullscreen_close_step(inverse.view_of())
+}
+
 priv fn clear_host_progress<Msg>(mut rt: Runtime<Msg>, mut h: terminal.Host) needs { terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
     if rt.host_progress_active {
         if h.is_tty() {

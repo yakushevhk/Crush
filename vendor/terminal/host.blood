@@ -519,7 +519,7 @@ priv fn host_enter_modes(mut h: Host) needs { HostSys, std.os.Libc, std.os.ExitC
         off.push_str("\u{1b}[?1002l\u{1b}[?1003l\u{1b}[?1006l")
     }
     if h.opts.inline == 0 {
-        off.push_str("\u{1b}]2;\u{7}\u{1b}]111\u{7}")
+        off.push_str("\u{1b}]2;\u{7}\u{1b}]111\u{7}\u{1b}[c")
     }
     host_step(mut h, on.view_of(), off.view_of())?
 }
@@ -701,6 +701,78 @@ priv fn host_drain_query_replies(mut h: Host) needs { HostSys, std.os.Libc, std.
     }
 }
 
+// Linux termios requests/bitmasks used for the final query-drain handoff.
+// `std.sys.Tty.raw_mode` uses TCSETSF and would flush the very reply being
+// drained, so shutdown needs this TCSETS (non-flushing) form.
+priv const HOST_LINUX_TCGETS: u64 = 0x5401u64
+priv const HOST_LINUX_TCSETS: u64 = 0x5402u64
+priv const HOST_LINUX_TERMIOS_IFLAG: u64 = 0u64
+priv const HOST_LINUX_TERMIOS_OFLAG: u64 = 4u64
+priv const HOST_LINUX_TERMIOS_CFLAG: u64 = 8u64
+priv const HOST_LINUX_TERMIOS_LFLAG: u64 = 12u64
+priv const HOST_LINUX_TERMIOS_CC: u64 = 17u64
+priv const HOST_LINUX_VTIME: u64 = 5u64
+priv const HOST_LINUX_VMIN: u64 = 6u64
+priv const HOST_LINUX_RAW_IFLAG_CLEAR: u32 = 0x0001u32 | 0x0002u32 | 0x0008u32
+    | 0x0020u32 | 0x0040u32 | 0x0080u32 | 0x0100u32 | 0x0400u32
+priv const HOST_LINUX_RAW_LFLAG_CLEAR: u32 = 0x0008u32 | 0x0040u32 | 0x0002u32
+    | 0x0001u32 | 0x8000u32
+
+priv fn host_linux_ioctl(fd: i32, req: u64, mut value: std.os.SockValue) -> bool needs { std.os.Libc } {
+    try {
+        let _ = std.os.Libc.ioctl(fd, req, mut value)?
+        true
+    } catch {
+        std.os.Errno { .. } => false,
+    }
+}
+
+priv fn host_linux_get_mode(fd: i32) -> Option<std.os.SockValue> needs { std.os.Libc } {
+    if !(std.os.target() is .Linux) { return .None }
+    let mode = std.os.SockValue { bytes: [0u8; 128] }
+    if host_linux_ioctl(fd, HOST_LINUX_TCGETS, mut mode) { .Some(mode) } else { .None }
+}
+
+priv fn host_linux_set_mode(fd: i32, mut mode: std.os.SockValue) -> bool needs { std.os.Libc } {
+    std.os.target() is .Linux && host_linux_ioctl(fd, HOST_LINUX_TCSETS, mut mode)
+}
+
+priv fn host_linux_raw_no_flush(fd: i32) -> bool needs { std.os.Libc } {
+    if !(std.os.target() is .Linux) { return false }
+    if host_linux_get_mode(fd) is .Some(saved) {
+        let raw = saved
+        let iflag = std.os.SockValue.load_u32_le(raw, HOST_LINUX_TERMIOS_IFLAG)
+        let oflag = std.os.SockValue.load_u32_le(raw, HOST_LINUX_TERMIOS_OFLAG)
+        let cflag = std.os.SockValue.load_u32_le(raw, HOST_LINUX_TERMIOS_CFLAG)
+        let lflag = std.os.SockValue.load_u32_le(raw, HOST_LINUX_TERMIOS_LFLAG)
+        std.os.SockValue.put_u32_le(mut raw, HOST_LINUX_TERMIOS_IFLAG, iflag & ~HOST_LINUX_RAW_IFLAG_CLEAR)
+        std.os.SockValue.put_u32_le(mut raw, HOST_LINUX_TERMIOS_OFLAG, oflag & ~0x0001u32)
+        std.os.SockValue.put_u32_le(mut raw, HOST_LINUX_TERMIOS_CFLAG, (cflag & ~(0x0030u32 | 0x0100u32)) | 0x0030u32)
+        std.os.SockValue.put_u32_le(mut raw, HOST_LINUX_TERMIOS_LFLAG, lflag & ~HOST_LINUX_RAW_LFLAG_CLEAR)
+        raw.bytes[HOST_LINUX_TERMIOS_CC + HOST_LINUX_VMIN] = 1u8
+        raw.bytes[HOST_LINUX_TERMIOS_CC + HOST_LINUX_VTIME] = 0u8
+        return host_linux_set_mode(fd, mut raw)
+    }
+    false
+}
+
+/// Drains the final DA1 reply without letting the terminal's line discipline
+/// echo it into the shell. POSIX cooked restoration has already happened in
+/// `term_exit_finish_for`, so Linux immediately re-enters raw mode without
+/// flushing input, drains with the bounded helper, then restores the exact
+/// cooked mode. Non-Linux platforms keep the prior explicit drain gap rather
+/// than flushing input through the portable `std.sys.Tty.raw_mode` API.
+priv fn host_drain_final_query_after_cooked(mut h: Host) needs { HostSys, std.os.Libc, std.os.ExitCleanup } {
+    if !(std.os.target() is .Linux) || h.opts.inline != 0u16 { return }
+    if host_linux_get_mode(h.in_fd) is .Some(saved_cooked) {
+        if host_linux_raw_no_flush(h.in_fd) {
+            host_drain_query_replies(mut h)
+            let cooked = saved_cooked
+            let _ = host_linux_set_mode(h.in_fd, mut cooked)
+        }
+    }
+}
+
 /// Normalizes a status/errno value to a non-negative errno (`0` = ok, `> 0` = errno).
 priv fn host_norm_errno(code: i32) -> i32 {
     if code < 0i32 {
@@ -820,7 +892,10 @@ priv fn host_stop(mut h: Host, status: i32) needs { HostSys, std.os.Libc, std.os
         } else if std.os.target_os() < 2u8 {
             let allow_raw: i32 = if h.entered { 1i32 } else { 0i32 };
             let restored = std.os.term_exit_finish_for(h.out_fd, allow_raw)
-            if h.entered { let _ = std.os.term_leave(h.in_fd) }
+            if h.entered {
+                host_drain_final_query_after_cooked(mut h)
+                let _ = std.os.term_leave(h.in_fd)
+            }
             restored
         } else {
             0
@@ -1461,6 +1536,19 @@ priv fn host_set_cursor_attr(mut h: Host, prop_id: i32, on: [u8], off: [u8], alr
         return (false, already_set)
     }
     (false, already_set)
+}
+
+/// Replaces the scoped fullscreen close-step inverse without writing output.
+/// This currently shares the runtime's inline-reservation replacement slot, so
+/// it is only valid for alternate-screen hosts; inline hosts keep that slot for
+/// their reserved-region teardown. The caller is responsible for registering
+/// the initial inverse with the same scoped property before input modes begin.
+pub fn Host.replace_fullscreen_close_step(mut h: Host, off: [u8]) -> bool needs { HostSys, std.os.Libc, std.os.ExitCleanup } {
+    if !h.active || h.opts.inline != 0u16 { return false }
+    if std.os.target_os() == 2u8 { return false }
+    let allow_raw: i32 = if h.entered { 1i32 } else { 0i32 }
+    let rc: i32 = std.os.term_exit_set_prop_for(h.out_fd, CLEANUP_PROP_INLINE, allow_raw, b"", off)
+    if rc == 0i32 { true } else { host_note_step_err(mut h, rc); false }
 }
 
 /// Sets DECSCUSR cursor shape on `h`, registering `CSI 0 SP q` restoration once and updating the `SIGCONT` replay slot.
