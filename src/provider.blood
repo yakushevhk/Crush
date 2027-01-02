@@ -1976,6 +1976,13 @@ priv fn consume_sse_incremental(move body: http.BodyHandle, protocol: str, emit_
         if chunk.done { eof = true }
     }
     http.Client.close_body_quiet(move body)
+    if provider_cancel_requested(cancel_file) {
+        let partial_content = ""
+        if latest is .Some(response) && response.choices.len() > 0u64 && response.choices[0].message.content is .Some(text) {
+            partial_content = text.clone()
+        }
+        fail ProviderError { message: "cancelled", status: 0, partial_content }
+    }
     if saw_event && latest is .Some(response) {
         let incomplete = protocol == "anthropic" && (!saw_message_stop || !saw_stop_reason)
         return (response, true, incomplete)
@@ -2609,6 +2616,9 @@ pub fn complete_openai_streaming_live(selection: Selection, move request: ChatRe
         if chunk.done { eof = true }
     }
     http.Client.close_body_quiet(move body)
+    if provider_cancel_requested(cancel_file) {
+        fail ProviderError { message: "cancelled", status: 0, partial_content: content.clone() }
+    }
 
     if !saw_event {
         let text = try { std.bytes.to_str(raw.view_of())? } catch {

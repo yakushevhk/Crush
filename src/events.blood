@@ -24,6 +24,7 @@ pub enum AgentEvent {
     ToolEnd { id: str, name: str, content: str, is_error: bool, metadata_json: str, started_unix_ms: i64, finished_unix_ms: i64 },
     JobReport { shell_id: str, label: str, output: str, failed: bool },
     SessionStarted { session_id: str },
+    SessionUpdated { session_id: str, title: str, prompt_tokens: u64, completion_tokens: u64, cost: f64 },
     QueuedPromptFolded { queue_id: str, prompt: str, attachment_names: str },
     NestedToolStart { parent_id: str, id: str, name: str, arguments_json: str },
     NestedToolExecutionStart { parent_id: str, id: str, started_unix_ms: i64 },
@@ -110,6 +111,33 @@ pub fn pending_preview_snapshot(previews: view std.sync.Shared<std.sync.Mutex<Ve
     })
 }
 
+
+/// One asynchronous session-title job owned by the process-level title
+/// supervisor rather than by the coding turn. Upstream's title tracker lives
+/// on the session agent and is not joined by Run.
+pub struct TitleJob {
+    pub small_selection: provider.Selection,
+    pub large_selection: provider.Selection,
+    pub prompt: str = "",
+    pub store: session.Store,
+    pub session_id: str = "",
+    pub events: Option<std.sync.Sink<AgentEvent>> = .None,
+    pub cost_bits: std.sync.Shared<std.sync.Atomic<u64>>,
+    pub cancel_file: str = "",
+}
+
+
+/// Consume an unsent title job endpoint ownership record. This is used only
+/// when teardown drains the supervisor queue after workers have stopped.
+pub fn TitleJob.release(move job: TitleJob) {
+    let TitleJob { events, cost_bits, .. } = move job
+    match move events {
+        .Some(sink) => std.sync.Sink.release<agent_events.AgentEvent>(move sink),
+        .None => {},
+    }
+    std.sync.Shared.release_atomic<u64>(move cost_bits)
+}
+
 /// Linear runtime bridges owned by one in-process agent turn. The fullscreen
 /// shell keeps its own sender/receiver handles; these moved handles are the
 /// agent-side endpoints and are released exactly once when the turn ends.
@@ -122,6 +150,8 @@ pub struct AgentBridge {
     pub permission_turn_lock: Option<std.sync.Shared<std.sync.Mutex<Vec<str>>>> = .None,
     pub pending_previews: Option<std.sync.Shared<std.sync.Mutex<Vec<PendingPreviewRegistration>>>> = .None,
     pub utility_cost_bits: Option<std.sync.Shared<std.sync.Atomic<u64>>> = .None,
+    pub title_jobs: Option<std.sync.Sink<TitleJob>> = .None,
+    pub title_cancel_file: str = "",
 }
 
 
@@ -138,13 +168,15 @@ pub fn AgentBridge.share(bridge: view AgentBridge) -> AgentBridge {
         permission_turn_lock: if bridge.permission_turn_lock is .Some(lock) { .Some(lock.share()) } else { .None },
         pending_previews: if bridge.pending_previews is .Some(previews) { .Some(previews.share()) } else { .None },
         utility_cost_bits: if bridge.utility_cost_bits is .Some(cost_bits) { .Some(cost_bits.share()) } else { .None },
+        title_jobs: if bridge.title_jobs is .Some(sink) { .Some(sink.share()) } else { .None },
+        title_cancel_file: bridge.title_cancel_file.clone(),
     }
 }
 
 /// Consume the agent-side bridge endpoints without closing the UI-side
 /// channel handles they were shared from.
 pub fn AgentBridge.release(move bridge: AgentBridge) {
-    let AgentBridge { events, permission_decisions, websearch_throttle, queued_user_prompts, permission_turn_lock, pending_previews, utility_cost_bits, .. } = move bridge
+    let AgentBridge { events, permission_decisions, websearch_throttle, queued_user_prompts, permission_turn_lock, pending_previews, utility_cost_bits, title_jobs, .. } = move bridge
     match move events {
         .Some(sink) => std.sync.Sink.release<agent_events.AgentEvent>(move sink),
         .None => {},
@@ -171,6 +203,10 @@ pub fn AgentBridge.release(move bridge: AgentBridge) {
     }
     match move utility_cost_bits {
         .Some(cost_bits) => std.sync.Shared.release_atomic<u64>(move cost_bits),
+        .None => {},
+    }
+    match move title_jobs {
+        .Some(sink) => std.sync.Sink.release<agent_events.TitleJob>(move sink),
         .None => {},
     }
 }

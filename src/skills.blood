@@ -122,6 +122,44 @@ priv fn xml_escape(text: str) -> str {
     out
 }
 
+/// Discover active global, project, and configured-path skills with upstream
+/// replacement precedence, then remove disabled names.
+pub fn discover_active(root: str, project_paths: Vec<str>, global_paths: Vec<str>, disabled: Vec<str>) -> Vec<Skill> needs { std.sys.Env, std.sys.Fs } {
+    let all: Vec<Skill> = []
+    for skill in discover_global(global_paths) { all.push(skill.clone()) }
+    for skill in discover_project(root) {
+        let replaced: bool = for i in 0..all.len() {
+            if all[i].name == skill.name {
+                all[i] = skill.clone()
+                break true
+            }
+        } else { false }
+        if !replaced { all.push(skill.clone()) }
+    }
+    for path in project_paths {
+        let extra: Vec<Skill> = []
+        let scan = if path.starts_with("/") { path.clone() } else { std.path.join(root, path) }
+        scan_root(scan, mut extra)
+        for skill in extra {
+            let replaced_extra: bool = for i in 0..all.len() {
+                if all[i].name == skill.name {
+                    all[i] = skill.clone()
+                    break true
+                }
+            } else { false }
+            if !replaced_extra { all.push(skill.clone()) }
+        }
+    }
+    let active: Vec<Skill> = []
+    for skill in all {
+        let seen: bool = for existing in active {
+            if existing.name == skill.name { break true }
+        } else { false }
+        if !disabled.contains(skill.name) && !seen { active.push(skill.clone()) }
+    }
+    active
+}
+
 /// upstream-compatible available_skills XML for active model-invocable skills.
 pub fn prompt_xml(skills: Vec<Skill>, disabled: Vec<str>) -> str {
     let out = ""

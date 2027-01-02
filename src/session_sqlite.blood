@@ -238,6 +238,12 @@ pub fn sql_message_to_legacy(session_id: str, row: SqlMessageRead) -> Message fa
     let turn_end = false
     let finish_reason_override = ""
     let hidden = false
+    let binary_items_json = ""
+    let attachment_names_json = ""
+    let binary_count = 0u64
+    let shell_command = ""
+    let shell_output = ""
+    let shell_exit_code: u64 = 0
     for index in 0..root.len() {
         let part = root.at(index) ?? std.json.Value.Null
         let part_type = show_json_text(part, "type")
@@ -263,6 +269,32 @@ pub fn sql_message_to_legacy(session_id: str, row: SqlMessageRead) -> Message fa
             message.tool_is_error = show_json_bool_field(data, "is_error")
             message.tool_outcome = show_json_text(data, "outcome")
             message.tool_finished_unix_ms = show_json_u64(data, "finished_at_ms").to_i64()
+        } else if part_type == "binary" {
+            let path = show_json_text(data, "Path")
+            let mime_type = show_json_text(data, "MIMEType")
+            let data_base64 = show_json_text(data, "Data")
+            if !data_base64.is_empty() {
+                let file_name = sql_part_basename(path)
+                if binary_count > 0u64 {
+                    binary_items_json.push(",")
+                    attachment_names_json.push(",")
+                }
+                binary_items_json.push("{\"file_path\":")
+                binary_items_json.push(json_text_field(path))
+                binary_items_json.push(",\"file_name\":")
+                binary_items_json.push(json_text_field(file_name))
+                binary_items_json.push(",\"mime_type\":")
+                binary_items_json.push(json_text_field(mime_type))
+                binary_items_json.push(",\"data_base64\":")
+                binary_items_json.push(json_text_field(data_base64))
+                binary_items_json.push("}")
+                attachment_names_json.push(json_text_field(file_name))
+                binary_count += 1u64
+            }
+        } else if part_type == "shell_command" {
+            shell_command = show_json_text(data, "command")
+            shell_output = show_json_text(data, "output")
+            shell_exit_code = show_json_u64(data, "exit_code")
         } else if part_type == "finish" {
             let reason = show_json_text(data, "reason")
             if reason == "canceled" { cancelled = true }
@@ -286,8 +318,32 @@ pub fn sql_message_to_legacy(session_id: str, row: SqlMessageRead) -> Message fa
         message.metadata_json.push("}")
     } else if message.role == Role.Assistant && (tool_calls.len() > 0u64 || cancelled || turn_end || !finish_reason_override.is_empty()) {
         message.metadata_json = std.json.encode(AssistantPartsMetadata { tool_calls, tool_call_started_unix_ms, tool_call_finished, cancelled, turn_end, finish_reason: finish_reason_override.clone() })
-    } else if hidden {
-        message.metadata_json = r#"{"crush_hidden_user_message":true}"#
+    } else if !shell_command.is_empty() {
+        let metadata = "{\"crush_shell_command\":"
+        metadata.push(json_text_field(shell_command))
+        metadata.push(",\"crush_shell_output\":")
+        metadata.push(json_text_field(shell_output))
+        metadata.push(",\"crush_shell_exit_code\":")
+        metadata.push_u64(shell_exit_code)
+        metadata.push("}")
+        message.metadata_json = metadata
+    } else if hidden || binary_count > 0u64 {
+        let metadata = "{"
+        let metadata_parts = 0u64
+        if hidden {
+            metadata.push("\"crush_hidden_user_message\":true")
+            metadata_parts += 1u64
+        }
+        if binary_count > 0u64 {
+            if metadata_parts > 0u64 { metadata.push(",") }
+            metadata.push("\"crush_paste_attachments\":[")
+            metadata.push(attachment_names_json)
+            metadata.push("],\"crush_binary_attachments\":[")
+            metadata.push(binary_items_json)
+            metadata.push("]")
+        }
+        metadata.push("}")
+        message.metadata_json = metadata
     }
     if row.finished_at is .Some(finished) {
         message.finished_unix_ms = finished * 1000i64
@@ -855,6 +911,22 @@ priv fn text_part(text: str) -> str {
     part
 }
 
+priv fn binary_part(path: str, mime_type: str, data_base64: str) -> str {
+    let part = r##"{"type":"binary","data":{"Path":"##
+    part.push(json_text_field(path))
+    part.push(r##","MIMEType":"##)
+    part.push(json_text_field(mime_type))
+    part.push(r##","Data":"##)
+    part.push(json_text_field(data_base64))
+    part.push("}}")
+    part
+}
+
+priv fn sql_part_basename(path: str) -> str {
+    if (try path.rfind("/")) is .Ok(at) && at + 1u64 < path.len() { return path[at + 1u64..path.len()].clone() }
+    path.clone()
+}
+
 priv fn finish_part(reason: str, time: i64) -> str {
     if reason == "canceled" {
         return finish_part_message_details(reason, time, "User canceled request", "")
@@ -960,6 +1032,22 @@ priv fn upstream_parts_with_finish_inclusion(message: Message, finish_unix: i64,
         if include_finish { push_part(mut out, finish_part(reason, if finish_unix > 0 { finish_unix } else { unix_seconds(message.created_unix_ms) }), mut first) }
     } else {
         push_part(mut out, text_part(message.content), mut first)
+        // Upstream stores every user attachment as a typed binary content
+        // part beside the text part. Blood's transitional journal still
+        // carries those bytes in metadata_json; mirror them into the same
+        // SQL shape instead of letting restart/resume degrade to plain text.
+        if !message.metadata_json.is_empty() {
+            if (try std.json.Value.parse(message.metadata_json)) is .Ok(metadata) {
+                if (try metadata.get("crush_binary_attachments")) is .Ok(items) && items.is_array() {
+                    for index in 0u64..items.len() {
+                        let item = items.at(index) ?? std.json.Value.Null
+                        let data_base64 = show_json_text(item, "data_base64")
+                        if data_base64.is_empty() { continue }
+                        push_part(mut out, binary_part(show_json_text(item, "file_path"), show_json_text(item, "mime_type"), data_base64), mut first)
+                    }
+                }
+            }
+        }
         if include_finish { push_part(mut out, finish_part("stop", 0), mut first) }
     }
     out.push("]")
@@ -1215,6 +1303,24 @@ pub fn update_title_usage_sql(id: str, title: str, prompt_tokens: i64, completio
     let _ = sql"UPDATE sessions SET title = $title, prompt_tokens = prompt_tokens + $prompt_tokens, completion_tokens = completion_tokens + $completion_tokens, cost = cost + $cost, updated_at = strftime('%s', 'now') WHERE id = $id".exec()?
 }
 
+/// Atomically update only upstream SQL title/usage fields. Unlike the
+/// transitional store wrapper below, this intentionally does not touch the
+/// legacy JSONL metadata: asynchronous title generation runs concurrently
+/// with end-of-turn legacy reconciliation, and JSONL has no atomic update
+/// primitive. The end-of-turn path reapplies the same utility cost through
+/// the compatibility store after assistant-step rows supersede token counters.
+pub fn update_title_usage_sql_store(store: Store, id: str, title: str, prompt_tokens: u64, completion_tokens: u64, cost: f64) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            update_title_usage_sql(id, title, prompt_tokens.to_i64(), completion_tokens.to_i64(), cost)?
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+    true
+}
+
 /// Store-level wrapper for upstream title/usage mutation. SQL is authoritative;
 /// the legacy JSONL metadata is updated afterward only for transitional resume
 /// compatibility and never feeds values back into the SQL row.
@@ -1419,6 +1525,58 @@ pub fn update_assistant_tool_start_store(store: Store, message_id: str, tool_cal
                 }
             })?
             updated
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
+/// Create the upstream session row used by bang-mode shell execution. The
+/// initial title is upstream's placeholder; title generation replaces it
+/// asynchronously through the normal session-title mutation.
+pub fn create_upstream_shell_session_store(store: Store, id: str, title: str, created_unix_ms: i64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            let session_id = id.clone()
+            if get_upstream_session_sql(session_id)? is .None {
+                let created_at = unix_seconds(created_unix_ms)
+                let updated_at = created_at
+                let _ = sql"INSERT INTO sessions (id, title, message_count, prompt_tokens, completion_tokens, cost, updated_at, created_at) VALUES ($session_id, $title, 0, 0, 0, 0.0, $updated_at, $created_at)".exec()?
+            }
+        }
+    } catch {
+        e => fail sql_storage_error(path, e),
+    }
+}
+
+priv fn shell_command_parts(command: str, output: str, exit_code: u64) -> str {
+    let out = r##"[{"type":"shell_command","data":{"command":"##
+    out.push(json_text_field(command))
+    out.push(r##","output":"##)
+    out.push(json_text_field(output))
+    out.push(r##","exit_code":"##)
+    out.push_u64(exit_code)
+    out.push(r##"}},{"type":"finish","data":{"reason":"stop","time":0}}]"##)
+    out
+}
+
+/// Append one completed upstream shell-command user message. SQL triggers own
+/// the session message-count/updated-at settlement exactly as they do for
+/// upstream inserts.
+pub fn append_shell_command_message_store(store: Store, session_id: str, message_id: str, command: str, output: str, exit_code: u64, created_unix_ms: i64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    with_upstream_schema(store)?
+    let path = upstream_db_path(store)
+    try {
+        provide { sql.sqlite.Open(path, busy_ms: 30_000) } {
+            let id = message_id.clone()
+            let session = session_id.clone()
+            let parts = shell_command_parts(command, output, exit_code)
+            let created_at = unix_seconds(created_unix_ms)
+            let updated_at = created_at
+            let empty_model = ""
+            let _ = sql"INSERT INTO messages (id, session_id, role, parts, model, created_at, updated_at) VALUES ($id, $session, 'user', $parts, $empty_model, $created_at, $updated_at)".exec()?
         }
     } catch {
         e => fail sql_storage_error(path, e),

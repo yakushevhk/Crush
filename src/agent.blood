@@ -3187,13 +3187,104 @@ pub fn generate_session_title(small_selection: provider.Selection, large_selecti
     result
 }
 
+/// Upstream may replace empty/client placeholder titles, but never a title
+/// the user chose while generation was in flight. Blood's simple Unicode
+/// lowercase mapping covers upstream's ASCII built-in placeholders and the
+/// common single-scalar Unicode case path; full case folding remains a
+/// documented breadth gap.
+pub fn replaceable_session_title(title: str) -> bool {
+    let lowered = std.text.lower(title.trim())
+    lowered.is_empty() || lowered == "new session" || lowered == "non-interactive" || lowered == "untitled" || lowered == "untitled session"
+}
+
+/// Read the current SQL title using upstream's pre-write rename protection.
+/// A storage read failure is conservative: generation may proceed, but the
+/// final write will independently re-check before replacing the title.
+priv fn current_title_is_replaceable(store: session.Store, session_id: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let row: Option<session.SqlSession> = try { session.get_upstream_session_store(store, session_id)? } catch { std.sys.IoError { .. } => .None }
+    if row is .Some(current) { replaceable_session_title(current.title) } else { true }
+}
+
+priv fn current_session_row(store: session.Store, session_id: str) -> Option<session.SqlSession> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    try { session.get_upstream_session_store(store, session_id)? } catch { std.sys.IoError { .. } => .None }
+}
+
+priv fn current_session_title(store: session.Store, session_id: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let row: Option<session.SqlSession> = try { session.get_upstream_session_store(store, session_id)? } catch { std.sys.IoError { .. } => .None }
+    if row is .Some(current) { .Some(current.title.clone()) } else { .None }
+}
+
+/// Watch the process-level title cancellation file for one supervised title
+/// job. Normal completion also cancels the source so this watcher exits without
+/// waiting for process shutdown.
+priv fn supervised_title_cancel_watcher(cancel_file: str, move cancel: std.tasks.CancelSource) -> u8 needs { std.sys.Fs, std.sys.Clock } {
+    defer std.tasks.CancelSource.close(move cancel)
+    loop {
+        if cancel.is_cancelled() { break }
+        if !cancel_file.is_empty() {
+            let exists = try { std.sys.Fs.exists(cancel_file)? } catch { std.sys.IoError { .. } => false }
+            if exists {
+                cancel.cancel()
+                break
+            }
+        }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    0u8
+}
+
+/// Execute one title job in the process-level supervisor. Completion persists
+/// through the same upstream atomic SQL mutation used by the legacy inline
+/// path; cancellation is keyed to process shutdown, not to the end of the
+/// coding turn that happened to start generation.
+pub fn execute_title_job(move job: agent_events.TitleJob) -> u8 needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+    let cancel = std.tasks.CancelSource.new()
+    let job_cancel_file = job.cancel_file.clone()
+    let title_events = agent_events.AgentBridge { events: move job.events }
+    let result = scope {
+        let watcher = fork {
+            let watcher_cancel = cancel.share()
+            supervised_title_cancel_watcher(job_cancel_file.clone(), move watcher_cancel)
+        }
+        let generated = generate_session_title_cancellable(job.small_selection, job.large_selection, job.prompt, job.store, job.session_id, move title_events, cancel.share(), move job.cost_bits, true)
+        cancel.cancel()
+        let _joined_watcher = std.tasks.Task.join_ok<u8>(move watcher)
+        std.tasks.CancelSource.close(move cancel)
+        generated
+    }
+    let _ = result
+    0u8
+}
+
+/// Process-level upstream title tracker. Jobs are children of the application
+/// lifetime, so a coding turn can finish while a delayed/failing title request
+/// continues; closing the channel at shutdown after writing the process cancel
+/// file joins only already-cancelled work.
+priv fn title_supervisor_worker(jobs: std.sync.Channel<agent_events.TitleJob>) -> u8 needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+    loop {
+        let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+        let _executed = execute_title_job(move job)
+    }
+    0u8
+}
+
+pub fn title_supervisor(jobs: std.sync.Channel<agent_events.TitleJob>) -> u8 needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+    scope {
+        let worker1 = fork { title_supervisor_worker(jobs) }
+        let worker2 = fork { title_supervisor_worker(jobs) }
+        let _joined_title_worker1 = std.tasks.Task.join_ok<u8>(move worker1)
+        let _joined_title_worker2 = std.tasks.Task.join_ok<u8>(move worker2)
+    }
+    0u8
+}
+
 /// Run title generation in a child task scope that the caller can stop without
 /// cancelling the main coding turn. The watcher translates the standalone
 /// CancelSource into cancellation of only this nested scope; cancellation is
 /// idempotent and is also used to release the watcher after a fast successful
 /// generation, so both completion paths converge without a per-task cancel
 /// primitive.
-pub fn generate_session_title_cancellable(small_selection: provider.Selection, large_selection: provider.Selection, prompt: str, move cancel: std.tasks.CancelSource, move cost_bits: std.sync.Shared<std.sync.Atomic<u64>>, enabled: bool) -> GeneratedTitle needs { http.Client, std.sys.Clock, std.tasks.Tasks } {
+pub fn generate_session_title_cancellable(small_selection: provider.Selection, large_selection: provider.Selection, prompt: str, store: session.Store, session_id: str, move title_bridge: agent_events.AgentBridge, move cancel: std.tasks.CancelSource, move cost_bits: std.sync.Shared<std.sync.Atomic<u64>>, enabled: bool) -> GeneratedTitle needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
     scope {
         let title_scope_token = std.tasks.scope_token()
         let watcher = fork {
@@ -3203,11 +3294,43 @@ pub fn generate_session_title_cancellable(small_selection: provider.Selection, l
             title_scope_token.cancel()
             0u8
         }
-        let generated = if enabled {
+        let initially_replaceable = enabled && current_title_is_replaceable(store, session_id)
+        let generated = if enabled && initially_replaceable {
             generate_session_title(small_selection, large_selection, prompt)
         } else {
             GeneratedTitle {}
         }
+        if enabled && initially_replaceable {
+            let title_text = if generated.title.is_empty() { "Untitled Session" } else { generated.title.clone() }
+            // Upstream still saves the completed utility usage when the user
+            // renamed the session during generation; it merely substitutes
+            // the chosen title instead of overwriting it.
+            if current_session_title(store, session_id) is .Some(chosen) {
+                if !replaceable_session_title(chosen) { title_text = chosen.clone() }
+            }
+            let persisted = try {
+                session.update_title_usage_store(store, session_id, title_text.clone(), generated.prompt_tokens, generated.completion_tokens, generated.cost)?
+            } catch {
+                std.sys.IoError { .. } => false,
+            }
+            if persisted && title_bridge.events is .Some(sink) {
+                // Upstream publishes the reloaded session row, not merely the
+                // utility delta. When generation finishes after the final
+                // assistant step the sidebar therefore shows the additive
+                // post-turn counters (for example 105+12), while a mid-turn
+                // completion still shows the pre-supersession utility counters.
+                let event_prompt_tokens = generated.prompt_tokens
+                let event_completion_tokens = generated.completion_tokens
+                let event_cost = generated.cost
+                if current_session_row(store, session_id) is .Some(current) {
+                    event_prompt_tokens = current.prompt_tokens.to_u64()
+                    event_completion_tokens = current.completion_tokens.to_u64()
+                    event_cost = current.cost
+                }
+                let _ = std.sync.Sink.send<agent_events.AgentEvent>(sink, .SessionUpdated { session_id: session_id.clone(), title: title_text.clone(), prompt_tokens: event_prompt_tokens, completion_tokens: event_completion_tokens, cost: event_cost })
+            }
+        }
+        agent_events.AgentBridge.release(move title_bridge)
         cost_bits.with(|cell: std.sync.Atomic<u64>| -> () { cell.store(generated.cost.to_bits(), std.sync.Ordering.Release) })
         std.sync.Shared.release_atomic<u64>(move cost_bits)
         cancel.cancel()

@@ -1039,19 +1039,33 @@ priv fn run_cmd_with_empty_bridge(options: RunOptions) -> u8 needs { std.sys.Env
         std.sys.IoError { .. } => .None,
     }
     let signal_control = std.sync.Channel.new<bool>(1)
-    let bridge = agent_events.AgentBridge {}
+    let title_jobs = std.sync.Channel.new<agent_events.TitleJob>(16)
+    let title_job_sink = title_jobs.sink()
+    let bridge = agent_events.AgentBridge { title_jobs: .Some(title_job_sink.share()) }
     bridge.cancel_file = std.path.join(data_dir(options.custom_data_dir), "run-signal-cancel-${std.os.current_pid()}")
     let _removed_stale_cancel = try { std.sys.Fs.remove(bridge.cancel_file)?; true } catch { std.sys.IoError { .. } => false }
+    bridge.title_cancel_file = bridge.cancel_file.clone()
     let signal_cancel_file = bridge.cancel_file.clone()
     let signal_cleanup_file = bridge.cancel_file.clone()
     let result = scope {
         let root_token = std.tasks.scope_token()
         let signal_shutdown = fork { run_signal_cancel_watcher(signal_control, signal_cancel_file, root_token) }
+        let title_tracker = fork { agent.title_supervisor(title_jobs) }
         let run_result = run_cmd(options, move bridge)
+        // Upstream Run returns without waiting for the title. Process shutdown
+        // is the point where CancelAll stops a still-running title; writing
+        // the same cancellation file after run_cmd returns therefore does not
+        // affect the already-completed coding turn.
+        let _shutdown_titles = try { std.sys.write_text(signal_cleanup_file, "shutdown
+")?; true } catch { std.sys.IoError { .. } => false }
+        std.sync.Channel.close(title_jobs)
         std.sync.Channel.close(signal_control)
+        let _joined_title_tracker = std.tasks.Task.join_ok<u8>(move title_tracker)
         let _joined_signal_shutdown = std.tasks.Task.join_ok<u8>(move signal_shutdown)
         run_result
     }
+    std.sync.Sink.release<agent_events.TitleJob>(move title_job_sink)
+    std.sync.Channel.close_drain<agent_events.TitleJob>(move title_jobs, |move job: agent_events.TitleJob| -> () { agent_events.TitleJob.release(move job) })
     let _removed_signal_cancel = try { std.sys.Fs.remove(signal_cleanup_file)?; true } catch { std.sys.IoError { .. } => false }
     std.sync.Channel.release(signal_control)
     match move outer_signal_watcher {
@@ -1237,7 +1251,7 @@ $arg_prompt" }
                 return 1
             },
         }
-        meta = session.make_meta(session_id, "non-interactive", root)
+        meta = session.make_meta(session_id, if options.interactive { "New Session" } else { "non-interactive" }, root)
     }
     try {
         if !resumed {
@@ -1371,15 +1385,46 @@ $arg_prompt" }
         let title_run = scope {
         // Upstream starts first-prompt title generation in the background
         // from the session agent and explicitly does not let Run wait for it.
-        // Keep the coding turn on the main task and use a standalone cancel
-        // source for shutdown-style title cancellation: Blood intentionally
-        // has scope cancellation rather than per-task cancellation.
-        let title_cancel_source = std.tasks.CancelSource.new()
+        // The process-level supervisor owns the task; a turn boundary neither
+        // cancels nor joins it.
         let title_selection = small_selection.clone()
         let title_large_selection = selection.clone()
         let title_prompt = prompt.clone()
-        let title_enabled = !resumed && !prompt.is_empty()
-        let title_task = fork { agent.generate_session_title_cancellable(title_selection, title_large_selection, title_prompt, title_cancel_source.share(), title_cost_bits.share(), title_enabled) }
+        // Upstream decides from the stored conversation, not from whether
+        // this process created the session: the first real user-text prompt
+        // starts generation even in a resumed empty/session-shell transcript,
+        // while any later user-text turn suppresses a duplicate title request.
+        let prior_has_user_text = false
+        for prior_index in 0u64..prior.len() {
+            let prior_message = prior[prior_index].clone()
+            if prior_message.role is .User && !prior_message.content.is_empty() { prior_has_user_text = true }
+        }
+        let title_enabled = !prior_has_user_text && !prompt.is_empty()
+        if title_enabled && bridge.title_jobs is .Some(title_sink) {
+            let job = agent_events.TitleJob {
+                small_selection: title_selection,
+                large_selection: title_large_selection,
+                prompt: title_prompt,
+                store: store.clone(),
+                session_id: session_id.clone(),
+                events: if bridge.events is .Some(sink) { .Some(sink.share()) } else { .None },
+                cost_bits: title_cost_bits.share(),
+                cancel_file: bridge.title_cancel_file.clone(),
+            }
+            match std.sync.Sink.send<agent_events.TitleJob>(title_sink, move job) {
+                .Ok(_) => {},
+                .Err(err) => {
+                    match err {
+                        std.sync.SendError.Full { item } => agent_events.TitleJob.release(move item),
+                        std.sync.SendError.Closed { item } => agent_events.TitleJob.release(move item),
+                    }
+                },
+            }
+            // Let the already-created background title job reach its first
+            // scheduling point before the coding turn starts. This is not a
+            // wait for completion.
+            std.sys.Clock.sleep(std.time.millis(0))
+        }
         let custom_tools: Vec<config.NamedCustomTool> = []
         for name in cfg.custom_tools.keys_view() {
             if cfg.custom_tools.lookup(name) is .Some(tool_config) {
@@ -1399,10 +1444,8 @@ $arg_prompt" }
         let mcp_tools = mcp_client.discover_all(mcp_servers, root)
         let run_bridge = agent_events.AgentBridge.share(bridge)
         let outcome = agent.run_coder(mut agent.RunInput { selection: selection.clone(), prompt: effective_prompt, attachments: options.prompt_attachments.clone(), root: root.clone(), mode: mode.clone(), reasoning_effort, verbose: options.verbose, allowed_commands: cfg.permissions.allowed_commands.clone(), blocked_commands: cfg.permissions.blocked_commands.clone(), safe_commands: cfg.permissions.safe_commands.clone(), allowed_write_paths: cfg.permissions.allowed_write_paths.clone(), allowed_tools: cfg.permissions.allowed_tools.clone(), disabled_tools: cfg.options.disabled_tools.clone(), enabled_tools: cfg.options.enabled_tools.clone(), mcp_servers, mcp_tools, lsp_servers, context_paths: cfg.options.context_paths.clone(), global_context_paths: cfg.options.global_context_paths.clone(), pre_tool_hooks, post_tool_hooks, post_tool_failure_hooks, turn_start_hooks, turn_end_hooks, stop_failure_hooks, custom_tools, skills_paths: cfg.options.skills_paths.clone(), global_skills_paths: cfg.options.global_skills_paths.clone(), disabled_skills: cfg.options.disabled_skills.clone(), small_model: small_model_text, small_selection, data_dir: data_dir(custom_data_dir), session_id: session_id.clone(), interactive: options.interactive || std.sys.Env.var("CRUSH_RUN_INTERACTIVE_PERMISSIONS") is .Some(_), prune_tool_results: cfg.options.compaction.prune_tool_results, compaction_tail_tokens: cfg.options.compaction.tail_tokens, max_cost_usd: cfg.options.max_cost_usd, max_subagent_steps: cfg.options.max_subagent_steps, max_background_jobs: if cfg.options.max_background_jobs > 0 { cfg.options.max_background_jobs.to_u64() } else { 0u64 }, starting_cost_usd: meta.cost }, move agent.transcript_history(prior), move run_bridge)
-        let title_finished_before_turn_end = std.tasks.Task.is_finished(title_task)
-        std.tasks.CancelSource.cancel(title_cancel_source)
-        let generated_title = std.tasks.Task.join_ok<agent.GeneratedTitle>(move title_task)
-        std.tasks.CancelSource.close(move title_cancel_source)
+        let title_finished_before_turn_end = false
+        let generated_title = agent.GeneratedTitle {}
         std.sync.Shared.release_atomic<u64>(move title_cost_bits)
         (outcome, generated_title, title_enabled, title_finished_before_turn_end)
         }
@@ -1452,8 +1495,12 @@ $arg_prompt" }
             }
             session.sync_meta(store, session_id)?
             session.add_usage(store, session_id, last_prompt_tokens, last_completion_tokens, outcome_total_tokens, run_cost)?
-            if title_enabled {
+            if title_enabled && !bridge.title_jobs.is_some() {
                 let generated_title_text = if generated_title.title.is_empty() { "Untitled Session" } else { generated_title.title.clone() }
+                let current_title_row: Option<session.SqlSession> = try { session.get_upstream_session_store(store, session_id)? } catch { std.sys.IoError { .. } => .None }
+                if current_title_row is .Some(current_title) {
+                    if !agent.replaceable_session_title(current_title.title) { generated_title_text = current_title.title.clone() }
+                }
                 // Upstream writes title usage as soon as the background
                 // generation finishes, but each later assistant step reloads
                 // the session and replaces prompt/completion with that step's
@@ -2510,7 +2557,7 @@ priv fn plugin_cmd(args: Vec<str>, cwd: str, project_scope: bool, global_scope: 
     usage_error("unknown plugin command: $subcommand")
 }
 
-priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, http.Client, std.sys.Dns, std.sys.Signals } {
+priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, http.Client, std.sys.Dns, std.sys.Signals, pty.PtySys } {
     let parsed = try { cli_parse.parse(args)? } catch {
         e => {
             print_err("crush: ${e.message}")
@@ -2585,7 +2632,7 @@ pub fn main() -> u8 needs { std.sys.Host, std.sys.ProcSys } {
             .with_allow_http(true)
             .with_allow_private_ips(true)
         provide { http.Client.Reactor(client_config) } {
-            provide { std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.sys.Signals.Live } {
+            provide { std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.sys.Signals.Live, pty.PtySys } {
                 dispatch(args)
             }
         }

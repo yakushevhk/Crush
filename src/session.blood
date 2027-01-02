@@ -317,6 +317,14 @@ pub fn sync_meta(store: Store, id: str) needs { std.sys.Fs, std.sys.Clock, std.s
             load_meta(store, id)?
         }
     }
+    // Title and cumulative cost are SQL-owned once the upstream row exists.
+    // Asynchronous title generation can finish before or after end-of-turn
+    // legacy reconciliation; copying these two authoritative fields here
+    // prevents the compatibility mirror from erasing either ordering.
+    if get_upstream_session_store(store, id)? is .Some(sql_row) {
+        meta.title = sql_row.title.clone()
+        meta.cost = sql_row.cost
+    }
     let sql_count: Option<i64> = try { count_upstream_messages_store(store, id)? }
     if sql_count is .Some(count) {
         meta.message_count = count.to_u64()
