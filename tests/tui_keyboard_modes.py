@@ -105,7 +105,9 @@ def side_result(raw, exited, project, title_display=None):
         'no_terminal_query_reply_echo': b'^[[?' not in raw,
         'dialog_all_motion_transition_exact': dialog_transition >= 0,
         'mode_menu_keyboard_flags_on': menu_flags_on >= 0,
+        'mode_menu_keyboard_flags_query_on_immediate': menu_flags_on >= 0 and raw.startswith(b'[?u', menu_flags_on + len(b'[=29;1u')),
         'mode_menu_keyboard_flags_off_after': menu_flags_off >= 0,
+        'mode_menu_keyboard_flags_query_off_immediate': menu_flags_off >= 0 and raw.startswith(b'[?u', menu_flags_off + len(b'[=1;1u')),
         'close_group_hex': close_group.hex(),
     }
 
@@ -154,7 +156,7 @@ def main():
         bhr['startup_prefix_byte_exact'] = home_startup_prefix_exact
         uhr['no_extra_startup_modes_before_frame'] = clean_startup_modes(uh['raw'])
         bhr['no_extra_startup_modes_before_frame'] = clean_startup_modes(bh['raw'])
-        keys = ['exited_cleanly', 'enter_order_exact', 'kitty_query_immediate', 'exit_order_exact', 'restore_after_enter', 'title_exact', 'title_before_enter', 'tab_reset_before_enter', 'mouse_cell_motion_before_enter', 'mouse_cell_motion_cleanup', 'ordered_exit_mode_title_background_group', 'bottom_cursor_after_keyboard_before_alt_screen', 'final_da_query_after_background_restore', 'no_terminal_query_reply_echo', 'dialog_all_motion_transition_exact', 'mode_menu_keyboard_flags_on', 'mode_menu_keyboard_flags_off_after', 'startup_prefix_byte_exact', 'no_extra_startup_modes_before_frame']
+        keys = ['exited_cleanly', 'enter_order_exact', 'kitty_query_immediate', 'exit_order_exact', 'restore_after_enter', 'title_exact', 'title_before_enter', 'tab_reset_before_enter', 'mouse_cell_motion_before_enter', 'mouse_cell_motion_cleanup', 'ordered_exit_mode_title_background_group', 'bottom_cursor_after_keyboard_before_alt_screen', 'final_da_query_after_background_restore', 'no_terminal_query_reply_echo', 'dialog_all_motion_transition_exact', 'mode_menu_keyboard_flags_on', 'mode_menu_keyboard_flags_query_on_immediate', 'mode_menu_keyboard_flags_off_after', 'mode_menu_keyboard_flags_query_off_immediate', 'startup_prefix_byte_exact', 'no_extra_startup_modes_before_frame']
         errors = []
         for key in keys:
             if not ur[key]: errors.append(f'upstream missing {key}')
@@ -186,7 +188,7 @@ def main():
             'bottom_cursor_down_exact': bottom_exact,
             'bottom_cursor_down_home_exact': bottom_home_exact,
             'results': {'upstream': ur, 'blood': br, 'upstream_home_control': uhr, 'blood_home_control': bhr},
-            'scope': 'Raw tmux pipe-pane proof that host startup reaches the same effective upstream keyboard/mouse/title lifecycle: modifyOtherKeys level 2 plus Kitty disambiguation immediately followed by the Kitty flags query, exact project window title before keyboard enablement including home contraction and control-character stripping, tab reset, initial cell-motion mouse mode, exact quit-dialog all-motion transition, exact mode-menu Kitty keyboard flag updates, and clean restoration as CSI >4m then CSI <1u on double-Ctrl-C exit. It also validates keyboard-restoration then bottom-cursor then alternate-screen teardown ordering, the final DA1 drain query after background restoration, the exact close teardown byte group, and absence of terminal query reply echo on the Linux tmux fixture. This validates exact negotiation/restoration bytes, effective mouse/title ordering, and byte-exact control-plane startup through DEC2026/DEC2027/DA1/modifyOtherKeys/focus/XTVERSION/window-pixel/Kitty-capability prequeries, alternate-screen entry, input modes, cursor color/shape, background color, and OSC7501 idle status. Renderer frame diffing after the startup prefix is not byte-identical.',
+            'scope': 'Raw tmux pipe-pane proof that host startup reaches the same effective upstream keyboard/mouse/title lifecycle: modifyOtherKeys level 2 plus Kitty disambiguation immediately followed by the Kitty flags query, exact project window title before keyboard enablement including home contraction and control-character stripping, tab reset, initial cell-motion mouse mode, exact quit-dialog all-motion transition, exact mode-menu Kitty keyboard flag updates each immediately followed by the Kitty flags query, and clean restoration as CSI >4m then CSI <1u on double-Ctrl-C exit. It also validates keyboard-restoration then bottom-cursor then alternate-screen teardown ordering, the final DA1 drain query after background restoration, the exact close teardown byte group, and absence of terminal query reply echo on the Linux tmux fixture. This validates exact negotiation/restoration bytes, effective mouse/title ordering, and byte-exact control-plane startup through DEC2026/DEC2027/DA1/modifyOtherKeys/focus/XTVERSION/window-pixel/Kitty-capability prequeries, alternate-screen entry, input modes, cursor color/shape, background color, and OSC7501 idle status. Renderer frame diffing after the startup prefix is not byte-identical.',
             'known_gaps': ['non-Linux final-query drain raw/no-flush handoff', 'upstream prequery/frame interleaving is scheduler-dependent even though the captured control-plane prefix can be byte-identical', 'capability-aware fallback outside the tmux fixture', 'renderer frame byte shape after CSI H', 'direct non-tmux terminal breadth'],
         }
         ARTIFACT.write_text(json.dumps(artifact, indent=2, sort_keys=True) + '\n')

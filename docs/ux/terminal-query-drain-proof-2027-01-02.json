@@ -1,0 +1,116 @@
+{
+  "blood_binary": "/tmp/crush-blood-querydrain2",
+  "blood_binary_sha256": "cdd71381ae47e245a680192aab7c5be0716cc1279d20f84ac4cbd92c4503f2e2",
+  "comparisons": 4,
+  "errors": [],
+  "known_gaps": [
+    "the one-second boundary itself is not probed at nanosecond precision",
+    "non-Linux drain support remains open",
+    "direct non-tmux terminals and capability fallback breadth remain open",
+    "renderer frame bytes after CSI H remain open"
+  ],
+  "passed": true,
+  "results": [
+    {
+      "blood": {
+        "close_group_hex": "1b5b3e346d1b5b3c31750d1b5b37421b5b3f313034396c1b5b3f3235681b5b3f323030346c1b5b3f313030326c1b5b3f313030336c1b5b3f313030366c1b5d323b071b5d31313107",
+        "drain_da": true,
+        "exited": true,
+        "flags_off_query_count": 0,
+        "flags_on_query_count": 0,
+        "raw_file": "docs/ux/terminal-query-drain-quick-startup-query-blood.raw.bin",
+        "raw_sha256": "99ab4f2c43f660ea84b494cfc40651d37dcb055ba2513d68cd8895bb830e2309"
+      },
+      "case": "quick-startup-query",
+      "errors": [],
+      "expected_drain_da": true,
+      "passed": true,
+      "upstream": {
+        "close_group_hex": "1b5b3e346d1b5b3c31750d1b5b37421b5b3f313034396c1b5b3f3235681b5b3f323030346c1b5b3f313030326c1b5b3f313030336c1b5b3f313030366c1b5d323b071b5d31313107",
+        "drain_da": true,
+        "exited": true,
+        "flags_off_query_count": 0,
+        "flags_on_query_count": 0,
+        "raw_file": "docs/ux/terminal-query-drain-quick-startup-query-upstream.raw.bin",
+        "raw_sha256": "6a5603221b77099cb3e35ef972c06d9c525a877d51851141053a800b82d90a37"
+      }
+    },
+    {
+      "blood": {
+        "close_group_hex": "1b5b3e346d1b5b3c31750d1b5b37421b5b3f313034396c1b5b3f3235681b5b3f323030346c1b5b3f313030326c1b5b3f313030336c1b5b3f313030366c1b5d323b071b5d31313107",
+        "drain_da": false,
+        "exited": true,
+        "flags_off_query_count": 0,
+        "flags_on_query_count": 0,
+        "raw_file": "docs/ux/terminal-query-drain-long-idle-expired-blood.raw.bin",
+        "raw_sha256": "7f89de36ccac66fb3e7f12c3bbee6d578c1b3b3e93581e155bc4abd41977241b"
+      },
+      "case": "long-idle-expired",
+      "errors": [],
+      "expected_drain_da": false,
+      "passed": true,
+      "upstream": {
+        "close_group_hex": "1b5b3e346d1b5b3c31750d1b5b37421b5b3f313034396c1b5b3f3235681b5b3f323030346c1b5b3f313030326c1b5b3f313030336c1b5b3f313030366c1b5d323b071b5d31313107",
+        "drain_da": false,
+        "exited": true,
+        "flags_off_query_count": 0,
+        "flags_on_query_count": 0,
+        "raw_file": "docs/ux/terminal-query-drain-long-idle-expired-upstream.raw.bin",
+        "raw_sha256": "4be6754f815913eb60b9189c331afcff34cbd227ebbc5409f13e5aa8f382b31d"
+      }
+    },
+    {
+      "blood": {
+        "close_group_hex": "1b5b3e346d1b5b3c31750d1b5b37421b5b3f313034396c1b5b3f3235681b5b3f323030346c1b5b3f313030326c1b5b3f313030336c1b5b3f313030366c1b5d323b071b5d31313107",
+        "drain_da": true,
+        "exited": true,
+        "flags_off_query_count": 1,
+        "flags_on_query_count": 1,
+        "raw_file": "docs/ux/terminal-query-drain-dynamic-query-recent-blood.raw.bin",
+        "raw_sha256": "2156c3e16fc3a753f7a4a416a0dcd0b9cb6be054291ac66a2861a7bff7b92d5f"
+      },
+      "case": "dynamic-query-recent",
+      "errors": [],
+      "expected_drain_da": true,
+      "passed": true,
+      "upstream": {
+        "close_group_hex": "1b5b3e346d1b5b3c31750d1b5b37421b5b3f313034396c1b5b3f3235681b5b3f323030346c1b5b3f313030326c1b5b3f313030336c1b5b3f313030366c1b5d323b071b5d31313107",
+        "drain_da": true,
+        "exited": true,
+        "flags_off_query_count": 1,
+        "flags_on_query_count": 1,
+        "raw_file": "docs/ux/terminal-query-drain-dynamic-query-recent-upstream.raw.bin",
+        "raw_sha256": "036bb6bf18e8e0f7e15a075b8751c64e31dcd5b200d489e43a903791d44d1af9"
+      }
+    },
+    {
+      "blood": {
+        "close_group_hex": "1b5b3e346d1b5b3c31750d1b5b37421b5b3f313034396c1b5b3f3235681b5b3f323030346c1b5b3f313030326c1b5b3f313030336c1b5b3f313030366c1b5d323b071b5d31313107",
+        "drain_da": false,
+        "exited": true,
+        "flags_off_query_count": 1,
+        "flags_on_query_count": 1,
+        "raw_file": "docs/ux/terminal-query-drain-dynamic-query-expired-blood.raw.bin",
+        "raw_sha256": "81154dc7bb1dd5650397fd89a6a6c7c48dbf53e1d2311d6c2e9de4f28df09eb2"
+      },
+      "case": "dynamic-query-expired",
+      "errors": [],
+      "expected_drain_da": false,
+      "passed": true,
+      "upstream": {
+        "close_group_hex": "1b5b3e346d1b5b3c31750d1b5b37421b5b3f313034396c1b5b3f3235681b5b3f323030346c1b5b3f313030326c1b5b3f313030336c1b5b3f313030366c1b5d323b071b5d31313107",
+        "drain_da": false,
+        "exited": true,
+        "flags_off_query_count": 1,
+        "flags_on_query_count": 1,
+        "raw_file": "docs/ux/terminal-query-drain-dynamic-query-expired-upstream.raw.bin",
+        "raw_sha256": "d48d736b15283b81ef8e10a96cbea8f7bdc3fbbaf694cb739c047438b19ca046"
+      }
+    }
+  ],
+  "scope": "Paired raw tmux proof of Bubble Tea conditional terminal-query draining. Quick startup and recent dynamic Kitty keyboard queries keep the final DA1 sentinel; long-idle and expired dynamic-query sessions omit it. The proof compares drain presence, exact pre-DA close teardown bytes, and immediate dynamic keyboard query sequences. It does not claim renderer frame byte identity or non-tmux breadth.",
+  "suite": "tui_terminal_query_drain",
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_sha": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

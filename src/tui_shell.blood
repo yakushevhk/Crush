@@ -699,20 +699,25 @@ priv fn tui_sync_mouse_motion_mode(mut state: TuiShellState) -> bool needs { std
     true
 }
 
-priv fn tui_sync_keyboard_enhancements(mut state: TuiShellState) -> bool needs { std.sys.Stdio } {
+priv fn terminal_note_query(query_time: std.sync.Shared<std.sync.Atomic<u64>>) {
+    query_time.with(|cell: std.sync.Atomic<u64>| -> () { cell.store(std.perf.now_ns(), std.sync.Ordering.Release) })
+}
+
+priv fn tui_sync_keyboard_enhancements(mut state: TuiShellState, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> bool needs { std.sys.Stdio } {
     if !state.input_mode_initialized { return false }
     let want = state.mode_menu_open
     if state.keyboard_mode_menu_flags_active == want { return false }
+    terminal_note_query(query_time)
     if want {
-        if !write_terminal_control("\u{1b}[=29;1u") { return false }
-    } else if !write_terminal_control("\u{1b}[=1;1u") {
+        if !write_terminal_control("\u{1b}[=29;1u\u{1b}[?u") { return false }
+    } else if !write_terminal_control("\u{1b}[=1;1u\u{1b}[?u") {
         return false
     }
     state.keyboard_mode_menu_flags_active = want
     true
 }
 
-priv fn tui_initialize_input_mode_restore(mut state: TuiShellState) -> bool needs { std.os.Libc, std.sys.Stdio } {
+priv fn tui_initialize_input_mode_restore(mut state: TuiShellState, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> bool needs { std.os.Libc, std.sys.Stdio } {
     if state.input_mode_initialized { return true }
     if state.mouse_enabled {
         state.mouse_mode_initialized = true
@@ -721,6 +726,7 @@ priv fn tui_initialize_input_mode_restore(mut state: TuiShellState) -> bool need
     let _host_title_written = write_terminal_control("\u{1b}]2;${title}\u{7}")
     let off = "\u{1b}[>4m\u{1b}[<1u"
     if std.os.term_exit_set_prop_for(1i32, 4i32, 1i32, b"", off) == 0i32 {
+        terminal_note_query(query_time)
         let _input_modes_written = write_terminal_control(tui_input_mode_enter_sequence())
         let _cursor_color_written = write_terminal_control("\u{1b}]12;#ff60ff\u{7}")
         if state.terminal_bg_enabled && !state.transparent {
@@ -14476,16 +14482,16 @@ priv fn tui_shell_msg_event_session(msg: view TuiShellMsg) -> str {
 }
 
 
-priv fn tui_shell_message_interactive(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, interactive_shared: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc } {
-    let action = tui_shell_message_interactive_inner(mut state, move msg, job_sink, anim_sink, queued_prompts, title_job_sink, utility_event_sink, interactive_shared)
+priv fn tui_shell_message_interactive(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, interactive_shared: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc } {
+    let action = tui_shell_message_interactive_inner(mut state, move msg, job_sink, anim_sink, queued_prompts, title_job_sink, utility_event_sink, interactive_shared, query_time)
     let _mouse_motion_synced = tui_sync_mouse_motion_mode(mut state)
-    let _keyboard_enhancements_synced = tui_sync_keyboard_enhancements(mut state)
+    let _keyboard_enhancements_synced = tui_sync_keyboard_enhancements(mut state, query_time)
     action
 }
 
-priv fn tui_shell_message_interactive_inner(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, interactive_shared: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc } {
+priv fn tui_shell_message_interactive_inner(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, interactive_shared: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc } {
     if msg is .InitializeInputMode {
-        let _ = tui_initialize_input_mode_restore(mut state)
+        let _ = tui_initialize_input_mode_restore(mut state, query_time)
         return .None
     }
     if msg is .InteractiveTerminalOutput {
@@ -18485,15 +18491,15 @@ priv fn interactive_terminal_finish_if_exited(mut state: TuiShellState, anim_sin
     tui_sync_animation_clock(state, anim_sink)
 }
 
-priv fn tui_shell_event_interactive(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<TuiPermissionDecisionEnvelope>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, paste_job_sink: std.sync.Sink<PasteFileReadJob>, shell_job_sink: std.sync.Sink<BangShellJob>, terminal_job_sink: std.sync.Sink<InteractiveTerminalJob>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, interactive_shared: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, std.tasks.Tasks } {
-    let action = tui_shell_event_interactive_inner(mut state, ev, rx, job_sink, answer_sink, decision_sink, anim_sink, queued_prompts, paste_job_sink, shell_job_sink, terminal_job_sink, title_job_sink, utility_event_sink, interactive_shared)
+priv fn tui_shell_event_interactive(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<TuiPermissionDecisionEnvelope>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, paste_job_sink: std.sync.Sink<PasteFileReadJob>, shell_job_sink: std.sync.Sink<BangShellJob>, terminal_job_sink: std.sync.Sink<InteractiveTerminalJob>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, interactive_shared: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, std.tasks.Tasks } {
+    let action = tui_shell_event_interactive_inner(mut state, ev, rx, job_sink, answer_sink, decision_sink, anim_sink, queued_prompts, paste_job_sink, shell_job_sink, terminal_job_sink, title_job_sink, utility_event_sink, interactive_shared, query_time)
     let _mouse_motion_synced = tui_sync_mouse_motion_mode(mut state)
-    let _keyboard_enhancements_synced = tui_sync_keyboard_enhancements(mut state)
+    let _keyboard_enhancements_synced = tui_sync_keyboard_enhancements(mut state, query_time)
     action
 }
 
-priv fn tui_shell_event_interactive_inner(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<TuiPermissionDecisionEnvelope>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, paste_job_sink: std.sync.Sink<PasteFileReadJob>, shell_job_sink: std.sync.Sink<BangShellJob>, terminal_job_sink: std.sync.Sink<InteractiveTerminalJob>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, interactive_shared: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, std.tasks.Tasks } {
-    let _ = tui_initialize_input_mode_restore(mut state)
+priv fn tui_shell_event_interactive_inner(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<TuiPermissionDecisionEnvelope>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, paste_job_sink: std.sync.Sink<PasteFileReadJob>, shell_job_sink: std.sync.Sink<BangShellJob>, terminal_job_sink: std.sync.Sink<InteractiveTerminalJob>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, interactive_shared: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, std.tasks.Tasks } {
+    let _ = tui_initialize_input_mode_restore(mut state, query_time)
     if ev is .Resize { cols, rows, .. } && state.interactive_terminal_active {
         state.window_width = cols.to_u16()
         state.window_height = rows.to_u16()
@@ -18646,10 +18652,10 @@ priv fn tui_shell_event_interactive_inner(mut state: TuiShellState, ev: terminal
             }
         }
     }
-    tui_shell_event(mut state, ev, rx, job_sink, answer_sink, decision_sink, anim_sink, queued_prompts, paste_job_sink, shell_job_sink, title_job_sink, utility_event_sink)
+    tui_shell_event(mut state, ev, rx, job_sink, answer_sink, decision_sink, anim_sink, queued_prompts, paste_job_sink, shell_job_sink, title_job_sink, utility_event_sink, query_time)
 }
 
-priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<TuiPermissionDecisionEnvelope>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, paste_job_sink: std.sync.Sink<PasteFileReadJob>, shell_job_sink: std.sync.Sink<BangShellJob>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, std.tasks.Tasks } {
+priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], job_sink: std.sync.Sink<TuiAgentJob>, answer_sink: std.sync.Sink<str>, decision_sink: std.sync.Sink<TuiPermissionDecisionEnvelope>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, paste_job_sink: std.sync.Sink<PasteFileReadJob>, shell_job_sink: std.sync.Sink<BangShellJob>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, std.tasks.Tasks } {
     if ev is .Paste { span } {
         let off = span.off.to_u64()
         let len = span.len.to_u64()
@@ -18675,7 +18681,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
         return .None
     }
     if ev is .Background { rgb, .. } {
-        let _ = tui_initialize_input_mode_restore(mut state)
+        let _ = tui_initialize_input_mode_restore(mut state, query_time)
         if state.mouse_enabled { let _ = tui_initialize_mouse_mode(mut state) }
         if !state.terminal_bg_owned {
             state.original_bg_rgb = rgb
@@ -18684,7 +18690,7 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
         return .Redraw
     }
     if ev is .DeviceAttrs {
-        let _ = tui_initialize_input_mode_restore(mut state)
+        let _ = tui_initialize_input_mode_restore(mut state, query_time)
         if state.mouse_enabled { let _ = tui_initialize_mouse_mode(mut state) }
         if !state.terminal_bg_owned && !state.transparent {
             let _ = tui_apply_terminal_background(mut state)
@@ -21553,16 +21559,19 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         let input_mode_init_sink = inbox.sink()
         let _input_mode_init_sent = std.sync.Sink.send<TuiShellMsg>(input_mode_init_sink, .InitializeInputMode) is .Ok
         std.sync.Sink.release<TuiShellMsg>(move input_mode_init_sink)
-        let run_status = tui.run(
+        let terminal_query_time = std.sync.Shared.new_atomic<u64>(0u64)
+        let run_status = tui.run_with_query_clock(
             mut rt,
             mut state,
             run_config,
             wake,
             inbox,
+            terminal_query_time.share(),
             { mut s, mut v => tui_shell_draw(mut s, mut v, interactive_terminal_shared) },
-            { mut s, move msg => tui_shell_message_interactive(mut s, msg, job_sink, anim_sink, queued_prompts, title_job_sink, utility_event_sink, interactive_terminal_shared) },
-            { mut s, ev, rx => tui_shell_event_interactive(mut s, ev, rx, job_sink, answer_sink, decision_sink, anim_sink, queued_prompts, paste_job_sink, shell_job_sink, terminal_job_sink, title_job_sink, utility_event_sink, interactive_terminal_shared) },
+            { mut s, move msg => tui_shell_message_interactive(mut s, msg, job_sink, anim_sink, queued_prompts, title_job_sink, utility_event_sink, interactive_terminal_shared, terminal_query_time) },
+            { mut s, ev, rx => tui_shell_event_interactive(mut s, ev, rx, job_sink, answer_sink, decision_sink, anim_sink, queued_prompts, paste_job_sink, shell_job_sink, terminal_job_sink, title_job_sink, utility_event_sink, interactive_terminal_shared, terminal_query_time) },
         )
+        std.sync.Shared.release_atomic<u64>(move terminal_query_time)
         let _shutdown_title_generation = try { std.sys.write_text(title_cancel_file, "shutdown
 ")?; true } catch { std.sys.IoError { .. } => false }
         std.sync.Atomic.store(paste_read_stop, true, std.sync.Ordering.Release)
@@ -21695,7 +21704,9 @@ priv fn tui_shell_event_for_test(mut state: TuiShellState, ev: terminal.Event, r
     defer std.sync.Channel.release(utility_events)
     let utility_sink = utility_events.sink()
     defer std.sync.Sink.release<agent_events.AgentEvent>(move utility_sink)
-    let action = tui_shell_event(mut state, ev, rx, job_sink, answer_sink, decision_sink, anim_sink, queued_prompts, paste_sink, shell_sink, title_sink, utility_sink)
+    let query_time = std.sync.Shared.new_atomic<u64>(0u64)
+    let action = tui_shell_event(mut state, ev, rx, job_sink, answer_sink, decision_sink, anim_sink, queued_prompts, paste_sink, shell_sink, title_sink, utility_sink, query_time)
+    std.sync.Shared.release_atomic<u64>(move query_time)
     std.sync.Sink.release<agent_events.TitleJob>(move title_sink)
     std.sync.Channel.close(title_jobs)
     std.sync.Channel.close_drain<agent_events.TitleJob>(move title_jobs, |move job: agent_events.TitleJob| -> () { agent_events.TitleJob.release(move job) })

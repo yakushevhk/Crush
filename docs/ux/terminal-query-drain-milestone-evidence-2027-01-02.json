@@ -1,0 +1,102 @@
+{
+  "blood_binary": "/tmp/crush-blood-querydrain2",
+  "blood_binary_sha256": "cdd71381ae47e245a680192aab7c5be0716cc1279d20f84ac4cbd92c4503f2e2",
+  "date": "2027-01-02",
+  "honest_limits": [
+    "the exact nanosecond one-second drain boundary is not exhaustively probed",
+    "the Linux final-query drain retains a very small theoretical cooked-to-raw handoff race",
+    "non-Linux drain support remains open",
+    "direct non-tmux terminals and capability fallback breadth remain open",
+    "renderer frame bytes after CSI H remain non-identical even though canonical final cell+SGR state matches",
+    "terminal clipboard integration, Ctrl+T/agent-owned terminals, byte-identical OSC8 emission, alternate themes, real screenshots and pixel parity remain open",
+    "full upstream feature parity remains incomplete"
+  ],
+  "implementation": {
+    "conditional_drain": "Host close emits the final DA1 query and performs the bounded Linux drain only when the newest terminal query is inside Bubble Tea's one-second reply window; static close teardown no longer unconditionally contains DA1.",
+    "dynamic_keyboard_queries": "Mode-menu keyboard enhancement transitions write exact upstream sequences CSI =29;1u CSI ?u and CSI =1;1u CSI ?u and update the query clock before writing.",
+    "initial_keyboard_query": "The startup keyboard-enhancement CSI ?u write is threaded through the same shared clock rather than relying only on host startup-probe timing.",
+    "shared_query_clock": "Blood now tracks host startup terminal queries plus application initial and dynamic Kitty keyboard queries in a shared monotonic nanosecond clock."
+  },
+  "measured_results": {
+    "exit_banner": {
+      "artifact": "docs/ux/exit-banner-proof-2027-01-02.json",
+      "artifact_sha256": "324f47126ded753529abd0d850a3c2bcf7980686d3698b6d9e15591873e1cc26",
+      "comparisons": 13,
+      "passed": true
+    },
+    "interactive_terminal": {
+      "artifact": "docs/ux/interactive-terminal-proof-2027-01-02.json",
+      "artifact_sha256": "c5b39491de88fb788d302bee757180083ee5d2fecccd532d0dfa52000ac10ace",
+      "comparisons": 46,
+      "passed": true
+    },
+    "keyboard_modes": {
+      "artifact": "docs/ux/keyboard-mode-proof-2027-01-02.json",
+      "artifact_sha256": "0c1131d57efc0b20ddd93dda24bb1f5d6ea5f9890c802dc2549ce9715c4cd330",
+      "comparisons": 4,
+      "passed": true
+    },
+    "native_gates": {
+      "blood_check": "pass",
+      "blood_lint": "0 findings",
+      "blood_test": "285/285 passed (63 executed, 222 cached)",
+      "git_diff_check": "pass"
+    },
+    "terminal_query_drain": {
+      "artifact": "docs/ux/terminal-query-drain-proof-2027-01-02.json",
+      "artifact_sha256": "f090b353ddf9bb084b772ff6bb2b9231f91948b5c20a267cb8bb601c287c901f",
+      "branches": {
+        "dynamic-query-expired": false,
+        "dynamic-query-recent": true,
+        "long-idle-expired": false,
+        "quick-startup-query": true
+      },
+      "comparisons": 4,
+      "passed": true,
+      "pre_da_close_group": "exact 72-byte upstream/Blood equality in all four branches"
+    },
+    "visual_cell_sgr": {
+      "note": "canonical cell+SGR equality, not pixel parity",
+      "passed": true,
+      "widths": {
+        "100x30": {
+          "artifact_sha256": "6a0cf8cc853381cd444dd4afb9b5e073e6540c21e22c6ff3628467cbe5b6ce55",
+          "cells": 0,
+          "rows": 0
+        },
+        "120x30": {
+          "artifact_sha256": "d642be6f1f4cea7808e395b3dc815ca0f5db7999cdfdd4282943de51cc8a6e41",
+          "cells": 0,
+          "rows": 0
+        },
+        "160x40": {
+          "artifact_sha256": "5c009d61e41be79b80aa3b6afda47e17da17ccc0f4cf3322adc039b436e82521",
+          "cells": 0,
+          "rows": 0
+        },
+        "80x24": {
+          "artifact_sha256": "1b609f0f47e6991fb160656fa37594e71b556b6449a0673a56d1e94cb8fa1b23",
+          "cells": 0,
+          "rows": 0
+        }
+      }
+    }
+  },
+  "source_line_counts": {
+    "first_party_blood": {
+      "files": 29,
+      "lines": 56534
+    },
+    "python_test_files": 333,
+    "python_test_lines": 65183,
+    "total_blood_lines": 85336,
+    "upstream_go_files": 1555,
+    "upstream_go_lines": 337704,
+    "vendored_terminal_tui_blood": {
+      "files": 52,
+      "lines": 28802
+    }
+  },
+  "suite": "terminal-query-drain-milestone",
+  "upstream_sha": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

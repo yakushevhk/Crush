@@ -167,6 +167,8 @@ def compare_case(case, upstream, blood, project, root, mode, width, height, prom
         errors.append('blood did not exit')
     if un != bn:
         errors.append('normalized exit banner bytes differ')
+    if u['drain_da'] != b['drain_da']:
+        errors.append('conditional final drain DA1 presence differs')
     if mode == 'default':
         if um not in MESSAGES:
             errors.append(f'upstream random message invalid: {um!r}')
@@ -276,8 +278,8 @@ def main():
             'suite': 'tui_exit_banner', 'passed': not errors, 'comparisons': len(results), 'errors': errors,
             'upstream_sha': UPSTREAM_SHA, 'upstream_binary': str(upstream), 'upstream_binary_sha256': sha(upstream),
             'blood_binary': str(blood), 'blood_binary_sha256': sha(blood), 'results': results,
-            'scope': 'Raw tmux post-close output proof for the upstream exit banner. Default mode compares the complete padded compact-logo output byte-exactly after normalizing only the intentionally random parting-message row; session output additionally normalizes only the random seven-character session hash. Compact and none modes validate exact presence/absence. A redirected-stderr case proves the bytes are written to stderr and ANSI styling is stripped when stderr is not a terminal. The fixture uses xterm-256color plus truecolor, ANSI16, NO_COLOR, and dumb-terminal variants with deterministic mock-provider title generation.',
-            'known_gaps': ['random parting-message selection and random session hash are normalized rather than byte-compared', 'very narrow terminal wrapping edge cases are not proven', 'shell-config validation diagnostic bytes are not physically compared', 'CLICOLOR/TTY_FORCE combination breadth is not proven', 'the conditional one-second drain DA1 lifecycle is stripped before banner comparison and remains open'],
+            'scope': 'Raw tmux post-close output proof for the upstream exit banner. Default mode compares the complete padded compact-logo output byte-exactly after normalizing only the intentionally random parting-message row; session output additionally normalizes only the random seven-character session hash. Compact and none modes validate exact presence/absence. A redirected-stderr case proves the bytes are written to stderr and ANSI styling is stripped when stderr is not a terminal. Conditional final DA1 drain presence is compared for every tmux case before stripping the sentinel from banner bytes. The fixture uses xterm-256color plus truecolor, ANSI16, NO_COLOR, and dumb-terminal variants with deterministic mock-provider title generation.',
+            'known_gaps': ['random parting-message selection and random session hash are normalized rather than byte-compared', 'very narrow terminal wrapping edge cases are not proven', 'shell-config validation diagnostic bytes are not physically compared', 'CLICOLOR/TTY_FORCE combination breadth is not proven', 'the exact nanosecond one-second drain boundary is not probed in this banner harness'],
         }
         ARTIFACT.write_text(json.dumps(artifact, indent=2, sort_keys=True) + '\n')
         print(json.dumps({'passed': not errors, 'comparisons': len(results), 'errors': errors, 'artifact': str(ARTIFACT)}))

@@ -772,7 +772,25 @@ pub fn run<S: std.Storable, Msg: std.Portable + std.Clone + std.Storable>(
     on: |mut S, move Msg| -> Action,
     on_event: |mut S, terminal.Event, [u8]| -> Action,
 ) -> i32 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
-    let h = open_host(config)
+    let h = open_host(config, .None)
+    run_with_host(mut rt, mut state, move h, config, wch, rx_ch, draw, on, on_event)
+}
+
+/// Runs like `run`, sharing an application-owned terminal-query clock with the
+/// host. The application updates the clock when it writes terminal queries
+/// directly; close uses it for Bubble Tea's conditional one-second drain.
+pub fn run_with_query_clock<S: std.Storable, Msg: std.Portable + std.Clone + std.Storable>(
+    mut rt: Runtime<Msg>,
+    mut state: S,
+    config: RunConfig,
+    wch: terminal.WakeChannel,
+    rx_ch: std.sync.Channel<Msg>,
+    move query_time: std.sync.Shared<std.sync.Atomic<u64>>,
+    draw: |mut S, mut View<Msg>| -> (),
+    on: |mut S, move Msg| -> Action,
+    on_event: |mut S, terminal.Event, [u8]| -> Action,
+) -> i32 needs { terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
+    let h = open_host(config, .Some(move query_time))
     run_with_host(mut rt, mut state, move h, config, wch, rx_ch, draw, on, on_event)
 }
 

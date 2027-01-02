@@ -57,6 +57,8 @@ pub struct Host {
     priv last_size: Winsize = Winsize { ws_row: 24, ws_col: 80, ws_xpixel: 0, ws_ypixel: 0 },
     priv size_probed: bool = false,
     priv win: WinConsoleState = win_console_empty(),
+    priv last_query_ns: u64 = 0u64,
+    priv query_time: Option<std.sync.Shared<std.sync.Atomic<u64>>> = .None,
 }
 
 /// What the host asks the terminal for at entry, each defaulting to today's behaviour:
@@ -395,7 +397,14 @@ pub fn Host.open() -> Host needs { HostSys, std.os.Libc, std.os.ExitCleanup, std
 
 /// `Host.open` with the entry options said aloud.
 pub fn Host.open_options(opts: HostOptions) -> Host needs { HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
-    host_open_fds(0, 1, opts)
+    host_open_fds(0, 1, opts, .None)
+}
+
+/// `Host.open` with a shared application query clock. Applications that write
+/// terminal queries outside the host update the clock so close can decide
+/// whether Bubble Tea's one-second final drain is still needed.
+pub fn Host.open_options_query_time(opts: HostOptions, move query_time: Option<std.sync.Shared<std.sync.Atomic<u64>>>) -> Host needs { HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
+    host_open_fds(0, 1, opts, move query_time)
 }
 
 
@@ -445,7 +454,7 @@ priv fn host_startup_capability_queries() -> std.bytes.Bytes needs { std.sys.Env
 }
 
 /// POSIX borrows the two descriptors; Windows opens the standard console handles.
-pub fn host_open_fds(input: i32, output: i32, opts: HostOptions) -> Host needs { HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
+pub fn host_open_fds(input: i32, output: i32, opts: HostOptions, move query_time: Option<std.sync.Shared<std.sync.Atomic<u64>>>) -> Host needs { HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env } {
     let st = win_console_empty()
     let status = if std.os.target_os() == 2u8 {
         win_host_enter(mut st)
@@ -454,13 +463,13 @@ pub fn host_open_fds(input: i32, output: i32, opts: HostOptions) -> Host needs {
     } else {
         -std.os.ENOSYS
     }
-    let h = Host { guard: HostGuard.open(), in_fd: input, out_fd: output, active: status == 0, status: host_norm_errno(status), opts, entered: status == 0, owns_cleanup: status == 0, win: move st }
+    let h = Host { guard: HostGuard.open(), in_fd: input, out_fd: output, active: status == 0, status: host_norm_errno(status), opts, entered: status == 0, owns_cleanup: status == 0, win: move st, query_time }
     if h.active {
         if std.os.target_os() < 2u8 {
             let queries = host_startup_capability_queries()
             if queries.len() > 0 {
                 let query_err = host_write_bounded(output, queries.view_of(), HOST_ENTRY_WRITE_LONG_MS)
-                if query_err != 0i32 { host_abort(mut h, query_err) }
+                if query_err != 0i32 { host_abort(mut h, query_err) } else { h.last_query_ns = std.perf.now_ns() }
             }
         }
         let err: i32 = if h.active { try { host_enter_modes(mut h)?; 0 } catch { std.os.Errno { code } => code } } else { std.os.EIO }
@@ -519,7 +528,7 @@ priv fn host_enter_modes(mut h: Host) needs { HostSys, std.os.Libc, std.os.ExitC
         off.push_str("\u{1b}[?1002l\u{1b}[?1003l\u{1b}[?1006l")
     }
     if h.opts.inline == 0 {
-        off.push_str("\u{1b}]2;\u{7}\u{1b}]111\u{7}\u{1b}[c")
+        off.push_str("\u{1b}]2;\u{7}\u{1b}]111\u{7}")
     }
     host_step(mut h, on.view_of(), off.view_of())?
 }
@@ -578,7 +587,7 @@ priv fn host_ask(mut h: Host) needs { HostSys, std.os.Libc, std.os.ExitCleanup, 
         } else {
             std.os.ENOSYS
         };
-        if err != 0i32 { host_abort(mut h, err) }
+        if err != 0i32 { host_abort(mut h, err) } else if probe.len() > 0u64 { h.last_query_ns = std.perf.now_ns() }
     }
 }
 
@@ -883,6 +892,26 @@ pub fn Host.size(h: Host) -> Winsize needs { HostSys, std.os.Libc } {
     }
 }
 
+
+/// Effective terminal-query write time used by Bubble Tea's shutdown drain.
+/// Host-owned startup probes update `last_query_ns`; application-owned direct
+/// writes (currently keyboard-enhancement queries) update the shared clock.
+priv fn host_effective_last_query_ns(h: Host) -> u64 {
+    let last = h.last_query_ns
+    if h.query_time is .Some(clock) {
+        let shared = clock.with(|cell: std.sync.Atomic<u64>| -> u64 { cell.load(std.sync.Ordering.Acquire) })
+        if shared > last { return shared }
+    }
+    last
+}
+
+priv fn host_should_drain_final_query(h: Host) -> bool {
+    let last = host_effective_last_query_ns(h)
+    if last == 0u64 { return false }
+    let now = std.perf.now_ns()
+    now >= last && now - last <= 1_000_000_000u64
+}
+
 priv fn host_stop(mut h: Host, status: i32) needs { HostSys, std.os.Libc, std.os.ExitCleanup } {
     if h.active {
         let restored: i32 = if !h.entered && !h.owns_cleanup {
@@ -893,7 +922,10 @@ priv fn host_stop(mut h: Host, status: i32) needs { HostSys, std.os.Libc, std.os
             let allow_raw: i32 = if h.entered { 1i32 } else { 0i32 };
             let restored = std.os.term_exit_finish_for(h.out_fd, allow_raw)
             if h.entered {
-                host_drain_final_query_after_cooked(mut h)
+                if host_should_drain_final_query(h) {
+                    let _write_final_query = host_write_bounded(h.out_fd, b"\x1b[c", HOST_ENTRY_WRITE_SHORT_MS)
+                    host_drain_final_query_after_cooked(mut h)
+                }
                 let _ = std.os.term_leave(h.in_fd)
             }
             restored
@@ -933,8 +965,12 @@ priv fn host_note_step_err(mut h: Host, code: i32) needs { HostSys, std.os.Libc,
 pub fn Host.close(move h: Host) -> i32 needs { HostSys, std.os.Libc, std.os.ExitCleanup } {
     host_stop(mut h, 0)
     match h {
-        Host { guard, status, .. } => {
+        Host { guard, status, query_time, .. } => {
             HostGuard.close(move guard)
+            match move query_time {
+                .Some(clock) => std.sync.Shared.release_atomic<u64>(move clock),
+                .None => {},
+            }
             host_norm_errno(status)
         },
     }
