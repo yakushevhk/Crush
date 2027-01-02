@@ -1,0 +1,150 @@
+{
+  "blood_binary": "/tmp/crush-blood-wrapwide13",
+  "blood_binary_sha256": "12bfec5d59290902baaccaa4d45c17e5bb38cba321cf63674ca7ba5951ea685c",
+  "date": "2027-01-02",
+  "honest_open_scope": [
+    "flattened fallback remains for markdown-rich, tool, streaming, attachment, and other complex item shapes",
+    "reverse edge drags, wide edge geometries, markdown/tool copy breadth, UAX#29 segmentation, native cross-process clipboard verification, and pixel parity remain open",
+    "exact-head CI remains unavailable because the verified-identity constraint prevents a compliant commit/push in this session"
+  ],
+  "implementation_changes": [
+    "simple markdown-free completed user/assistant/info transcripts are recovered into item spans and scrolled with upstream-shaped item offset/gap consumption instead of flattened visual-row-only scrolling",
+    "complex markdown/tool/streaming transcripts deliberately fall back to the prior flattened heuristic rather than falsely claiming full item recovery",
+    "cross-item mouse endpoints retain upstream raw item-relative x/y coordinates; equal item-relative coordinates in different items reproduce upstream HasHighlight no-copy behavior",
+    "mouse release no longer clears a persistent highlight when upstream does not schedule copy because HasHighlight is false"
+  ],
+  "local_gates": {
+    "blood_check": "exit 0",
+    "blood_lint": "exit 0; pre-existing advisory diagnostics only",
+    "blood_test_native": "282/282 PASS (63 executed, 219 cached)",
+    "git_diff_check": "exit 0"
+  },
+  "milestone": "simple item-aware transcript scrolling and cross-item edge mouse-copy lifecycle",
+  "proofs": {
+    "cross_item": {
+      "artifact": "docs/ux/tui-chat-mouse-multiitem-proof-2027-01-02.json",
+      "blood_binary_sha256": "12bfec5d59290902baaccaa4d45c17e5bb38cba321cf63674ca7ba5951ea685c",
+      "comparisons": 48,
+      "pass": true
+    },
+    "edge_scroll": {
+      "artifact": "docs/ux/tui-chat-mouse-edge-scroll-proof-2027-01-02.json",
+      "blood_binary_sha256": "12bfec5d59290902baaccaa4d45c17e5bb38cba321cf63674ca7ba5951ea685c",
+      "comparisons": 22,
+      "pass": true
+    },
+    "focus_keyboard": {
+      "artifact": "docs/ux/tui-focus-chat-proof-2026-12-30.json",
+      "blood_binary_sha256": "12bfec5d59290902baaccaa4d45c17e5bb38cba321cf63674ca7ba5951ea685c",
+      "comparisons": 41,
+      "pass": true,
+      "states": 41
+    },
+    "mouse_copy": {
+      "artifact": "docs/ux/tui-chat-mouse-copy-proof-2027-01-02.json",
+      "blood_binary_sha256": "12bfec5d59290902baaccaa4d45c17e5bb38cba321cf63674ca7ba5951ea685c",
+      "comparisons": 108,
+      "pass": true
+    },
+    "multiclick": {
+      "artifact": "docs/ux/tui-chat-mouse-multiclick-proof-2027-01-02.json",
+      "blood_binary_sha256": "12bfec5d59290902baaccaa4d45c17e5bb38cba321cf63674ca7ba5951ea685c",
+      "comparisons": 32,
+      "pass": true
+    },
+    "scroll_clamps": {
+      "artifact": "docs/ux/tui-chat-scroll-clamps-proof-2027-01-02.json",
+      "blood_binary_sha256": "12bfec5d59290902baaccaa4d45c17e5bb38cba321cf63674ca7ba5951ea685c",
+      "comparisons": 24,
+      "pass": true
+    },
+    "selected_copy": {
+      "artifact": "docs/ux/tui-chat-copy-proof-2027-01-02.json",
+      "blood_binary_sha256": "12bfec5d59290902baaccaa4d45c17e5bb38cba321cf63674ca7ba5951ea685c",
+      "comparisons": 20,
+      "pass": true
+    },
+    "short_hit": {
+      "artifact": "docs/ux/tui-chat-mouse-short-proof-2027-01-02.json",
+      "blood_binary_sha256": "12bfec5d59290902baaccaa4d45c17e5bb38cba321cf63674ca7ba5951ea685c",
+      "comparisons": 50,
+      "pass": true
+    },
+    "sidebar": {
+      "artifact": "docs/ux/sidebar-scroll-focus-milestone-evidence-2027-01-02.json",
+      "blood_binary_sha256": "12bfec5d59290902baaccaa4d45c17e5bb38cba321cf63674ca7ba5951ea685c",
+      "comparisons": 25,
+      "pass": true
+    },
+    "wheel": {
+      "artifact": "docs/ux/tui-mouse-wheel-proof-2026-12-30.json",
+      "blood_binary_sha256": "12bfec5d59290902baaccaa4d45c17e5bb38cba321cf63674ca7ba5951ea685c",
+      "comparisons": {
+        "coalesced_base": true,
+        "coalesced_blood_burst_behaves_like_single_event": true,
+        "coalesced_blood_trigger_scrolled_beyond_burst": true,
+        "coalesced_burst": true,
+        "coalesced_trigger": true,
+        "coalesced_upstream_burst_behaves_like_single_event": true,
+        "coalesced_upstream_trigger_scrolled_beyond_burst": true,
+        "default_base": true,
+        "default_down1": true,
+        "default_down2": true,
+        "default_down3": true,
+        "default_up_chat": true,
+        "default_up_editor": true,
+        "default_up_header": true,
+        "direction_base": true,
+        "direction_blood_first_reverse_unchanged": true,
+        "direction_blood_second_reverse_scrolls": true,
+        "direction_down1": true,
+        "direction_down2": true,
+        "direction_up5": true,
+        "direction_upstream_first_reverse_unchanged": true,
+        "direction_upstream_second_reverse_scrolls": true,
+        "double_base": true,
+        "double_first_blood_scrolled": true,
+        "double_first_upstream_scrolled": true,
+        "double_up1": true,
+        "final_full_rows_match_after_documented_dynamic_masks": true,
+        "final_restored_to_bottom_positions": true,
+        "fractional_base": true,
+        "fractional_first_blood_unchanged": true,
+        "fractional_first_upstream_unchanged": true,
+        "fractional_second_blood_scrolled": true,
+        "fractional_second_upstream_scrolled": true,
+        "fractional_up1": true,
+        "fractional_up2": true,
+        "fractional_up3": true,
+        "fractional_up4": true,
+        "single_base": true,
+        "single_up1": true
+      },
+      "dynamic_masks": [
+        "clock minutes are normalized because paired sessions can cross a minute boundary",
+        "elapsed-second digits are normalized because paired sessions can cross a second boundary",
+        "the editor Ready/Working placeholder suffix is normalized because animation phase is wall-clock dependent"
+      ],
+      "pass": true,
+      "raw_final_row_mismatches": 1
+    },
+    "wide_hit": {
+      "artifact": "docs/ux/tui-chat-mouse-wide-proof-2027-01-02.json",
+      "blood_binary_sha256": "12bfec5d59290902baaccaa4d45c17e5bb38cba321cf63674ca7ba5951ea685c",
+      "comparisons": 30,
+      "pass": true
+    },
+    "wrapped_positions": {
+      "artifact": "docs/ux/tui-chat-mouse-wrapped-positions-proof-2027-01-02.json",
+      "blood_binary_sha256": "12bfec5d59290902baaccaa4d45c17e5bb38cba321cf63674ca7ba5951ea685c",
+      "comparisons": 76,
+      "pass": true
+    }
+  },
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9",
+  "validation_notes": [
+    "wide-hit and sidebar proofs were rerun cleanly after parallel execution exposed asynchronous title usage-count timing in captures; final artifacts pass on the exact binary above",
+    "mouse wheel raw final row mismatch is the documented dynamic editor placeholder mask in the artifact; semantic comparisons pass"
+  ]
+}

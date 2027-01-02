@@ -1,0 +1,212 @@
+{
+  "blood_binary": "/tmp/crush-blood-chatcopy1",
+  "blood_binary_sha256": "ce390db889a751cfaa103b559e2a4fdcd5ec684af22e85cbb4c43444ca799d1f",
+  "cases": {
+    "copy_multiline": {
+      "cursor_blood": {
+        "visible": true,
+        "x": 7,
+        "y": 25
+      },
+      "cursor_upstream": {
+        "visible": true,
+        "x": 7,
+        "y": 25
+      },
+      "errors": [],
+      "osc52_payloads_blood": [
+        "b25lCnR3"
+      ],
+      "osc52_payloads_upstream": [
+        "b25lCnR3"
+      ],
+      "pass": true,
+      "row_canonical_cell_diffs": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "wire_bytes_blood": 295,
+      "wire_bytes_upstream": 313
+    },
+    "copy_no_selection": {
+      "cursor_blood": {
+        "visible": true,
+        "x": 10,
+        "y": 24
+      },
+      "cursor_upstream": {
+        "visible": true,
+        "x": 10,
+        "y": 24
+      },
+      "errors": [],
+      "osc52_payloads_blood": [],
+      "osc52_payloads_upstream": [],
+      "pass": true,
+      "row_canonical_cell_diffs": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "wire_bytes_blood": 97,
+      "wire_bytes_upstream": 136
+    },
+    "copy_selection": {
+      "cursor_blood": {
+        "visible": true,
+        "x": 7,
+        "y": 24
+      },
+      "cursor_upstream": {
+        "visible": true,
+        "x": 7,
+        "y": 24
+      },
+      "errors": [],
+      "osc52_payloads_blood": [
+        "aGU="
+      ],
+      "osc52_payloads_upstream": [
+        "aGU="
+      ],
+      "pass": true,
+      "row_canonical_cell_diffs": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "wire_bytes_blood": 252,
+      "wire_bytes_upstream": 256
+    },
+    "cut_selection": {
+      "cursor_blood": {
+        "visible": true,
+        "x": 5,
+        "y": 24
+      },
+      "cursor_upstream": {
+        "visible": true,
+        "x": 5,
+        "y": 24
+      },
+      "errors": [],
+      "osc52_payloads_blood": [
+        "aGU="
+      ],
+      "osc52_payloads_upstream": [
+        "aGU="
+      ],
+      "pass": true,
+      "row_canonical_cell_diffs": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "wire_bytes_blood": 253,
+      "wire_bytes_upstream": 274
+    },
+    "paste_after_copy": {
+      "cursor_blood": {
+        "visible": true,
+        "x": 7,
+        "y": 24
+      },
+      "cursor_upstream": {
+        "visible": true,
+        "x": 7,
+        "y": 24
+      },
+      "errors": [],
+      "osc52_payloads_blood": [
+        "aGU="
+      ],
+      "osc52_payloads_upstream": [
+        "aGU="
+      ],
+      "pass": true,
+      "row_canonical_cell_diffs": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "wire_bytes_blood": 287,
+      "wire_bytes_upstream": 341
+    },
+    "paste_empty_clipboard": {
+      "cursor_blood": {
+        "visible": true,
+        "x": 5,
+        "y": 24
+      },
+      "cursor_upstream": {
+        "visible": true,
+        "x": 5,
+        "y": 24
+      },
+      "errors": [],
+      "osc52_payloads_blood": [],
+      "osc52_payloads_upstream": [],
+      "pass": true,
+      "row_canonical_cell_diffs": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "wire_bytes_blood": 117,
+      "wire_bytes_upstream": 220
+    },
+    "paste_replaces_selection": {
+      "cursor_blood": {
+        "visible": true,
+        "x": 10,
+        "y": 24
+      },
+      "cursor_upstream": {
+        "visible": true,
+        "x": 10,
+        "y": 24
+      },
+      "errors": [],
+      "osc52_payloads_blood": [
+        "aGU="
+      ],
+      "osc52_payloads_upstream": [
+        "aGU="
+      ],
+      "pass": true,
+      "row_canonical_cell_diffs": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "wire_bytes_blood": 294,
+      "wire_bytes_upstream": 401
+    }
+  },
+  "comparisons": 56,
+  "pass": true,
+  "proof": "paired upstream/Blood editor copy/cut OSC52 clipboard lifecycle",
+  "scope": "ctrl+shift+c/x CSI-u copy/cut of ASCII and multiline selections at 60x30, exact OSC52 c payload, visual info notice, editor mutation/no-op behavior, ctrl+shift+v same-process clipboard text paste, selection replacement, and unsupported-empty error notice; native desktop clipboard verification/failure fallback, native desktop clipboard reads/writes across processes, terminal encoder variants, and pixel parity remain open",
+  "terminal": {
+    "cols": 60,
+    "rows": 30,
+    "type": "tmux capture canonical cells+SGR plus hardware cursor and pipe-pane output wire"
+  },
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

@@ -4,37 +4,637 @@
   "height": 24,
   "upstream_binary": "/tmp/crush-upstream-bin",
   "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
-  "blood_binary": "/tmp/crush-blood-maincur",
-  "blood_sha256": "30cf58f754336d0c647334484e3a5adc2a7704884293d96a02a44d805d4d6a8e",
+  "blood_binary": "/tmp/crush-blood-bang4",
+  "blood_sha256": "91d21f8b2d570b545eb3099e78a041431e5bf64bfaf6e0a05a7eaab132f1c933",
   "states": [
     "base",
+    "outside_noop",
+    "mouse_focus",
+    "mouse_editor",
+    "mouse_refocus",
+    "right_noop",
+    "click_return",
     "focused",
     "up1",
     "up2",
     "down",
     "j",
     "k",
-    "editor"
+    "half_up",
+    "half_down",
+    "page_up_b",
+    "page_down_f",
+    "item_up_k",
+    "item_down_j",
+    "shift_item_up",
+    "shift_item_down",
+    "ctrl_up",
+    "ctrl_down",
+    "home_g",
+    "end_g",
+    "page_up_key",
+    "page_down_key",
+    "home_key",
+    "ctrl_end",
+    "end_key",
+    "space_bottom_noop",
+    "editor",
+    "multi_focused",
+    "multi_item_up",
+    "multi_item_down",
+    "before_editor_ctrl_end",
+    "editor_scrolled",
+    "editor_ctrl_end",
+    "autohide_visible",
+    "autohide_still_visible",
+    "autohide_hidden"
   ],
   "position_matches": {
     "base": true,
+    "outside_noop": true,
+    "mouse_focus": true,
+    "mouse_editor": true,
+    "mouse_refocus": true,
+    "right_noop": true,
+    "click_return": true,
     "focused": true,
     "up1": true,
     "up2": true,
     "down": true,
     "j": true,
     "k": true,
-    "editor": true
+    "half_up": true,
+    "half_down": true,
+    "page_up_b": true,
+    "page_down_f": true,
+    "item_up_k": true,
+    "item_down_j": true,
+    "shift_item_up": true,
+    "shift_item_down": true,
+    "ctrl_up": true,
+    "ctrl_down": true,
+    "home_g": true,
+    "end_g": true,
+    "page_up_key": true,
+    "page_down_key": true,
+    "home_key": true,
+    "ctrl_end": true,
+    "end_key": true,
+    "space_bottom_noop": true,
+    "editor": true,
+    "multi_focused": true,
+    "multi_item_up": true,
+    "multi_item_down": true,
+    "before_editor_ctrl_end": true,
+    "editor_scrolled": true,
+    "editor_ctrl_end": true,
+    "autohide_visible": true,
+    "autohide_still_visible": true,
+    "autohide_hidden": true
   },
   "normalized_plain_row_matches": {
     "base": true,
+    "outside_noop": true,
+    "mouse_focus": true,
+    "mouse_editor": true,
+    "mouse_refocus": true,
+    "right_noop": true,
+    "click_return": true,
     "focused": true,
     "up1": true,
     "up2": true,
     "down": true,
     "j": true,
     "k": true,
-    "editor": true
+    "half_up": true,
+    "half_down": true,
+    "page_up_b": true,
+    "page_down_f": true,
+    "item_up_k": true,
+    "item_down_j": true,
+    "shift_item_up": true,
+    "shift_item_down": true,
+    "ctrl_up": true,
+    "ctrl_down": true,
+    "home_g": true,
+    "end_g": true,
+    "page_up_key": true,
+    "page_down_key": true,
+    "home_key": true,
+    "ctrl_end": true,
+    "end_key": true,
+    "space_bottom_noop": true,
+    "editor": true,
+    "multi_focused": true,
+    "multi_item_up": true,
+    "multi_item_down": true,
+    "before_editor_ctrl_end": true,
+    "editor_scrolled": true,
+    "editor_ctrl_end": true,
+    "autohide_visible": true,
+    "autohide_still_visible": true,
+    "autohide_hidden": true
+  },
+  "canonical_cell_sgr_matches": {
+    "base": true,
+    "outside_noop": true,
+    "mouse_focus": true,
+    "mouse_editor": true,
+    "mouse_refocus": true,
+    "right_noop": true,
+    "click_return": true,
+    "focused": true,
+    "up1": true,
+    "up2": true,
+    "down": true,
+    "j": true,
+    "k": true,
+    "half_up": true,
+    "half_down": true,
+    "page_up_b": true,
+    "page_down_f": true,
+    "item_up_k": true,
+    "item_down_j": true,
+    "shift_item_up": true,
+    "shift_item_down": true,
+    "ctrl_up": true,
+    "ctrl_down": true,
+    "home_g": true,
+    "end_g": true,
+    "page_up_key": true,
+    "page_down_key": true,
+    "home_key": true,
+    "ctrl_end": true,
+    "end_key": true,
+    "space_bottom_noop": true,
+    "editor": true,
+    "multi_focused": true,
+    "multi_item_up": true,
+    "multi_item_down": true,
+    "before_editor_ctrl_end": true,
+    "editor_scrolled": true,
+    "editor_ctrl_end": true,
+    "autohide_visible": true,
+    "autohide_still_visible": true,
+    "autohide_hidden": true
+  },
+  "canonical_cell_sgr_mismatches": {},
+  "cursor_visibility_matches": {
+    "base": true,
+    "outside_noop": true,
+    "mouse_focus": true,
+    "mouse_editor": true,
+    "mouse_refocus": true,
+    "right_noop": true,
+    "click_return": true,
+    "focused": true,
+    "up1": true,
+    "up2": true,
+    "down": true,
+    "j": true,
+    "k": true,
+    "half_up": true,
+    "half_down": true,
+    "page_up_b": true,
+    "page_down_f": true,
+    "item_up_k": true,
+    "item_down_j": true,
+    "shift_item_up": true,
+    "shift_item_down": true,
+    "ctrl_up": true,
+    "ctrl_down": true,
+    "home_g": true,
+    "end_g": true,
+    "page_up_key": true,
+    "page_down_key": true,
+    "home_key": true,
+    "ctrl_end": true,
+    "end_key": true,
+    "space_bottom_noop": true,
+    "editor": true,
+    "multi_focused": true,
+    "multi_item_up": true,
+    "multi_item_down": true,
+    "before_editor_ctrl_end": true,
+    "editor_scrolled": true,
+    "editor_ctrl_end": true,
+    "autohide_visible": true,
+    "autohide_still_visible": true,
+    "autohide_hidden": true
+  },
+  "upstream_cursors": {
+    "base": {
+      "x": 5,
+      "y": 18,
+      "visible": true
+    },
+    "outside_noop": {
+      "x": 5,
+      "y": 18,
+      "visible": true
+    },
+    "mouse_focus": {
+      "x": 50,
+      "y": 22,
+      "visible": false
+    },
+    "mouse_editor": {
+      "x": 5,
+      "y": 18,
+      "visible": true
+    },
+    "mouse_refocus": {
+      "x": 50,
+      "y": 22,
+      "visible": false
+    },
+    "right_noop": {
+      "x": 50,
+      "y": 22,
+      "visible": false
+    },
+    "click_return": {
+      "x": 5,
+      "y": 18,
+      "visible": true
+    },
+    "focused": {
+      "x": 50,
+      "y": 22,
+      "visible": false
+    },
+    "up1": {
+      "x": 0,
+      "y": 15,
+      "visible": false
+    },
+    "up2": {
+      "x": 78,
+      "y": 15,
+      "visible": false
+    },
+    "down": {
+      "x": 78,
+      "y": 14,
+      "visible": false
+    },
+    "j": {
+      "x": 77,
+      "y": 15,
+      "visible": false
+    },
+    "k": {
+      "x": 78,
+      "y": 15,
+      "visible": false
+    },
+    "half_up": {
+      "x": 3,
+      "y": 15,
+      "visible": false
+    },
+    "half_down": {
+      "x": 0,
+      "y": 15,
+      "visible": false
+    },
+    "page_up_b": {
+      "x": 10,
+      "y": 15,
+      "visible": false
+    },
+    "page_down_f": {
+      "x": 0,
+      "y": 15,
+      "visible": false
+    },
+    "item_up_k": {
+      "x": 10,
+      "y": 15,
+      "visible": false
+    },
+    "item_down_j": {
+      "x": 3,
+      "y": 15,
+      "visible": false
+    },
+    "shift_item_up": {
+      "x": 3,
+      "y": 15,
+      "visible": false
+    },
+    "shift_item_down": {
+      "x": 3,
+      "y": 15,
+      "visible": false
+    },
+    "ctrl_up": {
+      "x": 3,
+      "y": 15,
+      "visible": false
+    },
+    "ctrl_down": {
+      "x": 10,
+      "y": 15,
+      "visible": false
+    },
+    "home_g": {
+      "x": 10,
+      "y": 15,
+      "visible": false
+    },
+    "end_g": {
+      "x": 77,
+      "y": 15,
+      "visible": false
+    },
+    "page_up_key": {
+      "x": 3,
+      "y": 15,
+      "visible": false
+    },
+    "page_down_key": {
+      "x": 77,
+      "y": 15,
+      "visible": false
+    },
+    "home_key": {
+      "x": 10,
+      "y": 15,
+      "visible": false
+    },
+    "ctrl_end": {
+      "x": 77,
+      "y": 15,
+      "visible": false
+    },
+    "end_key": {
+      "x": 77,
+      "y": 15,
+      "visible": false
+    },
+    "space_bottom_noop": {
+      "x": 77,
+      "y": 15,
+      "visible": false
+    },
+    "editor": {
+      "x": 5,
+      "y": 18,
+      "visible": true
+    },
+    "multi_focused": {
+      "x": 50,
+      "y": 22,
+      "visible": false
+    },
+    "multi_item_up": {
+      "x": 3,
+      "y": 13,
+      "visible": false
+    },
+    "multi_item_down": {
+      "x": 3,
+      "y": 13,
+      "visible": false
+    },
+    "before_editor_ctrl_end": {
+      "x": 78,
+      "y": 15,
+      "visible": false
+    },
+    "editor_scrolled": {
+      "x": 5,
+      "y": 18,
+      "visible": true
+    },
+    "editor_ctrl_end": {
+      "x": 5,
+      "y": 18,
+      "visible": true
+    },
+    "autohide_visible": {
+      "x": 5,
+      "y": 18,
+      "visible": true
+    },
+    "autohide_still_visible": {
+      "x": 5,
+      "y": 18,
+      "visible": true
+    },
+    "autohide_hidden": {
+      "x": 5,
+      "y": 18,
+      "visible": true
+    }
+  },
+  "blood_cursors": {
+    "base": {
+      "x": 5,
+      "y": 18,
+      "visible": true
+    },
+    "outside_noop": {
+      "x": 5,
+      "y": 18,
+      "visible": true
+    },
+    "mouse_focus": {
+      "x": 66,
+      "y": 22,
+      "visible": false
+    },
+    "mouse_editor": {
+      "x": 5,
+      "y": 18,
+      "visible": true
+    },
+    "mouse_refocus": {
+      "x": 66,
+      "y": 22,
+      "visible": false
+    },
+    "right_noop": {
+      "x": 66,
+      "y": 22,
+      "visible": false
+    },
+    "click_return": {
+      "x": 5,
+      "y": 18,
+      "visible": true
+    },
+    "focused": {
+      "x": 66,
+      "y": 22,
+      "visible": false
+    },
+    "up1": {
+      "x": 78,
+      "y": 14,
+      "visible": false
+    },
+    "up2": {
+      "x": 78,
+      "y": 15,
+      "visible": false
+    },
+    "down": {
+      "x": 0,
+      "y": 16,
+      "visible": false
+    },
+    "j": {
+      "x": 77,
+      "y": 15,
+      "visible": false
+    },
+    "k": {
+      "x": 3,
+      "y": 15,
+      "visible": false
+    },
+    "half_up": {
+      "x": 2,
+      "y": 15,
+      "visible": false
+    },
+    "half_down": {
+      "x": 1,
+      "y": 15,
+      "visible": false
+    },
+    "page_up_b": {
+      "x": 10,
+      "y": 15,
+      "visible": false
+    },
+    "page_down_f": {
+      "x": 1,
+      "y": 15,
+      "visible": false
+    },
+    "item_up_k": {
+      "x": 10,
+      "y": 15,
+      "visible": false
+    },
+    "item_down_j": {
+      "x": 3,
+      "y": 15,
+      "visible": false
+    },
+    "shift_item_up": {
+      "x": 3,
+      "y": 15,
+      "visible": false
+    },
+    "shift_item_down": {
+      "x": 3,
+      "y": 15,
+      "visible": false
+    },
+    "ctrl_up": {
+      "x": 3,
+      "y": 15,
+      "visible": false
+    },
+    "ctrl_down": {
+      "x": 10,
+      "y": 15,
+      "visible": false
+    },
+    "home_g": {
+      "x": 10,
+      "y": 15,
+      "visible": false
+    },
+    "end_g": {
+      "x": 77,
+      "y": 15,
+      "visible": false
+    },
+    "page_up_key": {
+      "x": 3,
+      "y": 15,
+      "visible": false
+    },
+    "page_down_key": {
+      "x": 77,
+      "y": 15,
+      "visible": false
+    },
+    "home_key": {
+      "x": 10,
+      "y": 15,
+      "visible": false
+    },
+    "ctrl_end": {
+      "x": 77,
+      "y": 15,
+      "visible": false
+    },
+    "end_key": {
+      "x": 77,
+      "y": 15,
+      "visible": false
+    },
+    "space_bottom_noop": {
+      "x": 77,
+      "y": 15,
+      "visible": false
+    },
+    "editor": {
+      "x": 5,
+      "y": 18,
+      "visible": true
+    },
+    "multi_focused": {
+      "x": 66,
+      "y": 22,
+      "visible": false
+    },
+    "multi_item_up": {
+      "x": 3,
+      "y": 13,
+      "visible": false
+    },
+    "multi_item_down": {
+      "x": 3,
+      "y": 13,
+      "visible": false
+    },
+    "before_editor_ctrl_end": {
+      "x": 3,
+      "y": 15,
+      "visible": false
+    },
+    "editor_scrolled": {
+      "x": 5,
+      "y": 18,
+      "visible": true
+    },
+    "editor_ctrl_end": {
+      "x": 5,
+      "y": 18,
+      "visible": true
+    },
+    "autohide_visible": {
+      "x": 5,
+      "y": 18,
+      "visible": true
+    },
+    "autohide_still_visible": {
+      "x": 5,
+      "y": 18,
+      "visible": true
+    },
+    "autohide_hidden": {
+      "x": 5,
+      "y": 18,
+      "visible": true
+    }
   },
   "upstream_positions": {
     "base": [
@@ -75,6 +675,234 @@
         false
       ]
     ],
+    "outside_noop": [
+      [
+        3,
+        3,
+        "line074",
+        false
+      ],
+      [
+        5,
+        3,
+        "line075",
+        false
+      ],
+      [
+        7,
+        3,
+        "line076",
+        false
+      ],
+      [
+        9,
+        3,
+        "line077",
+        false
+      ],
+      [
+        11,
+        3,
+        "line078",
+        false
+      ],
+      [
+        13,
+        3,
+        "line079",
+        false
+      ]
+    ],
+    "mouse_focus": [
+      [
+        3,
+        3,
+        "line074",
+        true
+      ],
+      [
+        5,
+        3,
+        "line075",
+        true
+      ],
+      [
+        7,
+        3,
+        "line076",
+        true
+      ],
+      [
+        9,
+        3,
+        "line077",
+        true
+      ],
+      [
+        11,
+        3,
+        "line078",
+        true
+      ],
+      [
+        13,
+        3,
+        "line079",
+        true
+      ]
+    ],
+    "mouse_editor": [
+      [
+        3,
+        3,
+        "line074",
+        false
+      ],
+      [
+        5,
+        3,
+        "line075",
+        false
+      ],
+      [
+        7,
+        3,
+        "line076",
+        false
+      ],
+      [
+        9,
+        3,
+        "line077",
+        false
+      ],
+      [
+        11,
+        3,
+        "line078",
+        false
+      ],
+      [
+        13,
+        3,
+        "line079",
+        false
+      ]
+    ],
+    "mouse_refocus": [
+      [
+        3,
+        3,
+        "line074",
+        true
+      ],
+      [
+        5,
+        3,
+        "line075",
+        true
+      ],
+      [
+        7,
+        3,
+        "line076",
+        true
+      ],
+      [
+        9,
+        3,
+        "line077",
+        true
+      ],
+      [
+        11,
+        3,
+        "line078",
+        true
+      ],
+      [
+        13,
+        3,
+        "line079",
+        true
+      ]
+    ],
+    "right_noop": [
+      [
+        3,
+        3,
+        "line074",
+        true
+      ],
+      [
+        5,
+        3,
+        "line075",
+        true
+      ],
+      [
+        7,
+        3,
+        "line076",
+        true
+      ],
+      [
+        9,
+        3,
+        "line077",
+        true
+      ],
+      [
+        11,
+        3,
+        "line078",
+        true
+      ],
+      [
+        13,
+        3,
+        "line079",
+        true
+      ]
+    ],
+    "click_return": [
+      [
+        3,
+        3,
+        "line074",
+        false
+      ],
+      [
+        5,
+        3,
+        "line075",
+        false
+      ],
+      [
+        7,
+        3,
+        "line076",
+        false
+      ],
+      [
+        9,
+        3,
+        "line077",
+        false
+      ],
+      [
+        11,
+        3,
+        "line078",
+        false
+      ],
+      [
+        13,
+        3,
+        "line079",
+        false
+      ]
+    ],
     "focused": [
       [
         3,
@@ -309,44 +1137,417 @@
         true
       ]
     ],
-    "editor": [
+    "half_up": [
+      [
+        4,
+        3,
+        "line071",
+        true
+      ],
+      [
+        6,
+        3,
+        "line072",
+        true
+      ],
+      [
+        8,
+        3,
+        "line073",
+        true
+      ],
+      [
+        10,
+        3,
+        "line074",
+        true
+      ],
+      [
+        12,
+        3,
+        "line075",
+        true
+      ],
+      [
+        14,
+        3,
+        "line076",
+        true
+      ]
+    ],
+    "half_down": [
       [
         4,
         3,
         "line074",
-        false
+        true
       ],
       [
         6,
         3,
         "line075",
-        false
+        true
       ],
       [
         8,
         3,
         "line076",
-        false
+        true
       ],
       [
         10,
         3,
         "line077",
-        false
+        true
       ],
       [
         12,
         3,
         "line078",
-        false
+        true
       ],
       [
         14,
         3,
         "line079",
+        true
+      ]
+    ],
+    "page_up_b": [
+      [
+        9,
+        3,
+        "line070",
+        true
+      ],
+      [
+        11,
+        3,
+        "line071",
+        true
+      ],
+      [
+        13,
+        3,
+        "line072",
+        true
+      ],
+      [
+        15,
+        3,
+        "line073",
+        true
+      ]
+    ],
+    "page_down_f": [
+      [
+        4,
+        3,
+        "line074",
+        true
+      ],
+      [
+        6,
+        3,
+        "line075",
+        true
+      ],
+      [
+        8,
+        3,
+        "line076",
+        true
+      ],
+      [
+        10,
+        3,
+        "line077",
+        true
+      ],
+      [
+        12,
+        3,
+        "line078",
+        true
+      ],
+      [
+        14,
+        3,
+        "line079",
+        true
+      ]
+    ],
+    "item_up_k": [],
+    "item_down_j": [],
+    "shift_item_up": [],
+    "shift_item_down": [],
+    "ctrl_up": [],
+    "ctrl_down": [],
+    "home_g": [],
+    "end_g": [
+      [
+        3,
+        3,
+        "line074",
+        true
+      ],
+      [
+        5,
+        3,
+        "line075",
+        true
+      ],
+      [
+        7,
+        3,
+        "line076",
+        true
+      ],
+      [
+        9,
+        3,
+        "line077",
+        true
+      ],
+      [
+        11,
+        3,
+        "line078",
+        true
+      ],
+      [
+        13,
+        3,
+        "line079",
+        true
+      ]
+    ],
+    "page_up_key": [
+      [
+        8,
+        3,
+        "line070",
+        true
+      ],
+      [
+        10,
+        3,
+        "line071",
+        true
+      ],
+      [
+        12,
+        3,
+        "line072",
+        true
+      ],
+      [
+        14,
+        3,
+        "line073",
+        true
+      ]
+    ],
+    "page_down_key": [
+      [
+        3,
+        3,
+        "line074",
+        true
+      ],
+      [
+        5,
+        3,
+        "line075",
+        true
+      ],
+      [
+        7,
+        3,
+        "line076",
+        true
+      ],
+      [
+        9,
+        3,
+        "line077",
+        true
+      ],
+      [
+        11,
+        3,
+        "line078",
+        true
+      ],
+      [
+        13,
+        3,
+        "line079",
+        true
+      ]
+    ],
+    "home_key": [],
+    "ctrl_end": [
+      [
+        3,
+        3,
+        "line074",
+        true
+      ],
+      [
+        5,
+        3,
+        "line075",
+        true
+      ],
+      [
+        7,
+        3,
+        "line076",
+        true
+      ],
+      [
+        9,
+        3,
+        "line077",
+        true
+      ],
+      [
+        11,
+        3,
+        "line078",
+        true
+      ],
+      [
+        13,
+        3,
+        "line079",
+        true
+      ]
+    ],
+    "end_key": [
+      [
+        3,
+        3,
+        "line074",
+        true
+      ],
+      [
+        5,
+        3,
+        "line075",
+        true
+      ],
+      [
+        7,
+        3,
+        "line076",
+        true
+      ],
+      [
+        9,
+        3,
+        "line077",
+        true
+      ],
+      [
+        11,
+        3,
+        "line078",
+        true
+      ],
+      [
+        13,
+        3,
+        "line079",
+        true
+      ]
+    ],
+    "space_bottom_noop": [
+      [
+        3,
+        3,
+        "line074",
+        true
+      ],
+      [
+        5,
+        3,
+        "line075",
+        true
+      ],
+      [
+        7,
+        3,
+        "line076",
+        true
+      ],
+      [
+        9,
+        3,
+        "line077",
+        true
+      ],
+      [
+        11,
+        3,
+        "line078",
+        true
+      ],
+      [
+        13,
+        3,
+        "line079",
+        true
+      ]
+    ],
+    "editor": [
+      [
+        3,
+        3,
+        "line074",
+        false
+      ],
+      [
+        5,
+        3,
+        "line075",
+        false
+      ],
+      [
+        7,
+        3,
+        "line076",
+        false
+      ],
+      [
+        9,
+        3,
+        "line077",
+        false
+      ],
+      [
+        11,
+        3,
+        "line078",
+        false
+      ],
+      [
+        13,
+        3,
+        "line079",
         false
       ]
-    ]
+    ],
+    "multi_focused": [],
+    "multi_item_up": [],
+    "multi_item_down": [],
+    "before_editor_ctrl_end": [],
+    "editor_scrolled": [],
+    "editor_ctrl_end": [],
+    "autohide_visible": [],
+    "autohide_still_visible": [],
+    "autohide_hidden": []
   },
   "blood_positions": {
     "base": [
@@ -387,6 +1588,234 @@
         false
       ]
     ],
+    "outside_noop": [
+      [
+        3,
+        3,
+        "line074",
+        false
+      ],
+      [
+        5,
+        3,
+        "line075",
+        false
+      ],
+      [
+        7,
+        3,
+        "line076",
+        false
+      ],
+      [
+        9,
+        3,
+        "line077",
+        false
+      ],
+      [
+        11,
+        3,
+        "line078",
+        false
+      ],
+      [
+        13,
+        3,
+        "line079",
+        false
+      ]
+    ],
+    "mouse_focus": [
+      [
+        3,
+        3,
+        "line074",
+        true
+      ],
+      [
+        5,
+        3,
+        "line075",
+        true
+      ],
+      [
+        7,
+        3,
+        "line076",
+        true
+      ],
+      [
+        9,
+        3,
+        "line077",
+        true
+      ],
+      [
+        11,
+        3,
+        "line078",
+        true
+      ],
+      [
+        13,
+        3,
+        "line079",
+        true
+      ]
+    ],
+    "mouse_editor": [
+      [
+        3,
+        3,
+        "line074",
+        false
+      ],
+      [
+        5,
+        3,
+        "line075",
+        false
+      ],
+      [
+        7,
+        3,
+        "line076",
+        false
+      ],
+      [
+        9,
+        3,
+        "line077",
+        false
+      ],
+      [
+        11,
+        3,
+        "line078",
+        false
+      ],
+      [
+        13,
+        3,
+        "line079",
+        false
+      ]
+    ],
+    "mouse_refocus": [
+      [
+        3,
+        3,
+        "line074",
+        true
+      ],
+      [
+        5,
+        3,
+        "line075",
+        true
+      ],
+      [
+        7,
+        3,
+        "line076",
+        true
+      ],
+      [
+        9,
+        3,
+        "line077",
+        true
+      ],
+      [
+        11,
+        3,
+        "line078",
+        true
+      ],
+      [
+        13,
+        3,
+        "line079",
+        true
+      ]
+    ],
+    "right_noop": [
+      [
+        3,
+        3,
+        "line074",
+        true
+      ],
+      [
+        5,
+        3,
+        "line075",
+        true
+      ],
+      [
+        7,
+        3,
+        "line076",
+        true
+      ],
+      [
+        9,
+        3,
+        "line077",
+        true
+      ],
+      [
+        11,
+        3,
+        "line078",
+        true
+      ],
+      [
+        13,
+        3,
+        "line079",
+        true
+      ]
+    ],
+    "click_return": [
+      [
+        3,
+        3,
+        "line074",
+        false
+      ],
+      [
+        5,
+        3,
+        "line075",
+        false
+      ],
+      [
+        7,
+        3,
+        "line076",
+        false
+      ],
+      [
+        9,
+        3,
+        "line077",
+        false
+      ],
+      [
+        11,
+        3,
+        "line078",
+        false
+      ],
+      [
+        13,
+        3,
+        "line079",
+        false
+      ]
+    ],
     "focused": [
       [
         3,
@@ -621,48 +2050,421 @@
         true
       ]
     ],
-    "editor": [
+    "half_up": [
+      [
+        4,
+        3,
+        "line071",
+        true
+      ],
+      [
+        6,
+        3,
+        "line072",
+        true
+      ],
+      [
+        8,
+        3,
+        "line073",
+        true
+      ],
+      [
+        10,
+        3,
+        "line074",
+        true
+      ],
+      [
+        12,
+        3,
+        "line075",
+        true
+      ],
+      [
+        14,
+        3,
+        "line076",
+        true
+      ]
+    ],
+    "half_down": [
       [
         4,
         3,
         "line074",
-        false
+        true
       ],
       [
         6,
         3,
         "line075",
-        false
+        true
       ],
       [
         8,
         3,
         "line076",
-        false
+        true
       ],
       [
         10,
         3,
         "line077",
-        false
+        true
       ],
       [
         12,
         3,
         "line078",
-        false
+        true
       ],
       [
         14,
         3,
         "line079",
+        true
+      ]
+    ],
+    "page_up_b": [
+      [
+        9,
+        3,
+        "line070",
+        true
+      ],
+      [
+        11,
+        3,
+        "line071",
+        true
+      ],
+      [
+        13,
+        3,
+        "line072",
+        true
+      ],
+      [
+        15,
+        3,
+        "line073",
+        true
+      ]
+    ],
+    "page_down_f": [
+      [
+        4,
+        3,
+        "line074",
+        true
+      ],
+      [
+        6,
+        3,
+        "line075",
+        true
+      ],
+      [
+        8,
+        3,
+        "line076",
+        true
+      ],
+      [
+        10,
+        3,
+        "line077",
+        true
+      ],
+      [
+        12,
+        3,
+        "line078",
+        true
+      ],
+      [
+        14,
+        3,
+        "line079",
+        true
+      ]
+    ],
+    "item_up_k": [],
+    "item_down_j": [],
+    "shift_item_up": [],
+    "shift_item_down": [],
+    "ctrl_up": [],
+    "ctrl_down": [],
+    "home_g": [],
+    "end_g": [
+      [
+        3,
+        3,
+        "line074",
+        true
+      ],
+      [
+        5,
+        3,
+        "line075",
+        true
+      ],
+      [
+        7,
+        3,
+        "line076",
+        true
+      ],
+      [
+        9,
+        3,
+        "line077",
+        true
+      ],
+      [
+        11,
+        3,
+        "line078",
+        true
+      ],
+      [
+        13,
+        3,
+        "line079",
+        true
+      ]
+    ],
+    "page_up_key": [
+      [
+        8,
+        3,
+        "line070",
+        true
+      ],
+      [
+        10,
+        3,
+        "line071",
+        true
+      ],
+      [
+        12,
+        3,
+        "line072",
+        true
+      ],
+      [
+        14,
+        3,
+        "line073",
+        true
+      ]
+    ],
+    "page_down_key": [
+      [
+        3,
+        3,
+        "line074",
+        true
+      ],
+      [
+        5,
+        3,
+        "line075",
+        true
+      ],
+      [
+        7,
+        3,
+        "line076",
+        true
+      ],
+      [
+        9,
+        3,
+        "line077",
+        true
+      ],
+      [
+        11,
+        3,
+        "line078",
+        true
+      ],
+      [
+        13,
+        3,
+        "line079",
+        true
+      ]
+    ],
+    "home_key": [],
+    "ctrl_end": [
+      [
+        3,
+        3,
+        "line074",
+        true
+      ],
+      [
+        5,
+        3,
+        "line075",
+        true
+      ],
+      [
+        7,
+        3,
+        "line076",
+        true
+      ],
+      [
+        9,
+        3,
+        "line077",
+        true
+      ],
+      [
+        11,
+        3,
+        "line078",
+        true
+      ],
+      [
+        13,
+        3,
+        "line079",
+        true
+      ]
+    ],
+    "end_key": [
+      [
+        3,
+        3,
+        "line074",
+        true
+      ],
+      [
+        5,
+        3,
+        "line075",
+        true
+      ],
+      [
+        7,
+        3,
+        "line076",
+        true
+      ],
+      [
+        9,
+        3,
+        "line077",
+        true
+      ],
+      [
+        11,
+        3,
+        "line078",
+        true
+      ],
+      [
+        13,
+        3,
+        "line079",
+        true
+      ]
+    ],
+    "space_bottom_noop": [
+      [
+        3,
+        3,
+        "line074",
+        true
+      ],
+      [
+        5,
+        3,
+        "line075",
+        true
+      ],
+      [
+        7,
+        3,
+        "line076",
+        true
+      ],
+      [
+        9,
+        3,
+        "line077",
+        true
+      ],
+      [
+        11,
+        3,
+        "line078",
+        true
+      ],
+      [
+        13,
+        3,
+        "line079",
+        true
+      ]
+    ],
+    "editor": [
+      [
+        3,
+        3,
+        "line074",
+        false
+      ],
+      [
+        5,
+        3,
+        "line075",
+        false
+      ],
+      [
+        7,
+        3,
+        "line076",
+        false
+      ],
+      [
+        9,
+        3,
+        "line077",
+        false
+      ],
+      [
+        11,
+        3,
+        "line078",
+        false
+      ],
+      [
+        13,
+        3,
+        "line079",
         false
       ]
-    ]
+    ],
+    "multi_focused": [],
+    "multi_item_up": [],
+    "multi_item_down": [],
+    "before_editor_ctrl_end": [],
+    "editor_scrolled": [],
+    "editor_ctrl_end": [],
+    "autohide_visible": [],
+    "autohide_still_visible": [],
+    "autohide_hidden": []
   },
   "upstream_rows_focused": [
     "",
-    "   Charm\u2122 CRUSH \u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571 /tmp/focus-chat-proof-pe25jot7/project \u2022 ctrl+d open",
+    "   Charm\u2122 CRUSH \u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571 /tmp/focus-chat-proof-tceu49k6/project \u2022 ctrl+d open",
     "",
     " \u258c line074",
     " \u258c",
@@ -676,7 +2478,7 @@
     " \u258c",
     " \u258c line079",
     "",
-    "   \u25c7 synthetic-model via local in 0s \u2022 <time> \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "   \u25c7 synthetic-model via local in <elapsed> \u2022 <time> \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
     "",
     "",
     " ::: <placeholder>",
@@ -688,7 +2490,7 @@
   ],
   "blood_rows_focused": [
     "",
-    "   Charm\u2122 CRUSH \u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571 /tmp/focus-chat-proof-pe25jot7/project \u2022 ctrl+d open",
+    "   Charm\u2122 CRUSH \u2571\u2571\u2571\u2571\u2571\u2571\u2571\u2571 /tmp/focus-chat-proof-tceu49k6/project \u2022 ctrl+d open",
     "",
     " \u258c line074",
     " \u258c",
@@ -702,7 +2504,7 @@
     " \u258c",
     " \u258c line079",
     "",
-    "   \u25c7 synthetic-model via local in 0s \u2022 <time> \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
+    "   \u25c7 synthetic-model via local in <elapsed> \u2022 <time> \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500",
     "",
     "",
     " ::: <placeholder>",
@@ -712,9 +2514,10 @@
     "  \u25bc NORMAL   tab focus editor \u2022 shift+tab mode \u2022 ctrl+p commands \u2026",
     ""
   ],
-  "scope": "physical tmux comparison of tab chat-focus, focused assistant gutter, editor prompt/footer labels, arrow and j/k keyboard scrolling, and tab return at 80x24; random editor placeholders and clock minutes are masked; PASS is plain-cell visual/keyboard behavior only, not SGR/pixel equality or selection/copy mouse behavior",
+  "capture_dir": "/home/ubuntu/repos/Crush/docs/ux/focus-chat",
+  "scope": "physical tmux comparison at 80x24 of mouse click focus routing, right-click no-op, editor return, tab chat-focus, focused assistant paragraph gutter including internal blank rows, hardware-cursor visibility, arrow and j/k keyboard scrolling, item navigation, ctrl scrolling, editor-focus ctrl+End bottom-follow, scrollbar auto-hide timing, and tab return; canonical cell+SGR equality is exact after masking only random editor placeholder text, elapsed seconds, and clock minutes; hidden cursor x/y is not compared because it is not visible",
   "known_gaps": [
-    "focus semantics for multiple assistant messages, tool cards, markdown structures, selections, copy/cut shortcuts, and mouse interactions are not complete",
-    "SGR and pixel parity are outside this proof"
+    "only simple text-only transcripts at 80x24 are proven (one long turn plus a two-turn short latest item); flattened transcript item recovery is heuristic for multiline user messages, tool cards, repeated item navigation, and complex item boundaries",
+    "wide-layout sidebar focus, chat drag selection/copy, double-click word selection, terminal-panel focus, and pixel parity remain open"
   ]
 }

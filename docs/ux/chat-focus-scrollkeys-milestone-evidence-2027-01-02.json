@@ -1,0 +1,74 @@
+{
+  "base_commit": "1130bc62b51757a0b96fb42b2a25e48b35794942",
+  "blood_binary": "/tmp/crush-blood-scrollkeys10",
+  "blood_binary_sha256": "0e3517b1963d4787f54de0159773af147e74f252ca255f69fd23d03d4a81d436",
+  "date_utc": "2027-01-02T02:29:09Z",
+  "gates": {
+    "blood_check": {
+      "exit": 0
+    },
+    "blood_lint": {
+      "exit": 0,
+      "note": "advice diagnostics remain but lint exits zero"
+    },
+    "blood_test": {
+      "exit": 0,
+      "failed": 0,
+      "passed": 282
+    },
+    "git_diff_check": {
+      "exit": 0
+    }
+  },
+  "identity_constraint": "No commit or push was created because the repository wrapper identity is unverified three <three@y7.hk>, while the owner requires verified yakushevhk/Hermann Yakushev authorship/committer identity. This file accompanies a reproducible cumulative patch instead.",
+  "milestone": "chat focus item-aware keyboard scrolling, editor-focus ctrl+End, and scrollbar auto-hide",
+  "primary_proof": {
+    "artifact": "docs/ux/tui-focus-chat-proof-2026-12-30.json",
+    "artifact_sha256": "ab050919aabe49b862c11b96ba96801b3801bdf61edf1dd45d3501b35d13f484",
+    "canonical_cell_sgr_matches": 41,
+    "command": "python3 tests/tui_focus_chat.py /tmp/crush-upstream-bin /tmp/crush-blood-scrollkeys10",
+    "cursor_visibility_matches": 41,
+    "known_gaps": [
+      "only simple text-only transcripts at 80x24 are proven (one long turn plus a two-turn short latest item); flattened transcript item recovery is heuristic for multiline user messages, tool cards, repeated item navigation, and complex item boundaries",
+      "wide-layout sidebar focus, chat drag selection/copy, double-click word selection, terminal-panel focus, and pixel parity remain open"
+    ],
+    "normalized_plain_row_matches": 41,
+    "passed": true,
+    "position_matches": 41,
+    "scope": "physical tmux comparison at 80x24 of mouse click focus routing, right-click no-op, editor return, tab chat-focus, focused assistant paragraph gutter including internal blank rows, hardware-cursor visibility, arrow and j/k keyboard scrolling, item navigation, ctrl scrolling, editor-focus ctrl+End bottom-follow, scrollbar auto-hide timing, and tab return; canonical cell+SGR equality is exact after masking only random editor placeholder text, elapsed seconds, and clock minutes; hidden cursor x/y is not compared because it is not visible",
+    "states": 41
+  },
+  "regressions": {
+    "attachment_preview": {
+      "artifact": "docs/ux/tui-attachment-preview-proof-2026-12-31.json",
+      "command": "python3 tests/tui_attachment_preview.py /tmp/crush-upstream-bin /tmp/crush-blood-scrollkeys10",
+      "comparisons": 26,
+      "passed": true
+    },
+    "editor_mouse_selection": {
+      "artifact": "docs/ux/tui-editor-mouse-selection-proof-2027-01-02.json",
+      "command": "python3 tests/tui_editor_mouse_selection.py /tmp/crush-upstream-bin /tmp/crush-blood-scrollkeys10",
+      "comparisons": 40,
+      "passed": true
+    },
+    "editor_page_keys": {
+      "artifact": "docs/ux/tui-editor-page-keys-proof-2027-01-02.json",
+      "command": "python3 tests/tui_editor_page_keys.py /tmp/crush-upstream-bin /tmp/crush-blood-scrollkeys10",
+      "comparisons": 288,
+      "note": "clean no-concurrency run passed; earlier concurrent runs under compiler/native-gate load exposed harness input races",
+      "passed": true
+    },
+    "mouse_wheel": {
+      "artifact": "docs/ux/tui-mouse-wheel-proof-2026-12-30.json",
+      "command": "python3 tests/tui_mouse_wheel.py /tmp/crush-upstream-bin /tmp/crush-blood-scrollkeys10",
+      "comparisons": 39,
+      "passed": true
+    }
+  },
+  "remaining_scope": [
+    "heuristic flattened transcript item recovery rather than upstream item model",
+    "repeated item navigation, multiline user items, tool cards, chat drag/double-click selection/copy, wide-layout sidebar/terminal-panel focus, other terminal sizes, scrollbar mode/reset breadth, and pixel parity remain open"
+  ],
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

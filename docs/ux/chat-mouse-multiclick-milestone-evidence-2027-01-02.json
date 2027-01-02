@@ -1,0 +1,42 @@
+{
+  "blood_binary": "/tmp/crush-blood-multiclick3",
+  "blood_binary_sha256": "3ce738edc6fa701c9b839e52e487e068db867e172b21e80bd6116f019643efe9",
+  "date_utc": "2027-01-02T02:52:21Z",
+  "honest_limits": [
+    "word expansion is ASCII-only, not upstream UAX#29 breadth",
+    "proof transcript is simple ASCII bottom-follow content at 80x24",
+    "cross-row/multi-item drag, wrapped visual-row hit recovery, short/scrolled/wide coordinate mapping, markdown/tool/user-item breadth, edge auto-scroll, native cross-process clipboard verification/failure, and pixel parity remain open",
+    "the attempted generalized visual-row hit mapping did not match physical layout and was deliberately reverted rather than claimed"
+  ],
+  "identity_constraint": "no compliant commit/push because current configured identity is not verified yakushevhk/Hermann Yakushev identity required by owner; reproducible cumulative patch fallback is supplied instead",
+  "implementation": [
+    "upstream 400ms click aggregation and two-cell position tolerance",
+    "double-click ASCII word endpoint expansion",
+    "triple-click whole visual line endpoints",
+    "same fg231/bg63 inverse-cell highlight path as drag selection",
+    "mouse-up 400ms delayed OSC52 copy and selected-text notice",
+    "full mouse interaction reset on session lifecycle"
+  ],
+  "milestone": "chat mouse double/triple-click word/line copy lifecycle",
+  "multiclick_proof": {
+    "artifact": "docs/ux/tui-chat-mouse-multiclick-proof-2027-01-02.json",
+    "cases": 4,
+    "comparisons": 32,
+    "pass": true,
+    "sha256": "7fb4bf16dd8ffb9d2ed3856d8afc6e3b8566d1aa0a6bf9b14abcc10291a9019c"
+  },
+  "native_gates": {
+    "blood_check": "pass",
+    "blood_lint": "pass",
+    "blood_test": "282/282 passed",
+    "git_diff_check": "pass"
+  },
+  "regressions": {
+    "chat_focus": "tests/tui_focus_chat.py PASS 41/41 states with canonical cell+SGR/cursor exact",
+    "editor_mouse_selection": "tests/tui_editor_mouse_selection.py PASS 40/40 comparisons / 8 cases",
+    "mouse_drag_copy": "tests/tui_chat_mouse_copy.py PASS 24/24 forward/reverse comparisons",
+    "mouse_wheel": "tests/tui_mouse_wheel.py PASS with zero raw final row mismatches in final run",
+    "selected_chat_copy": "tests/tui_chat_copy.py PASS 20/20 comparisons / 5 cases on clean rerun; one prior upstream-side user_c run produced no upstream OSC52 and was treated as harness nondeterminism, not a passing result"
+  },
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

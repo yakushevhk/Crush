@@ -1,0 +1,84 @@
+{
+  "blood_binary": "/tmp/crush-blood-uwidth11",
+  "blood_binary_sha256": "b5b3dcdc8b599e8687d587d8a31571ce651db1bbc5bef5c437c93504f1c98997",
+  "date": "2027-01-02",
+  "gates": {
+    "blood_check": "PASS",
+    "blood_lint": "exit 1 on pre-existing advisory/warning output only",
+    "blood_test": "283/283 PASS (62 executed, 221 cached)",
+    "git_diff_check": "PASS"
+  },
+  "implementation": [
+    "Attachment chip layout measurement now uses grapheme-cluster Unicode width while legacy terminal rasterization remains wcwidth.",
+    "Attachment preview title sizing implements the measured RenderContext/DialogTitle reservation algorithm; positive wcwidth expansion is clipped from the ASCII tail without ellipsizing and negative expansion reproduces the shifted right border artifact.",
+    "Mouse hit coordinates are logical grapheme-space application coordinates even when the visible terminal raster shifts.",
+    "terminal and tui are vendored because Blood 0.27 cannot shadow a workspace-local terminal package through the external tui dependency; the only runtime semantic patch is preservation of zero-width scalars in vendor/terminal/draw.blood. MIT license files are included.",
+    "vendor/terminal/encode.blood is pristine upstream Blood terminal code; earlier contiguous-output experiments were removed."
+  ],
+  "milestone": "Unicode attachment filename layout/raster/mouse-hit lifecycle plus same-paste FIFO packaging",
+  "physical_results": {
+    "attachment_mouse": "24/24 PASS",
+    "attachment_mouse_lifecycle": "59/59 PASS",
+    "attachment_noncompact_mouse": "36/36 PASS",
+    "attachment_preview": "26/26 PASS",
+    "attachment_width": "34/34 PASS",
+    "same_paste_fifo": "31/31 PASS",
+    "unicode_width": "136/136 PASS in two consecutive runs; final artifact records the second run"
+  },
+  "proof_artifacts": {
+    "lifecycle": {
+      "comparisons": 59,
+      "passed": true,
+      "path": "docs/ux/tui-attachment-mouse-lifecycle-proof-2027-01-02.json",
+      "sha256": "d660d9b6a59eac5afa5e1521657472f5c5e5f3ff5b7eed08f056b4471eea3b5c"
+    },
+    "mouse": {
+      "comparisons": 24,
+      "passed": true,
+      "path": "docs/ux/tui-attachment-mouse-proof-2026-12-31.json",
+      "sha256": "b1f3ea84ce24023990876a0970c433c01a9ec6b8276fb9367a5af54cff3cf6fb"
+    },
+    "noncompact": {
+      "comparisons": 36,
+      "passed": true,
+      "path": "docs/ux/tui-attachment-noncompact-mouse-proof-2027-01-02.json",
+      "sha256": "137bbba5a463925e6fe5fe4052cc350f3313d2c17249a18a608738ce5ca4f5cb"
+    },
+    "preview": {
+      "comparisons": 26,
+      "passed": true,
+      "path": "docs/ux/tui-attachment-preview-proof-2026-12-31.json",
+      "sha256": "a0f0f092fb0e622e86947e8eaabfe56289bcb1f219b2b85ff5e6392ecd8f3eaa"
+    },
+    "samepaste": {
+      "comparisons": 31,
+      "passed": true,
+      "path": "docs/ux/tui-attachment-same-paste-fifo-order-proof-2027-01-02.json",
+      "sha256": "5b3f0704b7450299526690fce651e70bc1985dc6de58da8c0afe1642a309b74e"
+    },
+    "unicode": {
+      "comparisons": 136,
+      "passed": true,
+      "path": "docs/ux/tui-attachment-unicode-width-proof-2027-01-02.json",
+      "sha256": "e78ad633c74a6027d5e464a7a1e70bcdb65899ce2c8935f28527601220afcddb"
+    },
+    "width": {
+      "comparisons": 34,
+      "passed": true,
+      "path": "docs/ux/tui-attachment-width-proof-2026-12-31.json",
+      "sha256": "c9992b5d6eb141f3b5f4845fddeb1263e5a1d40f5b221745f4022006ee664fe5"
+    }
+  },
+  "scope_limitations": [
+    "Only the measured ZWJ, VS16, CJK, and combining fixtures at 60x30 are proven.",
+    "Mixed clusters, ambiguous-width configuration, Unicode-core/kitty terminals, malformed UTF-8 filenames, noncompact/resize combinations, native clipboard, and pixel parity remain open.",
+    "Exact-head CI and push remain blocked by the verified-identity constraint; the cumulative patch is the reproducible fallback.",
+    "The positive-expansion tail clipping proof covers the measured ASCII-tail case, not every possible pathological title length."
+  ],
+  "source_loc_artifact": {
+    "path": "docs/ux/source-loc-count-2027-01-02.json",
+    "sha256": "ca6120daedda23cb49c80816c0ad2d589a04c5b68db61212afa80546fcd10a4f"
+  },
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

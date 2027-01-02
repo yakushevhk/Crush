@@ -1,0 +1,79 @@
+{
+  "base_commit": "1130bc62b51757a0b96fb42b2a25e48b35794942",
+  "blood_binary": {
+    "path": "/tmp/crush-blood-iterm65",
+    "sha256": "26748f934c0b6d8fc395e6ec6029bc9faed87c95e7d3b782d384a0e8a1c89014"
+  },
+  "date": "2027-01-02",
+  "identity_constraint": "verified yakushevhk/Hermann Yakushev author/committer/pusher is unavailable in this environment; no bypass/spoof/rewrite/force-push was attempted, so the cumulative patch plus this evidence is the fallback",
+  "implemented_scope": [
+    "deterministic post-host-open input-mode initialization rather than first-event fallback",
+    "exact measured modifyOtherKeys level-2 then Kitty disambiguation then Kitty flags query startup sequence and exact clean inverse sequence",
+    "upstream window title construction with home contraction and control-character stripping, proven for a home path containing ESC",
+    "effective upstream initial cell-motion mouse lifecycle while preserving the first-party terminal host abstraction",
+    "dynamic all-motion/cell-motion transitions for hover-capable dialogs/menus/attachments, proven through mode-menu and quit-dialog raw output",
+    "dynamic mode-menu Kitty keyboard enhancement flags 29 while open and 1 after close, matching upstream keyboard-layout-independent number selection",
+    "crash/clean-exit inverse registration through the terminal cleanup slot"
+  ],
+  "known_gaps": [
+    "upstream terminal-capability prequery/reset ordering and byte-identical alternate-screen startup shape remain open",
+    "Blood still emits extra first-party host enable bytes followed by corrective disables before reaching the effective upstream mode state",
+    "capability-aware keyboard/mouse fallback outside the measured tmux fixture remains open",
+    "terminal clipboard integration, agent-owned terminals/ctrl+t, asynchronous OSC4 ordering, byte-identical OSC8 emission, broad non-panel color profiles, narrow layouts/themes, mvdan shell semantics, and pixel parity remain open",
+    "verified-identity commit/push and exact-head CI remain blocked by the owner constraint; the cumulative patch is the approved fallback"
+  ],
+  "native_gates": {
+    "blood_check_exit": 0,
+    "blood_lint_exit": 1,
+    "blood_lint_scope": "nonzero only from accumulated advisories/warnings in the large tree; no whitespace errors",
+    "blood_test": {
+      "cached": 203,
+      "executed": 80,
+      "exit": 0,
+      "failed": 0,
+      "passed": 283
+    },
+    "git_diff_check_exit": 0
+  },
+  "proofs": {
+    "cursor_raw_wire": {
+      "artifact": "docs/ux/interactive-terminal-cursor-proof-2027-01-02.json",
+      "comparisons": 2,
+      "passed": 2,
+      "sha256": "b4e24755f3f368dde4dc94e6127b103a4ac475d967a42138670505a33a5f8ce7"
+    },
+    "interactive_terminal": {
+      "artifact": "docs/ux/interactive-terminal-proof-2027-01-02.json",
+      "comparisons": 46,
+      "passed": 46,
+      "sha256": "f2207e739dfa287eb4ba3285e45e02102e25c718a694e875dba717f9252dcf34"
+    },
+    "keyboard_mouse_title_raw_wire": {
+      "artifact": "docs/ux/keyboard-mode-proof-2027-01-02.json",
+      "comparisons": 4,
+      "passed": 4,
+      "sha256": "009af690b2156c89d4ba4ef3fd437ba63a3e44208a3c79a96fb96d6d4df5d872"
+    },
+    "persistence_resume": {
+      "artifact": "docs/ux/interactive-terminal-persistence-proof-2027-01-02.json",
+      "comparisons": 2,
+      "passed": 2,
+      "sha256": "33d26bea09af464b38133ab62605ca1fe6a6fbaf0ea47cde94d69c49796a94d9"
+    }
+  },
+  "source_loc": {
+    "artifact": "docs/ux/source-loc-count-2027-01-02.json",
+    "blood_source_files": 30,
+    "blood_source_lines": 56161,
+    "python_test_files": 326,
+    "python_test_lines": 64022,
+    "sha256": "404fa77628bd80c17623cadaa3b3764fb80b42329a65b344c984324fa0558f92",
+    "upstream_go_total_lines": 337704
+  },
+  "suite": "interactive_terminal_host_lifecycle_milestone",
+  "upstream_binary": {
+    "path": "/tmp/crush-upstream-bin",
+    "sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+  },
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

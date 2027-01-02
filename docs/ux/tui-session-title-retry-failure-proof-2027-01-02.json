@@ -1,0 +1,203 @@
+{
+  "artifact": "docs/ux/tui-session-title-retry-failure-proof-2027-01-02.json",
+  "blood_binary": {
+    "path": "/tmp/crush-blood-title-sup4",
+    "sha256": "b6a86d9e9b3225291a66b4a5652b7786e33fa178214c681c325905851be210e9"
+  },
+  "capture_details": {
+    "failed": {
+      "cells": 0,
+      "details": [],
+      "rows": 0
+    },
+    "retry_after": {
+      "cells": 0,
+      "details": [],
+      "rows": 0
+    },
+    "retry_before": {
+      "cells": 0,
+      "details": [],
+      "rows": 0
+    }
+  },
+  "check_count": 15,
+  "checks": {
+    "failed_blood_run_passed": true,
+    "failed_cell_sgr_exact": true,
+    "failed_final_sql_rows_exact": true,
+    "failed_provider_payloads_exact": true,
+    "failed_upstream_run_passed": true,
+    "retry_after_blood_run_passed": true,
+    "retry_after_cell_sgr_exact": true,
+    "retry_after_final_sql_rows_exact": true,
+    "retry_after_provider_payloads_exact": true,
+    "retry_after_upstream_run_passed": true,
+    "retry_before_blood_run_passed": true,
+    "retry_before_cell_sgr_exact": true,
+    "retry_before_final_sql_rows_exact": true,
+    "retry_before_provider_payloads_exact": true,
+    "retry_before_upstream_run_passed": true
+  },
+  "fixture": "fullscreen tmux 140x30 deterministic loopback; small title request fails with HTTP 400; controlled releases place the successful large title before or after main-turn completion; failed scenario both attempts fail",
+  "known_gaps": [
+    "retry after finish_reason=length is proven non-interactively but this interactive slice uses HTTP failure, provider-specific title options, cancellation during retry, narrow end-of-turn races, and pixel parity remain open"
+  ],
+  "passed": true,
+  "passed_check_count": 15,
+  "rows": {
+    "failed": {
+      "blood": [
+        {
+          "completion_tokens": 7,
+          "cost": 0.0,
+          "prompt_tokens": 101,
+          "title": "Untitled Session"
+        }
+      ],
+      "upstream": [
+        {
+          "completion_tokens": 7,
+          "cost": 0.0,
+          "prompt_tokens": 101,
+          "title": "Untitled Session"
+        }
+      ]
+    },
+    "retry_after": {
+      "blood": [
+        {
+          "completion_tokens": 12,
+          "cost": 0.0,
+          "prompt_tokens": 105,
+          "title": "Recovered Title"
+        }
+      ],
+      "upstream": [
+        {
+          "completion_tokens": 12,
+          "cost": 0.0,
+          "prompt_tokens": 105,
+          "title": "Recovered Title"
+        }
+      ]
+    },
+    "retry_before": {
+      "blood": [
+        {
+          "completion_tokens": 7,
+          "cost": 0.0,
+          "prompt_tokens": 101,
+          "title": "Recovered Title"
+        }
+      ],
+      "upstream": [
+        {
+          "completion_tokens": 7,
+          "cost": 0.0,
+          "prompt_tokens": 101,
+          "title": "Recovered Title"
+        }
+      ]
+    }
+  },
+  "scenario_checks": {
+    "failed": {
+      "blood": {
+        "expected_title_visible": true,
+        "final_idle": [
+          true,
+          0.1056878509989474
+        ],
+        "final_sql_title_exact": true,
+        "initial_ready": true,
+        "main_answer_visible": true,
+        "run_passed": true,
+        "title_retry_wire_exact": true
+      },
+      "upstream": {
+        "expected_title_visible": true,
+        "final_idle": [
+          true,
+          0.10721460901550017
+        ],
+        "final_sql_title_exact": true,
+        "initial_ready": true,
+        "main_answer_visible": true,
+        "run_passed": true,
+        "title_retry_wire_exact": true
+      }
+    },
+    "retry_after": {
+      "blood": {
+        "expected_title_visible": true,
+        "final_idle": [
+          true,
+          0.10768710798583925
+        ],
+        "final_sql_title_exact": true,
+        "initial_ready": true,
+        "main_answer_visible": true,
+        "main_idle_before_title": [
+          true,
+          0.1067348700016737
+        ],
+        "run_passed": true,
+        "three_provider_requests_started": true,
+        "title_retry_wire_exact": true
+      },
+      "upstream": {
+        "expected_title_visible": true,
+        "final_idle": [
+          true,
+          0.10449077902012505
+        ],
+        "final_sql_title_exact": true,
+        "initial_ready": true,
+        "main_answer_visible": true,
+        "main_idle_before_title": [
+          true,
+          0.10380047399667092
+        ],
+        "run_passed": true,
+        "three_provider_requests_started": true,
+        "title_retry_wire_exact": true
+      }
+    },
+    "retry_before": {
+      "blood": {
+        "expected_title_visible": true,
+        "final_idle": [
+          true,
+          0.21722006498021074
+        ],
+        "final_sql_title_exact": true,
+        "initial_ready": true,
+        "main_answer_visible": true,
+        "run_passed": true,
+        "three_provider_requests_started": true,
+        "title_retry_wire_exact": true
+      },
+      "upstream": {
+        "expected_title_visible": true,
+        "final_idle": [
+          true,
+          0.104327660985291
+        ],
+        "final_sql_title_exact": true,
+        "initial_ready": true,
+        "main_answer_visible": true,
+        "run_passed": true,
+        "three_provider_requests_started": true,
+        "title_retry_wire_exact": true
+      }
+    }
+  },
+  "scope": "Interactive title failure, ordered small-to-large retry, and both sides of the end-of-turn usage race: exact visible final sidebar state, SQL title/usage rows, provider request sequence multiset, payload shapes, and canonical cell+SGR captures for pre-turn recovery, post-turn recovery, and fully failed generation.",
+  "suite": "tui_session_title_failure_retry",
+  "upstream_binary": {
+    "path": "/tmp/crush-upstream-bin",
+    "sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+  },
+  "upstream_sha": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

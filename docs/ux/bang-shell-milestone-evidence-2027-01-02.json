@@ -1,0 +1,51 @@
+{
+  "blood_binary": {
+    "path": "/tmp/crush-blood-bang4",
+    "sha256": "91d21f8b2d570b545eb3099e78a041431e5bf64bfaf6e0a05a7eaab132f1c933"
+  },
+  "commands": [
+    "python3 tests/tui_bang_shell.py /tmp/crush-upstream-bin /tmp/crush-blood-bang4 docs/ux/bang-shell",
+    "python3 tests/tui_markdown_headings.py /tmp/crush-upstream-bin /tmp/crush-blood-bang4",
+    "python3 tests/tui_focus_chat.py /tmp/crush-upstream-bin /tmp/crush-blood-bang4",
+    "blood test"
+  ],
+  "date": "2027-01-02",
+  "identity_constraint": "No commit or push was created because the wrapper identity remains three <three@y7.hk>, while the owner requires verified yakushevhk / Hermann Yakushev author, committer and authenticated pusher.",
+  "implementation": "Blood narrow synchronous bang execution with upstream-shaped editor shell mode, shell card rendering, ten-line collapsed output, nonzero exit styling, keyboard and horizontal wheel scrolling.",
+  "known_gaps": [
+    "asynchronous streaming shell lifecycle and cancellation",
+    "PTY output ordering/control-sequence breadth",
+    "interactive !!/!!! terminal modes",
+    "shell copy c/y and mouse drag copy",
+    "space expansion/collapse",
+    "multiple shell item independent xOffsets and selected-item routing",
+    "session persistence/reload and title generation",
+    "wide/alternate geometries/themes",
+    "native clipboard integration and pixel parity"
+  ],
+  "milestone": "bang-mode completed shell items and horizontal scrolling",
+  "primary_results": {
+    "focus_chat_regression": {
+      "passed": true,
+      "states": 41
+    },
+    "markdown_headings_regression": {
+      "comparisons": 15,
+      "passed": true
+    },
+    "native_tests": {
+      "failed_count": 0,
+      "passed": true,
+      "passed_count": 282
+    },
+    "tui_bang_shell": {
+      "artifact": "docs/ux/tui-bang-shell-proof-2027-01-02.json",
+      "artifact_sha256": "50baac5294a02620d80b2d72a9b032812c07bef16f9080d14f856cd0726ac5f6",
+      "comparisons": 14,
+      "errors": [],
+      "passed": true
+    }
+  },
+  "scope": "Completed quick bang-mode shell commands, exact editor bang prompt, focused/unfocused shell cards, horizontal keyboard scrolling step/clamping/ellipsis, nonzero exit rendering, and collapsed twelve-line output in a deterministic synthetic tmux fixture. Canonical cell+SGR is terminal-cell evidence, not pixel parity.",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

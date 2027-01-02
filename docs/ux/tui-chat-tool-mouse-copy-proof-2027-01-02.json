@@ -1,0 +1,464 @@
+{
+  "suite": "tui_chat_tool_mouse_copy",
+  "upstream_sha": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "blood_binary_sha256": "1549251e8beb2019166d417e2dfdedb5a5760047c2dd0fb96dccc71cf1985606",
+  "geometry": "80x24 plus bottom-follow 120x30",
+  "pass": true,
+  "comparisons": 45,
+  "cases": 9,
+  "case_results": {
+    "forward": {
+      "pass": true,
+      "geometry": {
+        "cols": 80,
+        "rows": 24
+      },
+      "gesture_zero_based": {
+        "press": [
+          5,
+          7
+        ],
+        "drag_release": [
+          20,
+          9
+        ]
+      },
+      "osc52_decoded_upstream": [
+        "printf tool-complete-0\n\n   tool-complete-"
+      ],
+      "osc52_decoded_blood": [
+        "printf tool-complete-0\n\n   tool-complete-"
+      ],
+      "states": {
+        "mouse_down": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "drag": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "release": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "copied": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        }
+      },
+      "errors": []
+    },
+    "reverse": {
+      "pass": true,
+      "geometry": {
+        "cols": 80,
+        "rows": 24
+      },
+      "gesture_zero_based": {
+        "press": [
+          20,
+          9
+        ],
+        "drag_release": [
+          5,
+          7
+        ]
+      },
+      "osc52_decoded_upstream": [
+        "printf tool-complete-0\n\n   tool-complete-"
+      ],
+      "osc52_decoded_blood": [
+        "printf tool-complete-0\n\n   tool-complete-"
+      ],
+      "states": {
+        "mouse_down": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "drag": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "release": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "copied": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        }
+      },
+      "errors": []
+    },
+    "output_partial": {
+      "pass": true,
+      "geometry": {
+        "cols": 80,
+        "rows": 24
+      },
+      "gesture_zero_based": {
+        "press": [
+          6,
+          9
+        ],
+        "drag_release": [
+          20,
+          9
+        ]
+      },
+      "osc52_decoded_upstream": [
+        "tool-complete-"
+      ],
+      "osc52_decoded_blood": [
+        "tool-complete-"
+      ],
+      "states": {
+        "mouse_down": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "drag": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "release": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "copied": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        }
+      },
+      "errors": []
+    },
+    "command_partial": {
+      "pass": true,
+      "geometry": {
+        "cols": 80,
+        "rows": 24
+      },
+      "gesture_zero_based": {
+        "press": [
+          8,
+          7
+        ],
+        "drag_release": [
+          18,
+          7
+        ]
+      },
+      "osc52_decoded_upstream": [
+        "ntf tool-c"
+      ],
+      "osc52_decoded_blood": [
+        "ntf tool-c"
+      ],
+      "states": {
+        "mouse_down": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "drag": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "release": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "copied": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        }
+      },
+      "errors": []
+    },
+    "cross_assistant": {
+      "pass": true,
+      "geometry": {
+        "cols": 80,
+        "rows": 24
+      },
+      "gesture_zero_based": {
+        "press": [
+          5,
+          7
+        ],
+        "drag_release": [
+          10,
+          11
+        ]
+      },
+      "osc52_decoded_upstream": [
+        "printf tool-complete-0\n\n   tool-complete-0\n\ntool-fi"
+      ],
+      "osc52_decoded_blood": [
+        "printf tool-complete-0\n\n   tool-complete-0\n\ntool-fi"
+      ],
+      "states": {
+        "mouse_down": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "drag": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "release": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "copied": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        }
+      },
+      "errors": []
+    },
+    "reverse_cross_assistant": {
+      "pass": true,
+      "geometry": {
+        "cols": 80,
+        "rows": 24
+      },
+      "gesture_zero_based": {
+        "press": [
+          10,
+          11
+        ],
+        "drag_release": [
+          5,
+          7
+        ]
+      },
+      "osc52_decoded_upstream": [
+        "printf tool-complete-0\n\n   tool-complete-0\n\ntool-fi"
+      ],
+      "osc52_decoded_blood": [
+        "printf tool-complete-0\n\n   tool-complete-0\n\ntool-fi"
+      ],
+      "states": {
+        "mouse_down": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "drag": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "release": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "copied": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        }
+      },
+      "errors": []
+    },
+    "header_to_command": {
+      "pass": true,
+      "geometry": {
+        "cols": 80,
+        "rows": 24
+      },
+      "gesture_zero_based": {
+        "press": [
+          3,
+          5
+        ],
+        "drag_release": [
+          11,
+          7
+        ]
+      },
+      "osc52_decoded_upstream": [
+        "\u2713 Bash benchmark permission tool\n\n  printf"
+      ],
+      "osc52_decoded_blood": [
+        "\u2713 Bash benchmark permission tool\n\n  printf"
+      ],
+      "states": {
+        "mouse_down": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "drag": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "release": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "copied": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        }
+      },
+      "errors": []
+    },
+    "wide_forward": {
+      "pass": true,
+      "geometry": {
+        "cols": 120,
+        "rows": 30
+      },
+      "gesture_zero_based": {
+        "press": [
+          5,
+          5
+        ],
+        "drag_release": [
+          20,
+          7
+        ]
+      },
+      "osc52_decoded_upstream": [
+        "printf tool-complete-0\n\n   tool-complete-"
+      ],
+      "osc52_decoded_blood": [
+        "printf tool-complete-0\n\n   tool-complete-"
+      ],
+      "states": {
+        "mouse_down": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "drag": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "release": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "copied": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        }
+      },
+      "errors": []
+    },
+    "wide_reverse": {
+      "pass": true,
+      "geometry": {
+        "cols": 120,
+        "rows": 30
+      },
+      "gesture_zero_based": {
+        "press": [
+          20,
+          7
+        ],
+        "drag_release": [
+          5,
+          5
+        ]
+      },
+      "osc52_decoded_upstream": [
+        "printf tool-complete-0\n\n   tool-complete-"
+      ],
+      "osc52_decoded_blood": [
+        "printf tool-complete-0\n\n   tool-complete-"
+      ],
+      "states": {
+        "mouse_down": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "drag": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "release": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        },
+        "copied": {
+          "pass": true,
+          "errors": [],
+          "canonical_rows": 0,
+          "canonical_cells": 0
+        }
+      },
+      "errors": []
+    }
+  },
+  "errors": [],
+  "scope": "completed foreground bash tool cards in bottom-follow 80x24 and 120x30 transcripts after one approved deterministic synthetic tool turn; exact rendered header/command/output copy, forward/reverse same-card drags, partial rows, cross-item drags into the following assistant item, focus gutters, inverse-cell visuals, delayed OSC52, notice/copied clear lifecycle, and cursor visibility. Other tools, wrapped/scrolled/wide tool cards, running/canceled/error/parallel/nested cards, multiclick, native clipboard behavior, and pixel parity remain open"
+}

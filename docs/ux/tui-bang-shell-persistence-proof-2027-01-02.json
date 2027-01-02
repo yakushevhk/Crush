@@ -1,0 +1,38 @@
+{
+  "blood_binary": "/tmp/crush-blood-shellmouse16",
+  "blood_binary_sha256": "b4c81201a500ba7a798af7ac5695bfac720e8750e40abaeaf6913e6614d7e060",
+  "comparisons": 2,
+  "errors": [],
+  "geometry_results": {
+    "live": {
+      "cells": 0,
+      "details": [],
+      "rows": 0
+    },
+    "resume": {
+      "cells": 0,
+      "details": [],
+      "rows": 0
+    },
+    "sql_rows": {
+      "exact_normalized_match": true,
+      "messages": 2,
+      "sessions": 1
+    },
+    "title_provider_requests_each": 1
+  },
+  "height": 24,
+  "known_gaps": [
+    "pending/crashed shell rows are persisted only at completion rather than exact pending-row lifecycle",
+    "title generation starts after completion and uses startup-resolved model selections; model-switch title freshness is open",
+    "provider error/retry/cancel title breadth is not covered here",
+    "true PTY, interactive !!/!!!, shell mouse/copy breadth, Unicode grapheme and pixel parity remain open"
+  ],
+  "passed": true,
+  "scope": "Two deterministic bang shell commands in one session: SQL shell_command/finish parts, initial New Session replacement by asynchronous mock-provider title, title usage settlement (4 prompt + 5 completion tokens), live rendering, and exact --session resume at 80x24. SQL comparison normalizes only random ids/timestamps; message parts are byte-exact JSON strings.",
+  "suite": "tui_bang_shell_persistence_title_resume",
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_sha": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9",
+  "width": 80
+}

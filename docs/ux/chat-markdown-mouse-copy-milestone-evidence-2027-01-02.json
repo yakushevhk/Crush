@@ -1,0 +1,77 @@
+{
+  "blood_binary": "/tmp/crush-blood-toolmouse6",
+  "blood_binary_sha256": "0735525cc295df92b99c909e04b5d7a741916c13ad7b6dd49e79d7efa6fe6a21",
+  "commit_status": "not committed/pushed because the session identity constraint forbids the available unverified three <three@y7.hk> identity; cumulative patch fallback is regenerated separately",
+  "date": "2027-01-02",
+  "documentation": {
+    "harness": "tests/tui_chat_markdown_mouse_copy.py",
+    "harness_sha256": "4ed4a5652ae8ce0a5972dd5293d7775f335edaa2e570281e9538c2041b2b8e03",
+    "matrix": "docs/UPSTREAM_SOURCE_MATRIX.md",
+    "parity": "docs/PARITY.md"
+  },
+  "exact_payloads": {
+    "bold": "bol",
+    "codeinner": "`cod",
+    "codepad": "`code`",
+    "cross": "bold and `code` plus link https://example.com.\\n\\n• item o",
+    "link": "lin",
+    "list": "• item o",
+    "list_cross": "• item one\\n• item",
+    "quote": "│ quote lin",
+    "scroll_short_forward": "delta\nepsilon",
+    "scroll_short_reverse": "delta\nepsilon",
+    "wrap_edge44": "us link https://example.com then gamma delta\nepsilon",
+    "wrap_edge45": "lus link https://example.com then gamma delta epsilon",
+    "wrap_long_forward": "pha bold and `code` plus link https://example.com then gamma delta epsilon",
+    "wrap_long_reverse": "pha bold and `code` plus link https://example.com then gamma delta epsilon",
+    "wrap_short_forward": "delta\nepsilon",
+    "wrap_short_reverse": "delta\nepsilon"
+  },
+  "implementation": {
+    "copy_bearing_visual_cells": "InlineSegment.copy_text plus TranscriptVisualCell preserve rendered display text and upstream copy text separately; Glamour code-padding sentinel cells render as spaces but copy as backticks.",
+    "focus_gutter": "focused assistant item gutter is rendered across markdown paragraphs, blank rows, list rows, and quote rows.",
+    "highlight": "fg231/bg63 inverse overlay is applied in rendered visual-cell coordinates while preserving markdown styles outside the selection.",
+    "markdown_transforms": "ASCII assistant markdown endpoints/copy use rendered visual cells: bold/link markers removed or flattened, list dash transformed to bullet, quote marker transformed to bar, and ordinary wrapped paragraphs follow upstream x/ansi word-wrap rows.",
+    "row_joining": "adjacent rendered rows copy with a hard newline while one or more blank flattened rows copy as paragraph separation.",
+    "scrolled_hit_recovery": "ordinary markdown paragraph mouse endpoints recover correctly after one wheel-up scroll step in both forward and reverse drag directions.",
+    "wrap_joining": "ordinary markdown paragraph wrap boundaries use upstream joinRows semantics: fragments shorter than the measured 45-cell threshold copy as a newline, while nearly full rows copy with one space."
+  },
+  "milestone": "rendered markdown mouse drag highlight/copy parity",
+  "proofs": {
+    "cross_item_regression": {
+      "cases": 4,
+      "command": "python3 tests/tui_chat_mouse_multiitem.py /tmp/crush-upstream-bin /tmp/crush-blood-toolmouse6",
+      "comparisons": 48,
+      "pass": true
+    },
+    "focus_regression": {
+      "command": "python3 tests/tui_focus_chat.py /tmp/crush-upstream-bin /tmp/crush-blood-toolmouse6",
+      "pass": true,
+      "states": 41
+    },
+    "markdown_mouse_copy": {
+      "artifact": "docs/ux/tui-chat-markdown-mouse-copy-proof-2027-01-02.json",
+      "artifact_sha256": "d5e57feabb953e12a3e84e34e4373f17db9ba0f43057a23754f7745ee4bcf6e1",
+      "cases": 16,
+      "command": "python3 tests/tui_chat_markdown_mouse_copy.py /tmp/crush-upstream-bin /tmp/crush-blood-toolmouse6",
+      "comparisons": 164,
+      "pass": true
+    },
+    "mouse_copy_regression": {
+      "cases": 9,
+      "command": "python3 tests/tui_chat_mouse_copy.py /tmp/crush-upstream-bin /tmp/crush-blood-toolmouse6",
+      "comparisons": 108,
+      "pass": true
+    },
+    "native": {
+      "cached": 220,
+      "command": "blood test",
+      "executed": 62,
+      "pass": true,
+      "passed": 282,
+      "picked": 282
+    }
+  },
+  "scope": "ASCII markdown assistant rows in bottom-follow 80x24 sessions, including ordinary word-wrapped paragraphs, exact 44/45-cell join-threshold slices, and one-step scrolled forward/reverse hit recovery. Additional scroll distances/directions, markdown multiclick/cross-item breadth, nested/emphasis/Unicode constructs, wrapped list/quote blocks, non-bash tool cards, native clipboard behavior, and pixel parity remain open.",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

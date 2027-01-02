@@ -1,0 +1,56 @@
+{
+  "milestone": "markdown heading rendering, terminal-heading item geometry, focus help, and mouse copy",
+  "date": "2027-01-02",
+  "upstream_sha": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9",
+  "blood_binary": "/tmp/crush-blood-head8",
+  "blood_binary_sha256": "1549251e8beb2019166d417e2dfdedb5a5760047c2dd0fb96dccc71cf1985606",
+  "implementation": {
+    "source": "src/tui_shell.blood",
+    "summary": [
+      "heading-aware copy-bearing rendered visual cells for H1-H6",
+      "exact default-theme H1 fg192/bg63/bold box, H2-H5 fg39/bold, H6 fg42 rendering",
+      "terminal-heading visible block-suffix row restoration in SQL transcript reconstruction, including item height and bottom-follow anchoring",
+      "heading suffix inclusion in recovered assistant focus ranges",
+      "upstream focus-dependent chat/sidebar short-help hints",
+      "deterministic headings fixture in tests/benchmark_parity.py"
+    ]
+  },
+  "primary_results": {
+    "tests/tui_markdown_headings.py": "15/15 comparisons PASS; completed H1-H6 full-screen canonical cell+SGR equality at 80x24, 100x30, 120x30, and 160x40; held-open streaming H1 row equality; forward H1 mouse drag canonical equality and exact delayed OSC52 payload one",
+    "artifact": "docs/ux/tui-markdown-headings-proof-2027-01-02.json",
+    "artifact_sha256": "821e7eea89577e7e74859a73984d1c8845a03a184a079ea463d5b1bd11e0986d"
+  },
+  "regression_results": {
+    "tests/tui_chat_markdown_mouse_copy.py": "164/164 comparisons PASS",
+    "tests/tui_chat_mouse_copy.py": "108/108 comparisons PASS",
+    "tests/tui_focus_chat.py": "41/41 states PASS",
+    "tests/tui_chat_tool_mouse_scroll_copy.py": "50/50 comparisons PASS",
+    "tests/tui_chat_tool_mouse_copy.py": "45/45 comparisons PASS",
+    "native blood test": "282/282 PASS (listed=0 picked=282 executed=65 passed=282 failed=0 skipped=0 refused=0 cached=217)",
+    "blood check": "PASS",
+    "blood lint": "exit 0 with pre-existing advisories",
+    "git diff --check": "PASS"
+  },
+  "commands": [
+    "python3 tests/tui_markdown_headings.py /tmp/crush-upstream-bin /tmp/crush-blood-head8",
+    "python3 tests/tui_chat_markdown_mouse_copy.py /tmp/crush-upstream-bin /tmp/crush-blood-head8",
+    "python3 tests/tui_chat_mouse_copy.py /tmp/crush-upstream-bin /tmp/crush-blood-head8",
+    "python3 tests/tui_focus_chat.py /tmp/crush-upstream-bin /tmp/crush-blood-head8",
+    "python3 tests/tui_chat_tool_mouse_scroll_copy.py /tmp/crush-upstream-bin /tmp/crush-blood-head8",
+    "python3 tests/tui_chat_tool_mouse_copy.py /tmp/crush-upstream-bin /tmp/crush-blood-head8",
+    "blood test",
+    "blood check",
+    "blood lint",
+    "git diff --check"
+  ],
+  "scope": "Narrow but exact physical paired evidence for default-theme ASCII H1-H6 markdown headings in a deterministic mock-provider transcript. This is canonical terminal cell+SGR evidence, not pixel parity.",
+  "known_gaps": [
+    "long/wrapped/Unicode/nested headings",
+    "reverse drags/multiclick/scrolled heading hit recovery",
+    "alternate configurable/host themes",
+    "native clipboard integration",
+    "pixel parity",
+    "bang-mode shell items and horizontal shell scrolling remain absent"
+  ],
+  "identity_constraint": "No commit/push was created because the available Git identity remains three <three@y7.hk>, not verified yakushevhk/Hermann Yakushev identity required by the owner; cumulative patch fallback is required."
+}

@@ -1,0 +1,69 @@
+{
+  "blood_binary": "/tmp/crush-blood-attmouse3",
+  "blood_binary_sha256": "514cb44bc8faeeb24b30774c144fd7b1134fa5e1d94e1355be28ed41131b7ef3",
+  "date": "2027-01-02",
+  "gates": {
+    "blood_check": "pass",
+    "blood_lint": "exit 1 on pre-existing accumulated advisories; no whitespace errors",
+    "blood_test": "283/283 pass (executed=80 cached=203)",
+    "git_diff_check": "pass"
+  },
+  "identity_constraint": "exact-head commit/push and CI remain blocked because the session git identity three <three@y7.hk> is not the owner-required verified yakushevhk/Hermann Yakushev identity; no bypass, spoof, rewrite, force-push, or discard was attempted",
+  "implemented": [
+    "attachment activation now follows upstream MouseClick press semantics instead of release-click approximation",
+    "attachment preview outside-close now follows upstream press semantics, so the release half of the opening click no longer closes the dialog",
+    "same-cell clicks within the upstream 400ms activation threshold are ignored after an attachment/preview activation and act again after the threshold",
+    "compressed first-chip remove/body hit bounds and overflow N-more non-hit behavior are physically exercised at 30/60 columns",
+    "noncompact 120x30 chat attachment packing uses the upstream editor width after sidebar subtraction, hiding the sixth equal-width chip behind 1 more\u2026"
+  ],
+  "known_gaps": [
+    "global 400ms activation guard is not yet recorded for every upstream dialog/control activation",
+    "right/middle buttons, drag selection, Unicode filename width edge cases, resize interactions, additional terminal geometries, narrow landing/editor clipping outside measured preview rows, native clipboard, concurrent same-paste broad scheduler distribution, and pixel parity remain open"
+  ],
+  "milestone": "attachment mouse press lifecycle, double-click guard, compressed/overflow hit bounds, and noncompact width packing",
+  "physical_results": [
+    {
+      "comparisons": 24,
+      "passed": true,
+      "path": "docs/ux/tui-attachment-mouse-proof-2026-12-31.json",
+      "sha256": "63ae88b6c5373eab81a9e60f5f0787a6affb02dd4653448f07386664961d7e57"
+    },
+    {
+      "comparisons": 34,
+      "passed": true,
+      "path": "docs/ux/tui-attachment-width-proof-2026-12-31.json",
+      "sha256": "5e5183f22a1c40f47b67c235730876fabda61d279a3e085f6de6f0773a96b615"
+    },
+    {
+      "comparisons": 26,
+      "passed": true,
+      "path": "docs/ux/tui-attachment-preview-proof-2026-12-31.json",
+      "sha256": "13a34121ee2cd8e1d294e57fdc96c2cbe111156ff500cc0b8a6d4f8d3e4c33d6"
+    },
+    {
+      "comparisons": 59,
+      "passed": true,
+      "path": "docs/ux/tui-attachment-mouse-lifecycle-proof-2027-01-02.json",
+      "sha256": "456de2e6620e53238c5d2d63aeb5aedd41ffa8a79c878627b3b62e1c4c7377e7"
+    },
+    {
+      "comparisons": 36,
+      "passed": true,
+      "path": "docs/ux/tui-attachment-noncompact-mouse-proof-2027-01-02.json",
+      "sha256": "4aa87a1da8b38d597b10da96a8e936e83a9a8ca11dd3dccb91a77ffecc003985"
+    }
+  ],
+  "regressions": {
+    "attachment_mouse_hover_remove": "24/24 pass",
+    "attachment_preview_open_close": "26/26 pass",
+    "attachment_width": "34/34 pass"
+  },
+  "source_loc": {
+    "blood_lines": 56186,
+    "path": "docs/ux/source-loc-count-2027-01-02.json",
+    "python_test_lines": 64210,
+    "sha256": "498eb2f53cc52296c0982f6efeed1dac467a536c9b747a7b5aa9b97275934842",
+    "upstream_go_total_lines": 337704
+  },
+  "upstream_sha": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

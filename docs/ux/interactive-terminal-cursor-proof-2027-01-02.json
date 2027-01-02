@@ -1,0 +1,57 @@
+{
+  "blood_binary": "/tmp/crush-blood-exit6",
+  "blood_binary_sha256": "887e363e1a0f4c1a44ebf9a5753d4d5c530a73d75edada14b749a40296a4aa82",
+  "blood_style_sequence": [
+    1,
+    4,
+    6,
+    3,
+    2,
+    0,
+    2,
+    1
+  ],
+  "comparisons": 2,
+  "errors": [],
+  "expected_style_sequence": [
+    1,
+    4,
+    6,
+    3,
+    2,
+    0,
+    2,
+    1
+  ],
+  "height": 24,
+  "known_gaps": [
+    "cursor color beyond upstream Terminal.Cursor secondary color",
+    "cursor behavior while outside the visible terminal slice",
+    "alternate geometries and pixel parity"
+  ],
+  "passed": true,
+  "raw_outputs": {
+    "blood": "/tmp/iterm-cursor-proof-by2vs4rn/blood-cursor.raw.bin",
+    "blood_bytes": 7762,
+    "blood_sha256": "57fe80971e432fb36e29d33ac159aa6934d48122e64f56322934420465d727e4",
+    "upstream": "/tmp/iterm-cursor-proof-by2vs4rn/upstream-cursor.raw.bin",
+    "upstream_bytes": 5702,
+    "upstream_sha256": "0da783d7551c6f3b63d6fe7b6a06c75534cc7e4e03f9d1cf3848ee2afffbabc0"
+  },
+  "scope": "DECSCUSR block/underline/bar steady+blinking propagation from the embedded child through the host TUI cursor, cursor-hide reset to style 0, cursor-show restoration, and editor-focus restoration to blinking block after ctrl+q termination. Evidence is exact ordered raw-wire cursor-style sequences captured with tmux pipe-pane, not terminal pixel evidence.",
+  "suite": "tui_interactive_terminal_cursor",
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_sha": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9",
+  "upstream_style_sequence": [
+    1,
+    4,
+    6,
+    3,
+    2,
+    0,
+    2,
+    1
+  ],
+  "width": 80
+}

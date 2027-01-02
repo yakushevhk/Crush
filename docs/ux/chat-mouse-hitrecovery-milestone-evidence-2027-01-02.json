@@ -1,0 +1,1952 @@
+{
+  "milestone": "chat mouse short scrolled and wide hit recovery",
+  "created_utc": "2027-01-02T03:19:52Z",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9",
+  "blood_binary_sha256": "acfe84fb404540c599db270c36368e2036dc1cd399b5253ba36c78abeafeb8f4",
+  "proofs": {
+    "narrow_short_scrolled_hit_recovery": {
+      "artifact": "docs/ux/tui-chat-mouse-short-proof-2027-01-02.json",
+      "sha256": "6907f882e75a7627ab77e3934b2cf7535af921c5e0c08da3b2a05cda9736e825",
+      "pass": true,
+      "comparisons": 50,
+      "cases": {
+        "assistant_row": {
+          "errors": [],
+          "expected_decoded": "bench-res",
+          "gesture_zero_based": {
+            "drag_release": [
+              12,
+              5
+            ],
+            "press": [
+              3,
+              5
+            ],
+            "wheel_up_first": 0
+          },
+          "osc52_payloads_blood": [
+            "YmVuY2gtcmVz"
+          ],
+          "osc52_payloads_upstream": [
+            "YmVuY2gtcmVz"
+          ],
+          "pass": true,
+          "states": {
+            "copied": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 41,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 79,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "drag": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 12,
+                "y": 5
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 12,
+                "y": 5
+              },
+              "errors": [],
+              "pass": true
+            },
+            "mouse_down": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 66,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "release": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 12,
+                "y": 5
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 12,
+                "y": 5
+              },
+              "errors": [],
+              "pass": true
+            }
+          },
+          "wire_bytes_blood": 426,
+          "wire_bytes_upstream": 424
+        },
+        "scrolled_eight_row": {
+          "errors": [],
+          "expected_decoded": "line071",
+          "gesture_zero_based": {
+            "drag_release": [
+              10,
+              5
+            ],
+            "press": [
+              3,
+              5
+            ],
+            "wheel_up_first": 8
+          },
+          "osc52_payloads_blood": [
+            "bGluZTA3MQ=="
+          ],
+          "osc52_payloads_upstream": [
+            "bGluZTA3MQ=="
+          ],
+          "pass": true,
+          "states": {
+            "copied": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 41,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 79,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "drag": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 10,
+                "y": 5
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 10,
+                "y": 5
+              },
+              "errors": [],
+              "pass": true
+            },
+            "mouse_down": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 66,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "release": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 10,
+                "y": 5
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 10,
+                "y": 5
+              },
+              "errors": [],
+              "pass": true
+            }
+          },
+          "wire_bytes_blood": 561,
+          "wire_bytes_upstream": 658
+        },
+        "scrolled_row": {
+          "errors": [],
+          "expected_decoded": "line074",
+          "gesture_zero_based": {
+            "drag_release": [
+              10,
+              4
+            ],
+            "press": [
+              3,
+              4
+            ],
+            "wheel_up_first": 1
+          },
+          "osc52_payloads_blood": [
+            "bGluZTA3NA=="
+          ],
+          "osc52_payloads_upstream": [
+            "bGluZTA3NA=="
+          ],
+          "pass": true,
+          "states": {
+            "copied": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 41,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 79,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "drag": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 10,
+                "y": 4
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 10,
+                "y": 4
+              },
+              "errors": [],
+              "pass": true
+            },
+            "mouse_down": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 66,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "release": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 10,
+                "y": 4
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 10,
+                "y": 4
+              },
+              "errors": [],
+              "pass": true
+            }
+          },
+          "wire_bytes_blood": 546,
+          "wire_bytes_upstream": 639
+        },
+        "scrolled_two_row": {
+          "errors": [],
+          "expected_decoded": "line074",
+          "gesture_zero_based": {
+            "drag_release": [
+              10,
+              5
+            ],
+            "press": [
+              3,
+              5
+            ],
+            "wheel_up_first": 2
+          },
+          "osc52_payloads_blood": [
+            "bGluZTA3NA=="
+          ],
+          "osc52_payloads_upstream": [
+            "bGluZTA3NA=="
+          ],
+          "pass": true,
+          "states": {
+            "copied": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 41,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 79,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "drag": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 10,
+                "y": 5
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 10,
+                "y": 5
+              },
+              "errors": [],
+              "pass": true
+            },
+            "mouse_down": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 66,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "release": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 10,
+                "y": 5
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 10,
+                "y": 5
+              },
+              "errors": [],
+              "pass": true
+            }
+          },
+          "wire_bytes_blood": 560,
+          "wire_bytes_upstream": 658
+        },
+        "user_row": {
+          "errors": [],
+          "expected_decoded": "hello",
+          "gesture_zero_based": {
+            "drag_release": [
+              8,
+              3
+            ],
+            "press": [
+              3,
+              3
+            ],
+            "wheel_up_first": 0
+          },
+          "osc52_payloads_blood": [
+            "aGVsbG8="
+          ],
+          "osc52_payloads_upstream": [
+            "aGVsbG8="
+          ],
+          "pass": true,
+          "states": {
+            "copied": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 41,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 79,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "drag": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 8,
+                "y": 3
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 8,
+                "y": 3
+              },
+              "errors": [],
+              "pass": true
+            },
+            "mouse_down": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 66,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "release": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 8,
+                "y": 3
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 8,
+                "y": 3
+              },
+              "errors": [],
+              "pass": true
+            }
+          },
+          "wire_bytes_blood": 408,
+          "wire_bytes_upstream": 412
+        }
+      }
+    },
+    "wide_hit_recovery": {
+      "artifact": "docs/ux/tui-chat-mouse-wide-proof-2027-01-02.json",
+      "sha256": "93c27b17937637a7b7408fbf73e7d524e216450f849302808cf176d76d68fe9a",
+      "pass": true,
+      "comparisons": 30,
+      "cases": {
+        "assistant_row": {
+          "errors": [],
+          "expected_decoded": "bench-res",
+          "gesture_zero_based": {
+            "drag_release": [
+              12,
+              3
+            ],
+            "press": [
+              3,
+              3
+            ],
+            "wheel_up_first": 0
+          },
+          "osc52_payloads_blood": [
+            "YmVuY2gtcmVz"
+          ],
+          "osc52_payloads_upstream": [
+            "YmVuY2gtcmVz"
+          ],
+          "pass": true,
+          "states": {
+            "copied": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 41,
+                "y": 28
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 87,
+                "y": 28
+              },
+              "errors": [],
+              "pass": true
+            },
+            "drag": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 12,
+                "y": 3
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 12,
+                "y": 3
+              },
+              "errors": [],
+              "pass": true
+            },
+            "mouse_down": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 85,
+                "y": 28
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 85,
+                "y": 28
+              },
+              "errors": [],
+              "pass": true
+            },
+            "release": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 12,
+                "y": 3
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 12,
+                "y": 3
+              },
+              "errors": [],
+              "pass": true
+            }
+          },
+          "wire_bytes_blood": 483,
+          "wire_bytes_upstream": 522
+        },
+        "scrolled_row": {
+          "errors": [],
+          "expected_decoded": "line071",
+          "gesture_zero_based": {
+            "drag_release": [
+              10,
+              4
+            ],
+            "press": [
+              3,
+              4
+            ],
+            "wheel_up_first": 1
+          },
+          "osc52_payloads_blood": [
+            "bGluZTA3MQ=="
+          ],
+          "osc52_payloads_upstream": [
+            "bGluZTA3MQ=="
+          ],
+          "pass": true,
+          "states": {
+            "copied": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 41,
+                "y": 28
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 87,
+                "y": 28
+              },
+              "errors": [],
+              "pass": true
+            },
+            "drag": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 10,
+                "y": 4
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 10,
+                "y": 4
+              },
+              "errors": [],
+              "pass": true
+            },
+            "mouse_down": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 82,
+                "y": 28
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 28
+              },
+              "errors": [],
+              "pass": true
+            },
+            "release": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 10,
+                "y": 4
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 10,
+                "y": 4
+              },
+              "errors": [],
+              "pass": true
+            }
+          },
+          "wire_bytes_blood": 696,
+          "wire_bytes_upstream": 799
+        },
+        "user_row": {
+          "errors": [],
+          "expected_decoded": "hello",
+          "gesture_zero_based": {
+            "drag_release": [
+              8,
+              1
+            ],
+            "press": [
+              3,
+              1
+            ],
+            "wheel_up_first": 0
+          },
+          "osc52_payloads_blood": [
+            "aGVsbG8="
+          ],
+          "osc52_payloads_upstream": [
+            "aGVsbG8="
+          ],
+          "pass": true,
+          "states": {
+            "copied": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 41,
+                "y": 28
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 87,
+                "y": 28
+              },
+              "errors": [],
+              "pass": true
+            },
+            "drag": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 8,
+                "y": 1
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 8,
+                "y": 1
+              },
+              "errors": [],
+              "pass": true
+            },
+            "mouse_down": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 82,
+                "y": 28
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 28
+              },
+              "errors": [],
+              "pass": true
+            },
+            "release": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 8,
+                "y": 1
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 8,
+                "y": 1
+              },
+              "errors": [],
+              "pass": true
+            }
+          },
+          "wire_bytes_blood": 463,
+          "wire_bytes_upstream": 412
+        }
+      }
+    }
+  },
+  "regressions": {
+    "mouse_drag_copy": {
+      "artifact": "docs/ux/tui-chat-mouse-copy-proof-2027-01-02.json",
+      "sha256": "294d23e99a9632d32e619db2347d621e38e937ad1d6d17cc4c15b5a3d10ed176",
+      "pass": true,
+      "comparisons": 48,
+      "cases": {
+        "cross_row": {
+          "errors": [],
+          "expected_decoded": "ne000\n\nline0",
+          "gesture_zero_based": {
+            "drag1": [
+              7,
+              4
+            ],
+            "drag2_release": [
+              8,
+              5
+            ],
+            "press": [
+              5,
+              3
+            ]
+          },
+          "osc52_payloads_blood": [
+            "bmUwMDAKCmxpbmUw"
+          ],
+          "osc52_payloads_upstream": [
+            "bmUwMDAKCmxpbmUw"
+          ],
+          "pass": true,
+          "states": {
+            "copied": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 41,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 79,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "drag_one": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 10,
+                "y": 3
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 10,
+                "y": 3
+              },
+              "errors": [],
+              "pass": true
+            },
+            "drag_two": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 8,
+                "y": 5
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 8,
+                "y": 5
+              },
+              "errors": [],
+              "pass": true
+            },
+            "mouse_down": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 66,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "release": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 8,
+                "y": 5
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 8,
+                "y": 5
+              },
+              "errors": [],
+              "pass": true
+            }
+          },
+          "wire_bytes_blood": 561,
+          "wire_bytes_upstream": 679
+        },
+        "cross_row_reverse": {
+          "errors": [],
+          "expected_decoded": "ne000\n\nline0",
+          "gesture_zero_based": {
+            "drag1": [
+              7,
+              4
+            ],
+            "drag2_release": [
+              5,
+              3
+            ],
+            "press": [
+              8,
+              5
+            ]
+          },
+          "osc52_payloads_blood": [
+            "bmUwMDAKCmxpbmUw"
+          ],
+          "osc52_payloads_upstream": [
+            "bmUwMDAKCmxpbmUw"
+          ],
+          "pass": true,
+          "states": {
+            "copied": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 41,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 79,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "drag_one": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 8,
+                "y": 5
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 8,
+                "y": 5
+              },
+              "errors": [],
+              "pass": true
+            },
+            "drag_two": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 10,
+                "y": 3
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 10,
+                "y": 3
+              },
+              "errors": [],
+              "pass": true
+            },
+            "mouse_down": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 66,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "release": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 10,
+                "y": 3
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 10,
+                "y": 3
+              },
+              "errors": [],
+              "pass": true
+            }
+          },
+          "wire_bytes_blood": 559,
+          "wire_bytes_upstream": 677
+        },
+        "forward": {
+          "errors": [],
+          "expected_decoded": "ne00",
+          "gesture_zero_based": {
+            "drag1": [
+              7,
+              3
+            ],
+            "drag2_release": [
+              9,
+              3
+            ],
+            "press": [
+              5,
+              3
+            ]
+          },
+          "osc52_payloads_blood": [
+            "bmUwMA=="
+          ],
+          "osc52_payloads_upstream": [
+            "bmUwMA=="
+          ],
+          "pass": true,
+          "states": {
+            "copied": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 41,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 79,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "drag_one": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 7,
+                "y": 3
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 8,
+                "y": 3
+              },
+              "errors": [],
+              "pass": true
+            },
+            "drag_two": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 9,
+                "y": 3
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 10,
+                "y": 3
+              },
+              "errors": [],
+              "pass": true
+            },
+            "mouse_down": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 66,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "release": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 9,
+                "y": 3
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 10,
+                "y": 3
+              },
+              "errors": [],
+              "pass": true
+            }
+          },
+          "wire_bytes_blood": 528,
+          "wire_bytes_upstream": 662
+        },
+        "reverse": {
+          "errors": [],
+          "expected_decoded": "ne0",
+          "gesture_zero_based": {
+            "drag1": [
+              7,
+              3
+            ],
+            "drag2_release": [
+              5,
+              3
+            ],
+            "press": [
+              8,
+              3
+            ]
+          },
+          "osc52_payloads_blood": [
+            "bmUw"
+          ],
+          "osc52_payloads_upstream": [
+            "bmUw"
+          ],
+          "pass": true,
+          "states": {
+            "copied": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 41,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 79,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "drag_one": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 8,
+                "y": 3
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 9,
+                "y": 3
+              },
+              "errors": [],
+              "pass": true
+            },
+            "drag_two": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 7,
+                "y": 3
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 8,
+                "y": 3
+              },
+              "errors": [],
+              "pass": true
+            },
+            "mouse_down": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 66,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "release": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 7,
+                "y": 3
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 8,
+                "y": 3
+              },
+              "errors": [],
+              "pass": true
+            }
+          },
+          "wire_bytes_blood": 522,
+          "wire_bytes_upstream": 645
+        }
+      }
+    },
+    "cross_item_mouse_drag": {
+      "artifact": "docs/ux/tui-chat-mouse-multiitem-proof-2027-01-02.json",
+      "sha256": "c3ca3b4950afec98c8c519d98e5281472b7400a43e5d5674903c27fe9d9d2395",
+      "pass": true,
+      "comparisons": 24,
+      "cases": {
+        "forward": {
+          "errors": [],
+          "expected_decoded": "a000\n\naaa001\n\naaa002\n\nmulti_b\n\nbbb00",
+          "gesture_zero_based": {
+            "drag1": [
+              7,
+              8
+            ],
+            "drag2_release": [
+              8,
+              13
+            ],
+            "press": [
+              5,
+              3
+            ]
+          },
+          "osc52_payloads_blood": [
+            "YTAwMAoKYWFhMDAxCgphYWEwMDIKCm11bHRpX2IKCmJiYjAw"
+          ],
+          "osc52_payloads_upstream": [
+            "YTAwMAoKYWFhMDAxCgphYWEwMDIKCm11bHRpX2IKCmJiYjAw"
+          ],
+          "pass": true,
+          "states": {
+            "copied": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 41,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 79,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "drag_one": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 66,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "drag_two": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 78,
+                "y": 14
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 78,
+                "y": 14
+              },
+              "errors": [],
+              "pass": true
+            },
+            "mouse_down": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 66,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "release": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 78,
+                "y": 14
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 78,
+                "y": 14
+              },
+              "errors": [],
+              "pass": true
+            }
+          },
+          "wire_bytes_blood": 850,
+          "wire_bytes_upstream": 1011
+        },
+        "reverse": {
+          "errors": [],
+          "expected_decoded": "a000\n\naaa001\n\naaa002\n\nmulti_b\n\nbbb00",
+          "gesture_zero_based": {
+            "drag1": [
+              7,
+              8
+            ],
+            "drag2_release": [
+              5,
+              3
+            ],
+            "press": [
+              8,
+              13
+            ]
+          },
+          "osc52_payloads_blood": [
+            "YTAwMAoKYWFhMDAxCgphYWEwMDIKCm11bHRpX2IKCmJiYjAw"
+          ],
+          "osc52_payloads_upstream": [
+            "YTAwMAoKYWFhMDAxCgphYWEwMDIKCm11bHRpX2IKCmJiYjAw"
+          ],
+          "pass": true,
+          "states": {
+            "copied": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 41,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 79,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "drag_one": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 66,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "drag_two": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 8,
+                "y": 13
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 8,
+                "y": 13
+              },
+              "errors": [],
+              "pass": true
+            },
+            "mouse_down": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 66,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "release": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 8,
+                "y": 13
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 8,
+                "y": 13
+              },
+              "errors": [],
+              "pass": true
+            }
+          },
+          "wire_bytes_blood": 552,
+          "wire_bytes_upstream": 692
+        }
+      }
+    },
+    "mouse_multiclick": {
+      "artifact": "docs/ux/tui-chat-mouse-multiclick-proof-2027-01-02.json",
+      "sha256": "ff135a25c2bea133e22d70d5d5015085fa94b8ed8f92792131decf1b6003f78b",
+      "pass": true,
+      "comparisons": 32,
+      "cases": {
+        "double_word": {
+          "click_count": 2,
+          "clicks_zero_based": [
+            [
+              11,
+              3
+            ],
+            [
+              11,
+              3
+            ]
+          ],
+          "errors": [],
+          "expected_decoded": "beta",
+          "osc52_payloads_blood": [
+            "YmV0YQ=="
+          ],
+          "osc52_payloads_upstream": [
+            "YmV0YQ=="
+          ],
+          "pass": true,
+          "states": {
+            "copied": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 41,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 79,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "final_press": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 13,
+                "y": 3
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 14,
+                "y": 3
+              },
+              "errors": [],
+              "pass": true
+            },
+            "release": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 13,
+                "y": 3
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 14,
+                "y": 3
+              },
+              "errors": [],
+              "pass": true
+            }
+          },
+          "wire_bytes_blood": 528,
+          "wire_bytes_upstream": 626
+        },
+        "far_repeat": {
+          "click_count": 2,
+          "clicks_zero_based": [
+            [
+              11,
+              3
+            ],
+            [
+              14,
+              3
+            ]
+          ],
+          "errors": [],
+          "expected_decoded": "",
+          "osc52_payloads_blood": [],
+          "osc52_payloads_upstream": [],
+          "pass": true,
+          "states": {
+            "copied": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 66,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "final_press": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 66,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "release": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 66,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            }
+          },
+          "wire_bytes_blood": 365,
+          "wire_bytes_upstream": 419
+        },
+        "slow_repeat": {
+          "click_count": 2,
+          "clicks_zero_based": [
+            [
+              11,
+              3
+            ],
+            [
+              11,
+              3
+            ]
+          ],
+          "errors": [],
+          "expected_decoded": "",
+          "osc52_payloads_blood": [],
+          "osc52_payloads_upstream": [],
+          "pass": true,
+          "states": {
+            "copied": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 66,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "final_press": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 66,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "release": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 66,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 50,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            }
+          },
+          "wire_bytes_blood": 364,
+          "wire_bytes_upstream": 419
+        },
+        "triple_line": {
+          "click_count": 3,
+          "clicks_zero_based": [
+            [
+              11,
+              3
+            ],
+            [
+              11,
+              3
+            ],
+            [
+              11,
+              3
+            ]
+          ],
+          "errors": [],
+          "expected_decoded": "alpha beta gamma",
+          "osc52_payloads_blood": [
+            "YWxwaGEgYmV0YSBnYW1tYQ=="
+          ],
+          "osc52_payloads_upstream": [
+            "YWxwaGEgYmV0YSBnYW1tYQ=="
+          ],
+          "pass": true,
+          "states": {
+            "copied": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 41,
+                "y": 22
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 79,
+                "y": 22
+              },
+              "errors": [],
+              "pass": true
+            },
+            "final_press": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 19,
+                "y": 3
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 19,
+                "y": 3
+              },
+              "errors": [],
+              "pass": true
+            },
+            "release": {
+              "canonical_cell_sgr": {
+                "cells": 0,
+                "details": [],
+                "rows": 0
+              },
+              "cursor_blood": {
+                "visible": false,
+                "x": 19,
+                "y": 3
+              },
+              "cursor_upstream": {
+                "visible": false,
+                "x": 19,
+                "y": 3
+              },
+              "errors": [],
+              "pass": true
+            }
+          },
+          "wire_bytes_blood": 577,
+          "wire_bytes_upstream": 695
+        }
+      }
+    },
+    "chat_focus_scrollkeys": "41/41 states PASS on final Blood binary (positions, rows, canonical cells+SGR, and cursor visibility)"
+  },
+  "implementation": "src/tui_shell.blood now recovers transcript mouse hits through accumulated flattened visual rows and the same bottom-follow/scrollback render offset used by the draw path; wide transcripts use their distinct top row and mouse routing accepts wide row-one events.",
+  "limits": [
+    "simple ASCII transcript slices only",
+    "maximum/top scroll clamping not closed",
+    "additional wide scroll distances not closed",
+    "sidebar mouse routing/scroll focus not closed",
+    "wrapped visual rows not closed",
+    "complex markdown/tool/subagent item-aware breadth not closed",
+    "edge auto-scroll not closed",
+    "UAX-29 segmentation not closed",
+    "native cross-process clipboard not closed",
+    "canonical cell+SGR comparisons are not pixel parity"
+  ]
+}

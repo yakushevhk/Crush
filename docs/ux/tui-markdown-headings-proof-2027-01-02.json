@@ -1,0 +1,65 @@
+{
+  "passed": true,
+  "upstream_sha": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9",
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "blood_binary": "/tmp/crush-blood-bang4",
+  "blood_binary_sha256": "91d21f8b2d570b545eb3099e78a041431e5bf64bfaf6e0a05a7eaab132f1c933",
+  "comparisons": 15,
+  "geometry_results": {
+    "80x24": {
+      "rows": 0,
+      "cells": 0
+    },
+    "100x30": {
+      "rows": 0,
+      "cells": 0
+    },
+    "120x30": {
+      "rows": 0,
+      "cells": 0
+    },
+    "160x40": {
+      "rows": 0,
+      "cells": 0
+    }
+  },
+  "streaming_h1": {
+    "row": 3,
+    "rows": 0,
+    "cells": 0
+  },
+  "mouse_h1": {
+    "states": {
+      "mouse_down": {
+        "rows": 0,
+        "cells": 0
+      },
+      "drag": {
+        "rows": 0,
+        "cells": 0
+      },
+      "release": {
+        "rows": 0,
+        "cells": 0
+      },
+      "copied": {
+        "rows": 0,
+        "cells": 0
+      }
+    },
+    "upstream_payloads": [
+      "b25l"
+    ],
+    "blood_payloads": [
+      "b25l"
+    ],
+    "expected_decoded_payload": "one"
+  },
+  "errors": [],
+  "scope": "physical tmux comparison against the pinned upstream binary using the deterministic loopback provider. Completed markdown H1-H6 final transcripts are compared as full canonical cell+SGR screens at 80x24, 100x30, 120x30, and 160x40. A held-open streaming H1 row is compared at 100x30. A forward H1 mouse drag is compared for mouse-down/drag/release/copied screens, cursor state, and exact delayed OSC52 payload.",
+  "known_gaps": [
+    "long/wrapped headings, Unicode headings, headings inside lists/quotes/code blocks, alternate themes, reversed drags, double/triple click, scrolled transcript hit recovery, native clipboard integration, and pixel parity remain open",
+    "canonical cell+SGR equality is terminal-cell evidence, not pixel parity"
+  ]
+}

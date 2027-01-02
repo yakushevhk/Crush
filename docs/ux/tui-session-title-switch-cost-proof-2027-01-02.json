@@ -1,0 +1,93 @@
+{
+  "artifact": "docs/ux/tui-session-title-switch-cost-proof-2027-01-02.json",
+  "blood_binary": {
+    "path": "/tmp/crush-blood-title-sup4",
+    "sha256": "b6a86d9e9b3225291a66b4a5652b7786e33fa178214c681c325905851be210e9"
+  },
+  "blood_checks": {
+    "initial_ready": true,
+    "late_title_not_visible_on_new_session": true,
+    "late_title_settles_original_session": true,
+    "main_answer_visible": true,
+    "main_idle": [
+      true,
+      0.13899304901133291
+    ],
+    "multi_session_cost_positive": true,
+    "new_session_not_persisted": true,
+    "only_original_session_exists": true,
+    "post_turn_title_usage_additive": true,
+    "run_passed": true,
+    "two_provider_requests": true
+  },
+  "capture_details": {
+    "final": {
+      "cells": 0,
+      "details": [],
+      "rows": 0
+    },
+    "switch": {
+      "cells": 0,
+      "details": [],
+      "rows": 0
+    }
+  },
+  "check_count": 6,
+  "checks": {
+    "blood_run_passed": true,
+    "final_cell_sgr_exact": true,
+    "final_sql_rows_exact": true,
+    "provider_payloads_exact": true,
+    "switch_cell_sgr_exact": true,
+    "upstream_run_passed": true
+  },
+  "fixture": "fullscreen tmux 140x30 deterministic loopback with priced small/large models; alpha title response is held until after the main turn and Ctrl+N switches to an unpersisted new session",
+  "known_gaps": [
+    "multiple simultaneous titled sessions, max-cost race breadth, shell-generated title replacement, and pixel parity remain open"
+  ],
+  "passed": true,
+  "passed_check_count": 6,
+  "rows": {
+    "blood": [
+      {
+        "completion_tokens": 12,
+        "cost": 0.000129,
+        "id": "01a2d36b-777b-780f-b8e8-f970e2577f04",
+        "prompt_tokens": 105,
+        "title": "Alpha Late Title"
+      }
+    ],
+    "upstream": [
+      {
+        "completion_tokens": 12,
+        "cost": 0.000129,
+        "id": "1118d00b-afe8-417c-a74b-eba113a4b42f",
+        "prompt_tokens": 105,
+        "title": "Alpha Late Title"
+      }
+    ]
+  },
+  "scope": "Late post-turn title completion across interactive session switch: the title worker is not canceled by turn end, SQL title/token/cost settlement mutates only the original alpha session, Ctrl+N remains unpersisted, additive post-turn usage is exact, and the alpha title event does not hijack the visible new session. Switch/final landing captures exclude only rows 1-4 as the documented process-random landing-logo mask.",
+  "suite": "tui_session_title_switch_cost",
+  "upstream_binary": {
+    "path": "/tmp/crush-upstream-bin",
+    "sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+  },
+  "upstream_checks": {
+    "initial_ready": true,
+    "late_title_not_visible_on_new_session": true,
+    "late_title_settles_original_session": true,
+    "main_answer_visible": true,
+    "main_idle": [
+      true,
+      0.10703080799430609
+    ],
+    "multi_session_cost_positive": true,
+    "new_session_not_persisted": true,
+    "only_original_session_exists": true,
+    "post_turn_title_usage_additive": true,
+    "run_passed": true,
+    "two_provider_requests": true
+  },
+  "upstream_sha": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

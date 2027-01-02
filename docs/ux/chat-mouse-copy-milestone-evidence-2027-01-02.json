@@ -1,0 +1,42 @@
+{
+  "blood_binary": "/tmp/crush-blood-mousecopy4",
+  "blood_binary_sha256": "6adc15cfe2679e029d6b81127fc97ff7ba71ce11233c3edc48f38e8ca93b1491",
+  "date_utc": "2027-01-02T02:44:04Z",
+  "honest_limits": [
+    "only simple ASCII assistant paragraph rows in bottom-follow 80x24 are proven",
+    "cross-row/multi-item drag remains open because Blood flattened transcript rows are not yet an item-aware list model with visual-wrap source mapping",
+    "double/triple-click word/line selection, edge auto-scroll, markdown/tool/user-item breadth, scrolled/wide layouts, native cross-process clipboard verification/failure, and pixel parity remain open",
+    "session reset/switch cleanup is implemented defensively but not yet a separately physically paired upstream proof"
+  ],
+  "identity_constraint": "no compliant commit/push because current configured identity is not verified yakushevhk/Hermann Yakushev identity required by owner; reproducible cumulative patch fallback is supplied instead",
+  "implementation": [
+    "tmux SGR mouse hit recovery for narrow bottom-follow transcript",
+    "first click focuses chat and starts selection on selectable simple text rows",
+    "same-row forward/reverse endpoint normalization",
+    "fg231/bg63 inverse-cell highlight rendering",
+    "upstream 400ms delayed copy deadline using monotonic clock",
+    "OSC52 selected-text copy plus internal clipboard mirror and exact info notice",
+    "highlight cleanup after copy and session reset/switch paths"
+  ],
+  "milestone": "chat mouse drag highlight copy with forward/reverse same-row lifecycle",
+  "mouse_copy_proof": {
+    "artifact": "docs/ux/tui-chat-mouse-copy-proof-2027-01-02.json",
+    "cases": 2,
+    "comparisons": 24,
+    "pass": true,
+    "sha256": "8066b2c57d9fd199ef69609172eeb56e4707e1faf09872e48ca6d0986070a6df"
+  },
+  "native_gates": {
+    "blood_check": "pass",
+    "blood_lint": "pass",
+    "blood_test": "282/282 passed",
+    "git_diff_check": "pass"
+  },
+  "regressions": {
+    "chat_focus": "tests/tui_focus_chat.py PASS 41/41 states with canonical cell+SGR/cursor exact",
+    "editor_mouse_selection": "tests/tui_editor_mouse_selection.py PASS 40/40 comparisons / 8 cases",
+    "mouse_wheel": "tests/tui_mouse_wheel.py PASS; 1 documented raw final row mismatch in upstream wheel/footer rendering, canonical comparisons pass",
+    "selected_chat_copy": "tests/tui_chat_copy.py PASS 20/20 comparisons / 5 cases"
+  },
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

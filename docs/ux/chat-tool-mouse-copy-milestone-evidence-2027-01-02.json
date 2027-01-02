@@ -1,0 +1,82 @@
+{
+  "blood_binary": "/tmp/crush-blood-toolmouse6",
+  "blood_binary_sha256": "0735525cc295df92b99c909e04b5d7a741916c13ad7b6dd49e79d7efa6fe6a21",
+  "commit_status": "not committed/pushed because the session identity constraint forbids the available unverified three <three@y7.hk> identity; cumulative patch fallback is regenerated separately",
+  "date": "2027-01-02",
+  "documentation": {
+    "harness": "tests/tui_chat_tool_mouse_copy.py",
+    "harness_sha256": "f32252eab832cb3e9ae8751937443fed53169afa2666d188c593bdebeb418db4",
+    "matrix": "docs/UPSTREAM_SOURCE_MATRIX.md",
+    "parity": "docs/PARITY.md"
+  },
+  "exact_payloads": {
+    "command_partial": "ntf tool-c",
+    "cross_assistant": "printf tool-complete-0\n\n   tool-complete-0\n\ntool-fi",
+    "forward": "printf tool-complete-0\n\n   tool-complete-",
+    "header_to_command": "✓ Bash benchmark permission tool\n\n  printf",
+    "output_partial": "tool-complete-",
+    "reverse": "printf tool-complete-0\n\n   tool-complete-",
+    "reverse_cross_assistant": "printf tool-complete-0\n\n   tool-complete-0\n\ntool-fi"
+  },
+  "implementation": {
+    "copy_lifecycle": "forward/reverse ranges, blank-row separation, cross-item extraction into the following assistant item, monotonic 400ms delayed OSC52 copy, notice, and copied clear lifecycle match upstream",
+    "focus": "mouse-down focuses the completed bash card or the following assistant item independently, with the focused gutter covering internal blank card rows only",
+    "highlight": "fg231/bg63 inverse overlay is applied over shell-syntax command segments and output rows while preserving upstream unselected output padding/background",
+    "item_boundary": "completed foreground bash sentinel rows are recovered as one upstream item; following plain assistant text starts a separate item after the card separator",
+    "logical_copy_cells": "header, command, and output rows use logical rendered cells rather than sentinel markup; the fixed one-cell ✓/× header prefix is converted between visual columns and copy bytes",
+    "wide_bottom_follow": "the same item-aware hit/copy lifecycle is physically exact in bottom-follow 120x30 wide layout for forward and reverse command-to-output drags"
+  },
+  "milestone": "completed foreground bash tool mouse drag highlight/copy parity",
+  "proofs": {
+    "cross_item_regression": {
+      "cases": 4,
+      "command": "python3 tests/tui_chat_mouse_multiitem.py /tmp/crush-upstream-bin /tmp/crush-blood-toolmouse6",
+      "comparisons": 48,
+      "pass": true
+    },
+    "diff_check": {
+      "command": "git diff --check",
+      "pass": true
+    },
+    "focus_regression": {
+      "command": "python3 tests/tui_focus_chat.py /tmp/crush-upstream-bin /tmp/crush-blood-toolmouse6",
+      "pass": true,
+      "states": 41
+    },
+    "lint": {
+      "command": "blood lint",
+      "note": "exit 0 with pre-existing advisory diagnostics only",
+      "pass": true
+    },
+    "markdown_regression": {
+      "cases": 16,
+      "command": "python3 tests/tui_chat_markdown_mouse_copy.py /tmp/crush-upstream-bin /tmp/crush-blood-toolmouse6",
+      "comparisons": 164,
+      "pass": true
+    },
+    "mouse_copy_regression": {
+      "cases": 9,
+      "command": "python3 tests/tui_chat_mouse_copy.py /tmp/crush-upstream-bin /tmp/crush-blood-toolmouse6",
+      "comparisons": 108,
+      "pass": true
+    },
+    "native": {
+      "cached": 220,
+      "command": "blood test",
+      "executed": 62,
+      "pass": true,
+      "passed": 282,
+      "picked": 282
+    },
+    "tool_mouse_copy": {
+      "artifact": "docs/ux/tui-chat-tool-mouse-copy-proof-2027-01-02.json",
+      "artifact_sha256": "0ed6e2ffcc4419630e17f2b5e1381135232f52d1a85c150cfb1c88f2faf83a6a",
+      "cases": 9,
+      "command": "python3 tests/tui_chat_tool_mouse_copy.py /tmp/crush-upstream-bin /tmp/crush-blood-toolmouse6",
+      "comparisons": 45,
+      "pass": true
+    }
+  },
+  "scope": "Completed foreground bash cards in bottom-follow 80x24 and 120x30 sessions after one approved deterministic synthetic tool turn. Other tools, wrapped/scrolled cards, running/canceled/error/parallel/nested cards, multiclick, native clipboard behavior, and pixel parity remain open. A probe additionally documents an unresolved upstream-shaped scrolled multi-item tool hit-recovery mismatch rather than claiming it.",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

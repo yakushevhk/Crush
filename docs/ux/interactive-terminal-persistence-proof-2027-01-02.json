@@ -1,0 +1,37 @@
+{
+  "blood_binary": "/tmp/crush-blood-exit6",
+  "blood_binary_sha256": "887e363e1a0f4c1a44ebf9a5753d4d5c530a73d75edada14b749a40296a4aa82",
+  "comparisons": 2,
+  "errors": [],
+  "geometry_results": {
+    "live": {
+      "cells": 0,
+      "details": [],
+      "rows": 0
+    },
+    "provider_requests_each": 2,
+    "resume": {
+      "cells": 0,
+      "details": [],
+      "rows": 0
+    },
+    "sql_rows": {
+      "exact_normalized_match": true,
+      "messages": 4,
+      "sessions": 1
+    }
+  },
+  "height": 24,
+  "known_gaps": [
+    "agent-owned terminal tools and handover are not implemented",
+    "landing-hidden terminal rows are sessionless and are not persisted upstream or in Blood",
+    "terminal scrollback/mouse/paste breadth, resize reflow, and pixel parity remain open"
+  ],
+  "passed": true,
+  "scope": "Interactive terminal SQL persistence in an established chat session: natural !! completion, ctrl+q SIGKILL exit 137 completion, omission of !!! private terminal output, live transcript, and exact --session resume. SQL comparison excludes random ids/timestamps and canonicalizes same-second random-id row ordering, but compares message part JSON byte-exactly.",
+  "suite": "tui_interactive_terminal_persistence",
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_sha": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9",
+  "width": 80
+}

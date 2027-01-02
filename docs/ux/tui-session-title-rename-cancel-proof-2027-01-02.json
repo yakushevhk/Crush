@@ -1,0 +1,170 @@
+{
+  "artifact": "docs/ux/tui-session-title-rename-cancel-proof-2027-01-02.json",
+  "blood_binary": {
+    "path": "/tmp/crush-blood-title-sup4",
+    "sha256": "b6a86d9e9b3225291a66b4a5652b7786e33fa178214c681c325905851be210e9"
+  },
+  "blood_checks": {
+    "cancelled_title_contributes_zero_usage": true,
+    "generated_title_not_written": true,
+    "initial_ready": true,
+    "one_title_one_agent_request": true,
+    "partial_main_visible": true,
+    "process_exits_after_sigint": true,
+    "provider_requests_started": true,
+    "rename_visible_before_cancel": true,
+    "run_passed": true,
+    "user_rename_survives_title_cancellation": true
+  },
+  "check_count": 5,
+  "checks": {
+    "blood_run_passed": true,
+    "final_sql_rows_exact": true,
+    "normalized_sql_messages_exact": true,
+    "provider_payloads_exact": true,
+    "upstream_run_passed": true
+  },
+  "fixture": "fullscreen tmux 140x30 deterministic loopback; title and main responses are held, the user renames the session, then SIGINT cancels the turn before either response completes",
+  "known_gaps": [
+    "exact tmux exit status is covered by non-interactive signal proofs, session-switch abandonment, shell-generated title replacement, and pixel parity remain open"
+  ],
+  "messages": {
+    "blood": [
+      {
+        "finished_at": null,
+        "is_summary_message": 0,
+        "model": "",
+        "model_name": null,
+        "parts": [
+          {
+            "data": {
+              "text": "titleprobe"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "reason": "stop",
+              "time": 0
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": null,
+        "role": "user"
+      },
+      {
+        "finished_at": "<TIME>",
+        "is_summary_message": 0,
+        "model": "synthetic-model",
+        "model_name": "synthetic-model",
+        "parts": [
+          {
+            "data": {
+              "text": "partial-main"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "message": "User canceled request",
+              "reason": "canceled",
+              "time": "<TIME>"
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": "local",
+        "role": "assistant"
+      }
+    ],
+    "upstream": [
+      {
+        "finished_at": null,
+        "is_summary_message": 0,
+        "model": "",
+        "model_name": null,
+        "parts": [
+          {
+            "data": {
+              "text": "titleprobe"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "reason": "stop",
+              "time": 0
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": null,
+        "role": "user"
+      },
+      {
+        "finished_at": "<TIME>",
+        "is_summary_message": 0,
+        "model": "synthetic-model",
+        "model_name": "synthetic-model",
+        "parts": [
+          {
+            "data": {
+              "text": "partial-main"
+            },
+            "type": "text"
+          },
+          {
+            "data": {
+              "message": "User canceled request",
+              "reason": "canceled",
+              "time": "<TIME>"
+            },
+            "type": "finish"
+          }
+        ],
+        "provider": "local",
+        "role": "assistant"
+      }
+    ]
+  },
+  "passed": true,
+  "passed_check_count": 5,
+  "rows": {
+    "blood": [
+      {
+        "completion_tokens": 0,
+        "cost": 0.0,
+        "prompt_tokens": 0,
+        "title": "New SessionX"
+      }
+    ],
+    "upstream": [
+      {
+        "completion_tokens": 0,
+        "cost": 0.0,
+        "prompt_tokens": 0,
+        "title": "New SessionX"
+      }
+    ]
+  },
+  "scope": "Interactive shutdown cancellation during delayed title generation after a user rename. Proves upstream userTitle protection in the cancellation/fallback path: the late canceled title neither overwrites the rename nor writes the generated title or utility usage. Compares per-side behavior, exact final session rows, normalized SQL messages, and provider payload multisets.",
+  "suite": "tui_session_title_rename_cancel",
+  "upstream_binary": {
+    "path": "/tmp/crush-upstream-bin",
+    "sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+  },
+  "upstream_checks": {
+    "cancelled_title_contributes_zero_usage": true,
+    "generated_title_not_written": true,
+    "initial_ready": true,
+    "one_title_one_agent_request": true,
+    "partial_main_visible": true,
+    "process_exits_after_sigint": true,
+    "provider_requests_started": true,
+    "rename_visible_before_cancel": true,
+    "run_passed": true,
+    "user_rename_survives_title_cancellation": true
+  },
+  "upstream_sha": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

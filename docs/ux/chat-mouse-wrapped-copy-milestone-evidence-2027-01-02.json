@@ -1,0 +1,67 @@
+{
+  "milestone": "chat mouse wrapped visual-row hit recovery rendering and copy",
+  "created_utc": "2027-01-02T03:34:51Z",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9",
+  "blood_binary_sha256": "e3123dc299771f36a9ed553317bcd1e05c977c9a2d0a926333a34be4836b52ef",
+  "proofs": {
+    "mouse_copy_including_wrapped_rows": {
+      "artifact": "docs/ux/tui-chat-mouse-copy-proof-2027-01-02.json",
+      "sha256": "d7abe760f450d23968709352cf72060cf6eb809c70cdff308ea8ca3161687267",
+      "pass": true,
+      "comparisons": 108,
+      "cases": 9
+    },
+    "narrow_short_scrolled_hit_recovery": {
+      "artifact": "docs/ux/tui-chat-mouse-short-proof-2027-01-02.json",
+      "sha256": "81c44e69fe97e0b729f89fd459a511f79a1499547a442bbcf0616ec1b89c8c50",
+      "pass": true,
+      "comparisons": 50,
+      "cases": 5
+    },
+    "wide_hit_recovery": {
+      "artifact": "docs/ux/tui-chat-mouse-wide-proof-2027-01-02.json",
+      "sha256": "cd5896f5a740510a5f4f624be683f02c0c1765aa96b5655c4cf20cfa45d67361",
+      "pass": true,
+      "comparisons": 30,
+      "cases": 3
+    },
+    "cross_item_mouse_drag": {
+      "artifact": "docs/ux/tui-chat-mouse-multiitem-proof-2027-01-02.json",
+      "sha256": "1f6f40b1f0ea486ac34982d2cf2a0b5c772ff38064e2a7ab9894f72ac4b09f1e",
+      "pass": true,
+      "comparisons": 24,
+      "cases": 2
+    },
+    "mouse_multiclick": {
+      "artifact": "docs/ux/tui-chat-mouse-multiclick-proof-2027-01-02.json",
+      "sha256": "fbe1a203a295bd5c70754a28dfb245983b4aa373783f04a29a3477504a109f84",
+      "pass": true,
+      "comparisons": 32,
+      "cases": 4
+    }
+  },
+  "chat_focus_scrollkeys": "41/41 states PASS on final Blood binary (positions, rows, canonical cells+SGR, and cursor visibility); artifact docs/ux/tui-focus-chat-proof-2026-12-30.json regenerated for this binary",
+  "wrapped_payloads": {
+    "assistant_soft_wrap": "pha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron",
+    "assistant_hard_wrap": "72 lowercase a characters, one measured inserted join space, then 7 lowercase a characters",
+    "user_soft_wrap": "erwrap alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu x"
+  },
+  "implementation": "src/tui_shell.blood now maps flattened mouse hits to visual-row source-text spans, renders inverse selection independently across user and assistant wrapped rows, uses matching visual-row counts for scroll/hit recovery, and reconstructs copied text with upstream-measured single-space wrap joining.",
+  "limits": [
+    "simple ASCII transcript slices only",
+    "scrolled/wide wrapped-coordinate recovery not closed",
+    "cross-item wrapped breadth not closed",
+    "markdown/tool/subagent item-aware breadth not closed",
+    "UAX-29 segmentation not closed",
+    "maximum/top clamping breadth not closed",
+    "sidebar mouse routing/scroll focus not closed",
+    "native cross-process clipboard not closed",
+    "canonical cell+SGR comparisons are not pixel parity"
+  ],
+  "native_gates": {
+    "blood_test": "282/282 pass",
+    "blood_check": "exit 0",
+    "blood_lint": "exit 0 with pre-existing advice diagnostics",
+    "git_diff_check": "exit 0"
+  }
+}

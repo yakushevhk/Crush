@@ -1,0 +1,47 @@
+{
+  "artifact_sha256": {
+    "docs/ux/source-loc-count-2027-01-02.json": "46b40658b0ad05ffd2a3704fa0fc876f7c3a7bd45cdd2877b98f756df19d76e5",
+    "docs/ux/tui-chat-markdown-mouse-copy-proof-2027-01-02.json": "de089f4e50df9a2f8901d10dad6b7b1787c71d01b9b001d411acaf6367caf873",
+    "docs/ux/tui-chat-mouse-copy-proof-2027-01-02.json": "595a4d0e9b93fccecfdb75e87ecf8766955af8be11cb9ef053abac728e525b8c",
+    "docs/ux/tui-chat-mouse-multiitem-proof-2027-01-02.json": "ff0d02933314b96c9867a34c0ee0c201c655a99901505b46a5f04796c2a5a9a8",
+    "docs/ux/tui-chat-tool-mouse-copy-proof-2027-01-02.json": "ca64de635d52808afad78b9511ed38960fe9156eddaae31a711a65bdaedf651e",
+    "docs/ux/tui-chat-tool-mouse-scroll-copy-proof-2027-01-02.json": "acc215f26df93525e87c5666641fcbd313752bb6f918ce239148c593166794fd"
+  },
+  "base_commit": "1130bc62b51757a0b96fb42b2a25e48b35794942",
+  "blood_binary": "/tmp/crush-blood-toolitems2",
+  "blood_binary_sha256": "c483ab6cd03ea498d442102fab4f231994a1b17b74cca5bde7827e58d2e0870a",
+  "commands": [
+    "python3 tests/tui_chat_tool_mouse_scroll_copy.py /tmp/crush-upstream-bin /tmp/crush-blood-toolitems2",
+    "python3 tests/tui_chat_tool_mouse_copy.py /tmp/crush-upstream-bin /tmp/crush-blood-toolitems2",
+    "python3 tests/tui_chat_mouse_copy.py /tmp/crush-upstream-bin /tmp/crush-blood-toolitems2",
+    "python3 tests/tui_chat_markdown_mouse_copy.py /tmp/crush-upstream-bin /tmp/crush-blood-toolitems2",
+    "python3 tests/tui_chat_mouse_multiitem.py /tmp/crush-upstream-bin /tmp/crush-blood-toolitems2",
+    "python3 tests/tui_focus_chat.py /tmp/crush-upstream-bin /tmp/crush-blood-toolitems2",
+    "blood test --engine native",
+    "blood check",
+    "blood lint",
+    "git diff --check"
+  ],
+  "date": "2027-01-02",
+  "identity_constraint": "No commit/push was made because the available wrapper identity is unverified three <three@y7.hk>, not verified yakushevhk/Hermann Yakushev; owner fallback requires a reproducible cumulative patch instead.",
+  "implementation": "Blood now reconstructs simple user/assistant/info/completed-bash transcript items as upstream list items for mouse/scroll behavior, consumes item gaps during item-aware scrolling, treats inter-item blank rows as hit-test dead zones, and keeps blank rows inside tool/assistant items selectable. It also removes the incorrect scrollbar reveal caused solely by mouse-drag endpoint movement; upstream reveals the scrollbar through wheel scrolling, not ordinary drag endpoint changes.",
+  "primary_results": {
+    "tests/tui_chat_tool_mouse_copy.py": "45/45 PASS, 9 cases bottom-follow 80x24/120x30",
+    "tests/tui_chat_tool_mouse_scroll_copy.py": "50/50 PASS, 10 cases: forward bottom/one/two/three/four wheel and reverse bottom/one/two/three/four wheel at 80x24"
+  },
+  "regression_results": {
+    "blood check": "PASS",
+    "blood lint": "exit 0; pre-existing advisory diagnostics only",
+    "blood test --engine native": "282/282 PASS (listed=0 picked=282 executed=282 passed=282 failed=0 skipped=0 refused=0)",
+    "git diff --check": "PASS",
+    "tests/tui_chat_markdown_mouse_copy.py": "164/164 PASS",
+    "tests/tui_chat_mouse_copy.py": "108/108 PASS",
+    "tests/tui_chat_mouse_multiitem.py": "48/48 PASS",
+    "tests/tui_focus_chat.py": "41/41 states PASS"
+  },
+  "scope": "Completed foreground bash cards in simple synthetic multi-item transcripts at 80x24 and bottom-follow 120x30, including forward/reverse scrolled drags through four wheel-up distances. Five-wheel/offscreen positions, additional geometries, other tools/card states, Unicode/word segmentation breadth, native cross-process clipboard verification/failure, and pixel parity remain open.",
+  "source_loc_artifact": "docs/ux/source-loc-count-2027-01-02.json",
+  "suite": "chat_tool_mouse_scroll_copy_milestone",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_reference_sha": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

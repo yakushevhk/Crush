@@ -1,0 +1,56 @@
+{
+  "blood_binary": "/tmp/crush-blood-caps5",
+  "blood_binary_sha256": "f1df4fc1f8fc7f7c739eea36fd085979c5254a52e62331b5d34ffb0b4630e6ed",
+  "date": "2027-01-02",
+  "implementation": [
+    " Crush QueryCmd-shaped DA1/modifyOtherKeys/focus/XTVERSION/window-pixel/Kitty prequeries with Bubble Tea DEC2026/DEC2027 queries and tmux passthrough ordering",
+    " upstream-shaped fullscreen entry: alternate screen, hard-tab reset, bracketed paste, cell-motion mouse, SGR mouse; no unconditional cursor hide/focus-mode/in-band-resize enablement",
+    " post-keyboard cursor color/shape, application background, and OSC7501 idle status before first frame",
+    " pinned tmux XTVERSION no longer promotes application chrome to truecolor in the xterm-256color fixture; explicit hyperlink lane remains forced because upstream writes shell-output OSC8 unconditionally"
+  ],
+  "limitations": [
+    "renderer frame bytes after CSI H are not byte-identical",
+    "control-plane exit ordering is only partially matched beyond measured keyboard/mouse restoration",
+    "capability-aware fallback and direct non-tmux terminal breadth remain open",
+    "terminal clipboard integration remains open",
+    "pixel parity remains open"
+  ],
+  "native_gates": {
+    "blood_check": "PASS",
+    "blood_lint": "exit 1 on accumulated advisory/warning output only",
+    "blood_test": "283/283 passed (62 executed, 221 cached)",
+    "git_diff_check": "PASS"
+  },
+  "passed": true,
+  "proofs": {
+    "tui_interactive_terminal": {
+      "artifact": "docs/ux/interactive-terminal-proof-2027-01-02.json",
+      "artifact_sha256": "ee9bd93196e9dbf99f7d198d534d0ca34eca0d5f8cec92ecb0e1710fe0b82e2e",
+      "comparisons": 46,
+      "note": "passed on clean repeat after one fixed-time parallel-run flake",
+      "passed": 46
+    },
+    "tui_interactive_terminal_cursor": {
+      "artifact": "docs/ux/interactive-terminal-cursor-proof-2027-01-02.json",
+      "artifact_sha256": "5c2c46337877fcfc2967ac4206b2eb25d58a463c7851bcca6c9313ba14641ed0",
+      "comparisons": 2,
+      "passed": 2
+    },
+    "tui_interactive_terminal_persistence": {
+      "artifact": "docs/ux/interactive-terminal-persistence-proof-2027-01-02.json",
+      "artifact_sha256": "73d4dcd4f63bee48e620e351fd439ff106af0627dce9875c06359617cf97616e",
+      "comparisons": 2,
+      "passed": 2
+    },
+    "tui_keyboard_modes": {
+      "artifact": "docs/ux/keyboard-mode-proof-2027-01-02.json",
+      "artifact_sha256": "99b8d90e5f5d7a407fc3d96de3a7e92d131a10bc3d71134ef7ab4b617a86d630",
+      "comparisons": 4,
+      "passed": 4
+    }
+  },
+  "suite": "startup-capability-control-plane-milestone",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9",
+  "verified_exact_startup_prefix": "tmux control-plane bytes are byte-identical from the first DEC2026 query through OSC7501 idle status in both normal and home/control-character title fixtures"
+}

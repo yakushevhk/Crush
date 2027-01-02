@@ -1,0 +1,238 @@
+{
+  "blood_binary": "/tmp/crush-blood-wrapwide13",
+  "blood_binary_sha256": "12bfec5d59290902baaccaa4d45c17e5bb38cba321cf63674ca7ba5951ea685c",
+  "comparisons": 25,
+  "fixture": "16 synthetic project skills under .crush/skills make the upstream sidebar scrollable; static scenario has no extra skills",
+  "pass": true,
+  "proof": "paired upstream/Blood sidebar focus mouse routing keyboard and scroll lifecycle",
+  "scenarios": {
+    "bounds": {
+      "errors": [],
+      "pass": true,
+      "states": {
+        "bottom_clamped": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        },
+        "chat_click": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        },
+        "editor_click": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        },
+        "left_boundary_click": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        },
+        "outside_left_click": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        },
+        "right_outside_click": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        }
+      }
+    },
+    "keyboard": {
+      "errors": [],
+      "pass": true,
+      "states": {
+        "key_down1": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        },
+        "key_down2": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        },
+        "key_end": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        },
+        "key_h_chat": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        },
+        "key_home": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        },
+        "key_l_sidebar": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        },
+        "key_tab_editor": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        },
+        "key_up": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        }
+      }
+    },
+    "mouse": {
+      "errors": [],
+      "pass": true,
+      "states": {
+        "base": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        },
+        "clicked": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        },
+        "wheeldown1": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        },
+        "wheeldown2": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        },
+        "wheelup": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        }
+      }
+    },
+    "static": {
+      "errors": [],
+      "pass": true,
+      "states": {
+        "base": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        },
+        "nonscrollable_click": {
+          "canonical_cell_sgr": {
+            "cells": 0,
+            "details": [],
+            "rows": 0
+          },
+          "errors": [],
+          "pass": true
+        }
+      }
+    }
+  },
+  "scope": "wide 120x30 sidebar after one simple assistant turn: project skill discovery in .crush/skills, clipped virtual scrolling, exact scrollbar geometry/style, click focus routing, wheel accumulation/clamping, keyboard Down/Up/End/Home by upstream increments, h/left focus-chat, l/right focus-sidebar, Tab focus-editor, click-outside focus and immediate scrollbar hiding, boundary clicks, and non-scrollable sidebar click inactivity. Resize reflow, channels/subagents/background-job/LSP/MCP populated sections, global/custom path precedence breadth, pixel parity, and narrow-layout sidebar behavior remain open",
+  "semantic_checks": {
+    "bottom_skill_visible": true,
+    "focus_scrollbar_visible": true,
+    "nonscrollable_no_focus_scrollbar": true,
+    "project_skill_visible": true
+  },
+  "terminal": {
+    "cols": 120,
+    "rows": 30,
+    "type": "tmux canonical cells+SGR"
+  },
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9",
+  "upstream_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f"
+}

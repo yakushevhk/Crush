@@ -1,0 +1,177 @@
+{
+  "blood_binary": "/tmp/crush-blood-iterm36",
+  "blood_binary_sha256": "6613fe53af874e2d6e101812c637168f238175a0bc18368694a7eb0fd35aaa94",
+  "cases": {
+    "click_gutter": {
+      "cursor_blood": {
+        "visible": true,
+        "x": 5,
+        "y": 24
+      },
+      "cursor_upstream": {
+        "visible": true,
+        "x": 5,
+        "y": 24
+      },
+      "errors": [],
+      "pass": true,
+      "row_canonical_cell_diffs": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "click_middle": {
+      "cursor_blood": {
+        "visible": true,
+        "x": 8,
+        "y": 24
+      },
+      "cursor_upstream": {
+        "visible": true,
+        "x": 8,
+        "y": 24
+      },
+      "errors": [],
+      "pass": true,
+      "row_canonical_cell_diffs": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "click_no_selection": {
+      "cursor_blood": {
+        "visible": true,
+        "x": 7,
+        "y": 24
+      },
+      "cursor_upstream": {
+        "visible": true,
+        "x": 7,
+        "y": 24
+      },
+      "errors": [],
+      "pass": true,
+      "row_canonical_cell_diffs": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "click_past_end": {
+      "cursor_blood": {
+        "visible": true,
+        "x": 10,
+        "y": 24
+      },
+      "cursor_upstream": {
+        "visible": true,
+        "x": 10,
+        "y": 24
+      },
+      "errors": [],
+      "pass": true,
+      "row_canonical_cell_diffs": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "drag_backward": {
+      "cursor_blood": {
+        "visible": true,
+        "x": 5,
+        "y": 24
+      },
+      "cursor_upstream": {
+        "visible": true,
+        "x": 5,
+        "y": 24
+      },
+      "errors": [],
+      "pass": true,
+      "row_canonical_cell_diffs": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "drag_forward": {
+      "cursor_blood": {
+        "visible": true,
+        "x": 7,
+        "y": 24
+      },
+      "cursor_upstream": {
+        "visible": true,
+        "x": 7,
+        "y": 24
+      },
+      "errors": [],
+      "pass": true,
+      "row_canonical_cell_diffs": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "multiline_drag": {
+      "cursor_blood": {
+        "visible": true,
+        "x": 7,
+        "y": 25
+      },
+      "cursor_upstream": {
+        "visible": true,
+        "x": 7,
+        "y": 25
+      },
+      "errors": [],
+      "pass": true,
+      "row_canonical_cell_diffs": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "softwrap_drag": {
+      "cursor_blood": {
+        "visible": true,
+        "x": 10,
+        "y": 25
+      },
+      "cursor_upstream": {
+        "visible": true,
+        "x": 10,
+        "y": 25
+      },
+      "errors": [],
+      "pass": true,
+      "row_canonical_cell_diffs": [
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "comparisons": 40,
+  "pass": true,
+  "proof": "paired upstream/Blood textarea mouse placement and selection lifecycle",
+  "scope": "ASCII mouse click placement, forward/backward drag selection, multiline drag, gutter/past-end clamping, and zero-width release at 60x30; scrolling/trailing-space drag edge cases, Unicode widths, real terminal mouse encoder variants, and pixel parity remain open",
+  "terminal": {
+    "cols": 60,
+    "rows": 30,
+    "type": "tmux capture canonical cells+SGR plus hardware cursor; injected legacy mouse release form"
+  },
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

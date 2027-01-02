@@ -1,0 +1,70 @@
+{
+  "base_commit": "1130bc62b51757a0b96fb42b2a25e48b35794942",
+  "blood_binary": "/tmp/crush-blood-bangfinal1",
+  "blood_binary_sha256": "83b7ebcf5439fc79f7480f5a696abb24129d80021fb4097279c5c4cc6db572ba",
+  "blood_check": {
+    "exit_code": 0
+  },
+  "blood_lint": {
+    "diagnostic_lines": 92,
+    "exit_code": 1,
+    "note": "cumulative lint advisory debt across the large uncommitted tree; one remaining warning is clone_in_loop outside the bang-specific path, and no whitespace errors were found"
+  },
+  "closed_scope": "Async bang shell streaming/pending/completed lifecycle, SQL persistence and exact resume, post-completion title generation/usage settlement, horizontal scrolling/clamping, expansion/copy with ANSI-stripped OSC52 payload, ANSI16/256/truecolor rendering, CR/cursor/control-string stripping, and ANSI/grapheme-aware truncation against pinned upstream in deterministic mock-provider tmux fixtures.",
+  "date": "2027-01-02",
+  "git_diff_check": {
+    "exit_code": 0
+  },
+  "honest_limits": [
+    "pipes rather than upstream portable mvdan shell/terminal semantics",
+    "interactive !!/!!! terminal modes absent",
+    "mouse drag/copy/hyperlink opening absent",
+    "selected-item routing across multiple shell items incomplete",
+    "pending-row/crash persistence and provider title error/retry/cancel breadth open",
+    "complex ZWJ/emoji terminal rendering mismatch remains",
+    "alternate sizes/themes, native clipboard verification, exact xterm pixel parity, refreshed fair performance matrix, and full parity remain open"
+  ],
+  "native_tests": {
+    "command": "BLOOD_CC=/home/ubuntu/.local/toolchains/llvm16/bin/clang LD_LIBRARY_PATH=/home/ubuntu/.local/toolchains/llvm16/libcompat blood test",
+    "exit_code": 0,
+    "failed": 0,
+    "passed": 282
+  },
+  "proofs": {
+    "actions": {
+      "artifact": "docs/ux/tui-bang-shell-actions-proof-2027-01-02.json",
+      "artifact_sha256": "187f7c22a365ce134c8d681fd7ac6a0082ea8d412e6fcaaf82264bd1642008fd",
+      "comparisons": 6,
+      "passed": true
+    },
+    "ansi": {
+      "artifact": "docs/ux/tui-bang-shell-ansi-proof-2027-01-02.json",
+      "artifact_sha256": "759893e9fca1ff7e2c2090a193a8f9d75fc5f9f6a8dfa75e40a8a88bfc3e400c",
+      "comparisons": 22,
+      "passed": true
+    },
+    "async": {
+      "artifact": "docs/ux/tui-bang-shell-async-proof-2027-01-02.json",
+      "artifact_sha256": "86c0e8f28a22e051dd74bbe38884e30bc2daefafed01f201b12b1d1e1c3b298e",
+      "comparisons": 5,
+      "passed": true
+    },
+    "horizontal": {
+      "artifact": "docs/ux/tui-bang-shell-proof-2027-01-02.json",
+      "artifact_sha256": "cfaa04c01f1d8137591a3e9a1189028f7d195a0843a14dbc9b0ac35f9cda3290",
+      "comparisons": 14,
+      "passed": true
+    },
+    "persistence": {
+      "artifact": "docs/ux/tui-bang-shell-persistence-proof-2027-01-02.json",
+      "artifact_sha256": "cf6822313a6ee2fce837fe18221987a9e394fa3d90603d243c70a55ad764464f",
+      "comparisons": 2,
+      "passed": true
+    }
+  },
+  "source_loc_artifact": "docs/ux/source-loc-count-2027-01-02.json",
+  "source_loc_artifact_sha256": "a2df84bc6d5f6981fe5a410269796387df5e33b38a7a3667fc15ae206d23c31d",
+  "suite": "bang_shell_ansi_persistence_milestone",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_sha": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

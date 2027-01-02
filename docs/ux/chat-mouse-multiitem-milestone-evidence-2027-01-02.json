@@ -1,0 +1,55 @@
+{
+  "artifacts": {
+    "ledger": "docs/UPSTREAM_SOURCE_MATRIX.md rows for chat mouse drag and cross-item drag",
+    "parity": "docs/PARITY.md cross-item mouse-drag paragraph",
+    "proof": "docs/ux/tui-chat-mouse-multiitem-proof-2027-01-02.json",
+    "proof_sha256": "edd3635dbd015a12270d8d697d6c14bd37520021be767db4dcdd5b1c0724d53b",
+    "raw_captures": "docs/ux/chat-mouse-multiitem/"
+  },
+  "blood_binary": "/tmp/crush-blood-multiitem4",
+  "blood_binary_sha256": "541e713d8416db79bbab45a876a89fe2211fdf80ba1a0056c1da3c01b5d82859",
+  "date": "2027-01-02",
+  "gates": {
+    "blood_check": "PASS",
+    "blood_lint": "exit 0 with pre-existing advice diagnostics",
+    "blood_test": "282/282 PASS (80 executed, 202 cached)",
+    "git_diff_check": "PASS"
+  },
+  "honest_open_gaps": [
+    "wrapped visual rows",
+    "markdown/tool/subagent items and complex boundaries",
+    "short/scrolled/wide coordinate recovery",
+    "edge auto-scroll",
+    "full upstream item-aware list model",
+    "UAX#29 Unicode word segmentation",
+    "native cross-process clipboard verification/failure",
+    "actual pixel parity"
+  ],
+  "identity_constraint": "no commit or push was created because the repository wrapper identity remains unverified three <three@y7.hk>; reproducible cumulative patch is required by the owner fallback",
+  "implementation": {
+    "changes": [
+      "recover the flattened assistant item range for the item actually clicked instead of always focusing the latest assistant item",
+      "render and copy simple user-message rows in mouse selections while excluding metadata rows",
+      "join highlightable flattened rows across item boundaries with upstream-shaped blank separation in the narrow simple-text proof scope",
+      "map internal markdown paragraph blank rows to end-of-previous-line drag targets while leaving trailing item boundaries non-targets",
+      "show the transcript scrollbar in the narrow case only when mouse selection moves to an older item, matching the measured forward/reverse lifecycle"
+    ],
+    "fixture": "tests/benchmark_parity.py multi_a/multi_b deterministic mock responses",
+    "harness": "tests/tui_chat_mouse_multiitem.py",
+    "source": "src/tui_shell.blood"
+  },
+  "milestone": "cross-item chat mouse drag boundary lifecycle",
+  "physical_results": {
+    "chat_focus_keyboard_regression": "41/41 states PASS",
+    "cross_item_drag": "24/24 PASS; repeated twice consecutively after harness wait stabilization",
+    "double_triple_click_regression": "32/32 PASS",
+    "editor_mouse_selection_regression": "40/40 PASS",
+    "exact_payload": "a000\\n\\naaa001\\n\\naaa002\\n\\nmulti_b\\n\\nbbb00",
+    "mouse_wheel_regression": "PASS on repeat; one immediately preceding run exposed the pre-existing timing-sensitive coalesced-burst harness failure, then the unchanged binary passed",
+    "same_cross_row_drag_regression": "48/48 PASS",
+    "selected_chat_copy_regression": "20/20 PASS"
+  },
+  "scope": "narrow bottom-follow 80x24 two-turn simple ASCII transcript; forward/reverse drag across assistant metadata and one simple user item; canonical cell+SGR, cursor visibility, inverse rendering, item focus, and OSC52 wire compared",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

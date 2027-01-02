@@ -1,0 +1,57 @@
+{
+  "blood_binary": "/tmp/crush-blood-crossrow1",
+  "blood_binary_sha256": "43b285aef5ec07d24622bec0ecf69a79a7cdad48fbaa137105c7e71cc442db72",
+  "date_utc": "2027-01-02T02:55:56Z",
+  "honest_limits": [
+    "multi-item drag remains open because flattened transcript state is not an item-aware upstream list model and metadata/tool boundaries are not yet mapped",
+    "wrapped visual-row hit recovery, short/scrolled/wide layouts, edge auto-scroll, markdown/tool/user-item breadth, UAX#29 Unicode segmentation breadth, native cross-process clipboard verification/failure, and pixel parity remain open",
+    "cross-row proof is limited to simple unwrapped ASCII assistant paragraphs at bottom-follow 80x24"
+  ],
+  "identity_constraint": "no compliant commit/push because current configured identity is not verified yakushevhk/Hermann Yakushev identity required by owner; reproducible cumulative patch fallback is supplied instead",
+  "implementation": [
+    "simple flattened-row mouse hit recovery in the measured bottom-follow narrow layout",
+    "same-row and cross-row endpoint normalization",
+    "blank-preserving cross-row extraction matching upstream rendered markdown paragraph separation",
+    "per-line fg231/bg63 inverse-cell rendering across start/end/middle rows",
+    "400ms click aggregation and two-cell tolerance",
+    "ASCII double-click word and triple-click visual-line endpoints",
+    "monotonic 400ms delayed OSC52 copy, exact notice, internal clipboard mirror, and session lifecycle reset"
+  ],
+  "milestone": "chat mouse cross-row drag copy plus double/triple-click lifecycle",
+  "native_gates": {
+    "blood_check": "pass",
+    "blood_lint": "pass",
+    "blood_test": "282/282 passed",
+    "git_diff_check": "pass"
+  },
+  "proofs": {
+    "mouse_drag_copy": {
+      "artifact": "docs/ux/tui-chat-mouse-copy-proof-2027-01-02.json",
+      "cases": 4,
+      "comparisons": 48,
+      "coverage": "forward/reverse same-row plus forward/reverse cross-row simple ASCII assistant-paragraph drag copy",
+      "pass": true,
+      "sha256": "8adec76db7cbaa596b9414a2c288af9c2ec60298535498a7a64759eb54e8a9b7"
+    },
+    "mouse_multiclick": {
+      "artifact": "docs/ux/tui-chat-mouse-multiclick-proof-2027-01-02.json",
+      "cases": 4,
+      "comparisons": 32,
+      "coverage": "double word, triple line, slow-repeat and distant-repeat negatives",
+      "pass": true,
+      "sha256": "f148fb41193d99f78af9db81b451fcd6e1ef7711dbea5fb7dae59bae385dd68e"
+    },
+    "selected_chat_copy": {
+      "artifact": "docs/ux/tui-chat-copy-proof-2027-01-02.json",
+      "cases": 5,
+      "comparisons": 20,
+      "pass": true,
+      "sha256": "9a07f7f9e6c0a23d106644cd82be81bc29d7985a38d0364229d4ad43ee3c1481"
+    }
+  },
+  "regressions": {
+    "chat_focus": "tests/tui_focus_chat.py PASS 41/41 states with canonical cell+SGR/cursor exact",
+    "editor_mouse_selection": "tests/tui_editor_mouse_selection.py PASS 40/40 comparisons / 8 cases"
+  },
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

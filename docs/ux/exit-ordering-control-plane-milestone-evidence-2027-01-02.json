@@ -1,0 +1,56 @@
+{
+  "blood_binary": "/tmp/crush-blood-exit6",
+  "blood_binary_sha256": "887e363e1a0f4c1a44ebf9a5753d4d5c530a73d75edada14b749a40296a4aa82",
+  "date": "2027-01-02",
+  "implementation": [
+    "startup capability prequeries moved behind raw-mode entry so terminal replies cannot echo through a still-cooked tty",
+    "one grouped vendored-host inverse teardown now preserves upstream ordering: leave alternate screen and show cursor, reset bracketed paste, reset cell/all-motion/SGR mouse, clear window title, then reset application background",
+    "application background entry no longer registers a separate inverse step, avoiding reverse-order teardown caused by prepended cleanup snapshots",
+    "the final DA1 drain query is deliberately omitted until runtime support can drain its reply before cooked-mode restoration; this avoids leaking echoed control bytes into the shell"
+  ],
+  "limitations": [
+    "final DA1 drain query is absent, so exact upstream close-byte parity remains incomplete even though the visible shell no longer receives echoed reply bytes",
+    "cursor movement to the bottom of the screen before alternate-screen exit is still missing; upstream measured CR + CSI 7B in the 80x24 fixture",
+    "renderer frame bytes after CSI H are not byte-identical",
+    "upstream prequery/frame interleaving is scheduler-dependent; byte-exact startup-prefix captures are valid captured interleavings, not a deterministic upstream ordering guarantee",
+    "capability-aware fallback and direct non-tmux terminal breadth remain open",
+    "terminal clipboard integration and pixel parity remain open"
+  ],
+  "native_gates": {
+    "blood_check": "PASS",
+    "blood_lint": "exit 1 on accumulated advisory/warning output only",
+    "blood_test": "283/283 passed (62 executed, 221 cached)",
+    "git_diff_check": "PASS"
+  },
+  "passed": true,
+  "proofs": {
+    "tui_interactive_terminal": {
+      "artifact": "docs/ux/interactive-terminal-proof-2027-01-02.json",
+      "artifact_sha256": "2317da7d9d0303e6509d0c1a8ce5145f035b8cd0775f38cc2c9d6ebbc70144e7",
+      "comparisons": 46,
+      "passed": 46
+    },
+    "tui_interactive_terminal_cursor": {
+      "artifact": "docs/ux/interactive-terminal-cursor-proof-2027-01-02.json",
+      "artifact_sha256": "ed57dd10269e314cb6e7bd05915e47537d5bc4a65a675341a3c48d688b157e49",
+      "comparisons": 2,
+      "passed": 2
+    },
+    "tui_interactive_terminal_persistence": {
+      "artifact": "docs/ux/interactive-terminal-persistence-proof-2027-01-02.json",
+      "artifact_sha256": "6d3f1bae709d88c35a05a8b7b7e1a04b9dd575a4adff9baa071298d038f4437f",
+      "comparisons": 2,
+      "passed": 2
+    },
+    "tui_keyboard_modes": {
+      "artifact": "docs/ux/keyboard-mode-proof-2027-01-02.json",
+      "artifact_sha256": "e72e2e5fa66074a660ec3d6db70d447f09558effe603f8dc078ef82e2f7fe02e",
+      "comparisons": 4,
+      "passed": 4
+    }
+  },
+  "suite": "exit-ordering-control-plane-milestone",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9",
+  "verified_exact_exit_group": "both sides contain the contiguous teardown group CSI ?1049l, CSI ?25h, CSI ?2004l, CSI ?1002l, CSI ?1003l, CSI ?1006l, empty OSC2 title, OSC111 after keyboard restoration; Blood additionally has zero caret-notation terminal query reply echo"
+}
