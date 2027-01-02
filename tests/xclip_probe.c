@@ -1,3 +1,4 @@
+#define _DEFAULT_SOURCE
 // Independent X11 CLIPBOARD probe used by physical clipboard parity tests.
 // This is test-only oracle code; the application implementation does not depend on it.
 #include <X11/Xlib.h>
@@ -9,13 +10,26 @@
 #include <time.h>
 #include <unistd.h>
 
-static void serve(Display *display, Window window, const unsigned char *data, size_t data_len, Atom data_target, Atom utf8, Atom targets, Atom clipboard) {
+static void serve(Display *display, Window window, const unsigned char *data, size_t data_len, Atom data_target, Atom utf8, Atom targets, Atom clipboard, unsigned long delay_ms) {
     (void)window;
     XEvent event;
     for (;;) {
         XNextEvent(display, &event);
         if (event.type != SelectionRequest || event.xselectionrequest.selection != clipboard) {
             continue;
+        }
+        const char *log_path = getenv("XCLIP_PROBE_LOG");
+        if (log_path != NULL) {
+            FILE *log = fopen(log_path, "a");
+            if (log != NULL) {
+                struct timespec now;
+                clock_gettime(CLOCK_MONOTONIC, &now);
+                fprintf(log, "%ld.%03ld pid=%ld target=%lu\n", (long)now.tv_sec, now.tv_nsec / 1000000L, (long)getpid(), (unsigned long)event.xselectionrequest.target);
+                fclose(log);
+            }
+        }
+        if (delay_ms > 0) {
+            usleep(delay_ms * 1000ul);
         }
         XSelectionRequestEvent *request = &event.xselectionrequest;
         Atom property = request->property ? request->property : XA_PRIMARY;
@@ -71,7 +85,56 @@ int main(int argc, char **argv) {
         if (XGetSelectionOwner(display, clipboard) != window) {
             return 4;
         }
-        serve(display, window, (const unsigned char *)argv[2], strlen(argv[2]), utf8, utf8, targets, clipboard);
+        serve(display, window, (const unsigned char *)argv[2], strlen(argv[2]), utf8, utf8, targets, clipboard, 0);
+        return 0;
+    }
+
+    if (argc >= 4 && strcmp(argv[1], "writedelay") == 0) {
+        unsigned long delay_ms = strtoul(argv[3], NULL, 10);
+        XSetSelectionOwner(display, clipboard, window, CurrentTime);
+        XFlush(display);
+        if (XGetSelectionOwner(display, clipboard) != window) {
+            return 4;
+        }
+        serve(display, window, (const unsigned char *)argv[2], strlen(argv[2]), utf8, utf8, targets, clipboard, delay_ms);
+        return 0;
+    }
+
+    if (argc >= 4 && strcmp(argv[1], "writeimagedelay") == 0) {
+        unsigned long delay_ms = strtoul(argv[3], NULL, 10);
+        FILE *file = fopen(argv[2], "rb");
+        if (!file) {
+            return 9;
+        }
+        if (fseek(file, 0, SEEK_END) != 0) {
+            fclose(file);
+            return 10;
+        }
+        long size = ftell(file);
+        if (size < 0 || fseek(file, 0, SEEK_SET) != 0) {
+            fclose(file);
+            return 11;
+        }
+        unsigned char *bytes = malloc((size_t)size ? (size_t)size : 1u);
+        if (!bytes) {
+            fclose(file);
+            return 12;
+        }
+        if (size > 0 && fread(bytes, 1, (size_t)size, file) != (size_t)size) {
+            fclose(file);
+            free(bytes);
+            return 13;
+        }
+        fclose(file);
+        Atom png = XInternAtom(display, "image/png", False);
+        XSetSelectionOwner(display, clipboard, window, CurrentTime);
+        XFlush(display);
+        if (XGetSelectionOwner(display, clipboard) != window) {
+            free(bytes);
+            return 4;
+        }
+        serve(display, window, bytes, (size_t)size, png, utf8, targets, clipboard, delay_ms);
+        free(bytes);
         return 0;
     }
 
@@ -107,7 +170,7 @@ int main(int argc, char **argv) {
             free(bytes);
             return 4;
         }
-        serve(display, window, bytes, (size_t)size, png, utf8, targets, clipboard);
+        serve(display, window, bytes, (size_t)size, png, utf8, targets, clipboard, 0);
         free(bytes);
         return 0;
     }

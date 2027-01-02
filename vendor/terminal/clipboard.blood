@@ -12,9 +12,15 @@ pub shareable extern service ClipboardSys {
     @target(os: "linux")
     fn xclip_available() -> u64 = "blood_xclip_available";
     @target(os: "linux")
-    fn xclip_read_text(mut out: [u8]) -> u64 = "blood_xclip_read_text";
+    fn xclip_read_text_open() -> u64 = "blood_xclip_read_text_open";
     @target(os: "linux")
-    fn xclip_read_image(mut out: [u8]) -> u64 = "blood_xclip_read_image";
+    fn xclip_read_image_open() -> u64 = "blood_xclip_read_image_open";
+    @target(os: "linux")
+    fn xclip_read_len(handle: u64) -> u64 = "blood_xclip_read_len";
+    @target(os: "linux")
+    fn xclip_read_copy(handle: u64, mut out: [u8]) -> u64 = "blood_xclip_read_copy";
+    @target(os: "linux")
+    fn xclip_read_close(handle: u64) -> u64 = "blood_xclip_read_close";
     @target(os: "linux")
     fn xclip_write_text(text: [u8]) -> u64 = "blood_xclip_write_text";
 }
@@ -41,38 +47,36 @@ pub fn clipboard_write_text(text: str) -> bool needs { ClipboardSys } {
     !(clipboard_write_text_result(text) is .Failed)
 }
 
-/// Reads UTF-8 clipboard text, or `.None` when the native clipboard is unsupported, empty,
-/// unavailable, not UTF-8 text, or changes while the bounded read is in progress.
-pub fn clipboard_read_text() -> Option<str> needs { ClipboardSys } {
-    if std.os.target_os() != 0u8 || ClipboardSys.xclip_available() == 0u64 { return .None }
-    let empty: Vec<u8> = []
-    let needed = ClipboardSys.xclip_read_text(mut empty)
-    if needed == 0u64 { return .None }
-    for _attempt in 0u64..3u64 {
-        let buf = Vec.filled(needed, 0u8)
-        let got = ClipboardSys.xclip_read_text(mut buf)
-        if got == needed {
-            return .Some(std.text.from_utf8_lossy(buf.view_of()))
-        }
-        if got == 0u64 { return .None }
+priv fn clipboard_read_handle_bytes(handle: u64) -> Option<Vec<u8>> needs { ClipboardSys } {
+    if handle == 0u64 { return .None }
+    let len = ClipboardSys.xclip_read_len(handle)
+    if len == 0u64 {
+        let _ = ClipboardSys.xclip_read_close(handle)
+        return .None
     }
-    .None
+    let buf = Vec.filled(len, 0u8)
+    let got = ClipboardSys.xclip_read_copy(handle, mut buf)
+    let _ = ClipboardSys.xclip_read_close(handle)
+    if got == len { .Some(buf) } else { .None }
 }
 
+/// Reads UTF-8 clipboard text, or `.None` when the native clipboard is unsupported, empty,
+/// unavailable, not UTF-8 text, or changes while the bounded read is in progress. The X11
+/// backend performs one selection conversion for the logical read; sizing the destination does
+/// not cost a second round trip.
+pub fn clipboard_read_text() -> Option<str> needs { ClipboardSys } {
+    if std.os.target_os() != 0u8 || ClipboardSys.xclip_available() == 0u64 { return .None }
+    if clipboard_read_handle_bytes(ClipboardSys.xclip_read_text_open()) is .Some(bytes) {
+        .Some(std.text.from_utf8_lossy(bytes.view_of()))
+    } else {
+        .None
+    }
+}
 
 /// Reads image/png clipboard bytes, or `.None` when unsupported, empty, unavailable, absent in
 /// that target, or changing during the bounded read. Bytes are returned without transcoding,
 /// matching the upstream X11 clipboard target semantics for already-encoded PNG clipboard data.
 pub fn clipboard_read_image() -> Option<Vec<u8>> needs { ClipboardSys } {
     if std.os.target_os() != 0u8 || ClipboardSys.xclip_available() == 0u64 { return .None }
-    let empty: Vec<u8> = []
-    let needed = ClipboardSys.xclip_read_image(mut empty)
-    if needed == 0u64 { return .None }
-    for _attempt in 0u64..3u64 {
-        let buf = Vec.filled(needed, 0u8)
-        let got = ClipboardSys.xclip_read_image(mut buf)
-        if got == needed { return .Some(buf) }
-        if got == 0u64 { return .None }
-    }
-    .None
+    clipboard_read_handle_bytes(ClipboardSys.xclip_read_image_open())
 }

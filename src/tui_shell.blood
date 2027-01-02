@@ -68,6 +68,8 @@ pub enum TuiShellMsg {
     SessionUpdated { session_id: str = "", title: str, prompt_tokens: u64, completion_tokens: u64, cost: f64 },
     QueuedPromptFolded { session_id: str = "", queue_id: str, prompt: str, attachment_names: str },
     PasteFileRead { attachment: TuiAttachment, attached: bool, warning: str },
+    ClipboardTextRead { present: bool, text: str },
+    ClipboardImageRead { attachment: TuiAttachment, attached: bool, notice_kind: u64, notice: str },
     BangShellOutput { id: str, text: str },
     BangShellComplete { id: str, output: str, exit_code: u64, session_id: str = "", title_first: bool = false },
     InteractiveTerminalOutput,
@@ -5636,6 +5638,16 @@ priv fn attachment_icon(mime_type: str, file_name: str) -> str {
 
 priv struct PasteFileReadJob {
     path: str = "",
+    /// 0: pasted file path, 1: system clipboard text, 2: system clipboard image/path fallback.
+    clipboard_mode: u64 = 0,
+}
+
+priv struct ClipboardImageCompletion {
+    attachment: TuiAttachment = TuiAttachment {},
+    attached: bool = false,
+    /// 0 none, 1 warning, 2 error, 3 info.
+    notice_kind: u64 = 0,
+    notice: str = "",
 }
 
 priv struct PasteFileReadCompletion {
@@ -5730,6 +5742,41 @@ priv fn make_file_paste_attachment(path: str, stop: std.sync.Atomic<bool>) -> Op
     }
 }
 
+priv fn clipboard_image_error_completion(text: str) -> ClipboardImageCompletion {
+    ClipboardImageCompletion { notice_kind: 2u64, notice: text.clone() }
+}
+
+priv fn read_clipboard_image_completion(stop: std.sync.Atomic<bool>) -> ClipboardImageCompletion needs { std.sys.Fs, std.sys.Clock, std.os.Libc, terminal.ClipboardSys } {
+    if terminal.clipboard_read_image() is .Some(image_bytes) {
+        if image_bytes.len() > 5_242_880u64 {
+            return clipboard_image_error_completion("File too large, max 5MB")
+        }
+        return ClipboardImageCompletion {
+            attachment: TuiAttachment { mime_type: sniff_binary_mime(image_bytes), binary_content: image_bytes.clone() },
+            attached: true,
+        }
+    }
+    if terminal.clipboard_read_text() is .Some(raw_text) {
+        let path = raw_text.trim().replace("\\ ", " ")
+        if pasted_path_stat(path) is .Some(stat) {
+            if !is_pasted_image_path(path) {
+                return ClipboardImageCompletion { notice_kind: 3u64, notice: "File type is not a supported image format" }
+            }
+            if stat.len > 5_242_880u64 {
+                return clipboard_image_error_completion("File too large, max 5MB")
+            }
+            if read_pasted_file_bytes(path, stop) is .Some(data) {
+                return ClipboardImageCompletion {
+                    attachment: TuiAttachment { file_path: path.clone(), file_name: attachment_basename(path), mime_type: sniff_binary_mime(data), binary_content: data.clone() },
+                    attached: true,
+                }
+            }
+            return clipboard_image_error_completion("Unable to read file")
+        }
+    }
+    ClipboardImageCompletion {}
+}
+
 priv fn read_pasted_file_completion(index: u64, path: str, stop: std.sync.Atomic<bool>) -> PasteFileReadCompletion needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
     let completion = PasteFileReadCompletion { index }
     if pasted_path_stat(path) is .Some(stat) {
@@ -5745,24 +5792,34 @@ priv fn read_pasted_file_completion(index: u64, path: str, stop: std.sync.Atomic
     completion
 }
 
-priv fn paste_file_read_one(id: u64, move paths: std.sync.Shared<std.sync.Mutex<std.BTreeMap<u64, str>>>, stop: std.sync.Atomic<bool>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Fs, std.sys.Clock, std.os.Libc, terminal.TermWakeSys } {
-    let path_opt = paths.with_mutex { mut entries => entries.remove(id) }
-    std.sync.Shared.release_mutex<std.BTreeMap<u64, str>>(move paths)
-    if !(path_opt is .Some(_)) { return 1u8 }
-    let .Some(path) = path_opt else { return 1u8 }
+priv fn paste_file_read_one(id: u64, move jobs_by_id: std.sync.Shared<std.sync.Mutex<std.BTreeMap<u64, PasteFileReadJob>>>, stop: std.sync.Atomic<bool>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Fs, std.sys.Clock, std.os.Libc, terminal.TermWakeSys, terminal.ClipboardSys } {
+    let job_opt = jobs_by_id.with_mutex { mut entries => entries.remove(id) }
+    std.sync.Shared.release_mutex<std.BTreeMap<u64, PasteFileReadJob>>(move jobs_by_id)
+    if !(job_opt is .Some(_)) { return 1u8 }
+    let .Some(job) = job_opt else { return 1u8 }
     let out_sink = inbox.sink()
     defer std.sync.Sink.release<TuiShellMsg>(move out_sink)
-    let completion = read_pasted_file_completion(0u64, path, stop)
-    if std.sync.Sink.send<TuiShellMsg>(out_sink, .PasteFileRead { attachment: completion.attachment.clone(), attached: completion.attached, warning: completion.warning.clone() }) is .Err {
-        return 1u8
+    let sent = if job.clipboard_mode == 1u64 {
+        if terminal.clipboard_read_text() is .Some(text) {
+            std.sync.Sink.send<TuiShellMsg>(out_sink, .ClipboardTextRead { present: true, text }) is .Ok
+        } else {
+            std.sync.Sink.send<TuiShellMsg>(out_sink, .ClipboardTextRead { present: false, text: "" }) is .Ok
+        }
+    } else if job.clipboard_mode == 2u64 {
+        let completion = read_clipboard_image_completion(stop)
+        std.sync.Sink.send<TuiShellMsg>(out_sink, .ClipboardImageRead { attachment: completion.attachment.clone(), attached: completion.attached, notice_kind: completion.notice_kind, notice: completion.notice.clone() }) is .Ok
+    } else {
+        let completion = read_pasted_file_completion(0u64, job.path, stop)
+        std.sync.Sink.send<TuiShellMsg>(out_sink, .PasteFileRead { attachment: completion.attachment.clone(), attached: completion.attached, warning: completion.warning.clone() }) is .Ok
     }
+    if !sent { return 1u8 }
     let _ = waker.wake()
     0u8
 }
 
-priv fn paste_file_read_manager(jobs: std.sync.Channel<PasteFileReadJob>, stop: std.sync.Atomic<bool>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Fs, std.sys.Clock, std.os.Libc, terminal.TermWakeSys, std.tasks.Tasks } {
-    let paths = std.sync.Shared.new_mutex<std.BTreeMap<u64, str>>(std.BTreeMap.new())
-    defer std.sync.Shared.release_mutex<std.BTreeMap<u64, str>>(move paths)
+priv fn paste_file_read_manager(jobs: std.sync.Channel<PasteFileReadJob>, stop: std.sync.Atomic<bool>, inbox: std.sync.Channel<TuiShellMsg>, waker: terminal.Waker) -> u8 needs { std.sys.Fs, std.sys.Clock, std.os.Libc, terminal.TermWakeSys, terminal.ClipboardSys, std.tasks.Tasks } {
+    let paths = std.sync.Shared.new_mutex<std.BTreeMap<u64, PasteFileReadJob>>(std.BTreeMap.new())
+    defer std.sync.Shared.release_mutex<std.BTreeMap<u64, PasteFileReadJob>>(move paths)
     scope {
         let workers: Vec<std.tasks.Task<u8, std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<u8, std.tasks.NoError>>()
         let next_id = 0u64
@@ -5770,7 +5827,7 @@ priv fn paste_file_read_manager(jobs: std.sync.Channel<PasteFileReadJob>, stop: 
             let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => break }
             let id = next_id
             next_id += 1u64
-            paths.with_mutex { mut entries => entries.insert(id, job.path.clone()) }
+            paths.with_mutex { mut entries => entries.insert(id, job.clone()) }
             let worker: std.tasks.Task<u8, std.tasks.NoError> = fork { paste_file_read_one(id, paths.share(), stop, inbox, waker) }
             workers.push_linear(move worker)
         }
@@ -14492,14 +14549,14 @@ priv fn tui_shell_msg_event_session(msg: view TuiShellMsg) -> str {
 }
 
 
-priv fn tui_shell_message_interactive(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, interactive_shared: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, terminal.ClipboardSys } {
-    let action = tui_shell_message_interactive_inner(mut state, move msg, job_sink, anim_sink, queued_prompts, title_job_sink, utility_event_sink, interactive_shared, query_time)
+priv fn tui_shell_message_interactive(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, paste_job_sink: std.sync.Sink<PasteFileReadJob>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, interactive_shared: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, terminal.ClipboardSys } {
+    let action = tui_shell_message_interactive_inner(mut state, move msg, job_sink, anim_sink, paste_job_sink, queued_prompts, title_job_sink, utility_event_sink, interactive_shared, query_time)
     let _mouse_motion_synced = tui_sync_mouse_motion_mode(mut state)
     let _keyboard_enhancements_synced = tui_sync_keyboard_enhancements(mut state, query_time)
     action
 }
 
-priv fn tui_shell_message_interactive_inner(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, interactive_shared: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, terminal.ClipboardSys } {
+priv fn tui_shell_message_interactive_inner(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, paste_job_sink: std.sync.Sink<PasteFileReadJob>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>, interactive_shared: view std.sync.Shared<std.sync.Mutex<InteractiveTerminalSharedState>>, query_time: std.sync.Shared<std.sync.Atomic<u64>>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, terminal.ClipboardSys } {
     if msg is .InitializeInputMode {
         let _ = tui_initialize_input_mode_restore(mut state, query_time)
         return .None
@@ -14515,12 +14572,12 @@ priv fn tui_shell_message_interactive_inner(mut state: TuiShellState, move msg: 
         interactive_terminal_sync_cursor_style(mut state)
         return .Redraw
     }
-    let action = tui_shell_message(mut state, move msg, job_sink, anim_sink, queued_prompts, title_job_sink, utility_event_sink)
+    let action = tui_shell_message(mut state, move msg, job_sink, anim_sink, paste_job_sink, queued_prompts, title_job_sink, utility_event_sink)
     interactive_terminal_sync_cursor_style(mut state)
     action
 }
 
-priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, terminal.ClipboardSys } {
+priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, paste_job_sink: std.sync.Sink<PasteFileReadJob>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>, title_job_sink: std.sync.Sink<agent_events.TitleJob>, utility_event_sink: std.sync.Sink<agent_events.AgentEvent>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, terminal.ClipboardSys } {
     let event_session_id = tui_shell_msg_event_session(msg)
     match msg {
         .InitializeInputMode => { return .None },
@@ -15092,6 +15149,30 @@ priv fn tui_shell_message(mut state: TuiShellState, move msg: TuiShellMsg, job_s
             } else {
                 .None
             }
+        },
+        .ClipboardTextRead { present, text } => {
+            if present {
+                return tui_apply_paste_text(mut state, text, paste_job_sink)
+            }
+            show_timed_error(mut state, "Clipboard is empty or does not contain text")
+            .Redraw
+        },
+        .ClipboardImageRead { attachment, attached, notice_kind, notice } => {
+            if attached {
+                if attachment.file_name.is_empty() {
+                    let name = "paste_${paste_attachment_index(state)}.png"
+                    state.paste_attachments.push(TuiAttachment { file_path: name.clone(), file_name: name, mime_type: attachment.mime_type.clone(), text_content: attachment.text_content.clone(), binary_content: attachment.binary_content.clone() })
+                } else {
+                    state.paste_attachments.push(attachment.clone())
+                }
+            } else if notice_kind == 2u64 {
+                show_timed_error(mut state, notice)
+            } else if notice_kind == 3u64 {
+                show_timed_info(mut state, notice)
+            } else if notice_kind == 1u64 && !notice.is_empty() {
+                show_timed_warning(mut state, notice)
+            }
+            .Redraw
         },
         .PasteFileRead { attachment, attached, warning } => {
             if attached {
@@ -18228,31 +18309,9 @@ priv fn show_timed_error(mut state: TuiShellState, text: str) needs { std.sys.Cl
     state.notice_deadline_ns = std.time.wall_ns().to_u64() + 5_000_000_000u64
 }
 
-priv fn tui_paste_image_from_clipboard(mut state: TuiShellState, paste_job_sink: std.sync.Sink<PasteFileReadJob>) -> tui.Action needs { std.sys.Clock, std.sys.Fs, terminal.ClipboardSys } {
+priv fn tui_paste_image_from_clipboard(state: TuiShellState, paste_job_sink: std.sync.Sink<PasteFileReadJob>) -> tui.Action {
     if !state.supports_vision { return .None }
-    if terminal.clipboard_read_image() is .Some(image_bytes) {
-        if image_bytes.len() > 5_242_880u64 {
-            show_timed_error(mut state, "File too large, max 5MB")
-            return .Redraw
-        }
-        let name = "paste_${paste_attachment_index(state)}.png"
-        state.paste_attachments.push(TuiAttachment { file_path: name.clone(), file_name: name, mime_type: sniff_binary_mime(image_bytes), binary_content: image_bytes.clone() })
-        return .Redraw
-    }
-    if terminal.clipboard_read_text() is .Some(raw_text) {
-        let path = raw_text.trim().replace("\\ ", " ")
-        if pasted_path_stat(path) is .Some(stat) {
-            if !is_pasted_image_path(path) {
-                show_timed_info(mut state, "File type is not a supported image format")
-                return .Redraw
-            }
-            if stat.len > 5_242_880u64 {
-                show_timed_error(mut state, "File too large, max 5MB")
-                return .Redraw
-            }
-            let _ = std.sync.Sink.send<PasteFileReadJob>(paste_job_sink, PasteFileReadJob { path })
-        }
-    }
+    let _ = std.sync.Sink.send<PasteFileReadJob>(paste_job_sink, PasteFileReadJob { clipboard_mode: 2u64 })
     .Redraw
 }
 
@@ -20834,14 +20893,11 @@ priv fn tui_shell_event(mut state: TuiShellState, ev: terminal.Event, rx: [u8], 
             if editor_copy_selection_to_clipboard(mut state, true) { return .Redraw }
         }
         if kind != terminal.KEY_RELEASE && (code == 'v' || code == 'V') && (mods & terminal.MOD_CTRL) != 0 && (mods & terminal.MOD_SHIFT) != 0 && (mods & terminal.MOD_ALT) == 0 {
-            if terminal.clipboard_read_text() is .Some(clipboard_text) {
-                return tui_apply_paste_text(mut state, clipboard_text, paste_job_sink)
-            }
-            show_timed_error(mut state, "Clipboard is empty or does not contain text")
+            let _ = std.sync.Sink.send<PasteFileReadJob>(paste_job_sink, PasteFileReadJob { clipboard_mode: 1u64 })
             return .Redraw
         }
         if kind != terminal.KEY_RELEASE && editor_ctrl_key_matches(code, 'v') && (mods & terminal.MOD_CTRL) != 0 && (mods & (terminal.MOD_SHIFT | terminal.MOD_ALT)) == 0 {
-            return tui_paste_image_from_clipboard(mut state, paste_job_sink)
+            return tui_paste_image_from_clipboard(state, paste_job_sink)
         }
         if kind != terminal.KEY_RELEASE && (code == 'a' || code == 'A') && (mods & terminal.MOD_CTRL) != 0 && (mods & terminal.MOD_SHIFT) != 0 {
             let end = state.input.text().len()
@@ -21608,7 +21664,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
             inbox,
             terminal_query_time.share(),
             { mut s, mut v => tui_shell_draw(mut s, mut v, interactive_terminal_shared) },
-            { mut s, move msg => tui_shell_message_interactive(mut s, msg, job_sink, anim_sink, queued_prompts, title_job_sink, utility_event_sink, interactive_terminal_shared, terminal_query_time) },
+            { mut s, move msg => tui_shell_message_interactive(mut s, msg, job_sink, anim_sink, paste_job_sink, queued_prompts, title_job_sink, utility_event_sink, interactive_terminal_shared, terminal_query_time) },
             { mut s, ev, rx => tui_shell_event_interactive(mut s, ev, rx, job_sink, answer_sink, decision_sink, anim_sink, queued_prompts, paste_job_sink, shell_job_sink, terminal_job_sink, title_job_sink, utility_event_sink, interactive_terminal_shared, terminal_query_time) },
         )
         std.sync.Shared.release_atomic<u64>(move terminal_query_time)
@@ -22213,14 +22269,18 @@ test "streaming compaction rebuilds one open card and first token progress" {
     }
 }
 
-priv fn tui_shell_message_for_test(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>) -> tui.Action needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, terminal.ClipboardSys } {
+priv fn tui_shell_message_for_test(mut state: TuiShellState, move msg: TuiShellMsg, job_sink: std.sync.Sink<TuiAgentJob>, anim_sink: std.sync.Sink<bool>, queued_prompts: std.sync.Shared<std.sync.Mutex<Vec<agent_events.QueuedUserPrompt>>>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.sys.Process, terminal.ClipboardSys } {
     let title_jobs = std.sync.Channel.new<agent_events.TitleJob>(1)
     let title_sink = title_jobs.sink()
     let utility_events = std.sync.Channel.new<agent_events.AgentEvent>(1)
     defer std.sync.Channel.release(utility_events)
     let utility_sink = utility_events.sink()
     defer std.sync.Sink.release<agent_events.AgentEvent>(move utility_sink)
-    let action = tui_shell_message(mut state, move msg, job_sink, anim_sink, queued_prompts, title_sink, utility_sink)
+    let paste_jobs = std.sync.Channel.unbounded<PasteFileReadJob>()
+    defer std.sync.Channel.release(paste_jobs)
+    let paste_sink = paste_jobs.sink()
+    defer std.sync.Sink.release<PasteFileReadJob>(move paste_sink)
+    let action = tui_shell_message(mut state, move msg, job_sink, anim_sink, paste_sink, queued_prompts, title_sink, utility_sink)
     std.sync.Sink.release<agent_events.TitleJob>(move title_sink)
     std.sync.Channel.close(title_jobs)
     std.sync.Channel.close_drain<agent_events.TitleJob>(move title_jobs, |move job: agent_events.TitleJob| -> () { agent_events.TitleJob.release(move job) })

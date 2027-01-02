@@ -1,0 +1,74 @@
+{
+  "suite": "clipboard_async_osc8_milestone_evidence",
+  "date": "2027-01-02",
+  "upstream_sha": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "blood_binary": "/tmp/crush-blood-clipasync4",
+  "blood_binary_sha256": "f43eb5165322e6308f25baaf9973a6c5452e6597f55b52bf13d9d629324fc110",
+  "implementation_scope": [
+    "ctrl+shift+v text paste and ctrl+v image/path paste now enqueue paste-worker jobs instead of performing X11 clipboard reads inside the terminal input update path",
+    "worker completions re-enter the normal TUI message loop: text becomes the same paste path as bracketed paste, direct image bytes receive their paste_N.png name at completion time, file-path fallback and notices are applied by the UI state machine",
+    "the X11 read backend now performs one selection conversion for a logical read and returns an opaque heap handle used only to size/copy/free the destination, rather than one probe conversion plus one copying conversion",
+    "process-wide clipboard reads are mutex-serialized like golang.design/x/clipboard Read calls; write retry/readback behavior is unchanged",
+    "OSC8 host hyperlink emission now terminates sequences with BEL, matching x/ansi SetHyperlink used by upstream; renderer frame/link redundancy is still not byte-identical"
+  ],
+  "physical_proofs": {
+    "clipboard_async": {
+      "comparisons": 46,
+      "passed": true,
+      "artifact": "docs/ux/clipboard-async-proof-2027-01-02.json",
+      "sha256": "d11b2f42efc5762f557eb4f12cee1771c54375d52c9065f203b7080f434770ba",
+      "meaning": "delayed independent X11 UTF8_STRING and image/png owners at 60x30; typed abc remains visible while reads are outstanding, final canonical rows/cursor match, and owner-observed selection-target sequences match"
+    },
+    "editor_clipboard": {
+      "comparisons": 86,
+      "cases": 10,
+      "passed": true,
+      "artifact": "docs/ux/tui-editor-copy-cut-proof-2027-01-02.json",
+      "sha256": "412b4078a6f530a67b8548036d8d3634997ec3536f254f53cf3762ec9f9a6f83"
+    },
+    "terminal_osc52": {
+      "comparisons": 20,
+      "cases": 4,
+      "passed": true,
+      "artifact": "docs/ux/terminal-clipboard-proof-2027-01-02.json",
+      "sha256": "41b0fe547320d529c4e752ad5261ed5a9a471d523deafcb5c11f63c6eaf224f9"
+    },
+    "clipboard_image_paste": {
+      "comparisons": 77,
+      "cases": 7,
+      "passed": true,
+      "artifact": "docs/ux/clipboard-image-paste-proof-2027-01-02.json",
+      "sha256": "bde581a09cffcb91e42901eef32244cae51eec3c6ade374841b2a63e0144b805"
+    },
+    "interactive_terminal": {
+      "comparisons": 46,
+      "passed": true,
+      "artifact": "docs/ux/interactive-terminal-proof-2027-01-02.json",
+      "sha256": "9946d22a10568fa49d8f5acedacd8d6104299132996e92c638f9fd6d484275e0"
+    }
+  },
+  "native_gates": {
+    "blood_test": "285/285 passed (285 executed)",
+    "blood_check": "PASS",
+    "blood_lint": "0 findings",
+    "git_diff_check": "PASS"
+  },
+  "source_counts": {
+    "artifact": "docs/ux/source-loc-count-2027-01-02.json",
+    "sha256": "b335b8b2b920fd8e7a4c20a5a351972d91da9edd274aa63792dbf7b0a9ad6e06",
+    "first_party_blood_lines": 56668,
+    "vendored_blood_lines": 28890,
+    "vendored_c_lines": 549,
+    "python_test_lines": 65829,
+    "upstream_go_lines": 337704
+  },
+  "honest_limits": [
+    "X11 only: Wayland data-control and non-Linux clipboard backends remain absent",
+    "INCR large-transfer negotiation, JPEG targets, malformed/non-UTF8 byte preservation, ownership-loss races, and clipboard-manager interoperability breadth remain open",
+    "the slow-owner proof compares paired behavior in the same tmux/X11 environment; TARGETS requests include terminal/environment probing and are evidence of matching observable sequences, not attribution of every request to application code",
+    "shutdown while the bounded five-second clipboard conversion is outstanding and multiple queued paste ordering breadth are not yet physically proven",
+    "OSC8 BEL terminators now match the upstream emitter, but complete renderer frame bytes and redundant close/open placement remain non-identical; the interactive proof remains semantic/canonical rather than byte-identical OSC8 emission",
+    "canonical cell+SGR equality is not pixel parity; full upstream feature parity remains open"
+  ]
+}

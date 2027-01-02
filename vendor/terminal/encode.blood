@@ -851,7 +851,7 @@ pub fn write_program_resume(
     true
 }
 
-/// Appends an OSC 8 hyperlink sequence (`ESC ] 8 ; [id=<id>] ; <clean_url> ST`) using an already
+/// Appends an OSC 8 hyperlink sequence (`ESC ] 8 ; [id=<id>] ; <clean_url> BEL`) using an already
 /// sanitized URL. Emits `id=<id>` only when both `id != 0` and `clean_url` is non-empty so
 /// closers never carry a dangling id parameter.
 priv fn tenc_push_osc8(mut out: std.bytes.Bytes, id: u64, clean_url: str) {
@@ -862,7 +862,7 @@ priv fn tenc_push_osc8(mut out: std.bytes.Bytes, id: u64, clean_url: str) {
     }
     out.push_byte(';')
     if clean_url.len() != 0 { out.push_str(clean_url) }
-    out.push_str("\u{1b}\\")
+    out.push_byte(0x07u8)
 }
 
 /// Appends an OSC 8 hyperlink opener with optional `id=<id>` parameter and sanitized URL for
@@ -872,7 +872,7 @@ pub fn write_link_open(mut out: std.bytes.Bytes, id: u32, url: str) {
     tenc_push_osc8(mut out, id.to_u64(), osc8_url_clean(url))
 }
 
-/// Appends the OSC 8 hyperlink closer (`ESC ] 8 ; ; ST`) for direct terminal output.
+/// Appends the OSC 8 hyperlink closer (`ESC ] 8 ; ; BEL`) for direct terminal output.
 pub fn write_link_close(mut out: std.bytes.Bytes) {
     tenc_push_osc8(mut out, 0, "")
 }
