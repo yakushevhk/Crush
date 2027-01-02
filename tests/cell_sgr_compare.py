@@ -109,11 +109,12 @@ def blank_dynamic_placeholders(cells):
     )
     out = list(cells)
     for value in values:
-        needle = "> " + value
-        at = plain.find(needle)
-        if at >= 0:
-            for col in range(at + 2, min(len(out), at + 2 + len(value))):
-                out[col] = (" ", dict(out[col][1]))
+        for prefix in ("> ", "::: "):
+            needle = prefix + value
+            at = plain.find(needle)
+            if at >= 0:
+                for col in range(at + len(prefix), min(len(out), at + len(prefix) + len(value))):
+                    out[col] = (" ", dict(out[col][1]))
     start = 0
     while True:
         at = plain.find(" in ", start)

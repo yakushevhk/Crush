@@ -547,6 +547,91 @@ class BenchHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
                 return
+            if text.startswith("markdown_mouse"):
+                self.send_headers()
+                self.write(base.sse_chunk({"role": "assistant"}))
+                self.write(base.sse_chunk({"content": "Paragraph **bold** and `code` plus [link](https://example.com).\n\n- item one\n- item two\n\n> quote line\n\n"}))
+                self.write(base.sse_chunk({}, "stop"))
+                self.write(base.sse_chunk({}, usage={"prompt_tokens": 4, "completion_tokens": 12, "total_tokens": 16}))
+                self.write("data: [DONE]\n\n")
+                return
+            if text.startswith("markdown_wrap_mouse"):
+                self.send_headers()
+                self.write(base.sse_chunk({"role": "assistant"}))
+                self.write(base.sse_chunk({"content": "Alpha **bold** and `code` plus [link](https://example.com) then gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon.\n\n"}))
+                self.write(base.sse_chunk({}, "stop"))
+                self.write(base.sse_chunk({}, usage={"prompt_tokens": 4, "completion_tokens": 24, "total_tokens": 28}))
+                self.write("data: [DONE]\n\n")
+                return
+            if text.startswith("markdown_scroll_mouse"):
+                self.send_headers()
+                self.write(base.sse_chunk({"role": "assistant"}))
+                paragraphs = []
+                for label in ("Alpha", "Beta", "Gamma", "Delta", "Zeta"):
+                    paragraphs.append(label + " **bold** and `code` plus [link](https://example.com) then gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon.")
+                self.write(base.sse_chunk({"content": "\n\n".join(paragraphs) + "\n\n"}))
+                self.write(base.sse_chunk({}, "stop"))
+                self.write(base.sse_chunk({}, usage={"prompt_tokens": 4, "completion_tokens": 90, "total_tokens": 94}))
+                self.write("data: [DONE]\n\n")
+                return
+            if text.startswith("multi_a"):
+                self.send_headers()
+                self.write(base.sse_chunk({"role": "assistant"}))
+                for piece in ("aaa000\n\n", "aaa001\n\n", "aaa002\n\n"):
+                    self.write(base.sse_chunk({"content": piece}))
+                self.write(base.sse_chunk({}, "stop"))
+                self.write(base.sse_chunk({}, usage={"prompt_tokens": 4, "completion_tokens": 1, "total_tokens": 5}))
+                self.write("data: [DONE]\n\n")
+                return
+            if text.startswith("multi_b"):
+                self.send_headers()
+                self.write(base.sse_chunk({"role": "assistant"}))
+                self.write(base.sse_chunk({"content": "bbb000\n\n"}))
+                self.write(base.sse_chunk({}, "stop"))
+                self.write(base.sse_chunk({}, usage={"prompt_tokens": 4, "completion_tokens": 1, "total_tokens": 5}))
+                self.write("data: [DONE]\n\n")
+                return
+            if text.startswith("words_"):
+                self.send_headers()
+                self.write(base.sse_chunk({"role": "assistant"}))
+                for piece in ("alpha beta gamma\n\n", "line001\n\n", "line002\n\n", "line003\n\n", "line004\n\n", "line005\n\n"):
+                    self.write(base.sse_chunk({"content": piece}))
+                self.write(base.sse_chunk({}, "stop"))
+                self.write(base.sse_chunk({}, usage={"prompt_tokens": 4, "completion_tokens": 6, "total_tokens": 10}))
+                self.write("data: [DONE]\n\n")
+                return
+            if text.startswith("userwrap"):
+                self.send_headers()
+                self.write(base.sse_chunk({"role": "assistant"}))
+                self.write(base.sse_chunk({"content": "user wrap seen\n\n"}))
+                self.write(base.sse_chunk({}, "stop"))
+                self.write(base.sse_chunk({}, usage={"prompt_tokens": 4, "completion_tokens": 3, "total_tokens": 7}))
+                self.write("data: [DONE]\n\n")
+                return
+            if text.startswith("wrap_alpha"):
+                self.send_headers()
+                self.write(base.sse_chunk({"role": "assistant"}))
+                self.write(base.sse_chunk({"content": "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon\n\n"}))
+                self.write(base.sse_chunk({}, "stop"))
+                self.write(base.sse_chunk({}, usage={"prompt_tokens": 4, "completion_tokens": 21, "total_tokens": 25}))
+                self.write("data: [DONE]\n\n")
+                return
+            if text.startswith("wrap_hard"):
+                self.send_headers()
+                self.write(base.sse_chunk({"role": "assistant"}))
+                self.write(base.sse_chunk({"content": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n\n"}))
+                self.write(base.sse_chunk({}, "stop"))
+                self.write(base.sse_chunk({}, usage={"prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6}))
+                self.write("data: [DONE]\n\n")
+                return
+            if text.startswith("headings"):
+                self.send_headers()
+                self.write(base.sse_chunk({"role": "assistant"}))
+                self.write(base.sse_chunk({"content": "# Hone\n\n## Htwo\n\n### Hthree\n\n#### Hfour\n\n##### Hfive\n\n###### Hsix\n\n"}))
+                self.write(base.sse_chunk({}, "stop"))
+                self.write(base.sse_chunk({}, usage={"prompt_tokens": 4, "completion_tokens": 6, "total_tokens": 10}))
+                self.write("data: [DONE]\n\n")
+                return
             if text.startswith("lines_"):
                 count = int(text.strip().split("_")[1])
                 self.send_headers()
@@ -695,7 +780,7 @@ def proc_stats(pid):
         return None
 
 
-def launch(binary, side, project, data, width, height, unique, global_data=None, extra_args="", extra_env=""):
+def launch(binary, side, project, data, width, height, unique, global_data=None, extra_args="", extra_env="", start_delay=0):
     session = f"bench-{side}-{unique}-{os.getpid()}"
     pidfile = pathlib.Path(f"/tmp/{session}.pid")
     try:
@@ -715,7 +800,8 @@ def launch(binary, side, project, data, width, height, unique, global_data=None,
         env += f" CRUSH_GLOBAL_DATA={shlex.quote(str(global_data))}"
     if extra_env:
         env += " " + extra_env
-    command = f"cd {shlex.quote(str(project))} && echo $$ > {shlex.quote(str(pidfile))} && exec env {env} {args}"
+    delay = f"sleep {start_delay} && " if start_delay else ""
+    command = f"cd {shlex.quote(str(project))} && echo $$ > {shlex.quote(str(pidfile))} && {delay}exec env {env} {args}"
     result = tmux("new-session", "-d", "-s", session, "-x", width, "-y", height, command)
     if result.returncode != 0 and "server exited unexpectedly" in result.stderr:
         time.sleep(0.08)
