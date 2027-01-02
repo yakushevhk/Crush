@@ -37,11 +37,14 @@ def main():
                     else:
                         raise AssertionError("unexpected agent request")
                 else:
-                    utility_count = sum(1 for q in requests if not q.get("tools"))
+                    # Title generation is asynchronous. With piped interactive input the
+                    # compaction request can legitimately reach this one-threaded mock
+                    # before the first title request, so response selection must key on
+                    # the semantic prompt rather than a fragile no-tools request count.
                     text = json.dumps(body)
-                    if utility_count == 1:
+                    if "You will generate a short title" in text:
                         content = "synthetic-title"
-                    elif utility_count == 2:
+                    elif "Write the checkpoint for the conversation above" in text:
                         assert "original hidden task" in text, text
                         assert "first-answer-complete" in text, text
                         content = "blood compaction summary"
