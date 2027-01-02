@@ -1094,11 +1094,16 @@ priv fn td_color_params(mut out: std.bytes.Bytes, mut first: bool, mut e: Encode
     let c: Color = unpack_color(raw)
     let wire: Color = match c {
         Color.Default => c,
-        Color.Rgb { r: _, g: _, b: _ } => match e.depth {
+        Color.Rgb { r, g, b } => match e.depth {
             std.sys.ColorDepth.Mono => Color.Default,
             std.sys.ColorDepth.Truecolor => c,
-            std.sys.ColorDepth.C256 => palette(td_color_nearest(mut e, raw, false)),
-            std.sys.ColorDepth.C16 => ansi(td_color_nearest(mut e, raw, true)),
+            // Bubble Tea/ultraviolet downsamples application RGB through
+            // x/ansi's fixed xterm cube/gray conversion before emitting SGR.
+            // Dynamic embedded-terminal palette entries are resolved before
+            // this host renderer; using the dynamic table here would diverge
+            // from the upstream application chrome wire bytes.
+            std.sys.ColorDepth.C256 => palette(xterm_rgb_to_ansi256(r, g, b)),
+            std.sys.ColorDepth.C16 => ansi(xterm_ansi256_to_ansi16(xterm_rgb_to_ansi256(r, g, b))),
         },
         _ => {
             let idx: u8 = (raw & 255).to_u8()

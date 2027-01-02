@@ -1,136 +1,16 @@
-// xterm 256-color quantization matching the conversion used by the upstream
-// renderer: tmux's 6x6x6 cube/gray candidate split, decided by HSLuv distance.
-
-priv const XTERM_KAPPA: f64 = 24389.0 / 27.0
-priv const XTERM_EPSILON: f64 = 216.0 / 24389.0
-priv const XTERM_D65_X: f64 = 0.3127 / 0.3290
-priv const XTERM_D65_Z: f64 = (1.0 - 0.3127 - 0.3290) / 0.3290
-priv const XTERM_ACHROMATIC_LCH: f64 = 0.0015 / 100.0
-
-priv const XTERM_256_TO_16: [u8; 256] = [
-    0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 0u8, 4u8, 4u8, 4u8, 12u8, 12u8, 2u8, 6u8, 4u8, 4u8, 12u8, 12u8, 2u8, 2u8, 6u8, 4u8,
-    12u8, 12u8, 2u8, 2u8, 2u8, 6u8, 12u8, 12u8, 10u8, 10u8, 10u8, 10u8, 14u8, 12u8, 10u8, 10u8, 10u8, 10u8, 10u8, 14u8, 1u8, 5u8, 4u8, 4u8, 12u8, 12u8, 3u8, 8u8, 4u8, 4u8, 12u8, 12u8,
-    2u8, 2u8, 6u8, 4u8, 12u8, 12u8, 2u8, 2u8, 2u8, 6u8, 12u8, 12u8, 10u8, 10u8, 10u8, 10u8, 14u8, 12u8, 10u8, 10u8, 10u8, 10u8, 10u8, 14u8, 1u8, 1u8, 5u8, 4u8, 12u8, 12u8, 1u8, 1u8,
-    5u8, 4u8, 12u8, 12u8, 3u8, 3u8, 8u8, 4u8, 12u8, 12u8, 2u8, 2u8, 2u8, 6u8, 12u8, 12u8, 10u8, 10u8, 10u8, 10u8, 14u8, 12u8, 10u8, 10u8, 10u8, 10u8, 10u8, 14u8, 1u8, 1u8, 1u8, 5u8,
-    12u8, 12u8, 1u8, 1u8, 1u8, 5u8, 12u8, 12u8, 1u8, 1u8, 1u8, 5u8, 12u8, 12u8, 3u8, 3u8, 3u8, 7u8, 12u8, 12u8, 10u8, 10u8, 10u8, 10u8, 14u8, 12u8, 10u8, 10u8, 10u8, 10u8, 10u8, 14u8,
-    9u8, 9u8, 9u8, 9u8, 13u8, 12u8, 9u8, 9u8, 9u8, 9u8, 13u8, 12u8, 9u8, 9u8, 9u8, 9u8, 13u8, 12u8, 9u8, 9u8, 9u8, 9u8, 13u8, 12u8, 11u8, 11u8, 11u8, 11u8, 7u8, 12u8, 10u8, 10u8,
-    10u8, 10u8, 10u8, 14u8, 9u8, 9u8, 9u8, 9u8, 9u8, 13u8, 9u8, 9u8, 9u8, 9u8, 9u8, 13u8, 9u8, 9u8, 9u8, 9u8, 9u8, 13u8, 9u8, 9u8, 9u8, 9u8, 9u8, 13u8, 9u8, 9u8, 9u8, 9u8,
-    9u8, 13u8, 11u8, 11u8, 11u8, 11u8, 11u8, 15u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 15u8, 15u8, 15u8, 15u8, 15u8, 15u8,
-]
-
-priv fn xterm_cube_value(i: u64) -> u8 {
-    if i == 0u64 { 0u8 } else { (55u64 + 40u64 * i).to_u8() }
-}
-
-priv fn xterm_to_cube(v: u8) -> u64 {
-    if v < 48u8 { return 0u64 }
-    if v < 115u8 { return 1u64 }
-    (v.to_u64() - 35u64) / 40u64
-}
-
-priv fn xterm_srgb_linear(v: u8) -> f64 {
-    let x = v.to_f64() / 255.0
-    if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).pow(2.4) }
-}
-
-priv fn xterm_xyz_to_uv(x: f64, y: f64, z: f64) -> (f64, f64) {
-    let denom = x + 15.0 * y + 3.0 * z
-    if denom == 0.0 { (0.0, 0.0) } else { (4.0 * x / denom, 9.0 * y / denom) }
-}
-
-priv fn xterm_hsluv_bound(l: f64, y: f64, un: f64, vn: f64, m0: f64, m1: f64, m2: f64, limit: f64) -> (f64, f64) {
-    let slope = (9.0 * m0 - 3.0 * m2) * y
-    let intercept = 13.0 * l * ((9.0 * un * m0 + 4.0 * vn * m1 + (12.0 - 3.0 * un - 20.0 * vn) * m2) * y - 4.0 * vn * limit)
-    let divisor = (20.0 * m2 - 4.0 * m1) * y + 4.0 * limit
-    (slope / divisor, intercept / divisor)
-}
-
-priv fn xterm_ray_length(theta: f64, slope: f64, intercept: f64) -> f64 {
-    intercept / (theta.sin() - slope * theta.cos())
-}
-
-priv fn xterm_max_chroma_for_lh(l: f64, h: f64) -> f64 {
-    let theta = h / 360.0 * std.f64.PI * 2.0
-    let y0 = ((l + 16.0) / 116.0)
-    let y = if y0 * y0 * y0 <= XTERM_EPSILON { l / XTERM_KAPPA } else { y0 * y0 * y0 }
-    let (un0, vn0) = xterm_xyz_to_uv(XTERM_D65_X, 1.0, XTERM_D65_Z)
-    let rows: [[f64; 3]; 3] = [
-        [3.2409699419045214, -1.5373831775700935, -0.49861076029300328],
-        [-0.96924363628087983, 1.8759675015077207, 0.041555057407175613],
-        [0.055630079696993609, -0.20397695888897657, 1.0569715142428786],
-    ]
-    let best = std.f64.INFINITY
-    for row in rows {
-        for limit in 0u64..2u64 {
-            let (slope, intercept) = xterm_hsluv_bound(l, y, un0, vn0, row[0], row[1], row[2], limit.to_f64())
-            let length = xterm_ray_length(theta, slope, intercept)
-            if length > 0.0 && length < best { best = length }
-        }
-    }
-    best
-}
-
-priv fn xterm_clamp01(v: f64) -> f64 {
-    if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v }
-}
-
-priv fn xterm_hsluv(r8: u8, g8: u8, b8: u8) -> (f64, f64, f64) {
-    let r = xterm_srgb_linear(r8)
-    let g = xterm_srgb_linear(g8)
-    let b = xterm_srgb_linear(b8)
-    let x = 0.41239079926595948 * r + 0.35758433938387796 * g + 0.18048078840183429 * b
-    let y = 0.21263900587151036 * r + 0.71516867876775593 * g + 0.072192315360733715 * b
-    let z = 0.019330818715591851 * r + 0.11919477979462599 * g + 0.95053215224966058 * b
-    let l = if y <= XTERM_EPSILON { y * XTERM_KAPPA / 100.0 } else { 1.16 * y.cbrt() - 0.16 }
-    let (ubis, vbis) = xterm_xyz_to_uv(x, y, z)
-    let (un, vn) = xterm_xyz_to_uv(XTERM_D65_X, 1.0, XTERM_D65_Z)
-    let u = 13.0 * l * (ubis - un)
-    let v = 13.0 * l * (vbis - vn)
-    let chroma = (u * u + v * v).sqrt()
-    let hue0 = if chroma > 0.000000000001 { v.atan2(u) * 180.0 / std.f64.PI + 360.0 } else { 0.0 }
-    let hue = if hue0 >= 360.0 { hue0 - 360.0 } else { hue0 }
-    if chroma <= XTERM_ACHROMATIC_LCH { return (0.0, 0.0, xterm_clamp01(l)) }
-    let c100 = chroma * 100.0
-    let l100 = l * 100.0
-    let saturation = if l100 > 99.9999999 || l100 < 0.00000001 { 0.0 } else { c100 / xterm_max_chroma_for_lh(l100, hue) }
-    (hue, xterm_clamp01(saturation), xterm_clamp01(l))
-}
-
-priv fn xterm_hsluv_distance(r1: u8, g1: u8, b1: u8, r2: u8, g2: u8, b2: u8) -> f64 {
-    let (h1, s1, l1) = xterm_hsluv(r1, g1, b1)
-    let (h2, s2, l2) = xterm_hsluv(r2, g2, b2)
-    let dh0 = (h1 - h2).abs()
-    let dh = std.num.min(dh0, 360.0 - dh0) / 100.0
-    let ds = s1 - s2
-    let dl = l1 - l2
-    let weight = std.num.min(s1 * s2, 1.0)
-    (weight * dh * dh + ds * ds + dl * dl).sqrt()
-}
+// xterm color conversion façade for the Crush application. The canonical
+// implementation lives in the vendored terminal renderer because RGB cell
+// colors must quantize exactly like upstream before they reach the wire.
 
 /// Convert RGB to the xterm 256 palette using the upstream renderer's cube/gray
 /// split and HSLuv nearest-of-two decision.
 pub fn xterm_rgb_to_ansi256(r: u8, g: u8, b: u8) -> u8 {
-    let qr = xterm_to_cube(r)
-    let qg = xterm_to_cube(g)
-    let qb = xterm_to_cube(b)
-    let cr = xterm_cube_value(qr)
-    let cg = xterm_cube_value(qg)
-    let cb = xterm_cube_value(qb)
-    let cube_index = 16u64 + 36u64 * qr + 6u64 * qg + qb
-    if cr == r && cg == g && cb == b { return cube_index.to_u8() }
-
-    let grey_avg = (r.to_u64() + g.to_u64() + b.to_u64()) / 3u64
-    let grey_index = if grey_avg > 238u64 { 23u64 } else { (grey_avg - 3u64) / 10u64 }
-    let grey = (8u64 + 10u64 * grey_index).to_u8()
-    let color_dist = xterm_hsluv_distance(r, g, b, cr, cg, cb)
-    let grey_dist = xterm_hsluv_distance(r, g, b, grey, grey, grey)
-    if color_dist <= grey_dist { cube_index.to_u8() } else { (232u64 + grey_index).to_u8() }
+    terminal.xterm_rgb_to_ansi256(r, g, b)
 }
-
 
 /// Map an xterm-256 index to the upstream renderer's closest ANSI-16 index.
 pub fn xterm_ansi256_to_ansi16(idx: u8) -> u8 {
-    XTERM_256_TO_16[idx.to_u64()]
+    terminal.xterm_ansi256_to_ansi16(idx)
 }
 
 test "xterm rgb quantization matches upstream cube gray split" {

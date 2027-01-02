@@ -2826,6 +2826,9 @@ priv fn logo_letter_width(index: u64, n: u64) -> u64 {
 priv struct LogoLine {
     content: str = "",
     right: str = "",
+    meta_gap_start: u64 = 0,
+    meta_version_start: u64 = 0,
+    meta_version_end: u64 = 0,
 }
 
 priv fn upstream_logo_rows(state: TuiShellState, width: u64) -> Vec<LogoLine> {
@@ -2865,8 +2868,11 @@ priv fn upstream_logo_rows(state: TuiShellState, width: u64) -> Vec<LogoLine> {
     let version_width = ui.tokens.str_width_with(version, .Wcwidth)
     let gap = if crush_width > 7u64 + version_width { crush_width - 7u64 - version_width } else { 0u64 }
     rows[0] = pad_cells(" Charm™", 7u64)
+    let meta_gap_start = rows[0].len()
     rows[0].push(repeat_piece(" ", gap))
+    let meta_version_start = rows[0].len()
     rows[0].push(version)
+    let meta_version_end = rows[0].len()
     let right_width = if width > crush_width + 8u64 && width - crush_width - 8u64 > 15u64 { width - crush_width - 8u64 } else { 15u64 }
     let out: Vec<LogoLine> = []
     for row_index in 0u64..4u64 {
@@ -2876,7 +2882,13 @@ priv fn upstream_logo_rows(state: TuiShellState, width: u64) -> Vec<LogoLine> {
         line.push(" ")
         let right_count = if right_width > row_index { right_width - row_index } else { 0u64 }
         let right = repeat_piece("╱", right_count)
-        out.push(LogoLine { content: pad_cells(rows[row_index], crush_width), right })
+        out.push(LogoLine {
+            content: pad_cells(rows[row_index], crush_width),
+            right,
+            meta_gap_start: if row_index == 0u64 { meta_gap_start } else { 0u64 },
+            meta_version_start: if row_index == 0u64 { meta_version_start } else { 0u64 },
+            meta_version_end: if row_index == 0u64 { meta_version_end } else { 0u64 },
+        })
     }
     out
 }
@@ -2974,14 +2986,120 @@ priv fn render_landing_sections<Msg>(mut v: tui.View<Msg>, terminal_width: u16, 
     }
 }
 
+priv const LOGO_LAB_EPSILON: f64 = 216.0 / 24389.0
+priv const LOGO_D65_X: f64 = 0.3127 / 0.3290
+priv const LOGO_D65_Z: f64 = (1.0 - 0.3127 - 0.3290) / 0.3290
+
+priv fn logo_srgb_linear(value: u8) -> f64 {
+    let x = value.to_f64() / 255.0
+    if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) }
+}
+
+priv fn logo_lab_f(value: f64) -> f64 {
+    if value > LOGO_LAB_EPSILON { return value.cbrt() }
+    value / 3.0 * 29.0 / 6.0 * 29.0 / 6.0 + 4.0 / 29.0
+}
+
+priv fn logo_rgb_to_lab(r8: u8, g8: u8, b8: u8) -> (f64, f64, f64) {
+    let r = logo_srgb_linear(r8)
+    let g = logo_srgb_linear(g8)
+    let b = logo_srgb_linear(b8)
+    let x = 0.41239079926595948 * r + 0.35758433938387796 * g + 0.18048078840183429 * b
+    let y = 0.21263900587151036 * r + 0.71516867876775593 * g + 0.072192315360733715 * b
+    let z = 0.019330818715591851 * r + 0.11919477979462599 * g + 0.95053215224966058 * b
+    let fx = logo_lab_f(x / LOGO_D65_X)
+    let fy = logo_lab_f(y)
+    let fz = logo_lab_f(z / LOGO_D65_Z)
+    (1.16 * fy - 0.16, 5.0 * (fx - fy), 2.0 * (fy - fz))
+}
+
+priv fn logo_lab_finv(value: f64) -> f64 {
+    if value > 6.0 / 29.0 { return value * value * value }
+    3.0 * 6.0 / 29.0 * 6.0 / 29.0 * (value - 4.0 / 29.0)
+}
+
+priv fn logo_lab_to_rgb(l: f64, a: f64, b: f64) -> (u8, u8, u8) {
+    let l2 = (l + 0.16) / 1.16
+    let x = LOGO_D65_X * logo_lab_finv(l2 + a / 5.0)
+    let y = logo_lab_finv(l2)
+    let z = LOGO_D65_Z * logo_lab_finv(l2 - b / 2.0)
+    // Keep every multiplication and intermediate addition rounded like Go's
+    // floating-point evaluation. Several gradient positions round exactly at
+    // an xterm cube threshold; allowing LLVM to fuse/reassociate these operations
+    // shifts the boundary by one terminal palette band.
+    let rr = std.f64.black_box(std.f64.black_box(3.2409699419045214 * x) + std.f64.black_box(-1.5373831775700935 * y)) + std.f64.black_box(-0.49861076029300328 * z)
+    let gg = std.f64.black_box(std.f64.black_box(-0.96924363628087983 * x) + std.f64.black_box(1.8759675015077207 * y)) + std.f64.black_box(0.041555057407175613 * z)
+    let bb = std.f64.black_box(std.f64.black_box(0.055630079696993609 * x) + std.f64.black_box(-0.20397695888897657 * y)) + std.f64.black_box(1.0569715142428786 * z)
+    (
+        // go-colorful's RGB255 conversion is `uint8(v*255+0.5)`, not a
+        // correctly rounded nearest integer. Near a terminal-cube boundary
+        // the imprecise addition is observable, so preserve it exactly.
+        std.f64.trunc(clamp01(srgb_delinearize(rr)) * 255.0 + 0.5).to_u8(),
+        std.f64.trunc(clamp01(srgb_delinearize(gg)) * 255.0 + 0.5).to_u8(),
+        std.f64.trunc(clamp01(srgb_delinearize(bb)) * 255.0 + 0.5).to_u8(),
+    )
+}
+
+priv fn logo_gradient_rgb(index: u64, count: u64) -> (u8, u8, u8) {
+    if count <= 1u64 { return (255u8, 96u8, 255u8) }
+    let t = index.to_f64() / (count - 1u64).to_f64()
+    let (l1, a1, b1) = logo_rgb_to_lab(255u8, 96u8, 255u8)
+    let (l2, a2, b2) = logo_rgb_to_lab(107u8, 80u8, 255u8)
+    logo_lab_to_rgb(l1 + t * (l2 - l1), a1 + t * (a2 - a1), b1 + t * (b2 - b1))
+}
+
+priv fn logo_gradient_style(index: u64, count: u64) -> tui.Style {
+    let (r, g, b) = logo_gradient_rgb(index, count)
+    tui.Style { foreground: ui.tokens.PackedColor.rgb(r, g, b) }
+}
+
+priv fn utf8_cluster_count(text: str) -> u64 {
+    let count = 0u64
+    let pos = 0u64
+    while pos < text.len() {
+        pos += utf8_step_at(text, pos)
+        count += 1u64
+    }
+    count
+}
+
+priv fn render_landing_logo_meta<Msg>(mut v: tui.View<Msg>, line: LogoLine) {
+    let content = line.content
+    let gap_end = if line.meta_version_start <= content.len() { line.meta_version_start } else { content.len() }
+    let version_end = if line.meta_version_end <= content.len() { line.meta_version_end } else { content.len() }
+    if line.meta_gap_start > 0u64 { v.span(content[..line.meta_gap_start], ansi_style(207u8)) }
+    if gap_end > line.meta_gap_start { v.span(content[line.meta_gap_start..gap_end], tui.Style {}) }
+    if version_end > gap_end { v.span(content[gap_end..version_end], ansi_style(63u8)) }
+    if version_end < content.len() { v.span(content[version_end..content.len()], tui.Style {}) }
+}
+
+priv fn render_landing_logo_gradient<Msg>(mut v: tui.View<Msg>, line: str) {
+    let count = utf8_cluster_count(line)
+    let pos: u64 = 0
+    let index: u64 = 0
+    while pos < line.len() {
+        let step = utf8_step_at(line, pos)
+        let end = if pos + step > line.len() { line.len() } else { pos + step }
+        v.span(line[pos..end], logo_gradient_style(index, count))
+        pos = end
+        index += 1u64
+    }
+}
+
 priv fn render_upstream_landing<Msg>(mut v: tui.View<Msg>, state: TuiShellState, width: u16, height: u16) {
     let logo_width = if width > 4u16 { width.to_u64() - 4u64 } else { width.to_u64() }
-    for line in upstream_logo_rows(state, logo_width) {
+    let logo_rows = upstream_logo_rows(state, logo_width)
+    for row_index in 0u64..logo_rows.len() {
+        let line = logo_rows[row_index]
         v.rich(tui.TextOptions { width: .Fill }) { mut v =>
             v.span(" ", tui.Style {})
             v.span(repeat_piece("╱", 6u64), ansi_style(63u8))
             v.span(" ", tui.Style {})
-            v.span(line.content, ansi_style(207u8))
+            if row_index == 0u64 {
+                render_landing_logo_meta(mut v, line)
+            } else {
+                render_landing_logo_gradient(mut v, line.content)
+            }
             v.span(" ", tui.Style {})
             v.span(line.right, ansi_style(63u8))
         }
@@ -8145,6 +8263,12 @@ priv fn render_transcript_markup_line<Msg>(mut v: tui.View<Msg>, line: str, them
             v.span(line, ansi_style(102u8))
         }
     } else if transcript_line_markdown_visual(line) && ascii_only(line) {
+        // Glamour emits a structural blank between an adjacent preceding block
+        // and a blockquote even when the markdown source has no blank line.
+        // The flattened transcript omits that synthetic row, so restore it at
+        // render time while avoiding a double blank after an explicit source
+        // separator.
+        if line.starts_with("> ") && !quote_has_separator { v.text("") }
         let cells = transcript_visual_cells_for_line(line, theme)
         let visual_plain = transcript_visual_plain_for_line(line)
         if visual_plain.len() > wrap_width {
@@ -22570,6 +22694,17 @@ test "compaction body keeps commonmark lazy list continuation" {
     assert lines[3] == "┃COMPACTLI┃[a] alpha What happened:"
     assert lines[4] == "┃COMPACTLI┃[b] beta 4 lower-priority details remain"
     assert transcript_visual_line_rows(lines[4], 82u64) == wrap_ascii_text("[b] beta 4 lower-priority details remain", compaction_list_content_width(82u64)).len()
+}
+
+test "logo Lab gradient preserves upstream xterm boundary rounding" {
+    let (r32, g32, b32) = logo_gradient_rgb(5u64, 32u64)
+    assert r32 == 235u8
+    assert g32 == 93u8
+    assert b32 == 255u8
+    let (r35, g35, b35) = logo_gradient_rgb(25u64, 35u64)
+    assert r35 == 155u8
+    assert g35 == 84u8
+    assert b35 == 255u8
 }
 
 test "ascii word wrapping fits a word ending exactly at the boundary" {

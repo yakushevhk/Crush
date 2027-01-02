@@ -1,0 +1,121 @@
+{
+  "artifact_sha256": {
+    "docs/ux/interactive-terminal-cursor-proof-2027-01-02.json": "891c982744b3fb48b4bea9d1b0db12e3b951f64df140cd29714be3d25b1cc670",
+    "docs/ux/interactive-terminal-persistence-proof-2027-01-02.json": "3bd3730015a90bbf991f0604f6d693a677aa2f8fd25fcd1dbf97f2a02fc4b3d5",
+    "docs/ux/interactive-terminal-proof-2027-01-02.json": "4cce9bac190576aa1e437bdb064c11364d27a85aed91380e2938ec3bfed011d3",
+    "docs/ux/keyboard-mode-proof-2027-01-02.json": "fd2706547a1af959a39603b19fae8d3195d491791f14b1a08b48c63094a8b465",
+    "docs/ux/visual-logo-gradient-oracle-proof-2027-01-02.json": "f7bbf06da0be1c10984fb545cc35212616d6e7252b9825b0194a48513e4aacf5",
+    "docs/ux/visual-parity-100x30-renderer-color-proof.json": "98a70fc40b80209afa45c979942e7bee4c421e9419829836b7e886b2626f63f2",
+    "docs/ux/visual-parity-120x30-renderer-color-proof.json": "501644b90d58b96dcb22c3d13431eeb1eaa6c7929a1551fb1dc9c8497085b930",
+    "docs/ux/visual-parity-160x40-renderer-color-proof.json": "cede6c228f7cb435d84320f266540ce3a48022ffc9e4af201592318535a4dfa5",
+    "docs/ux/visual-parity-80x24-renderer-color-proof.json": "3f9d1df1c76a177cc5bf1465bc2ac732ada403b8c5f98f67d08397ae576d08a3"
+  },
+  "blood_binary": "/tmp/crush-blood-logo6",
+  "blood_binary_sha256": "a51c0687a46df1709d3540c3afa79229e992d1638de2ea033e4d7d069b863d17",
+  "date": "2027-01-02",
+  "implemented_scope": [
+    "landing Charm/version metadata split into exact independently colored spans",
+    "go-colorful-compatible CIE L*a*b* logo gradient including upstream uint8(v*255+0.5) RGB conversion boundary behavior",
+    "x/ansi-compatible fixed tmux cube/gray plus HSLuv RGB-to-xterm256 conversion moved into the terminal renderer encoder, with exact 256-to-16 mapping reused by application code",
+    "Glamour-shaped structural blank before adjacent blockquotes in flattened assistant transcripts"
+  ],
+  "limitations": [
+    "Canonical cell+SGR equality is terminal-cell evidence, not pixel parity.",
+    "Raw final SGR byte/state comparison still differs at 44/46/56/74 cells across the four widths, largely insignificant blank-cell pen state; renderer frame bytes are not byte-identical.",
+    "Initial landing logo rows cannot be directly cross-compared because upstream randomly stretches letterforms per process; the gradient oracle validates each side independently against the exact color algorithm.",
+    "Only the deterministic final markdown transcript fixture is proven across 80x24, 100x30, 120x30, and 160x40; startup, resize, mouse, dialogs, alternate themes, and light/dark pixel workflows are not covered here.",
+    "Both-theme visual evidence is still missing because active Crush theme selection/light terminal adaptation is not implemented in Blood.",
+    "Renderer close ordering still lacks upstream bottom-cursor movement and the final DA1 drain query/drain lifecycle.",
+    "Terminal clipboard, Ctrl+T/agent-owned terminals, non-tmux breadth, and full feature parity remain open."
+  ],
+  "logo_gradient_oracle": {
+    "blood": {
+      "bad": [],
+      "bad_count": 0,
+      "capture": "/tmp/visuallogo6/blood-initial-80x24.sgr.txt",
+      "gradient_cells": 35,
+      "visible_glyphs": 58
+    },
+    "passed": true,
+    "upstream": {
+      "bad": [],
+      "bad_count": 0,
+      "capture": "/tmp/visuallogo6/upstream-initial-80x24.sgr.txt",
+      "gradient_cells": 34,
+      "visible_glyphs": 62
+    }
+  },
+  "regressions": {
+    "blood_check": "PASS",
+    "blood_lint": "PASS, zero findings",
+    "blood_test": "284/284 PASS (63 executed, 221 cached)",
+    "git_diff_check": "PASS",
+    "interactive_terminal": "46/46 PASS on serial repeat",
+    "interactive_terminal_cursor": "2/2 PASS",
+    "interactive_terminal_persistence": "2/2 PASS",
+    "keyboard_mouse_title_lifecycle": "4/4 PASS"
+  },
+  "suite": "renderer_logo_color_width_milestone",
+  "timing_note": "The first post-build interactive-terminal run, started while other build/test work was still settling, produced one anomalous bracketed-paste capture in which the Blood process appeared to have exited before capture. The unchanged exact binary was rerun serially and passed all 46/46 comparisons. This is recorded as a timing/lifecycle flake risk, not hidden as a clean first-run result.",
+  "upstream_binary": "/tmp/crush-upstream-bin",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_revision": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9",
+  "visual_reports": {
+    "100x30": {
+      "canonical_sgr_mismatch_cells": 0,
+      "canonical_sgr_mismatch_rows": 0,
+      "passed": true,
+      "provider_requests": 4,
+      "raw_sgr_mismatch_cells": 46,
+      "raw_sgr_mismatch_rows": 14,
+      "request_prompts": [
+        "other",
+        "hello",
+        "hello",
+        "other"
+      ]
+    },
+    "120x30": {
+      "canonical_sgr_mismatch_cells": 0,
+      "canonical_sgr_mismatch_rows": 0,
+      "passed": true,
+      "provider_requests": 4,
+      "raw_sgr_mismatch_cells": 56,
+      "raw_sgr_mismatch_rows": 18,
+      "request_prompts": [
+        "other",
+        "hello",
+        "other",
+        "hello"
+      ]
+    },
+    "160x40": {
+      "canonical_sgr_mismatch_cells": 0,
+      "canonical_sgr_mismatch_rows": 0,
+      "passed": true,
+      "provider_requests": 4,
+      "raw_sgr_mismatch_cells": 74,
+      "raw_sgr_mismatch_rows": 23,
+      "request_prompts": [
+        "other",
+        "hello",
+        "other",
+        "hello"
+      ]
+    },
+    "80x24": {
+      "canonical_sgr_mismatch_cells": 0,
+      "canonical_sgr_mismatch_rows": 0,
+      "passed": true,
+      "provider_requests": 4,
+      "raw_sgr_mismatch_cells": 44,
+      "raw_sgr_mismatch_rows": 14,
+      "request_prompts": [
+        "other",
+        "hello",
+        "other",
+        "hello"
+      ]
+    }
+  }
+}
