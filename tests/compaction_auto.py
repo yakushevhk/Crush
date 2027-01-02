@@ -37,11 +37,12 @@ def main():
                     else:
                         raise AssertionError("unexpected agent request")
                 else:
-                    utility_count = sum(1 for q in requests if not q.get("tools"))
+                    # As in the manual-compaction scenario, asynchronous title generation
+                    # makes no-tools request order nondeterministic under piped input.
                     text = json.dumps(body)
-                    if utility_count == 1:
+                    if "You will generate a short title" in text:
                         content = "synthetic-title"
-                    elif utility_count == 2:
+                    elif "Write the checkpoint for the conversation above" in text:
                         assert "original hidden task" in text, text
                         assert "first-answer-complete" in text, text
                         content = "blood compaction summary"
@@ -50,6 +51,12 @@ def main():
                     msg = {"role": "assistant", "content": content}
                 count = len(requests)
                 raw = sse_response_body(msg, body["model"], count)
+                if body.get("tools") and sum(1 for q in requests if q.get("tools")) == 1:
+                    # Automatic compaction must not depend on whether the asynchronous
+                    # title request reached the one-threaded mock first. Pin the first
+                    # coding turn at the exact threshold the scenario is testing.
+                    text = raw.decode().replace('"prompt_tokens":11', '"prompt_tokens":12').replace('"total_tokens":13', '"total_tokens":14')
+                    raw = text.encode()
                 if body.get("tools") and sum(1 for q in requests if q.get("tools")) == 2:
                     # Keep the synthetic post-compaction round trip small. Otherwise a
                     # deliberately tiny 15-token test window legitimately asks for

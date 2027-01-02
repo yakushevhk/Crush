@@ -64,7 +64,11 @@ class Handler(BaseHTTPRequestHandler):
         type(self).request_count += 1
         count = type(self).request_count
         length = int(self.headers.get("content-length", "0"))
-        self.rfile.read(length)
+        request_body = json.loads(self.rfile.read(length) or b"{}")
+        # Title generation is asynchronous and can be the first or second request.
+        # The delayed stream must therefore be keyed to the actual tool-bearing
+        # coding-model request, not to arrival order.
+        is_model_request = bool(request_body.get("tools"))
         body = body_for_path(self.path)
         split = body.index('"lo"') + 1
         self.send_response(200)
@@ -75,9 +79,9 @@ class Handler(BaseHTTPRequestHandler):
         rest = body[split:].encode()
         self.wfile.write((format(len(first), "x") + "\r\n").encode() + first + b"\r\n")
         self.wfile.flush()
-        if count > 1:
+        if is_model_request:
             type(self).model_first_write_at = time.monotonic()
-        time.sleep(0.65 if count > 1 else 0.0)
+        time.sleep(0.65 if is_model_request else 0.0)
         self.wfile.write((format(len(rest), "x") + "\r\n").encode() + rest + b"\r\n0\r\n\r\n")
         self.wfile.flush()
 
