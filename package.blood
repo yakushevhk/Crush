@@ -10,8 +10,10 @@ Package {
         Dep { name: "regex", source: .Blood }
         Dep { name: "fuzzy", source: .Blood }
         Dep { name: "syntax", source: .Blood }
-        Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }
-        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "tui", source: .Path { path: "vendor/tui" }, caps: [.Env], allow_ffi: true }
+        Dep { name: "terminal", source: .Path { path: "vendor/terminal" }, caps: [.Env], allow_ffi: true }
+        Dep { name: "pty", source: .Blood, allow_ffi: true }
+        Dep { name: "vt", source: .Blood }
         Dep { name: "ui.tokens", source: .Blood }
         Dep { name: "mcp.process", source: .Blood, caps: [.Clock, .Process] }
         Dep { name: "mcp", source: .Blood }
