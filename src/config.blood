@@ -204,12 +204,13 @@ pub struct CompactionConfig {
 }
 
 /// TUI display options persisted in `options.tui`.
-@derive(Copy, std.Json, std.Eq, std.Show)
+@derive(std.Json, std.Eq, std.Show)
 pub struct TuiConfig {
     pub compact_mode: Option<bool> = .None,
     pub transparent: Option<bool> = .None,
     pub mouse: Option<bool> = .None,
     pub scroll_speed: Option<f64> = .None,
+    pub exit_banner: str = "",
 }
 
 /// Miscellaneous upstream options.
@@ -687,8 +688,16 @@ mcp() { __crush_emit mcp "$@"; }
 lsp() { __crush_emit lsp "$@"; }
 permissions() { __crush_emit permissions "$@"; }
 permission() { __crush_emit permissions "$@"; }
-option() { __crush_emit option "$@"; }
-options() { __crush_emit option "$@"; }
+option() {
+  if [ "$1" = "ui" ] && [ "$2" = "exit-banner" ]; then
+    case "$3" in
+      default|compact|none) ;;
+      *) printf 'option ui exit-banner expects default, compact, or none, got %q\n' "$3" >&2; exit 1 ;;
+    esac
+  fi
+  __crush_emit option "$@"
+}
+options() { option "$@"; }
 hook() { __crush_emit hook "$@"; }
 tool() { __crush_emit tool "$@"; }
 export() {
@@ -951,8 +960,13 @@ priv fn apply_shell_option(mut cfg: CrushConfig, args: Vec<str>) {
         if args.len() > 1 { clear_option_list(mut cfg, args[1]) }
         return
     }
-    let key = args[0]
+    let key = args[0].clone()
     let value = if args.len() > 1 { args[1].clone() } else { "true" }
+    if key == "ui" && args.len() > 2 {
+        key = args[1].clone()
+        value = args[2].clone()
+    }
+    if key == "exit-banner" { cfg.options.tui.exit_banner = value.clone() }
     if key == "data-directory" { cfg.options.data_directory = value.clone() }
     if key == "default-mode" { cfg.permissions.default_mode = value.clone() }
     if key == "debug" { cfg.options.debug = shell_bool(value) }
@@ -1185,6 +1199,7 @@ priv fn merge_config(base: CrushConfig, overlay: CrushConfig) -> CrushConfig {
     if overlay.options.tui.transparent is .None { out.options.tui.transparent = base.options.tui.transparent }
     if overlay.options.tui.mouse is .None { out.options.tui.mouse = base.options.tui.mouse }
     if overlay.options.tui.scroll_speed is .None { out.options.tui.scroll_speed = base.options.tui.scroll_speed }
+    if overlay.options.tui.exit_banner.is_empty() { out.options.tui.exit_banner = base.options.tui.exit_banner.clone() }
     let disabled_tools = base.options.disabled_tools.clone()
     for name in overlay.options.disabled_tools {
         if !disabled_tools.contains(name) { disabled_tools.push(name.clone()) }
@@ -1693,6 +1708,21 @@ test "plugin discovery orders root and one-level scripts and skips hidden or dee
 
 
 
+test "shell config rejects invalid ui exit banner" {
+    provide { std.sys.Host } {
+    let path = "/tmp/crush-shell-config-invalid-exit-banner"
+    std.sys.write_text(path, "option ui exit-banner bogus\n")?
+    let rejected = try {
+        let _cfg = read_shell(path)?
+        false
+    } catch {
+        std.sys.IoError { .. } => false,
+        std.Malformed { .. } => true,
+    }
+    assert rejected
+    }
+}
+
 test "provider type normalization follows upstream legacy mappings" {
     assert normalize_provider_type("openai") == "responses"
     assert normalize_provider_type("azure") == "responses"
@@ -1731,6 +1761,7 @@ tool action jira_search exact --description 'Exact search' --param key 'Issue ke
 option context-path ./EXTRA.md
 option enable-tool lsp_rename
 option default-mode yolo
+option ui exit-banner compact
 "##)?
     let cfg = read_shell(path)?
     let provider = cfg.providers.get("local")?
@@ -1749,6 +1780,7 @@ option default-mode yolo
     assert cfg.permissions.allowed_commands == ["curl"]
     assert cfg.options.disabled_tools.contains("deploy")
     assert cfg.options.enabled_tools.contains("lsp_rename")
+    assert cfg.options.tui.exit_banner == "compact"
     let server = cfg.mcp.get("filesystem")?
     assert server.command == "node"
     assert server.args.contains("--flag with space")

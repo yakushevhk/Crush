@@ -1,0 +1,143 @@
+{
+  "blood_binary": "/tmp/crush-blood-exitbanner6",
+  "blood_binary_sha256": "f858c3094e5eb672edfeaede1cefdc96a8e440db1769ba70dd28ea645b55fb13",
+  "date": "2027-01-02",
+  "exit_banner_proof": {
+    "artifact": "docs/ux/exit-banner-proof-2027-01-02.json",
+    "artifact_sha256": "d4443e04fd3e5882b1b06f9457a3865ac8ebfcdee3aa937483152f31dfc9801f",
+    "cases": [
+      "default-empty-80x24",
+      "default-empty-100x30",
+      "default-empty-120x30",
+      "default-empty-160x40",
+      "default-session-80x24",
+      "compact-session-80x24",
+      "compact-empty-80x24",
+      "none-session-80x24",
+      "default-empty-truecolor-80x24",
+      "default-empty-ansi16-80x24",
+      "default-empty-nocolor-80x24",
+      "default-empty-dumb-80x24",
+      "redirect-session-80x24"
+    ],
+    "comparisons": 13,
+    "drain_da_rows": [
+      {
+        "blood": true,
+        "case": "default-empty-80x24",
+        "upstream": true
+      },
+      {
+        "blood": true,
+        "case": "default-empty-100x30",
+        "upstream": true
+      },
+      {
+        "blood": true,
+        "case": "default-empty-120x30",
+        "upstream": true
+      },
+      {
+        "blood": true,
+        "case": "default-empty-160x40",
+        "upstream": true
+      },
+      {
+        "blood": true,
+        "case": "default-session-80x24",
+        "upstream": false
+      },
+      {
+        "blood": true,
+        "case": "compact-session-80x24",
+        "upstream": false
+      },
+      {
+        "blood": true,
+        "case": "compact-empty-80x24",
+        "upstream": true
+      },
+      {
+        "blood": true,
+        "case": "none-session-80x24",
+        "upstream": false
+      },
+      {
+        "blood": true,
+        "case": "default-empty-truecolor-80x24",
+        "upstream": true
+      },
+      {
+        "blood": true,
+        "case": "default-empty-ansi16-80x24",
+        "upstream": true
+      },
+      {
+        "blood": true,
+        "case": "default-empty-nocolor-80x24",
+        "upstream": true
+      },
+      {
+        "blood": true,
+        "case": "default-empty-dumb-80x24",
+        "upstream": true
+      }
+    ],
+    "errors": [],
+    "passed": true
+  },
+  "explicit_open_gaps": [
+    "conditional one-second final-query drain lifecycle: in long-lived prompt cases upstream omits DA1 while this binary still emits it; the banner harness strips the sentinel before scoped banner comparison",
+    "very narrow terminal wrapping edge cases",
+    "exact shell diagnostic bytes and CLICOLOR/CLICOLOR_FORCE/TTY_FORCE/terminfo/direct-terminal detection breadth",
+    "renderer frame byte identity, alternate themes, native clipboard, Ctrl+T/agent-owned terminals, and pixel parity"
+  ],
+  "implementation_scope": [
+    "options.tui.exit_banner JSON and crushrc loading/merging, including invalid shell value rejection",
+    "default, compact, and none modes; fixed 29-cell compact logo rows and upstream metadata/padding/wrapping",
+    "21-entry random parting-message table; session title sanitization/truncation and seven-character resume hash",
+    "stderr-only post-close emission after terminal cleanup",
+    "Go colorprofile-compatible NoTTY stripping, NO_COLOR ASCII decoration preservation, ANSI16/xterm256 conversion, and sixteen-bit RGBA truecolor quantization"
+  ],
+  "normalization": [
+    "random parting-message lines",
+    "random seven-character session hashes"
+  ],
+  "passed": true,
+  "regressions": {
+    "blood_check": "PASS",
+    "blood_lint": "PASS, zero findings",
+    "blood_test": "285/285 PASS on final exact source/binary (executed 63, cached 222)",
+    "config_file_test": "28/28 PASS including invalid ui exit-banner rejection",
+    "git_diff_check": "PASS before publication staging",
+    "keyboard_artifact_sha256": "cd6dea84cd35835a71c049d4696e0b7e07f8f2c7c55477f206226eaca8127a16",
+    "keyboard_modes": "4/4 PASS on exact binary; artifact docs/ux/keyboard-mode-proof-2027-01-02.json",
+    "visual_artifact_sha256": {
+      "100x30": "856750e9b80b0f7ad961189668059407a6f26daef42ea915706a3a9957ecc8ae",
+      "120x30": "c742598642721ca5c199c7fce99a289fa5192f0660b3d2d3c240c5f3d31cd2a7",
+      "160x40": "8cd301510f2307734b571579d94f9860f59a7c339477dadebb336d2bc7b9d1b8",
+      "80x24": "b90bbf47b9d07f83bb62777f2434565f4f769c9853868952e13c5c75d0881d83"
+    },
+    "visual_canonical": "0 rows/0 cells at 80x24,100x30,120x30,160x40 on exact binary; raw SGR frame bytes remain non-identical"
+  },
+  "source_loc": {
+    "artifact": "docs/ux/source-loc-count-2027-01-02.json",
+    "artifact_sha256": "e23cf3738db5e0db91c22c842cf8425855772cfa9a181a4c1a197e49fffd2944",
+    "first_party_blood": {
+      "files": 29,
+      "lines": 56523
+    },
+    "python_tests": {
+      "files": 332,
+      "lines": 65001
+    },
+    "upstream_go_lines": 337704,
+    "vendored_terminal_tui_blood": {
+      "files": 52,
+      "lines": 28748
+    }
+  },
+  "suite": "exit_banner_milestone_evidence",
+  "upstream_binary_sha256": "f4285c3a7292c56ace066b30ff61cbe3c3969f30c7e180069be5dfab7faa184f",
+  "upstream_sha": "b97e2cce1646ced0bcce9429ddc1ac8035cd56e9"
+}

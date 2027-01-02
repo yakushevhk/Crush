@@ -579,6 +579,7 @@ priv struct TuiShellState {
     interactive_terminal_last_bell_ns: u64 = 0,
     interactive_terminal_cursor_style_emitted: i64 = -1,
     shell_x_offset: u64 = 0,
+    exit_banner: str = "default",
     shell_items: Vec<TuiShellLiveItem> = [],
     hidden_landing_shell_items: Vec<TuiShellLiveItem> = [],
     next_shell_id: u64 = 1u64,
@@ -3018,7 +3019,7 @@ priv fn logo_lab_finv(value: f64) -> f64 {
     3.0 * 6.0 / 29.0 * 6.0 / 29.0 * (value - 4.0 / 29.0)
 }
 
-priv fn logo_lab_to_rgb(l: f64, a: f64, b: f64) -> (u8, u8, u8) {
+priv fn logo_lab_to_srgb(l: f64, a: f64, b: f64) -> (f64, f64, f64) {
     let l2 = (l + 0.16) / 1.16
     let x = LOGO_D65_X * logo_lab_finv(l2 + a / 5.0)
     let y = logo_lab_finv(l2)
@@ -3031,21 +3032,48 @@ priv fn logo_lab_to_rgb(l: f64, a: f64, b: f64) -> (u8, u8, u8) {
     let gg = std.f64.black_box(std.f64.black_box(-0.96924363628087983 * x) + std.f64.black_box(1.8759675015077207 * y)) + std.f64.black_box(0.041555057407175613 * z)
     let bb = std.f64.black_box(std.f64.black_box(0.055630079696993609 * x) + std.f64.black_box(-0.20397695888897657 * y)) + std.f64.black_box(1.0569715142428786 * z)
     (
-        // go-colorful's RGB255 conversion is `uint8(v*255+0.5)`, not a
-        // correctly rounded nearest integer. Near a terminal-cube boundary
-        // the imprecise addition is observable, so preserve it exactly.
-        std.f64.trunc(clamp01(srgb_delinearize(rr)) * 255.0 + 0.5).to_u8(),
-        std.f64.trunc(clamp01(srgb_delinearize(gg)) * 255.0 + 0.5).to_u8(),
-        std.f64.trunc(clamp01(srgb_delinearize(bb)) * 255.0 + 0.5).to_u8(),
+        clamp01(srgb_delinearize(rr)),
+        clamp01(srgb_delinearize(gg)),
+        clamp01(srgb_delinearize(bb)),
     )
 }
 
-priv fn logo_gradient_rgb(index: u64, count: u64) -> (u8, u8, u8) {
-    if count <= 1u64 { return (255u8, 96u8, 255u8) }
+priv fn logo_lab_to_rgb(l: f64, a: f64, b: f64) -> (u8, u8, u8) {
+    let (r, g, b) = logo_lab_to_srgb(l, a, b)
+    (
+        // The terminal cell model stores eight-bit channels. Preserve
+        // go-colorful's truncating `uint8(v*255+0.5)` conversion here rather
+        // than correctly rounded nearest integer behavior.
+        std.f64.trunc(r * 255.0 + 0.5).to_u8(),
+        std.f64.trunc(g * 255.0 + 0.5).to_u8(),
+        std.f64.trunc(b * 255.0 + 0.5).to_u8(),
+    )
+}
+
+priv fn logo_gradient_lab(index: u64, count: u64) -> (f64, f64, f64) {
+    if count <= 1u64 { return logo_rgb_to_lab(255u8, 96u8, 255u8) }
     let t = index.to_f64() / (count - 1u64).to_f64()
     let (l1, a1, b1) = logo_rgb_to_lab(255u8, 96u8, 255u8)
     let (l2, a2, b2) = logo_rgb_to_lab(107u8, 80u8, 255u8)
-    logo_lab_to_rgb(l1 + t * (l2 - l1), a1 + t * (a2 - a1), b1 + t * (b2 - b1))
+    (l1 + t * (l2 - l1), a1 + t * (a2 - a1), b1 + t * (b2 - b1))
+}
+
+priv fn logo_gradient_rgb(index: u64, count: u64) -> (u8, u8, u8) {
+    let (l, a, b) = logo_gradient_lab(index, count)
+    logo_lab_to_rgb(l, a, b)
+}
+
+/// Truecolor SGR uses Go's `color.Color.RGBA` sixteen-bit conversion and then
+/// shifts away the low byte. That is observably different from the eight-bit
+/// RGB255 path at several gradient positions.
+priv fn logo_gradient_truecolor_rgb(index: u64, count: u64) -> (u8, u8, u8) {
+    let (l, a, b) = logo_gradient_lab(index, count)
+    let (r, g, b) = logo_lab_to_srgb(l, a, b)
+    (
+        (std.f64.trunc(r * 65535.0 + 0.5).to_u32() >> 8u32).to_u8(),
+        (std.f64.trunc(g * 65535.0 + 0.5).to_u32() >> 8u32).to_u8(),
+        (std.f64.trunc(b * 65535.0 + 0.5).to_u32() >> 8u32).to_u8(),
+    )
 }
 
 priv fn logo_gradient_style(index: u64, count: u64) -> tui.Style {
@@ -3071,6 +3099,209 @@ priv fn render_landing_logo_meta<Msg>(mut v: tui.View<Msg>, line: LogoLine) {
     if gap_end > line.meta_gap_start { v.span(content[line.meta_gap_start..gap_end], tui.Style {}) }
     if version_end > gap_end { v.span(content[gap_end..version_end], ansi_style(63u8)) }
     if version_end < content.len() { v.span(content[version_end..content.len()], tui.Style {}) }
+}
+
+
+priv fn shell_truthy_env(name: str) -> bool needs { std.sys.Env } {
+    if std.sys.Env.var(name) is .Some(value) {
+        let lower = value.lower()
+        if lower == "true" { return value == "true" || value == "TRUE" || value == "True" }
+        return value == "1" || value == "t" || value == "T"
+    }
+    false
+}
+
+/// Color output mode matching the upstream colorprofile decisions needed by
+/// the post-exit banner. `tmux` inside the pane upgrades weak TERM entries to
+/// the 256-color path, while `NO_COLOR` preserves decorations but drops color.
+priv fn exit_banner_color_mode() -> str needs { std.sys.Env } {
+    let term = if std.sys.Env.var("TERM") is .Some(value) { value.clone() } else { "" }
+    let colorterm = if std.sys.Env.var("COLORTERM") is .Some(value) { value.lower() } else { "" }
+    let tmux_present = if std.sys.Env.var("TMUX") is .Some(value) { !value.is_empty() } else { false }
+    if shell_truthy_env("NO_COLOR") { return "no_color" }
+    if (term.is_empty() || term == "dumb") && !shell_truthy_env("CLICOLOR_FORCE") && !shell_truthy_env("TTY_FORCE") { return "dumb" }
+    if colorterm == "truecolor" || colorterm == "24bit" || colorterm == "yes" || colorterm == "true" { return "truecolor" }
+    if term.contains("256color") || tmux_present { return "ansi256" }
+    "ansi16"
+}
+
+priv fn exit_banner_color_span(text: str, r: u8, g: u8, b: u8, mode: str) -> str {
+    if mode == "dumb" { return text.clone() }
+    if mode == "no_color" {
+        let plain = "\u{1b}[m"
+        plain.push(text)
+        plain.push("\u{1b}[m")
+        return plain
+    }
+    let out = "\u{1b}["
+    if mode == "truecolor" {
+        out.push("38;2;${r};${g};${b}m")
+    } else {
+        let idx = xterm_rgb_to_ansi256(r, g, b)
+        if mode == "ansi16" {
+            let basic = xterm_ansi256_to_ansi16(idx)
+            let code = if basic < 8u8 { 30u8 + basic } else { 90u8 + basic - 8u8 }
+            out.push("${code}m")
+        } else {
+            out.push("38;5;${idx}m")
+        }
+    }
+    out.push(text)
+    out.push("\u{1b}[m")
+    out
+}
+
+priv fn exit_banner_bold_span(text: str) -> str {
+    let out = "\u{1b}[1m"
+    out.push(text)
+    out.push("\u{1b}[m")
+    out
+}
+
+priv fn exit_banner_gradient_line(line: str, mode: str) -> str {
+    let count = utf8_cluster_count(line)
+    let out = ""
+    let pos: u64 = 0
+    let index: u64 = 0
+    while pos < line.len() {
+        let step = utf8_step_at(line, pos)
+        let end = if pos + step > line.len() { line.len() } else { pos + step }
+        let (r, g, b) = if mode == "truecolor" { logo_gradient_truecolor_rgb(index, count) } else { logo_gradient_rgb(index, count) }
+        out.push(exit_banner_color_span(line[pos..end].clone(), r, g, b, mode))
+        pos = end
+        index += 1u64
+    }
+    out
+}
+
+priv fn exit_banner_message() -> str needs { std.sys.Random } {
+    let index = try { std.rand.below(21)? } catch { std.os.Errno { .. } => 0u64 }
+    if index == 1u64 { return "See ya later." }
+    if index == 2u64 { return "You look great." }
+    if index == 3u64 { return "Have a gorgeous time." }
+    if index == 4u64 { return "Get some rest." }
+    if index == 5u64 { return "Come back soon." }
+    if index == 6u64 { return "You worked handsomely." }
+    if index == 7u64 { return "Time for a snack." }
+    if index == 8u64 { return "Who’s hungry?" }
+    if index == 9u64 { return "That was fun." }
+    if index == 10u64 { return "See you at breakfast?" }
+    if index == 11u64 { return "Time for a nap." }
+    if index == 12u64 { return "Who wants some spaghetti?" }
+    if index == 13u64 { return "Take care of yourself." }
+    if index == 14u64 { return "Remember to hydrate." }
+    if index == 15u64 { return "Time for a swim?" }
+    if index == 16u64 { return "You’re quite glamorous, you know." }
+    if index == 17u64 { return "Nice work." }
+    if index == 18u64 { return "You’re a sensation." }
+    if index == 19u64 { return "Where’s my eyeliner?" }
+    if index == 20u64 { return "It’s tea time." }
+    ""
+}
+
+priv fn exit_banner_printable(text: str) -> str {
+    let out = ""
+    let pos: u64 = 0
+    while pos < text.len() {
+        let byte = text.byte(pos)
+        let step = utf8_step_at(text, pos)
+        let end = if pos + step > text.len() { text.len() } else { pos + step }
+        let c1_control = byte == 0xc2u8 && pos + 1u64 < text.len() && text.byte(pos + 1u64) >= 0x80u8 && text.byte(pos + 1u64) <= 0x9fu8
+        let visible = byte == 0x09u8 || byte >= 0x20u8
+        if byte != 0x7fu8 && visible && !c1_control {
+            out.push(text[pos..end])
+        }
+        pos = end
+    }
+    out
+}
+
+priv fn exit_banner_session_lines(title_text: str, session_id: str, content_width: u64) -> Vec<str> {
+    let title = exit_banner_printable(title_text.replace("\n", " "))
+    let label_width = 9u64
+    if content_width > label_width {
+        title = truncate_display_cells(title, content_width - label_width)
+    }
+    let hash = session.hash_id(session_id)
+    let lines: Vec<str> = []
+    let session_line = exit_banner_bold_span("Session  ")
+    session_line.push(title)
+    lines.push(session_line)
+    let continue_line = exit_banner_bold_span("Continue ")
+    continue_line.push("crush -s ")
+    continue_line.push(hash[..7])
+    lines.push(continue_line)
+    lines
+}
+
+priv fn exit_banner_frame_line(content: str, content_width: u64) -> str {
+    let padded = content.clone()
+    let width = simple_display_width(padded)
+    if width < content_width { padded.push(repeat_piece(" ", content_width - width)) }
+    let out = "   "
+    out.push(padded)
+    out.push("   ")
+    out
+}
+
+/// Render the upstream post-exit banner body for the xterm-256color fixture.
+/// Color-profile degradation for ANSI16/truecolor terminals and very narrow
+/// wrapping edge cases are documented parity gaps rather than silently claimed.
+priv fn render_exit_banner(state: TuiShellState, terminal_width: u16) -> str needs { std.sys.Random, std.sys.Env } {
+    if state.exit_banner == "none" { return "" }
+    let width = if terminal_width == 0u16 { 80u64 } else { terminal_width.to_u64() }
+    let content_width = if width > 6u64 { width - 6u64 } else { 0u64 }
+    let has_session = !state.session.is_empty() && state.session != "-"
+    if state.exit_banner == "compact" {
+        if !has_session { return "" }
+        let lines = exit_banner_session_lines(state.session_title, state.session, content_width)
+        let out = lines[0].clone()
+        out.push("\n")
+        out.push(lines[1])
+        out.push("\n")
+        return out
+    }
+
+    let crush_width = 29u64
+    let color_mode = exit_banner_color_mode()
+    let field = exit_banner_color_span(repeat_piece("╱", crush_width), 107u8, 80u8, 255u8, color_mode)
+    let version_full = "v0.0.0-20261230041952-b97e2cce1646"
+    let version = truncate_display_cells(version_full, crush_width - 8u64)
+    let gap = if crush_width > 7u64 + simple_display_width(version) { crush_width - 7u64 - simple_display_width(version) } else { 0u64 }
+    let meta = exit_banner_color_span(" Charm™", 255u8, 96u8, 255u8, color_mode)
+    meta.push(repeat_piece(" ", gap))
+    meta.push(exit_banner_color_span(version, 107u8, 80u8, 255u8, color_mode))
+
+    let rows: Vec<str> = []
+    rows.push(field.clone())
+    rows.push(field)
+    rows.push(meta)
+    rows.push(exit_banner_gradient_line("▄▀▀▀▀ █▀▀▀▄ █   █ ▄▀▀▀▀ █   █", color_mode))
+    rows.push(exit_banner_gradient_line("█     █▀▀▀▄ █   █ ▀▀▀▀█ █▀▀▀█", color_mode))
+    rows.push(exit_banner_gradient_line(" ▀▀▀▀ ▀   ▀  ▀▀▀  ▀▀▀▀  ▀   ▀", color_mode))
+    rows.push(exit_banner_color_span(repeat_piece("╱", crush_width), 107u8, 80u8, 255u8, color_mode))
+    rows.push("")
+    let message = "Thanks for using Crush! "
+    message.push(exit_banner_message())
+    for row in wrap_simple_words(message, content_width) {
+        rows.push(row.clone())
+    }
+    if has_session {
+        rows.push("")
+        for row in exit_banner_session_lines(state.session_title, state.session, content_width) {
+            rows.push(row.clone())
+        }
+    }
+
+    let out = exit_banner_frame_line("", content_width)
+    for row in rows {
+        out.push("\n")
+        out.push(exit_banner_frame_line(row, content_width))
+    }
+    out.push("\n")
+    out.push(exit_banner_frame_line("", content_width))
+    out.push("\n")
+    out
 }
 
 priv fn render_landing_logo_gradient<Msg>(mut v: tui.View<Msg>, line: str) {
@@ -21055,6 +21286,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let initial_transparent = false
     let initial_mouse_enabled = true
     let initial_scroll_speed = 1.0
+    let initial_exit_banner = "default"
     let model_id = options.model.clone()
     let small_provider = ""
     let small_model_id = ""
@@ -21076,6 +21308,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
         initial_transparent = if cfg.options.tui.transparent is .Some(enabled) { enabled } else { false }
         initial_mouse_enabled = if cfg.options.tui.mouse is .Some(enabled) { enabled } else { true }
         initial_scroll_speed = if cfg.options.tui.scroll_speed is .Some(speed) { std.num.max(speed, 0.1) } else { 1.0 }
+        if !cfg.options.tui.exit_banner.is_empty() { initial_exit_banner = cfg.options.tui.exit_banner.clone() }
         if cfg.models.lookup("large") is .Some(selected) {
             provider = selected.provider.clone()
             if model_id.is_empty() { model_id = selected.model.clone() }
@@ -21199,7 +21432,7 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     let logo_step4 = try { std.rand.below(4)? } catch { std.os.Errno { .. } => 0u64 }
     let startup_mode = if options.mode == "normal" && initial_default_mode == "plan" { "plan" } else if options.mode == "normal" && !options.explicit_normal && (initial_default_mode == "yolo" || initial_default_mode == "sysadmin") { initial_default_mode.clone() } else { options.mode.clone() }
     let initial_window_title = window_title_for_root(options.root)
-    let state = TuiShellState { input: tui.TextInputState.multiline(), root: options.root, window_title: initial_window_title, data_dir: options.data_dir, mode: startup_mode, agent_enabled: true, binary, session: options.session, model: options.model, provider: provider.clone(), model_id: model_id.clone(), small_provider, small_model_id, small_model_title, large_provider_selection: initial_large_selection, small_provider_selection: initial_small_selection, supports_vision: initial_supports_vision, supports_audio: initial_supports_audio, global_provider: provider.clone(), global_model_id: model_id.clone(), global_model_title: model_title.clone(), configured_models, recent_large_models, recent_small_models, custom_tools: initial_custom_tools, mcp_servers: initial_mcp_servers, mcp_prompts: initial_mcp_prompts, model_title, sidebar_model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), force_compact_mode: initial_force_compact_mode, transparent: initial_transparent, mouse_enabled: initial_mouse_enabled, scroll_speed: initial_scroll_speed, discovered_skill_names, api_key_config_path: config.global_data_config_path(), default_mode: initial_default_mode, project_default_mode: direct_project_default_mode(options.root), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") && !initial_transparent }
+    let state = TuiShellState { input: tui.TextInputState.multiline(), root: options.root, window_title: initial_window_title, data_dir: options.data_dir, mode: startup_mode, agent_enabled: true, binary, session: options.session, model: options.model, provider: provider.clone(), model_id: model_id.clone(), small_provider, small_model_id, small_model_title, large_provider_selection: initial_large_selection, small_provider_selection: initial_small_selection, supports_vision: initial_supports_vision, supports_audio: initial_supports_audio, global_provider: provider.clone(), global_model_id: model_id.clone(), global_model_title: model_title.clone(), configured_models, recent_large_models, recent_small_models, custom_tools: initial_custom_tools, mcp_servers: initial_mcp_servers, mcp_prompts: initial_mcp_prompts, model_title, sidebar_model_title, cancel_file, logo_index, logo_step5, logo_step4, inprocess: !(std.sys.Env.var("CRUSH_TUI_CHILD") is .Some(flag) && flag == "1"), force_compact_mode: initial_force_compact_mode, transparent: initial_transparent, mouse_enabled: initial_mouse_enabled, scroll_speed: initial_scroll_speed, exit_banner: initial_exit_banner, discovered_skill_names, api_key_config_path: config.global_data_config_path(), default_mode: initial_default_mode, project_default_mode: direct_project_default_mode(options.root), terminal_bg_enabled: !(std.sys.Env.var("TERM_PROGRAM") is .Some(term_program) && term_program == "Apple_Terminal") && !initial_transparent }
     randomize_tui_placeholders(mut state)
     tui_refresh_visible_model(mut state)
     if !state.session.is_empty() && state.session != "-" {
@@ -21411,6 +21644,12 @@ pub fn run_tui_shell(move options: TuiShellOptions) -> u8 needs { std.sys.Env, s
     event_transfer2.close_drain(|move leftover: std.sync.Sink<agent_events.AgentEvent>| { std.sync.Sink.release<agent_events.AgentEvent>(move leftover) })
     event_transfer3.close_drain(|move leftover: std.sync.Sink<agent_events.AgentEvent>| { std.sync.Sink.release<agent_events.AgentEvent>(move leftover) })
     event_transfer4.close_drain(|move leftover: std.sync.Sink<agent_events.AgentEvent>| { std.sync.Sink.release<agent_events.AgentEvent>(move leftover) })
+    let banner = render_exit_banner(state, state.window_width)
+    if !banner.is_empty() {
+        let force_color = shell_truthy_env("CLICOLOR_FORCE") || shell_truthy_env("TTY_FORCE")
+        if (!std.sys.Stdio.is_tty(2) && !force_color) || exit_banner_color_mode() == "dumb" { banner = tools.strip_ansi(banner) }
+        std.os.write_stderr(banner)
+    }
     if state.exit_signal_number != 0u8 {
         (128u64 + state.exit_signal_number.to_u64()).to_u8()
     } else if status == 0 { 0 } else { 1 }
